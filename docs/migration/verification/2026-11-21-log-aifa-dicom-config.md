@@ -91,3 +91,18 @@ directory temporanea; controlla campi, risultati e gerarchia delle span nei
 casi riusciti. Non qualifica errori di filesystem, tutti gli helper annidati o
 il servizio remoto. Il test controlla chiamata riuscita, percorso e metadati
 restituiti; non rilegge il contenuto TOML dopo l'aggiornamento.
+
+## Profilo, DICOMDIR e conflitto AIFA
+
+`trace_profile` ha una span propria che registra i dati rappresentabili del
+profilo o dell'errore. Una prova sintetica verifica ingresso, uscita,
+correlazione e comportamento Events. Gli accessor chiamati nella proiezione
+sono figli della nuova span; la proiezione restituita resta invariata.
+
+Nel DICOMDIR sintetico riuscito il test verifica quattro span figlie
+`element_text`, con tag, valori, parent, `call_id` e durata. Non prova tag
+mancanti o vuoti né tutte le modalità di errore del parser.
+
+Un conflitto AIFA sintetico verifica la catena di aggiornamento e lock, l'errore
+e il file delle reference invariato byte per byte. Non verifica il ramo di
+fingerprint obsoleto né il servizio remoto.

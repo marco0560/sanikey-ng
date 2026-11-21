@@ -444,6 +444,212 @@ fn update_reference_rejects_a_concurrent_change_to_the_same_medication() {
 }
 
 #[test]
+fn stale_reference_conflict_traces_update_error_without_overwriting_metadata() {
+    let directory = temporary_directory();
+    fs::create_dir_all(&directory).expect("creazione directory metadati");
+    fs::write(
+        directory.join("medications.toml"),
+        "[[medication]]\nid='drug-a'\nname='Drug A'\n",
+    )
+    .expect("farmaco sintetico");
+    let snapshot = crate::metadata::load_curated_metadata(&directory).expect("snapshot iniziale");
+    let expected_fingerprint = medication_fingerprint(&snapshot.medications[0]);
+    let existing_reference = MedicationLeaflet {
+        medication_id: "drug-a".into(),
+        codice_sis: "222".into(),
+        aic6: "333".into(),
+        downloaded_at: None,
+        source_fingerprint: None,
+    };
+    write_confirmed_references(&directory, std::slice::from_ref(&existing_reference), &[])
+        .expect("scrittura reference concorrente sintetica");
+    let references_path = directory.join("medication_leaflets.toml");
+    let references_before = fs::read(&references_path).expect("reference persistita");
+    let replacement = MedicationLeaflet {
+        medication_id: "drug-a".into(),
+        codice_sis: "111".into(),
+        aic6: "444".into(),
+        downloaded_at: None,
+        source_fingerprint: Some(expected_fingerprint.clone()),
+    };
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let result = session.scoped(|| {
+        update_confirmed_reference(
+            &directory,
+            "drug-a",
+            &expected_fingerprint,
+            None,
+            None,
+            ConfirmedReferenceDecision::Confirm(replacement.clone()),
+        )
+    });
+    assert!(result.is_err());
+    assert!(result.unwrap_err().message().contains("conflitto AIFA"));
+    drop(session);
+    assert_eq!(
+        fs::read(&references_path).expect("reference invariata"),
+        references_before
+    );
+
+    let records = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    let assert_span = |function: &str, parent: Option<u64>| {
+        let entries = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1, "ingresso univoco di {function}");
+        let entry = entries[0];
+        match parent {
+            Some(parent) => assert_eq!(entry["parent_call_id"].as_u64(), Some(parent)),
+            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exits.len(), 1, "uscita correlata di {function}#{call_id}");
+        let exit = exits[0];
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+        (entry, exit)
+    };
+    let assert_child_span = |function: &str, parent_call_id: u64| {
+        let entries = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["parent_call_id"].as_u64() == Some(parent_call_id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1, "span figlia univoca di {function}");
+        let entry = entries[0];
+        let call_id = entry["call_id"].as_u64().expect("call_id figlio numerico");
+        let exits = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            exits.len(),
+            1,
+            "uscita figlia univoca di {function}#{call_id}"
+        );
+        let exit = exits[0];
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+        (entry, exit)
+    };
+    let trace_path = TraceValue::path(&directory).to_json();
+    let (update_entry, update_exit) = assert_span("aifa::update_confirmed_reference", None);
+    let update_id = update_entry["call_id"].as_u64().unwrap();
+    assert_eq!(update_entry["arguments"].as_array().unwrap().len(), 6);
+    assert_eq!(update_entry["arguments"][0]["name"], "metadata_directory");
+    assert_eq!(update_entry["arguments"][0]["content"], trace_path);
+    assert_eq!(update_entry["arguments"][1]["name"], "medication_id");
+    assert_eq!(
+        update_entry["arguments"][1]["content"],
+        trace_sensitive_text("drug-a").to_json()
+    );
+    assert_eq!(
+        update_entry["arguments"][2]["content"],
+        trace_sensitive_text(&expected_fingerprint).to_json()
+    );
+    assert_eq!(
+        update_entry["arguments"][3]["content"],
+        json!({"kind":"data","value":null})
+    );
+    assert_eq!(
+        update_entry["arguments"][4]["content"],
+        trace_sensitive_text("None").to_json()
+    );
+    assert_eq!(
+        update_entry["arguments"][5]["content"],
+        trace_sensitive_text(&format!(
+            "{:#?}",
+            ConfirmedReferenceDecision::Confirm(replacement.clone())
+        ))
+        .to_json()
+    );
+    assert_eq!(
+        update_exit["result"]["value"]["result"]["value"]["state"],
+        "error"
+    );
+    assert_eq!(
+        update_exit["result"]["value"]["result"]["value"]["code"],
+        "configuration"
+    );
+    assert!(
+        update_exit["result"]["value"]["result"]["value"]["message"]
+            .to_string()
+            .contains("conflitto AIFA")
+    );
+
+    let (impl_entry, impl_exit) =
+        assert_child_span("aifa::update_confirmed_reference_impl", update_id);
+    let impl_id = impl_entry["call_id"].as_u64().unwrap();
+    assert_eq!(impl_entry["arguments"], update_entry["arguments"]);
+    assert!(
+        impl_exit["result"]["value"]["result"]["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains("Err(") && value.contains("conflitto AIFA"))
+    );
+
+    let (lock_entry, lock_exit) = assert_child_span("aifa::lock_confirmed_references", impl_id);
+    let lock_id = lock_entry["call_id"].as_u64().unwrap();
+    assert_eq!(lock_entry["arguments"][0]["content"], trace_path);
+    assert_eq!(
+        lock_exit["result"]["value"]["result"]["value"]["state"],
+        "locked"
+    );
+    let (lock_impl_entry, lock_impl_exit) =
+        assert_child_span("aifa::lock_confirmed_references_impl", lock_id);
+    assert_eq!(lock_impl_entry["arguments"], lock_entry["arguments"]);
+    assert_eq!(
+        lock_impl_exit["result"]["value"]["result"]["value"]["state"],
+        "locked"
+    );
+
+    let (error_entry, error_exit) = assert_child_span("aifa::aifa_persistence_error", impl_id);
+    assert_eq!(error_entry["arguments"].as_array().unwrap().len(), 1);
+    assert_eq!(error_entry["arguments"][0]["name"], "message");
+    assert!(
+        error_entry["arguments"][0]["content"]
+            .to_string()
+            .contains("conflitto AIFA")
+    );
+    assert!(
+        error_exit["result"]["value"]["result"]
+            .to_string()
+            .contains("conflitto AIFA")
+    );
+    assert!(!records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "aifa::write_confirmed_references_unlocked"
+    }));
+
+    fs::remove_dir_all(directory).expect("pulizia directory sintetica");
+}
+
+#[test]
 fn simultaneous_reference_updates_are_serialized_and_one_stale_writer_conflicts() {
     let directory = temporary_directory();
     fs::create_dir_all(&directory).expect("creazione directory metadati");

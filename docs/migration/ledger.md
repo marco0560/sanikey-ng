@@ -318,6 +318,11 @@ soli casi esercitati. Restano separati gli errori filesystem e i servizi o
 dispositivi reali non provati.
 Il gate `cargo xtask check` con temporanei isolati e l'audit Codira globale
 sono passati sul lotto profilo, viewer e persistenza.
+Il proiettore del profilo ha ora una span propria; test sintetici verificano
+anche i tag del DICOMDIR e il conflitto di aggiornamento AIFA senza scrittura.
+La ricevuta distingue tag ed errori non provati e assenza di servizio reale.
+Il gate completo `cargo xtask check` con temporanei isolati e l'audit Codira
+globale sono passati anche su questo lotto.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

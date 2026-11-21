@@ -1309,10 +1309,25 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
         path_value(&source_path)
     );
 
+    let (profile_trace_id, profile_trace_result) = assert_span(
+        "config::trace_profile",
+        json!([
+            {"name":"state", "content":{"kind":"data", "value":"success"}},
+            {"name":"accounts", "content":super::trace::trace_debug(profile.accounts()).to_json()},
+            {"name":"source_contents", "content":crate::logging::trace_sensitive_text(source_contents).to_json()},
+            {"name":"source_path", "content":path_value(&source_path)},
+            {"name":"base_directory", "content":path_value(&directory)},
+            {"name":"native_paths", "content":super::trace::trace_accounts_paths(profile.accounts()).to_json()},
+        ]),
+        Some(import_id),
+    );
+    ids.push(profile_trace_id);
+    assert_eq!(profile_trace_result["value"], import_result["value"]);
+
     let (base_id, base_result) = assert_span(
         "config::AccountsProfile::base_directory",
         json!([{"name":"source_path", "content":path_value(&source_path)}]),
-        Some(import_id),
+        Some(profile_trace_id),
     );
     ids.push(base_id);
     assert_eq!(base_result, path_value(&directory));
@@ -1320,7 +1335,7 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
     let (source_id, source_result) = assert_span(
         "config::AccountsProfile::source_path",
         json!([{"name":"base_directory", "content":path_value(&directory)}]),
-        Some(import_id),
+        Some(profile_trace_id),
     );
     ids.push(source_id);
     assert_eq!(source_result, path_value(&source_path));
@@ -1375,6 +1390,24 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
         relative_import_result["value"]["message"]
             .to_string()
             .contains("assoluto")
+    );
+
+    let relative_import_error = relative_import
+        .as_ref()
+        .expect_err("errore import relativo sintetico");
+    let (failed_profile_trace_id, failed_profile_trace_result) = assert_span(
+        "config::trace_profile",
+        json!([
+            {"name":"state", "content":{"kind":"data", "value":"error"}},
+            {"name":"error_code", "content":{"kind":"data", "value":relative_import_error.code().as_str()}},
+            {"name":"message", "content":crate::logging::trace_sensitive_text(relative_import_error.message()).to_json()},
+        ]),
+        Some(relative_import_id),
+    );
+    ids.push(failed_profile_trace_id);
+    assert_eq!(
+        failed_profile_trace_result["value"],
+        relative_import_result["value"]
     );
 
     let (failed_export_id, failed_export_result) = assert_span(
@@ -1442,6 +1475,29 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
         ids.len(),
         "call_id distinti per span verificate"
     );
+
+    let (events_session, events_log_path) = Session::create_in_directory_with_level(
+        &directory.join("events-logs"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Events sintetica");
+    let events_profile = events_session
+        .scoped(|| super::AccountsProfile::import(&source_path))
+        .expect("importazione invariata al livello Events");
+    assert_eq!(events_profile.accounts().people[0].id, "patient-synthetic");
+    let events_error = events_session
+        .scoped(|| super::AccountsProfile::import("relative-profile.toml"))
+        .expect_err("errore invariato al livello Events");
+    assert_eq!(events_error.code().as_str(), "configuration");
+    events_session
+        .finish(Component::Core)
+        .expect("chiusura sessione Events");
+    drop(events_session);
+    let events_contents = fs::read_to_string(&events_log_path).expect("log Events leggibile");
+    assert!(!events_contents.contains("function_enter"));
+    assert!(!events_contents.contains("function_exit"));
+
     fs::remove_dir_all(directory).expect("rimozione fixture profilo");
 }
 

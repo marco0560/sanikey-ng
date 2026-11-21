@@ -1705,6 +1705,65 @@ fn dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_ter
         false,
     );
 
+    let successful_document = document(successful_path.clone(), "binary", "dicomdir-trace", None);
+    let (_, _, records) = traced(&temp, || {
+        super::studies_from_dicomdir(&config, &successful_document)
+    });
+    let (parser_entry, _) = function_span(&records, "dicom::studies_from_dicomdir");
+    let parser_call_id = parser_entry["call_id"]
+        .as_u64()
+        .expect("call_id parser DICOMDIR numerico");
+    assert_eq!(parser_entry["parent_call_id"], Value::Null);
+
+    for (tag, expected_value) in [
+        (super::DIRECTORY_RECORD_TYPE, Some("STUDY")),
+        (
+            super::STUDY_INSTANCE_UID,
+            Some("1.2.826.0.1.3680043.10.999.11"),
+        ),
+        (super::STUDY_DATE, Some("20260102")),
+        (super::STUDY_DESCRIPTION, Some("Studio DICOMDIR sintetico")),
+    ] {
+        let expected_tag = TraceValue::data(format!("{tag:?}")).to_json();
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "dicom::element_text"
+                    && record["arguments"][0]["name"] == "tag"
+                    && record["arguments"][0]["content"] == expected_tag
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "span unica element_text per {tag:?}");
+        let entry = entries[0];
+        let call_id = entry["call_id"]
+            .as_u64()
+            .expect("call_id element_text numerico");
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(parser_call_id));
+        assert_eq!(entry["arguments"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            entry["arguments"][1]["content"],
+            serde_json::json!({"kind":"omitted", "reason":"external_component"})
+        );
+
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "dicom::element_text"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "uscita element_text correlata per {tag:?}");
+        let exit = exits[0];
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+        assert_eq!(
+            exit["result"]["value"]["output"],
+            TraceValue::data(expected_value).to_json()
+        );
+    }
+
     let (events, events_path) = Session::create_in_directory_with_level(
         &temp.path().join("dicomdir-events"),
         Component::Core,

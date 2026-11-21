@@ -239,19 +239,51 @@ fn configuration_error(message: String) -> OperationError {
 }
 
 fn trace_profile(result: &Result<AccountsProfile, OperationError>) -> crate::logging::TraceValue {
-    match result {
-        Ok(profile) => crate::logging::TraceValue::Data(serde_json::json!({
+    let trace = trace_current(Component::Core, "config::trace_profile", || match result {
+        Ok(profile) => vec![
+            TraceField::new("state", TraceValue::Data(serde_json::json!("success"))),
+            TraceField::new("accounts", super::trace::trace_debug(profile.accounts())),
+            TraceField::new(
+                "source_contents",
+                crate::logging::trace_sensitive_text(&profile.source_contents),
+            ),
+            TraceField::new("source_path", TraceValue::path(&profile.source_path)),
+            TraceField::new("base_directory", TraceValue::path(&profile.base_directory)),
+            TraceField::new(
+                "native_paths",
+                super::trace::trace_accounts_paths(profile.accounts()),
+            ),
+        ],
+        Err(error) => vec![
+            TraceField::new("state", TraceValue::Data(serde_json::json!("error"))),
+            TraceField::new(
+                "error_code",
+                TraceValue::Data(serde_json::json!(error.code().as_str())),
+            ),
+            TraceField::new(
+                "message",
+                crate::logging::trace_sensitive_text(error.message()),
+            ),
+        ],
+    });
+
+    let value = match result {
+        Ok(profile) => serde_json::json!({
             "format":"rust_debug_redacted",
             "accounts":super::trace::trace_debug(profile.accounts()).to_json(),
             "source_contents":crate::logging::trace_sensitive_text(&profile.source_contents).to_json(),
             "native_paths":trace_profile_result_paths(result).to_json(),
-        })),
-        Err(error) => crate::logging::TraceValue::Data(serde_json::json!({
+        }),
+        Err(error) => serde_json::json!({
             "state":"error",
             "code":error.code().as_str(),
             "message":crate::logging::trace_sensitive_text(error.message()).to_json(),
-        })),
+        }),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(crate::logging::TraceValue::Data(value.clone()));
     }
+    crate::logging::TraceValue::Data(value)
 }
 
 #[cfg(test)]
