@@ -182,3 +182,14 @@ formattazione dell'errore `statvfs`, il comando `findmnt` e la proiezione dei
 suoi metadati o dell'esito finale. L'ordinale 60 ha evidenza parziale, ma il
 campo `mount_info` non è ancora verificato nell'uscita correlata. Nessuna
 closure o macro è stata registrata come dotata di span autonoma.
+
+## Composizione dell'esito findmnt
+
+Sul sorgente SHA-256
+`371223ae2de3251e77601e7cc7e3d7fafff554f4ab608f3d06d8cbdba1e307d6`,
+`findmnt_trace_records_exit_streams_and_spawn_errors` controlla
+`process_result` e `mount_info` nell'uscita correlata per successo, exit non
+zero ed errore di avvio sintetici. La suite volume passa con 18 test. La
+macro ordinale 60 ha ora un record di prova contestuale; restano pendenti gli
+ordinali 4–9, relativi a `statvfs` e al collegamento con il comando reale.
+Preparazione iniziale circa 71 secondi, test mirato finale circa 10 secondi.

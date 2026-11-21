@@ -2021,9 +2021,16 @@ mod tests {
             Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
                 .expect("sessione Trace sintetica");
         let target = PathBuf::from("/media/synthetic");
+        let success_stdout = br#"{"filesystems":[{"target":"/media/synthetic","fstype":"exfat","uuid":"FIXTURE-UUID"}]}"#;
+        let success_stderr = b"synthetic findmnt success warning";
         let nonzero_stdout = br#"{"filesystems":[]}"#;
         let nonzero_stderr = b"synthetic findmnt exit failure";
 
+        let success = session.scoped(|| {
+            find_mount_info(&target, || {
+                Ok(process_output(0, success_stdout, success_stderr))
+            })
+        });
         let failed_exit = session.scoped(|| {
             find_mount_info(&target, || {
                 Ok(process_output(7, nonzero_stdout, nonzero_stderr))
@@ -2039,12 +2046,24 @@ mod tests {
         });
         drop(session);
 
+        let success = success.expect("fixture findmnt valida");
+        assert_eq!(
+            success.get("target").map(String::as_str),
+            Some("/media/synthetic")
+        );
+        assert_eq!(success.get("fstype").map(String::as_str), Some("exfat"));
+        assert_eq!(
+            success.get("uuid").map(String::as_str),
+            Some("FIXTURE-UUID")
+        );
         assert!(failed_exit.is_none());
         assert!(failed_spawn.is_none());
         let contents = fs::read_to_string(&log_path).expect("log findmnt sintetico");
+        assert!(contents.contains("synthetic findmnt success warning"));
         assert!(contents.contains("synthetic findmnt exit failure"));
         assert!(contents.contains("synthetic findmnt executable missing"));
         assert!(contents.contains("\"code\":7"));
+        assert!(contents.contains("\"code\":0"));
         assert!(contents.contains("\"outcome\":\"spawn_failed\""));
         assert!(contents.contains("\"error_kind\":\"NotFound\""));
         assert!(contents.contains("external_internal_execution"));
@@ -2053,7 +2072,7 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).expect("record JSON"))
             .collect();
-        assert_correlated_spans(&records, "linux_volume::find_mount_info", 2);
+        assert_correlated_spans(&records, "linux_volume::find_mount_info", 3);
         let expected_command = json!([
             "findmnt",
             "--json",
@@ -2068,10 +2087,13 @@ mod tests {
                 }
             }
         ]);
-        for entry in records.iter().filter(|record| {
-            record["type"] == "function_enter"
-                && record["function"] == "linux_volume::find_mount_info"
-        }) {
+        let function = "linux_volume::find_mount_info";
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect();
+        assert_eq!(entries.len(), 3);
+        for (index, entry) in entries.iter().enumerate() {
             let command = entry["arguments"]
                 .as_array()
                 .expect("argomenti")
@@ -2079,6 +2101,64 @@ mod tests {
                 .find(|argument| argument["name"] == "command")
                 .expect("argv findmnt");
             assert_eq!(command["content"]["value"], expected_command);
+
+            let call_id = entry["call_id"].as_u64().expect("call_id findmnt");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita findmnt correlata");
+            let result = &exit["result"]["value"];
+            match index {
+                0 => {
+                    assert_eq!(result["process_result"]["outcome"], "process_exited");
+                    assert_eq!(result["process_result"]["success"], true);
+                    assert_eq!(result["process_result"]["code"], 0);
+                    assert_eq!(
+                        result["process_result"]["stdout"]["value"]["filesystems"][0]["uuid"],
+                        "FIXTURE-UUID"
+                    );
+                    assert_eq!(
+                        result["process_result"]["stderr"]["value"]["value"],
+                        "synthetic findmnt success warning"
+                    );
+                    assert_eq!(
+                        result["mount_info"],
+                        json!({
+                            "target": "/media/synthetic",
+                            "fstype": "exfat",
+                            "uuid": "FIXTURE-UUID",
+                        })
+                    );
+                }
+                1 => {
+                    assert_eq!(result["process_result"]["outcome"], "process_exited");
+                    assert_eq!(result["process_result"]["success"], false);
+                    assert_eq!(result["process_result"]["code"], 7);
+                    assert_eq!(
+                        result["process_result"]["stdout"]["value"]["filesystems"],
+                        json!([])
+                    );
+                    assert_eq!(
+                        result["process_result"]["stderr"]["value"]["value"],
+                        "synthetic findmnt exit failure"
+                    );
+                    assert!(result["mount_info"].is_null());
+                }
+                2 => {
+                    assert_eq!(result["process_result"]["outcome"], "spawn_failed");
+                    assert_eq!(result["process_result"]["error_kind"], "NotFound");
+                    assert_eq!(
+                        result["process_result"]["error"]["value"]["value"],
+                        "synthetic findmnt executable missing"
+                    );
+                    assert!(result["mount_info"].is_null());
+                }
+                _ => unreachable!("tre fixture findmnt"),
+            }
         }
         fs::remove_file(log_path).expect("rimozione log sintetico");
         fs::remove_dir_all(directory).expect("rimozione directory sintetica");
