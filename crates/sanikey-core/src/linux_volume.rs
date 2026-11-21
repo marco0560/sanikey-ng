@@ -1674,6 +1674,271 @@ mod tests {
     }
 
     #[test]
+    fn volume_validation_boundaries_and_missing_findmnt_keys_are_traced() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-volume-boundaries-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let target = PathBuf::from("/media/sanikey-synthetic");
+        let mut negative_reserve = config(None, &[]);
+        negative_reserve.usb.min_free_space_mb = -1;
+        let mut overflowing_reserve = config(None, &[]);
+        overflowing_reserve.usb.min_free_space_mb = i64::MAX;
+        let mut shared_uuid = config(None, &[("SHARED-UUID", true), ("SHARED-UUID", true)]);
+        shared_uuid.usb.require_exfat = true;
+        let missing_keys_json = br#"{"filesystems":[{"target":"/media/synthetic"}]}"#;
+
+        let (
+            negative_result,
+            reserve_overflow_result,
+            image_overflow_result,
+            shared_result,
+            parsed,
+        ) = session.scoped(|| {
+            (
+                validate_volume_info(
+                    &negative_reserve,
+                    &target,
+                    0,
+                    volume(Some("exfat"), Some("SHARED-UUID"), 2 * 1024 * 1024),
+                ),
+                validate_volume_info(
+                    &overflowing_reserve,
+                    &target,
+                    0,
+                    volume(Some("exfat"), Some("SHARED-UUID"), u64::MAX),
+                ),
+                validate_volume_info(
+                    &config(None, &[]),
+                    &target,
+                    u64::MAX,
+                    volume(Some("exfat"), None, u64::MAX),
+                ),
+                validate_volume_info(
+                    &shared_uuid,
+                    &target,
+                    1024,
+                    volume(Some("exfat"), Some("SHARED-UUID"), 2 * 1024 * 1024),
+                ),
+                parse_findmnt_output(missing_keys_json),
+            )
+        });
+        drop(session);
+
+        for (result, expected_message) in [
+            (
+                &negative_result,
+                "margine minimo dello spazio USB non valido",
+            ),
+            (
+                &reserve_overflow_result,
+                "margine minimo dello spazio USB non valido",
+            ),
+            (
+                &image_overflow_result,
+                "spazio richiesto per l'export USB fuori intervallo",
+            ),
+        ] {
+            let error = result
+                .as_ref()
+                .expect_err("input spazio non valido rifiutato");
+            assert_eq!(error.code().as_str(), "usb");
+            assert_eq!(error.message(), expected_message);
+        }
+        let shared_info = shared_result.expect("UUID condiviso valido");
+        assert_eq!(shared_info.uuid.as_deref(), Some("SHARED-UUID"));
+        assert_eq!(shared_info.filesystem.as_deref(), Some("exfat"));
+        assert_eq!(shared_info.available_bytes, 2 * 1024 * 1024);
+        let parsed = parsed.expect("payload JSON con chiavi opzionali mancanti");
+        assert_eq!(
+            parsed.get("target").map(String::as_str),
+            Some("/media/synthetic")
+        );
+        assert_eq!(parsed.get("fstype"), None);
+        assert_eq!(parsed.get("uuid"), None);
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for (function, count) in [
+            ("linux_volume::validate_volume_info", 4),
+            ("linux_volume::expected_uuid", 1),
+            ("linux_volume::is_likely_physical_target", 1),
+            ("linux_volume::parse_findmnt_output", 1),
+            ("linux_volume::usb_error", 3),
+        ] {
+            assert_correlated_spans(&records, function, count);
+        }
+
+        let validation_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::validate_volume_info"
+            })
+            .collect();
+        let largest_reserve_fragment = format!("min_free_space_mb: {}", i64::MAX);
+        let expected_errors = [
+            (
+                "min_free_space_mb: -1",
+                0,
+                "margine minimo dello spazio USB non valido",
+            ),
+            (
+                largest_reserve_fragment.as_str(),
+                0,
+                "margine minimo dello spazio USB non valido",
+            ),
+            (
+                "min_free_space_mb: 1",
+                u64::MAX,
+                "spazio richiesto per l'export USB fuori intervallo",
+            ),
+        ];
+        for (entry, (config_fragment, image_bytes, expected_message)) in
+            validation_entries.iter().take(3).zip(expected_errors)
+        {
+            let arguments = entry["arguments"]
+                .as_array()
+                .expect("argomenti validazione");
+            let config_text = entry["arguments"][0]["content"]["value"]["value"]
+                .as_str()
+                .expect("config errore classificata");
+            assert!(config_text.contains(config_fragment));
+            assert_eq!(arguments[1]["name"], "target");
+            assert_eq!(
+                arguments[1]["content"]["value"]["value"],
+                target.to_string_lossy().as_ref()
+            );
+            assert_eq!(arguments[2]["name"], "image_bytes");
+            assert_eq!(arguments[2]["content"]["value"], image_bytes);
+            let call_id = entry["call_id"].as_u64().expect("call_id validazione");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "linux_volume::validate_volume_info"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita validazione correlata");
+            assert_eq!(exit["result"]["value"]["outcome"], "failed");
+            assert_eq!(exit["result"]["value"]["code"], "usb");
+            assert_eq!(
+                exit["result"]["value"]["message"]["value"]["value"],
+                expected_message
+            );
+
+            let usb_entry = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "linux_volume::usb_error"
+                        && record["parent_call_id"] == call_id
+                })
+                .expect("ingresso usb_error annidato");
+            assert_eq!(
+                usb_entry["arguments"][0]["content"]["value"]["value"],
+                expected_message
+            );
+            let usb_call_id = usb_entry["call_id"].as_u64().expect("call_id usb_error");
+            let usb_exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "linux_volume::usb_error"
+                        && record["call_id"] == usb_call_id
+                })
+                .expect("uscita usb_error correlata");
+            assert_eq!(usb_exit["result"]["value"]["code"], "usb");
+            assert_eq!(
+                usb_exit["result"]["value"]["message"]["value"]["value"],
+                expected_message
+            );
+        }
+
+        let shared_entry = validation_entries[3];
+        let shared_call_id = shared_entry["call_id"]
+            .as_u64()
+            .expect("call_id UUID condiviso");
+        let shared_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::validate_volume_info"
+                    && record["call_id"] == shared_call_id
+            })
+            .expect("uscita UUID condiviso correlata");
+        assert_eq!(shared_exit["result"]["value"]["outcome"], "succeeded");
+        assert_eq!(shared_exit["result"]["value"]["uuid"], "SHARED-UUID");
+        assert_eq!(shared_exit["result"]["value"]["filesystem"], "exfat");
+        assert_eq!(
+            shared_exit["result"]["value"]["available_bytes"],
+            2 * 1024 * 1024
+        );
+
+        let uuid_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::expected_uuid"
+            })
+            .expect("ingresso UUID condiviso");
+        assert_eq!(uuid_entry["parent_call_id"], shared_call_id);
+        assert!(
+            uuid_entry["arguments"][0]["content"]["value"]["value"]
+                .as_str()
+                .expect("config UUID classificata")
+                .contains("SHARED-UUID")
+        );
+        assert_eq!(uuid_entry["arguments"][1]["name"], "enforce_person_uuid");
+        assert_eq!(uuid_entry["arguments"][1]["content"]["value"], true);
+        let uuid_call_id = uuid_entry["call_id"].as_u64().expect("call_id UUID");
+        let uuid_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::expected_uuid"
+                    && record["call_id"] == uuid_call_id
+            })
+            .expect("uscita UUID condiviso correlata");
+        assert_eq!(uuid_exit["result"]["value"], "SHARED-UUID");
+
+        let parser_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::parse_findmnt_output"
+            })
+            .expect("ingresso parser chiavi mancanti");
+        assert_eq!(
+            parser_entry["arguments"][0]["content"]["value"]["filesystems"][0]["target"],
+            "/media/synthetic"
+        );
+        let parser_call_id = parser_entry["call_id"].as_u64().expect("call_id parser");
+        let parser_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::parse_findmnt_output"
+                    && record["call_id"] == parser_call_id
+            })
+            .expect("uscita parser correlata");
+        assert_eq!(parser_exit["result"]["value"]["target"], "/media/synthetic");
+        assert_eq!(parser_exit["result"]["value"].get("fstype"), None);
+        assert_eq!(parser_exit["result"]["value"].get("uuid"), None);
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
+    }
+
+    #[test]
     // Fixture sintetiche e directory locale: non è una prova con USB fisica.
     fn synthetic_logging_separates_trace_details_from_events() {
         for (suffix, level) in [("events", Level::Events), ("trace", Level::Trace)] {

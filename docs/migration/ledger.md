@@ -261,6 +261,11 @@ risultati, omissioni e gerarchia; i 13 test mirati eseguiti, l'integrazione
 Trace e `cargo xtask check` sono superati. La ricevuta frontend documenta gli
 hash e il costo delle proiezioni duplicate a livello Trace. Audit Codira senza
 rilievi sui file supportati; il test Chromium rimane ignorato.
+Un nuovo test sintetico del volume verifica limiti numerici, UUID condiviso e
+chiavi `findmnt` mancanti; 18 test mirati e `cargo xtask check` superati. La
+revisione contestuale ha associato prove a 32 closure e 28 macro; sette voci
+restano pendenti, senza span autonome o eccezioni automatiche. Il dettaglio è
+nella ricevuta del campione volume.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

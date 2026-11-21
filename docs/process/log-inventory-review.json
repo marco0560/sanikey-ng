@@ -1280,92 +1280,92 @@
       "evidence_sha256": "836fb59d70e49094d411c56e34ab7547b9af44129e8382f052061c6dfe02d313"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:20",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:20",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "I test synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated verificano argomenti, esiti, correlazione e durata nei casi sintetici di calcolo e overflow.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:55",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:55",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated verificano il confine del wrapper, argomenti, stream, esiti e correlazione; non coprono gli interni di findmnt.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:74",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:74",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica argomento, risultato, correlazione e durata per un errore sintetico.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:14",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:14",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "statvfs_projection_traces_success_and_permission_error verifica ingresso, risultato, correlazione e durata per successo ed errore sintetici.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:68",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:68",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "findmnt_payload_projection_traces_json_text_and_non_utf8 verifica ingresso, risultato, correlazione, durata e annidamento per JSON, testo e byte non UTF-8.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:42",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:42",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica argomenti, risultati, correlazione e durata su fixture di UUID, percorsi e validazione del volume; non qualifica USB reali.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:50",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:50",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica argomenti, risultati, correlazione e durata su fixture di UUID, percorsi e validazione del volume; non qualifica USB reali.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:32",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:32",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica argomenti, risultati, correlazione e durata su fixture di UUID, percorsi e validazione del volume; non qualifica USB reali.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:0",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:0",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "synthetic_statvfs_fields_and_available_space_calculation_are_traced verifica ingresso, risultato e span correlata su directory locale; non dimostra errore reale statvfs o USB fisica.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:26",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:26",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements verificano input, risultati e span correlate per errore e successo su filesystem locale.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8:61",
-      "source_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8",
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:61",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
       "status": "covered",
       "evidence": "parses_findmnt_json_fields_and_missing_values verifica input e risultati JSON validi, vuoti e invalidi con span correlate.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8"
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:30",
@@ -1462,6 +1462,486 @@
       "evidence": "synthetic_trace_records_frontend_bytes_and_omits_non_utf8 verifica ingresso e uscita UTF-8, omissione non UTF-8 e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
       "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:1",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:2",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:3",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:10",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:11",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:12",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:13",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di inspect_linux_volume; validates_missing_target_and_traces_nested_directory_error e synthetic_statvfs_fields_and_available_space_calculation_are_traced: target mancante e successo su directory locale. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:15",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_statvfs_result; statvfs_projection_traces_success_and_permission_error: successo ed errore PERM sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:16",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_statvfs_result; statvfs_projection_traces_success_and_permission_error: successo ed errore PERM sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:17",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_statvfs_result; statvfs_projection_traces_success_and_permission_error: successo ed errore PERM sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:18",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_statvfs_result; statvfs_projection_traces_success_and_permission_error: successo ed errore PERM sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:19",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_statvfs_result; statvfs_projection_traces_success_and_permission_error: successo ed errore PERM sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:21",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di calculate_available_bytes; synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated: calcolo e overflow sintetico. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:22",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di calculate_available_bytes; synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated: calcolo e overflow sintetico. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:23",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di calculate_available_bytes; synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated: calcolo e overflow sintetico. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:24",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di calculate_available_bytes; synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated: calcolo e overflow sintetico. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:25",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di calculate_available_bytes; synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated: calcolo e overflow sintetico. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:27",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_linux_volume; validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements: errore e successo locali. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:28",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_linux_volume; validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements: errore e successo locali. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:29",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_linux_volume; validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements: errore e successo locali. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:30",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_linux_volume; validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements: errore e successo locali. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:31",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_linux_volume; validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements: errore e successo locali. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:33",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:34",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:35",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:36",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:37",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:38",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:39",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:40",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:41",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di validate_volume_info; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: policy e limiti numerici sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:43",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:44",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:45",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:46",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:47",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:48",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:49",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di expected_uuid; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: UUID globale, conflitto e condiviso. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:51",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di is_likely_physical_target; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results: prefissi, fallback e canonicalizzazione di directory temporanea. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:52",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di is_likely_physical_target; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results: prefissi, fallback e canonicalizzazione di directory temporanea. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:53",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di is_likely_physical_target; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results: prefissi, fallback e canonicalizzazione di directory temporanea. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:54",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di is_likely_physical_target; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results: prefissi, fallback e canonicalizzazione di directory temporanea. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:56",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di find_mount_info; findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated: argv, esiti e stream sintetici, senza verificare internals findmnt. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:57",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di find_mount_info; findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated: argv, esiti e stream sintetici, senza verificare internals findmnt. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:58",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di find_mount_info; findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated: argv, esiti e stream sintetici, senza verificare internals findmnt. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:59",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di find_mount_info; findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated: argv, esiti e stream sintetici, senza verificare internals findmnt. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:62",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di parse_findmnt_output; parses_findmnt_json_fields_and_missing_values e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: JSON valido, vuoto, invalido e con chiavi mancanti. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:63",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di parse_findmnt_output; parses_findmnt_json_fields_and_missing_values e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: JSON valido, vuoto, invalido e con chiavi mancanti. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:64",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di parse_findmnt_output; parses_findmnt_json_fields_and_missing_values e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: JSON valido, vuoto, invalido e con chiavi mancanti. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:65",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di parse_findmnt_output; parses_findmnt_json_fields_and_missing_values e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: JSON valido, vuoto, invalido e con chiavi mancanti. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:66",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di parse_findmnt_output; parses_findmnt_json_fields_and_missing_values e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: JSON valido, vuoto, invalido e con chiavi mancanti. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:67",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di parse_findmnt_output; parses_findmnt_json_fields_and_missing_values e volume_validation_boundaries_and_missing_findmnt_keys_are_traced: JSON valido, vuoto, invalido e con chiavi mancanti. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:69",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_findmnt_payload; findmnt_payload_projection_traces_json_text_and_non_utf8: JSON, testo e byte non UTF-8. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:70",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_findmnt_payload; findmnt_payload_projection_traces_json_text_and_non_utf8: JSON, testo e byte non UTF-8. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:71",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_findmnt_payload; findmnt_payload_projection_traces_json_text_and_non_utf8: JSON, testo e byte non UTF-8. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:72",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_findmnt_payload; findmnt_payload_projection_traces_json_text_and_non_utf8: JSON, testo e byte non UTF-8. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:73",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di trace_findmnt_payload; findmnt_payload_projection_traces_json_text_and_non_utf8: JSON, testo e byte non UTF-8. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:75",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di usb_error; linux_volume_error_and_non_utf8_trace_branches_are_correlated: messaggio e codice sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:76",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di usb_error; linux_volume_error_and_non_utf8_trace_branches_are_correlated: messaggio e codice sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec:77",
+      "source_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec",
+      "status": "covered",
+      "evidence": "Revisione contestuale di usb_error; linux_volume_error_and_non_utf8_trace_branches_are_correlated: messaggio e codice sintetici. La prova osserva il proprietario nei casi indicati, senza span autonoma per questa voce.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec"
     }
   ]
 }

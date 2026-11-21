@@ -162,3 +162,23 @@ La revisione macro ha richiesto 101 secondi trascorsi, quella delle closure
 130 secondi; includono lettura e classificazione, non la correzione dei casi
 residui né l'aggiornamento del registro. Le attività sono state indipendenti e
 i tempi non costituiscono una misura completa del lavoro dell'intero modulo.
+
+## Prove sintetiche dei casi limite
+
+Sul sorgente SHA-256
+`0634aa3856bef34ac6dccf09e40f059bbc9be212b54fc113bf705afde49cfcec`
+il test `volume_validation_boundaries_and_missing_findmnt_keys_are_traced`
+verifica riserva negativa, overflow della riserva e della somma con la
+dimensione dell'immagine, UUID condiviso e risposta `findmnt` con chiavi
+mancanti. Controlla risultati e span correlate; la suite mirata passa con
+18 test. L'errore reale della syscall e la USB fisica restano fuori prova.
+La preparazione iniziale ha richiesto 113 secondi e un successivo affinamento
+non misurato separatamente; il test mirato finale circa 13 secondi.
+
+La successiva revisione manuale ha collegato al registro le prove contestuali
+di 32 closure e 28 macro, per i soli casi indicati nei rispettivi record.
+Gli ordinali 4–9 e 60 rimangono `unreviewed`: riguardano la propagazione e
+formattazione dell'errore `statvfs`, il comando `findmnt` e la proiezione dei
+suoi metadati o dell'esito finale. L'ordinale 60 ha evidenza parziale, ma il
+campo `mount_info` non è ancora verificato nell'uscita correlata. Nessuna
+closure o macro è stata registrata come dotata di span autonoma.
