@@ -86,3 +86,15 @@ Il registro individuale associa ora prove a `calculate_available_bytes`,
 `find_mount_info` e `usb_error`, limitatamente ai casi descritti nei record;
 non attribuisce copertura agli interni del programma esterno `findmnt`. Le
 altre voci del modulo restano pendenti, incluse le closure e le macro.
+
+## Span dei proiettori
+
+Sul sorgente SHA-256
+`603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9`
+`trace_statvfs_result` e `trace_findmnt_payload` hanno proprie span. I test
+verificano ingresso, risultato, correlazione e durata per successo ed errore
+`statvfs` sintetici e per payload JSON, testuale e non UTF-8; per `findmnt`
+verificano anche l'annidamento sotto il wrapper. La suite mirata passa con
+16 test. I tre record precedenti sono stati rivalidati e ricollegati al nuovo
+hash; i due proiettori hanno record individuali propri. La proiezione di
+errore sintetica non dimostra un errore reale della syscall.

@@ -90,7 +90,7 @@ pub fn inspect_linux_volume(target: &Path) -> Result<LinuxVolumeInfo, OperationE
 }
 
 fn trace_statvfs_result(result: &rustix::io::Result<StatVfs>) -> serde_json::Value {
-    match result {
+    let project = || match result {
         Ok(statistics) => json!({
             "outcome": "succeeded",
             "f_bsize": statistics.f_bsize,
@@ -109,7 +109,22 @@ fn trace_statvfs_result(result: &rustix::io::Result<StatVfs>) -> serde_json::Val
             "outcome": "failed",
             "error": trace_sensitive_text(&error.to_string()).to_json(),
         }),
+    };
+    let trace = trace_current(
+        Component::Core,
+        "linux_volume::trace_statvfs_result",
+        || {
+            vec![TraceField::new(
+                "statvfs_result",
+                TraceValue::Data(project()),
+            )]
+        },
+    );
+    let projected = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(projected.clone()));
     }
+    projected
 }
 
 fn calculate_available_bytes(statistics: &StatVfs) -> Result<u64, OperationError> {
@@ -359,15 +374,17 @@ fn find_mount_info(
 }
 
 fn parse_findmnt_output(bytes: &[u8]) -> Option<std::collections::BTreeMap<String, String>> {
+    let payload_for_trace = || match serde_json::from_slice::<Value>(bytes) {
+        Ok(payload) => trace_json_value(&payload),
+        Err(_) => std::str::from_utf8(bytes).map_or_else(
+            |_| TraceValue::Omitted(TraceOmission::UnsupportedType),
+            trace_sensitive_text,
+        ),
+    };
     let trace = trace_current(
         Component::Core,
         "linux_volume::parse_findmnt_output",
-        || {
-            vec![TraceField::new(
-                "findmnt_json",
-                trace_findmnt_payload(bytes),
-            )]
-        },
+        || vec![TraceField::new("findmnt_json", payload_for_trace())],
     );
     let result = (|| {
         let payload: Value = serde_json::from_slice(bytes).ok()?;
@@ -395,13 +412,34 @@ fn parse_findmnt_output(bytes: &[u8]) -> Option<std::collections::BTreeMap<Strin
 }
 
 fn trace_findmnt_payload(bytes: &[u8]) -> TraceValue {
-    match serde_json::from_slice::<Value>(bytes) {
+    let project = || match serde_json::from_slice::<Value>(bytes) {
         Ok(payload) => trace_json_value(&payload),
         Err(_) => std::str::from_utf8(bytes).map_or_else(
             |_| TraceValue::Omitted(TraceOmission::UnsupportedType),
             trace_sensitive_text,
         ),
+    };
+    let trace = trace_current(
+        Component::Core,
+        "linux_volume::trace_findmnt_payload",
+        || {
+            let input = std::str::from_utf8(bytes).map_or_else(
+                |_| TraceValue::Omitted(TraceOmission::UnsupportedType),
+                trace_sensitive_text,
+            );
+            vec![TraceField::new("payload_bytes", input)]
+        },
+    );
+    let projected = project();
+    if let Some(trace) = trace {
+        let result = match &projected {
+            TraceValue::Data(value) => TraceValue::Data(value.clone()),
+            TraceValue::Secret => TraceValue::Secret,
+            TraceValue::Omitted(reason) => TraceValue::Omitted(*reason),
+        };
+        let _ = trace.finish(result);
     }
+    projected
 }
 
 fn usb_error(message: impl Into<String>) -> OperationError {
@@ -605,6 +643,207 @@ mod tests {
             projected["error"]["value"]["format"],
             "text_redacted_known_secret_assignments"
         );
+    }
+
+    #[test]
+    fn statvfs_projection_traces_success_and_permission_error() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-statvfs-projection-trace-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let success: rustix::io::Result<StatVfs> = Ok(statvfs_fixture(5, 1024, 4096));
+        let failure: rustix::io::Result<StatVfs> = Err(rustix::io::Errno::PERM);
+
+        let (success_projection, failure_projection) = session.scoped(|| {
+            (
+                trace_statvfs_result(&success),
+                trace_statvfs_result(&failure),
+            )
+        });
+        drop(session);
+
+        assert_eq!(success_projection["outcome"], "succeeded");
+        assert_eq!(success_projection["f_bfree"], 5);
+        assert_eq!(failure_projection["outcome"], "failed");
+        assert_eq!(
+            failure_projection["error"]["value"]["value"],
+            rustix::io::Errno::PERM.to_string()
+        );
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        let function = "linux_volume::trace_statvfs_result";
+        assert_correlated_spans(&records, function, 2);
+        for entry in records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+        {
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita statvfs correlata");
+            assert_eq!(
+                entry["arguments"][0]["content"]["value"],
+                exit["result"]["value"]
+            );
+        }
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
+    }
+
+    #[test]
+    fn findmnt_payload_projection_traces_json_text_and_non_utf8() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-findmnt-payload-trace-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let json_payload =
+            br#"{"filesystems":[{"uuid":"FIXTURE-UUID","api_key":"synthetic-findmnt-secret"}]}"#;
+        let text_payload = b"not-json api_key=synthetic-findmnt-secret";
+        let invalid_payload = [0xff, 0xfe];
+        let target = PathBuf::from("/media/synthetic");
+
+        let (json_projection, text_projection, invalid_projection, parsed, mounted) = session
+            .scoped(|| {
+                (
+                    trace_findmnt_payload(json_payload).to_json(),
+                    trace_findmnt_payload(text_payload).to_json(),
+                    trace_findmnt_payload(&invalid_payload).to_json(),
+                    parse_findmnt_output(json_payload),
+                    find_mount_info(&target, || {
+                        Ok(process_output(0, json_payload, b"synthetic warning"))
+                    }),
+                )
+            });
+        drop(session);
+
+        assert_eq!(
+            json_projection["value"]["filesystems"][0]["api_key"]["kind"],
+            "secret_omitted"
+        );
+        assert_eq!(
+            text_projection["value"]["value"],
+            "not-json api_key=[secret_omitted]"
+        );
+        assert_eq!(invalid_projection["kind"], "omitted");
+        assert_eq!(invalid_projection["reason"], "unsupported_type");
+        assert!(parsed.is_some());
+        assert!(mounted.is_some());
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        assert!(!contents.contains("synthetic-findmnt-secret"));
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        let function = "linux_volume::trace_findmnt_payload";
+        assert_correlated_spans(&records, function, 5);
+        let helper_entries: Vec<_> = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect();
+        assert_eq!(helper_entries[0]["arguments"][0]["name"], "payload_bytes");
+        let json_input = helper_entries[0]["arguments"][0]["content"]["value"]["value"]
+            .as_str()
+            .expect("input JSON classificato come testo");
+        assert!(json_input.contains("filesystems") && json_input.contains("secret_omitted"));
+        assert!(!json_input.contains("synthetic-findmnt-secret"));
+        assert!(
+            helper_entries[1]["arguments"][0]["content"]["value"]["value"]
+                .as_str()
+                .expect("input testuale classificato")
+                .contains("api_key=[secret_omitted]")
+        );
+        assert_eq!(
+            helper_entries[2]["arguments"][0]["content"]["kind"],
+            "omitted"
+        );
+        assert_eq!(
+            helper_entries[2]["arguments"][0]["content"]["reason"],
+            "unsupported_type"
+        );
+        for (entry, expected_result) in helper_entries.iter().take(3).zip([
+            &json_projection,
+            &text_projection,
+            &invalid_projection,
+        ]) {
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita payload correlata");
+            assert_eq!(&exit["result"], expected_result);
+        }
+
+        let parse_entry_index = records
+            .iter()
+            .position(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::parse_findmnt_output"
+            })
+            .expect("ingresso parser");
+        let parse_entries_before_parser = records[..parse_entry_index]
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .count();
+        assert_eq!(
+            parse_entries_before_parser, 3,
+            "il parser non apre una span helper durante la preparazione degli argomenti"
+        );
+
+        let findmnt_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::find_mount_info"
+            })
+            .expect("ingresso findmnt");
+        let findmnt_call_id = findmnt_entry["call_id"].as_u64().expect("call_id findmnt");
+        let nested_helpers: Vec<_> = helper_entries
+            .iter()
+            .filter(|entry| entry["parent_call_id"] == findmnt_call_id)
+            .collect();
+        assert_eq!(nested_helpers.len(), 2, "payload stdout/stderr annidati");
+        let parse_exit_index = records
+            .iter()
+            .rposition(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::parse_findmnt_output"
+            })
+            .expect("uscita parser del comando");
+        for helper in nested_helpers {
+            let helper_index = records
+                .iter()
+                .position(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["call_id"] == helper["call_id"]
+                })
+                .expect("ingresso helper annidato");
+            assert!(parse_exit_index < helper_index);
+        }
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
     }
 
     #[test]

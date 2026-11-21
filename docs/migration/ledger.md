@@ -227,6 +227,12 @@ con prove circoscritte; le altre voci restano pendenti. La proiezione di errore
 della syscall. Tempi e hash sono nella ricevuta del campione.
 Anche per questo lotto `cargo xtask check` è superato e l'audit Codira, dopo
 reindicizzazione, non riporta documentazione mancante nei file supportati.
+I proiettori `trace_statvfs_result` e `trace_findmnt_payload` dispongono ora
+di span proprie e prove sintetiche individuali; 16 test mirati e
+`cargo xtask check` sono superati. I tre record già associati al modulo sono
+stati rivalidati sul nuovo hash e sono stati aggiunti i due record dei
+proiettori. L'audit Codira non ha rilevato documentazione mancante nei file
+supportati; la ricevuta del campione conserva i limiti della verifica.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
