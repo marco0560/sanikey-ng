@@ -1528,6 +1528,132 @@ fn synthetic_trace_projects_media_operation_errors_and_correlates_children() {
 }
 
 #[test]
+fn synthetic_trace_records_directory_reset_and_manifest_success_and_failure() {
+    use crate::logging::trace_sensitive_text;
+
+    let temp = TempDir::new();
+
+    let reset_path = temp.path().join("reset-output");
+    fs::create_dir_all(&reset_path).expect("directory output precedente");
+    fs::write(reset_path.join("stale.txt"), b"stale output").expect("output precedente");
+    let (reset_result, _, reset_records) = traced(&temp, || super::reset_directory(&reset_path));
+    reset_result.expect("reset directory sintetica");
+    assert!(reset_path.is_dir());
+    assert_eq!(fs::read_dir(&reset_path).unwrap().count(), 0);
+    let (reset_entry, reset_exit) = function_span(&reset_records, "dicom::reset_directory");
+    let reset_id = reset_entry["call_id"].as_u64().expect("call_id reset");
+    assert_eq!(reset_entry["parent_call_id"], Value::Null);
+    assert_eq!(reset_exit["call_id"].as_u64(), Some(reset_id));
+    assert_eq!(
+        reset_entry["arguments"],
+        serde_json::json!([{"name":"path", "content":TraceValue::path(&reset_path).to_json()}])
+    );
+    assert_eq!(
+        reset_exit["result"]["value"]["output"],
+        TraceValue::Data(serde_json::json!("ok")).to_json()
+    );
+
+    let manifest_path = temp.path().join("manifests/synthetic.json");
+    let manifest_value = serde_json::json!({
+        "schema": 1,
+        "studies": [{"study_id": "synthetic-study", "instance_count": 2}],
+    });
+    let (manifest_result, _, manifest_records) = traced(&temp, || {
+        super::write_json_manifest(&manifest_path, manifest_value.clone())
+    });
+    manifest_result.expect("manifest sintetico scritto");
+    let mut expected_manifest = serde_json::to_vec_pretty(&manifest_value).unwrap();
+    expected_manifest.push(b'\n');
+    assert_eq!(fs::read(&manifest_path).unwrap(), expected_manifest);
+    let (manifest_entry, manifest_exit) =
+        function_span(&manifest_records, "dicom::write_json_manifest");
+    let manifest_id = manifest_entry["call_id"]
+        .as_u64()
+        .expect("call_id manifest");
+    assert_eq!(manifest_entry["parent_call_id"], Value::Null);
+    assert_eq!(manifest_exit["call_id"].as_u64(), Some(manifest_id));
+    assert_eq!(
+        manifest_entry["arguments"],
+        serde_json::json!([
+            {"name":"path", "content":TraceValue::path(&manifest_path).to_json()},
+            {"name":"value", "content":super::trace_json_value(&manifest_value).to_json()},
+        ])
+    );
+    assert_eq!(
+        manifest_exit["result"]["value"]["output"]["value"]["result"],
+        "ok"
+    );
+    assert_eq!(
+        manifest_exit["result"]["value"]["output"]["value"]["serialized_length"],
+        expected_manifest.len()
+    );
+
+    let blocked_parent = temp.path().join("file-blocker/child");
+    fs::write(temp.path().join("file-blocker"), b"not a directory")
+        .expect("file sintetico che blocca il parent");
+    let probe_error =
+        fs::create_dir_all(&blocked_parent).expect_err("il parent sintetico deve essere un file");
+    let blocked_manifest = blocked_parent.join("manifest.json");
+    let failed_value = serde_json::json!({"status": "must not be written"});
+    let (failed_result, _, failed_records) = traced(&temp, || {
+        super::write_json_manifest(&blocked_manifest, failed_value.clone())
+    });
+    let error = failed_result.expect_err("scrittura bloccata dal parent-file sintetico");
+    assert_eq!(error.code().as_str(), "configuration");
+    let (failed_entry, failed_exit) = function_span(&failed_records, "dicom::write_json_manifest");
+    let failed_id = failed_entry["call_id"]
+        .as_u64()
+        .expect("call_id manifest fallito");
+    assert_eq!(failed_entry["parent_call_id"], Value::Null);
+    assert_eq!(failed_exit["call_id"].as_u64(), Some(failed_id));
+    assert_eq!(
+        failed_entry["arguments"],
+        serde_json::json!([
+            {"name":"path", "content":TraceValue::path(&blocked_manifest).to_json()},
+            {"name":"value", "content":super::trace_json_value(&failed_value).to_json()},
+        ])
+    );
+    let failed_output = &failed_exit["result"]["value"]["output"]["value"];
+    assert_eq!(failed_output["result"]["state"], "error");
+    assert_eq!(failed_output["result"]["code"], "configuration");
+    assert_eq!(failed_output["serialized_length"], Value::Null);
+    assert_eq!(
+        failed_output["result"]["message"],
+        trace_sensitive_text(error.message()).to_json()
+    );
+
+    let (filesystem_entry, filesystem_exit) =
+        function_span(&failed_records, "dicom::filesystem_error");
+    let filesystem_id = filesystem_entry["call_id"]
+        .as_u64()
+        .expect("call_id errore filesystem");
+    assert_eq!(filesystem_entry["parent_call_id"].as_u64(), Some(failed_id));
+    assert_eq!(filesystem_exit["call_id"].as_u64(), Some(filesystem_id));
+    assert_eq!(
+        filesystem_entry["arguments"],
+        serde_json::json!([
+            {
+                "name":"message",
+                "content":trace_sensitive_text("impossibile creare la directory dei manifest").to_json(),
+            },
+            {"name":"path", "content":TraceValue::path(&blocked_parent).to_json()},
+            {
+                "name":"io_error",
+                "content":TraceValue::Data(serde_json::json!({
+                    "kind": format!("{:?}", probe_error.kind()),
+                    "raw_os_error": probe_error.raw_os_error(),
+                    "message": trace_sensitive_text(&probe_error.to_string()).to_json(),
+                })).to_json(),
+            },
+        ])
+    );
+    assert_eq!(
+        filesystem_exit["result"]["value"]["output"],
+        trace_sensitive_text(error.message()).to_json()
+    );
+}
+
+#[test]
 fn synthetic_trace_records_complete_dicom_helper_calls() {
     use crate::logging::trace_sensitive_text;
     use sha2::{Digest, Sha256};

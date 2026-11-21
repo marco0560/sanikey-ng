@@ -334,6 +334,11 @@ Il merge DICOM registra i vettori rappresentabili in formato Debug a Trace;
 gli errori filesystem e gli altri rami rimangono distinti dalle prove riuscite.
 Il gate completo `cargo xtask check` e l'audit Codira globale sono passati
 per il lotto; gli stati restano riferiti alle sole prove documentate.
+Un nuovo batch verifica dettagli di errore AIFA, reset/manifest DICOM e
+risoluzione dei percorsi configurazione con fixture; la ricevuta indica i
+rami e i messaggi non esercitati.
+Il gate completo `cargo xtask check` con temporanei isolati e l'audit Codira
+globale sono passati anche per questo batch.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

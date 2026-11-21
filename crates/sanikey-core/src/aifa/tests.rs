@@ -1280,12 +1280,21 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
                 Err(Box::new(ureq::Error::Status(503, response)))
             },
         );
+        let fallback_detail = super::aifa_error_detail(
+            r#"{"errors":[" "],"description":"synthetic fallback detail"}"#,
+        );
+        let missing_detail = super::aifa_error_detail(r#"{"errors":[]}"#);
         assert_eq!(success_result, Some(json!({"status":"synthetic ready"})));
         assert!(http_result.is_none());
         assert!(transport_result.is_none());
         assert!(invalid_json_result.is_none());
         assert!(non_object_result.is_none());
         assert!(secret_result.is_none());
+        assert_eq!(
+            fallback_detail.as_deref(),
+            Some("synthetic fallback detail")
+        );
+        assert_eq!(missing_detail, None);
     });
     drop(session);
 
@@ -1544,17 +1553,168 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
     let request_error_call_id = request_error["call_id"]
         .as_u64()
         .expect("call_id aifa_request_error");
-    let detail_entry = records
-        .iter()
-        .find(|record| {
-            record["type"] == "function_enter"
-                && record["function"] == "aifa::aifa_error_detail"
-                && record["parent_call_id"].as_u64() == Some(request_error_call_id)
-        })
-        .expect("dettaglio HTTP annidato nell'errore AIFA");
-    let (_, detail_exit) = assert_trace_span(&records, "aifa::aifa_error_detail");
+    let (request_error_entry, request_error_exit) = child_trace_span(
+        &records,
+        "aifa::aifa_request_error",
+        http_request_error["call_id"]
+            .as_u64()
+            .expect("call_id gate HTTP"),
+    );
+    assert_eq!(request_error_entry, request_error);
+    assert_eq!(
+        request_error_entry["arguments"],
+        json!([{
+            "name":"http_error",
+            "content":super::trace_sensitive_text(&format!(
+                "{:#?}",
+                ureq::Error::Status(
+                    503,
+                    ureq::Response::new(
+                        503,
+                        "Service Unavailable",
+                        r#"{"errors":["synthetic service unavailable"]}"#,
+                    )
+                    .expect("risposta HTTP attesa"),
+                )
+            )).to_json(),
+        }])
+    );
+    assert_eq!(
+        request_error_exit["call_id"],
+        request_error_entry["call_id"]
+    );
+    assert_eq!(
+        request_error_exit["result"]["value"]["result"],
+        super::trace_sensitive_text("HTTP 503: synthetic service unavailable").to_json()
+    );
+    let (detail_entry, detail_exit) =
+        child_trace_span(&records, "aifa::aifa_error_detail", request_error_call_id);
+    let detail_call_id = detail_entry["call_id"]
+        .as_u64()
+        .expect("call_id dettaglio HTTP");
+    let (detail_impl_entry, detail_impl_exit) =
+        child_trace_span(&records, "aifa::aifa_error_detail_impl", detail_call_id);
+    let expected_error_body = r#"{"errors":["synthetic service unavailable"]}"#;
+    let expected_error_body_projection = super::trace_aifa_json_body(expected_error_body).to_json();
+    assert_eq!(
+        detail_entry["arguments"],
+        json!([{"name":"response_body", "content":expected_error_body_projection}])
+    );
+    assert_eq!(detail_impl_entry["arguments"], detail_entry["arguments"]);
+    for (entry, exit, parent_id) in [
+        (detail_entry, detail_exit, request_error_call_id),
+        (detail_impl_entry, detail_impl_exit, detail_call_id),
+    ] {
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
+        assert_eq!(exit["call_id"], entry["call_id"]);
+        assert!(exit["duration_ms"].as_u64().is_some());
+    }
+    for exit in [detail_exit, detail_impl_exit] {
+        assert_eq!(
+            exit["result"]["value"]["result"],
+            super::trace_sensitive_text("synthetic service unavailable").to_json()
+        );
+    }
     assert_eq!(detail_entry["call_id"], detail_exit["call_id"]);
     assert!(request_error["call_id"].is_u64());
+
+    let transport_request_error = records
+        .iter()
+        .find(|entry| {
+            entry["type"] == "function_enter"
+                && entry["function"] == "aifa::trace_aifa_json_request_error"
+                && entry["parent_call_id"] == transport_entry["call_id"]
+        })
+        .expect("gate errore trasporto");
+    let transport_gate_id = transport_request_error["call_id"]
+        .as_u64()
+        .expect("call_id gate trasporto");
+    let transport_gate_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "aifa::trace_aifa_json_request_error"
+                && record["call_id"].as_u64() == Some(transport_gate_id)
+        })
+        .expect("uscita gate trasporto correlata");
+    assert_eq!(
+        transport_request_error["arguments"][2]["content"]["value"],
+        "transport"
+    );
+    assert_eq!(
+        transport_gate_exit["result"],
+        super::trace_sensitive_text("errore di rete: Network Error: synthetic transport failure",)
+            .to_json()
+    );
+    assert!(transport_gate_exit["duration_ms"].as_u64().is_some());
+    let (transport_error_entry, transport_error_exit) =
+        child_trace_span(&records, "aifa::aifa_request_error", transport_gate_id);
+    assert_eq!(
+        transport_error_entry["arguments"],
+        json!([{
+            "name":"http_error",
+            "content":super::trace_sensitive_text(&format!(
+                "{:#?}",
+                ureq::Error::from(std::io::Error::other("synthetic transport failure"))
+            )).to_json(),
+        }])
+    );
+    assert_eq!(
+        transport_error_exit["result"]["value"]["result"],
+        super::trace_sensitive_text("errore di rete: Network Error: synthetic transport failure",)
+            .to_json()
+    );
+    assert_eq!(
+        transport_error_exit["call_id"],
+        transport_error_entry["call_id"]
+    );
+
+    let assert_root_error_detail = |body: &str, expected: Option<&str>| {
+        let argument_content = super::trace_aifa_json_body(body).to_json();
+        let entries = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "aifa::aifa_error_detail"
+                    && record.get("parent_call_id") == Some(&Value::Null)
+                    && record["arguments"]
+                        == json!([{"name":"response_body", "content":argument_content}])
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1, "entry root univoca aifa_error_detail");
+        let entry = entries[0];
+        let call_id = entry["call_id"].as_u64().expect("call_id dettaglio root");
+        let exits = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "aifa::aifa_error_detail"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exits.len(), 1, "exit correlata aifa_error_detail#{call_id}");
+        let exit = exits[0];
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+        let expected_result = expected.map_or_else(
+            || TraceValue::data(Value::Null).to_json(),
+            |value| super::trace_sensitive_text(value).to_json(),
+        );
+        assert_eq!(exit["result"]["value"]["result"], expected_result);
+        let (impl_entry, impl_exit) =
+            child_trace_span(&records, "aifa::aifa_error_detail_impl", call_id);
+        assert_eq!(
+            impl_entry["arguments"], entry["arguments"],
+            "input preservato dal wrapper al parser"
+        );
+        assert_eq!(impl_exit["call_id"], impl_entry["call_id"]);
+        assert_eq!(impl_exit["result"]["value"]["result"], expected_result);
+    };
+    assert_root_error_detail(
+        r#"{"errors":[" "],"description":"synthetic fallback detail"}"#,
+        Some("synthetic fallback detail"),
+    );
+    assert_root_error_detail(r#"{"errors":[]}"#, None);
 
     let secret_request = request_error_entries
         .iter()

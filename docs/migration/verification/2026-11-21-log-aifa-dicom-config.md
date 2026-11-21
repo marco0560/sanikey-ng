@@ -139,3 +139,16 @@ linking né prova qui la codifica nativa di percorsi non UTF-8.
 Un test CLI strutturato verifica dispatch e factory dei risultati per help,
 comando sconosciuto e errore sintetico, con parent, `call_id` e durata. Non
 attesta tutti i rami del dispatcher o una condizione reale di errore operativo.
+
+## Dettagli errore e percorsi
+
+Le prove AIFA senza rete verificano la catena di proiezione dell'errore HTTP e
+di trasporto, inclusi dettagli JSON e fallback. Non coprono tutti i body
+malformati o il troncamento del dettaglio.
+
+Le fixture DICOM verificano reset di una directory, scrittura del manifest e
+un fallimento filesystem sintetico; non esauriscono gli errori di scrittura o
+lettura. Per la configurazione, test dei percorsi relativi e assoluti
+controllano argomenti, risultati e span correlate. Restano fuori espansione
+`~`, percorsi non UTF-8 e il ramo di errore di `resolve_person_path`, perché
+nel caso con campo mancante la validazione si arresta prima della chiamata.

@@ -67,6 +67,341 @@ usb_uuid = "UUID-SYNTHETIC-1234"
 }
 
 #[test]
+fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
+    let directory = trace_directory();
+    let config_directory = directory.join("config");
+    fs::create_dir_all(&config_directory).expect("directory config sintetica");
+    let valid_path = config_directory.join("accounts.toml");
+    let valid_source = concat!(
+        "[global]\nconfig_version = 1\n\n",
+        "[[person]]\nid = \"patient-synthetic\"\n",
+        "display_name = \"Persona sintetica\"\n",
+        "source_documents = \"relative/documents\"\n",
+        "metadata_directory = \"relative/metadata\"\n",
+        "local_build = \"relative/build\"\n",
+        "usb_uuid = \"UUID-SYNTHETIC\"\n",
+    );
+    fs::write(&valid_path, valid_source).expect("configurazione valida sintetica");
+
+    let missing_field_path = config_directory.join("missing-field.toml");
+    let missing_field_source = concat!(
+        "[global]\nconfig_version = 1\n\n",
+        "[[person]]\nid = \"patient-synthetic\"\n",
+        "display_name = \"Persona sintetica\"\n",
+        "source_documents = \"relative/documents\"\n",
+        "local_build = \"relative/build\"\n",
+        "usb_uuid = \"UUID-SYNTHETIC\"\n",
+    );
+    fs::write(&missing_field_path, missing_field_source)
+        .expect("configurazione con percorso assente sintetica");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let parsed = session
+        .scoped(|| super::load_accounts(&valid_path))
+        .expect("account con percorsi relativi");
+    assert_eq!(parsed.people.len(), 1);
+    assert_eq!(
+        parsed.people[0].source_documents,
+        directory.join("relative/documents")
+    );
+    assert_eq!(
+        parsed.people[0].metadata_directory,
+        directory.join("relative/metadata")
+    );
+    assert_eq!(
+        parsed.people[0].local_build,
+        directory.join("relative/build")
+    );
+
+    let missing_field_result = session.scoped(|| super::load_accounts(&missing_field_path));
+    assert!(missing_field_result.is_err());
+
+    let relative_missing_path = Path::new("synthetic-missing/accounts.toml");
+    let relative_missing_result = session.scoped(|| super::load_accounts(relative_missing_path));
+    assert!(relative_missing_result.is_err());
+
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+
+    let assert_span = |function: &str, arguments: Value, parent: Option<u64>| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == arguments
+            })
+            .collect();
+        assert_eq!(
+            entries.len(),
+            1,
+            "ingresso univoco per {function} con argomenti {arguments}"
+        );
+        let entry = entries[0];
+        match parent {
+            Some(parent_id) => {
+                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
+            }
+            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "uscita correlata per {function}#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        (call_id, exits[0]["result"].clone())
+    };
+    let path_argument = |name: &str, path: &Path| json!({"name":name, "content":crate::logging::TraceValue::path(path).to_json()});
+    let path_result = |path: &Path| {
+        json!({
+            "kind":"data",
+            "value":{
+                "state":"complete",
+                "path":crate::logging::TraceValue::path(path).to_json(),
+            }
+        })
+    };
+
+    let (load_id, _) = assert_span(
+        "config::load_accounts",
+        json!([path_argument("path", &valid_path)]),
+        None,
+    );
+    let (_, expanded_path_result) = assert_span(
+        "config::expand_path",
+        json!([path_argument("path", &valid_path)]),
+        Some(load_id),
+    );
+    assert_eq!(
+        expanded_path_result["value"]["native_paths"],
+        crate::logging::TraceValue::path(&valid_path).to_json()
+    );
+    assert_eq!(
+        expanded_path_result["value"]["value"],
+        format!("{valid_path:#?}")
+    );
+
+    let parse_entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::parse_accounts_data"
+                && record["parent_call_id"].as_u64() == Some(load_id)
+        })
+        .collect();
+    assert_eq!(
+        parse_entries.len(),
+        1,
+        "parse figlio univoco di load_accounts"
+    );
+    let parse_id = parse_entries[0]["call_id"]
+        .as_u64()
+        .expect("call_id parse_accounts_data numerico");
+    let (_, parse_exit) = assert_span(
+        "config::parse_accounts_data",
+        parse_entries[0]["arguments"].clone(),
+        Some(load_id),
+    );
+    assert!(
+        parse_exit["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Ok("))
+    );
+    assert_eq!(
+        parse_exit["value"]["native_paths"]["value"]["value"]["people"][0]["paths"]["value"][0]["path"],
+        crate::logging::TraceValue::path(&directory.join("relative/documents")).to_json()
+    );
+
+    let (base_id, base_exit) = assert_span(
+        "config::path_base",
+        json!([path_argument("config_path", &valid_path)]),
+        Some(parse_id),
+    );
+    assert!(
+        base_exit["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Ok("))
+    );
+    assert_eq!(base_exit["value"]["native_paths"], path_result(&directory));
+    let (_, absolute_exit) = assert_span(
+        "config::absolute_non_strict",
+        json!([path_argument("path", &valid_path)]),
+        Some(base_id),
+    );
+    assert!(
+        absolute_exit["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Ok("))
+    );
+    assert_eq!(
+        absolute_exit["value"]["native_paths"],
+        path_result(&valid_path)
+    );
+
+    let person_entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::parse_person"
+                && record["parent_call_id"].as_u64() == Some(parse_id)
+        })
+        .collect();
+    assert_eq!(person_entries.len(), 1, "parse_person figlio univoco");
+    let person_id = person_entries[0]["call_id"]
+        .as_u64()
+        .expect("call_id parse_person numerico");
+    let person_table: toml::Table = toml::from_str::<toml::Value>(valid_source)
+        .expect("TOML persona valido")
+        .get("person")
+        .and_then(toml::Value::as_array)
+        .and_then(|people| people.first())
+        .and_then(toml::Value::as_table)
+        .expect("tabella persona sintetica")
+        .clone();
+    let resolve_arguments = |field: &str, base: &Path| {
+        json!([
+            {"name":"field", "content":super::trace::trace_debug(&field).to_json()},
+            {"name":"index", "content":super::trace::trace_debug(&0usize).to_json()},
+            path_argument("base_dir", base),
+            {"name":"table", "content":crate::logging::trace_toml_table(&person_table).to_json()},
+        ])
+    };
+    for (field, relative_path) in [
+        ("source_documents", "relative/documents"),
+        ("metadata_directory", "relative/metadata"),
+        ("local_build", "relative/build"),
+    ] {
+        let (_, result) = assert_span(
+            "config::resolve_person_path",
+            resolve_arguments(field, &directory),
+            Some(person_id),
+        );
+        assert!(
+            result["value"]["value"]
+                .as_str()
+                .is_some_and(|value| value.starts_with("Ok("))
+        );
+        assert_eq!(
+            result["value"]["native_paths"],
+            path_result(&directory.join(relative_path))
+        );
+    }
+
+    let (failed_load_id, _) = assert_span(
+        "config::load_accounts",
+        json!([path_argument("path", &missing_field_path)]),
+        None,
+    );
+    let failed_parse_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::parse_accounts_data"
+                && record["parent_call_id"].as_u64() == Some(failed_load_id)
+        })
+        .expect("parse_accounts_data del caso campo assente");
+    let failed_parse_id = failed_parse_entry["call_id"]
+        .as_u64()
+        .expect("call_id parse errato numerico");
+    let failed_person_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::parse_person"
+                && record["parent_call_id"].as_u64() == Some(failed_parse_id)
+        })
+        .expect("parse_person del caso campo assente");
+    let failed_person_id = failed_person_entry["call_id"]
+        .as_u64()
+        .expect("call_id parse_person errato numerico");
+    let traced_person_value = failed_person_entry["arguments"]
+        .as_array()
+        .and_then(|arguments| {
+            arguments
+                .iter()
+                .find(|argument| argument["name"] == "value")
+        })
+        .expect("argomento persona di parse_person");
+    assert!(
+        traced_person_value["content"]["value"]
+            .get("metadata_directory")
+            .is_none(),
+        "il path metadata_directory è assente nell'input rappresentato"
+    );
+    let (_, failed_person_result) = assert_span(
+        "config::parse_person",
+        failed_person_entry["arguments"].clone(),
+        Some(failed_parse_id),
+    );
+    assert!(
+        failed_person_result["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Err(") && value.contains("metadata_directory"))
+    );
+    assert_eq!(
+        failed_person_result["value"]["native_paths"]["value"]["state"],
+        "error"
+    );
+    assert!(!records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "config::resolve_person_path"
+            && record["parent_call_id"].as_u64() == Some(failed_person_id)
+    }));
+
+    let relative_current_directory =
+        std::env::current_dir().expect("directory corrente disponibile");
+    let relative_parse_id = assert_span(
+        "config::load_accounts",
+        json!([path_argument("path", relative_missing_path)]),
+        None,
+    )
+    .0;
+    let (_, relative_expanded_result) = assert_span(
+        "config::expand_path",
+        json!([path_argument("path", relative_missing_path)]),
+        Some(relative_parse_id),
+    );
+    assert_eq!(
+        relative_expanded_result["value"]["native_paths"],
+        crate::logging::TraceValue::path(relative_missing_path).to_json()
+    );
+    assert_eq!(
+        relative_expanded_result["value"]["value"],
+        format!("{relative_missing_path:#?}")
+    );
+    let (_, relative_absolute_result) = assert_span(
+        "config::absolute_non_strict",
+        json!([path_argument("path", relative_missing_path)]),
+        Some(relative_parse_id),
+    );
+    assert_eq!(
+        relative_absolute_result["value"]["native_paths"],
+        path_result(&relative_current_directory.join(relative_missing_path))
+    );
+
+    fs::remove_dir_all(directory).expect("rimozione fixture sintetica");
+}
+
+#[test]
 fn ingestion_and_usb_parsers_trace_representable_arguments_results_ids_and_durations() {
     let directory = trace_directory();
     let (session, path) =
