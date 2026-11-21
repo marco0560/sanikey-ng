@@ -134,3 +134,31 @@ individuali per le 11 funzioni censite; restano da esaminare nel loro contesto
 closure, macro, rami non esercitati e limitazioni operative. I tempi non sono
 ancora separati per tutte le fasi richieste dal piano e non sostengono da soli
 una nuova stima numerica.
+
+## Revisione contestuale delle closure e delle macro
+
+Sul medesimo hash, due revisioni indipendenti hanno esaminato 37 closure e
+30 invocazioni macro nei rispettivi proprietari. Gli ordinali sotto sono
+riferiti all'hash della sezione precedente. Gli stati individuali rimangono
+`unreviewed`: la revisione non li promuove per semplice appartenenza a una
+funzione con prove.
+
+Le macro `vec!` e `json!` preparano prevalentemente campi e risultati delle
+span; le prove associate ai proprietari ne osservano i valori nei casi
+esercitati. Il `format!` ordinale 5 dipende dall'errore reale di `statvfs`,
+non riprodotto. L'assemblaggio del risultato `findmnt` ordinale 60 è osservato
+solo in parte. Il visitor non espande i token delle macro, quindi non censisce
+separatamente eventuali invocazioni annidate al loro interno.
+
+Per le closure, restano senza prova deterministica il mapping dell'errore
+`statvfs` (ordinale 4) e alcuni rami dipendenti dai metadati restituiti
+dall'host (7–9). Nel validatore sono da provare i casi di conversione della
+riserva e overflow (36–38); nel parser rimane da verificare una fixture con
+chiavi mancanti. Per l'UUID condiviso il ramo positivo ha una prova funzionale
+precedente, ma manca una verifica esplicita della relativa span. Il comando
+`findmnt` reale e l'USB fisica rimangono confini distinti dalle fixture.
+
+La revisione macro ha richiesto 101 secondi trascorsi, quella delle closure
+130 secondi; includono lettura e classificazione, non la correzione dei casi
+residui né l'aggiornamento del registro. Le attività sono state indipendenti e
+i tempi non costituiscono una misura completa del lavoro dell'intero modulo.

@@ -253,6 +253,9 @@ le 11 funzioni del campione volume, con claim limitate alle fixture provate.
 Closure, macro, rami non esercitati, errore reale `statvfs` e USB fisica
 restano da valutare. I 17 test mirati, `cargo xtask check` e audit Codira sui
 file supportati sono superati; dettagli e tempi nella ricevuta del campione.
+La revisione contestuale delle 37 closure e 30 macro del volume, con ordinali,
+tempi e casi ancora non dimostrati, è riportata nella stessa ricevuta; gli
+stati individuali non sono stati promossi automaticamente.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
