@@ -199,10 +199,15 @@ sintetico non verifica ancora i casi di workbook o foglio mancanti.
 Il manutentore ha approvato l'aggregazione della verifica: la proposta, il
 campione di misura e le fasi operative sono nel
 [piano di verifica aggregata](../process/piano-verifica-log-aggregata.md).
-Il piano è documentato, non ancora eseguito: il prossimo passo è fissare il
-riferimento, scegliere uno o due moduli rappresentativi e misurare il campione.
+Il piano è documentato e il primo campione è avviato; resta da completare la
+misurazione delle prove e delle eccezioni sui moduli selezionati.
 Rimangono validi gli ID e le evidenze individuali; nessuna voce è promossa a
 coperta per la sola appartenenza a un gruppo.
+
+Il 2026-11-21 è iniziato un campione sul modulo dei volumi Linux:
+[censimento, tempi e limiti](verification/2026-11-21-log-campione-linux-volume.md).
+Il triage e i test esistenti sono stati misurati; le prove mancanti e le
+eccezioni non sono ancora completate, quindi la stima non è stata ricalcolata.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
