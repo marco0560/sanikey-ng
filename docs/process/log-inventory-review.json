@@ -178,7 +178,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di read_dicom_metadata, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:34",
@@ -186,7 +186,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di normalize_date, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:36",
@@ -194,7 +194,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di study_id, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:38",
@@ -202,7 +202,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di staging_root, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:60",
@@ -210,7 +210,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di is_dicom_instance_path, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:67",
@@ -218,7 +218,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di viewer_priority, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:69",
@@ -226,7 +226,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di viewer_root, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:71",
@@ -234,7 +234,7 @@
       "status": "covered",
       "evidence": "dicom::tests::synthetic_trace_records_complete_dicom_helper_calls confronta argomenti e risultati rappresentabili di is_executable_or_installer, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/inventory.rs#e4106b178f7059041d59ad81a5310a07289cd5bb0a8280ae78c88131cb6034c7:26",
@@ -1221,7 +1221,7 @@
       "status": "covered",
       "evidence": "dicom::tests::dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_terse verifica gli esiti sintetici di apertura, sequenza mancante/non-sequenza/vuota e lettura riuscita, correlazione call_id/durata ed Events senza dettagli Trace.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-desktop/src/main.rs#2e205a9b8a5a595f0e356f058e84782d816fcd88c1a67dbcff983bd3b1d940b2:95",
@@ -2410,7 +2410,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_projects_media_operation_errors_and_correlates_children verifica argomenti, esito failed, codice e messaggio e span correlate su errore filesystem sintetico; non qualifica tutti i rami o dati DICOM reali.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/config/sections/ingestion_usb.rs#407196ed1d3153ab191819cf8cff626922f6d60c56e07550d1efb2c2adf08644:0",
@@ -2450,7 +2450,7 @@
       "status": "covered",
       "evidence": "aifa::tests::aifa_client_constructors_have_nested_trace_spans_and_representable_results verifica ingresso, uscita, durata e annidamento di Default::default.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:87",
@@ -2458,7 +2458,7 @@
       "status": "covered",
       "evidence": "aifa::tests::aifa_client_constructors_have_nested_trace_spans_and_representable_results verifica ingresso, uscita, durata e risultato rappresentabile di AifaClient::new.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:93",
@@ -2466,7 +2466,7 @@
       "status": "covered",
       "evidence": "aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network verifica span del wrapper e fallimento locale su schema non supportato; il successo del trasporto reale non è provato.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:94",
@@ -2474,7 +2474,7 @@
       "status": "covered",
       "evidence": "aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network verifica l’invocazione trace del wrapper nel caso sintetico, senza rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:95",
@@ -2482,7 +2482,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica risposta JSON sintetica e errori HTTP/trasporto della seam, campi e correlazione.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:128",
@@ -2490,7 +2490,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica gate degli errori, span e gerarchia nei casi sintetici e con input sensibile.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/config/sections/search.rs#da3a0d1a4be3f97c6c87c3772ce02ce6f3e1de40c503d1dbf652fcdb09e34b88:0",
@@ -2546,7 +2546,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_catalog_arguments_grouping_fallback_and_span verifica proiezione completa degli argomenti, risultato completo, raggruppamento e fallback su tre documenti sintetici; non misura cataloghi grandi o dati reali.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:19",
@@ -2554,7 +2554,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_catalog_arguments_grouping_fallback_and_span verifica proiezione completa degli argomenti, risultato completo, raggruppamento e fallback su tre documenti sintetici; non misura cataloghi grandi o dati reali.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:96",
@@ -2562,7 +2562,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. URL osservato nei casi sintetici. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:97",
@@ -2570,7 +2570,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. La callback reale è esercitata soltanto con schema non supportato che fallisce localmente, non con successo di rete. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:98",
@@ -2578,7 +2578,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. Campi di richiesta e omissione del trasporto nei casi sintetici. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:99",
@@ -2586,7 +2586,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. Risposta oggetto valida, richiesta fallita, JSON invalido e risposta non oggetto; lettura body fallita non riprodotta. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:100",
@@ -2594,7 +2594,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. Campi di risultato e stage nei casi sintetici. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:129",
@@ -2602,7 +2602,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. Campi del gate HTTP e input sensibile e tipo di errore nel caso trasporto. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:130",
@@ -2610,7 +2610,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. Proiezione dei campi del gate e omissione dettagli esterni. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:131",
@@ -2618,7 +2618,7 @@
       "status": "covered",
       "evidence": "Revisione contestuale: aifa_json_request_errors_trace_http_status_and_transport_without_network e aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network. Risultati del gate e rami con input sensibile. Nessuna span autonoma attribuita alla closure o macro.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:29",
@@ -2626,7 +2626,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:35",
@@ -2634,7 +2634,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:37",
@@ -2642,7 +2642,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:39",
@@ -2650,7 +2650,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:68",
@@ -2658,7 +2658,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:70",
@@ -2666,7 +2666,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:72",
@@ -2674,7 +2674,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_complete_dicom_helper_calls verifica argomenti, risultati e span correlate dei rispettivi proprietari nei casi sintetici; la macro è revisionata nel contesto e i rami non esercitati restano distinti.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:150",
@@ -2682,7 +2682,7 @@
       "status": "covered",
       "evidence": "lookup_queries_trace_complete_inputs_and_result_or_secret_omission verifica argomenti e risultato nei casi sintetici rappresentabile e sensibile, con call_id e durata; prova senza rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:151",
@@ -2690,7 +2690,7 @@
       "status": "covered",
       "evidence": "lookup_queries_trace_complete_inputs_and_result_or_secret_omission verifica argomenti e risultato nei casi sintetici rappresentabile e sensibile, con call_id e durata; prova senza rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:152",
@@ -2698,7 +2698,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:153",
@@ -2706,7 +2706,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:154",
@@ -2714,7 +2714,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:155",
@@ -2722,7 +2722,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:156",
@@ -2730,7 +2730,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:157",
@@ -2738,7 +2738,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:158",
@@ -2746,7 +2746,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:159",
@@ -2754,7 +2754,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls verifica ingressi e risultati rappresentabili e gerarchia delle span; derived_search_results_and_pdf_flows_keep_secret_provenance verifica il caso sensibile. Fixture senza rete; non qualifica il wrapper pubblico o il servizio reale.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/config/validation/values.rs#4dd2acf2ef945036d3e4375730e966756e9357697361a9aed8b7254f69d225fc:0",
@@ -2906,7 +2906,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:46",
@@ -2914,7 +2914,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:47",
@@ -2922,7 +2922,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:48",
@@ -2930,7 +2930,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:49",
@@ -2938,7 +2938,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:50",
@@ -2946,7 +2946,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:53",
@@ -2954,7 +2954,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:54",
@@ -2962,7 +2962,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:55",
@@ -2970,7 +2970,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:57",
@@ -2978,7 +2978,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:58",
@@ -2986,7 +2986,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:61",
@@ -2994,7 +2994,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:66",
@@ -3002,7 +3002,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:67",
@@ -3010,7 +3010,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica i campi delle span e i risultati di conferma, fingerprint, persistenza e aggiornamento riusciti con fixture temporanee; non verifica tutti i figli o rami errore e non usa rete. Il test verifica chiamata riuscita e path restituito, non rilegge il contenuto TOML persistito.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:24",
@@ -3018,7 +3018,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:25",
@@ -3026,7 +3026,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:40",
@@ -3034,7 +3034,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:41",
@@ -3042,7 +3042,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:42",
@@ -3050,7 +3050,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:48",
@@ -3058,7 +3058,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:52",
@@ -3066,7 +3066,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:65",
@@ -3074,7 +3074,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:66",
@@ -3082,7 +3082,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters verifica input, risultati osservabili, correlazione e durata per viewer e filtri sintetici; errori read_dir e indici ricorsivi restano fuori prova.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/config/profile.rs#6efc1dec7cda679bbfe97bdc8e68dcf958df695b0cb3a17fb593b9646de88a7d:0",
@@ -3259,7 +3259,7 @@
       "status": "covered",
       "evidence": "dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_terse verifica lettura sintetica riuscita e span element_text per quattro tag, valori, parent, call_id e durata; non verifica tag mancanti o tutti gli argomenti parser.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:32",
@@ -3267,7 +3267,7 @@
       "status": "covered",
       "evidence": "dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_terse verifica lettura sintetica riuscita e span element_text per quattro tag, valori, parent, call_id e durata; non verifica tag mancanti o tutti gli argomenti parser.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:33",
@@ -3275,7 +3275,7 @@
       "status": "covered",
       "evidence": "dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_terse verifica lettura sintetica riuscita e span element_text per quattro tag, valori, parent, call_id e durata; non verifica tag mancanti o tutti gli argomenti parser.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:62",
@@ -3283,7 +3283,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:65",
@@ -3291,7 +3291,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete. La macro è revisionata nel contesto della span del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:71",
@@ -3299,7 +3299,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:72",
@@ -3307,7 +3307,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete. La macro è revisionata nel contesto della span del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:73",
@@ -3315,7 +3315,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:74",
@@ -3323,7 +3323,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete. La macro è revisionata nel contesto della span del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:83",
@@ -3331,7 +3331,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:84",
@@ -3339,7 +3339,7 @@
       "status": "covered",
       "evidence": "stale_reference_conflict_traces_update_error_without_overwriting_metadata verifica valori degli argomenti, risultato, call_id, durata e parent nel conflitto sintetico, e file delle reference invariato; non copre fingerprint obsoleto o rete. La macro è revisionata nel contesto della span del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:26",
@@ -3347,7 +3347,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_catalog_arguments_grouping_fallback_and_span verifica span e risultato fallback per un DICOM danneggiato sintetico.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:27",
@@ -3355,7 +3355,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_catalog_arguments_grouping_fallback_and_span verifica span e risultato fallback per un DICOM danneggiato sintetico. La macro è revisionata nel contesto della span del proprietario.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:73",
@@ -3363,7 +3363,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_validates_dicomdir_image_references_and_rejections verifica span, risultato e riferimenti IMAGE sintetici validi, traversal e file assente.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:74",
@@ -3371,7 +3371,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_validates_dicomdir_image_references_and_rejections verifica span, risultato e riferimenti IMAGE sintetici validi, traversal e file assente. La macro è revisionata nel contesto della span del proprietario.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:166",
@@ -3379,7 +3379,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:167",
@@ -3387,7 +3387,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:168",
@@ -3395,7 +3395,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:169",
@@ -3403,7 +3403,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:170",
@@ -3411,7 +3411,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:171",
@@ -3419,7 +3419,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:172",
@@ -3427,7 +3427,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:173",
@@ -3435,7 +3435,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:174",
@@ -3443,7 +3443,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:175",
@@ -3451,7 +3451,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:176",
@@ -3459,7 +3459,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:177",
@@ -3467,7 +3467,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:178",
@@ -3475,7 +3475,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:179",
@@ -3483,7 +3483,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:180",
@@ -3491,7 +3491,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:181",
@@ -3499,7 +3499,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:182",
@@ -3507,7 +3507,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:183",
@@ -3515,31 +3515,7 @@
       "status": "covered",
       "evidence": "synthetic_candidate_scoring_traces_exact_and_review_candidates_individually verifica input, risultati e span dei confronti sintetici esatto/mismatch e riordino; non copre tutte le forme di input o rete. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:64",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_build_argument_parsers_record_redacted_inputs_and_errors verifica argomenti, risultati, errori e span correlate nei casi sintetici build-patient, build-all e parse_mode; non attesta tutte le opzioni o errori.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:74",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_build_argument_parsers_record_redacted_inputs_and_errors verifica argomenti, risultati, errori e span correlate nei casi sintetici build-patient, build-all e parse_mode; non attesta tutte le opzioni o errori.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:107",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_build_argument_parsers_record_redacted_inputs_and_errors verifica argomenti, risultati, errori e span correlate nei casi sintetici build-patient, build-all e parse_mode; non attesta tutte le opzioni o errori.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:75",
@@ -3547,7 +3523,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:76",
@@ -3555,7 +3531,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:77",
@@ -3563,7 +3539,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:78",
@@ -3571,7 +3547,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:79",
@@ -3579,7 +3555,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:80",
@@ -3587,7 +3563,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:81",
@@ -3595,7 +3571,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:82",
@@ -3603,7 +3579,7 @@
       "status": "covered",
       "evidence": "safe_synthetic_confirmation_and_persistence_trace_complete_calls verifica argomenti, risultato, parent, call_id e durata delle scritture atomiche e file temporaneo riusciti; errori filesystem e collisioni non sono provati. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:89",
@@ -3611,7 +3587,7 @@
       "status": "covered",
       "evidence": "coalesce_trace_captures_merged_values_and_append_unique_calls verifica merge e deduplica sintetici, valori proiettati, parent e durata; non esercita il ramo linking né errori filesystem; path nel merge in Debug escapato.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:90",
@@ -3619,7 +3595,7 @@
       "status": "covered",
       "evidence": "coalesce_trace_captures_merged_values_and_append_unique_calls verifica merge e deduplica sintetici, valori proiettati, parent e durata; non esercita il ramo linking né errori filesystem; path nel merge in Debug escapato. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:91",
@@ -3627,7 +3603,7 @@
       "status": "covered",
       "evidence": "coalesce_trace_captures_merged_values_and_append_unique_calls verifica merge e deduplica sintetici, valori proiettati, parent e durata; non esercita il ramo linking né errori filesystem; path nel merge in Debug escapato.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:92",
@@ -3635,7 +3611,7 @@
       "status": "covered",
       "evidence": "coalesce_trace_captures_merged_values_and_append_unique_calls verifica merge e deduplica sintetici, valori proiettati, parent e durata; non esercita il ramo linking né errori filesystem; path nel merge in Debug escapato. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:93",
@@ -3643,7 +3619,7 @@
       "status": "covered",
       "evidence": "coalesce_trace_captures_merged_values_and_append_unique_calls verifica merge e deduplica sintetici, valori proiettati, parent e durata; non esercita il ramo linking né errori filesystem; path nel merge in Debug escapato. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:94",
@@ -3651,39 +3627,7 @@
       "status": "covered",
       "evidence": "coalesce_trace_captures_merged_values_and_append_unique_calls verifica merge e deduplica sintetici, valori proiettati, parent e durata; non esercita il ramo linking né errori filesystem; path nel merge in Debug escapato. Revisione nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:0",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:5",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:11",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
-    },
-    {
-      "id": "crates/sanikey-cli/src/main.rs#20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997:31",
-      "source_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997",
-      "status": "covered",
-      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
-      "evidence_file": "crates/sanikey-cli/src/main.rs",
-      "evidence_sha256": "20c3f4afc922e7bfbf66f205a3e79949f6fc6951a736d7ee06bbbdff77ec4997"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:126",
@@ -3691,7 +3635,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica input/output e correlazione per errori HTTP e trasporto sintetici, dettagli JSON e fallback; non copre tutti i body o la rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:127",
@@ -3699,7 +3643,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica input/output e correlazione per errori HTTP e trasporto sintetici, dettagli JSON e fallback; non copre tutti i body o la rete. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:132",
@@ -3707,7 +3651,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica input/output e correlazione per errori HTTP e trasporto sintetici, dettagli JSON e fallback; non copre tutti i body o la rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:133",
@@ -3715,7 +3659,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica input/output e correlazione per errori HTTP e trasporto sintetici, dettagli JSON e fallback; non copre tutti i body o la rete. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:134",
@@ -3723,7 +3667,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica input/output e correlazione per errori HTTP e trasporto sintetici, dettagli JSON e fallback; non copre tutti i body o la rete.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:135",
@@ -3731,7 +3675,7 @@
       "status": "covered",
       "evidence": "aifa_json_request_errors_trace_http_status_and_transport_without_network verifica input/output e correlazione per errori HTTP e trasporto sintetici, dettagli JSON e fallback; non copre tutti i body o la rete. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
-      "evidence_sha256": "cf8280144bb7e29cedf0faee61e24fb31876b801f1fe52b1150c6027985faa53"
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:77",
@@ -3739,7 +3683,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:78",
@@ -3747,7 +3691,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:79",
@@ -3755,7 +3699,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:80",
@@ -3763,7 +3707,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:81",
@@ -3771,7 +3715,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:82",
@@ -3779,7 +3723,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:83",
@@ -3787,7 +3731,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_directory_reset_and_manifest_success_and_failure verifica span e risultati per reset, manifest e filesystem_error nei casi sintetici; non copre tutti gli errori filesystem. La voce è verificata nel contesto del proprietario, senza span autonoma.",
       "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
-      "evidence_sha256": "317dfe482988e51fb412bf410485a745b001add5e4ddc7d1bfb68f09fa8dcab6"
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
     },
     {
       "id": "crates/sanikey-core/src/config/parse/paths.rs#ff3ed6c68c03a3d05af5b5f89a626c040febadd6efb15df3b5314d2ec26e2210:0",
@@ -3852,6 +3796,302 @@
       "evidence": "path_helpers_trace_relative_resolution_and_missing_person_fields verifica span, input/result, correlazione e parent nei casi sintetici relativi e assoluti; non copre tilde, non UTF-8 o errori di resolve_person_path. La macro è revisionata nel contesto del proprietario.",
       "evidence_file": "crates/sanikey-core/src/config/trace_tests.rs",
       "evidence_sha256": "9fbdd10822aa0cab38afacfa3ac5364e6e71419ddf455e4b94cbda9ea97803bc"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:64",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_build_argument_parsers_record_redacted_inputs_and_errors verifica argomenti, risultati, errori e span correlate nei casi sintetici build-patient, build-all e parse_mode; non attesta tutte le opzioni o errori.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:74",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_build_argument_parsers_record_redacted_inputs_and_errors verifica argomenti, risultati, errori e span correlate nei casi sintetici build-patient, build-all e parse_mode; non attesta tutte le opzioni o errori.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:105",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_build_argument_parsers_record_redacted_inputs_and_errors verifica argomenti, risultati, errori e span correlate nei casi sintetici build-patient, build-all e parse_mode; non attesta tutte le opzioni o errori.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:0",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:5",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:11",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:31",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_dispatch_and_command_result_factories_record_structured_spans verifica argomenti, risultati, parent, call_id e durata per help, comando sconosciuto e factory sintetiche; non copre tutti i rami CLI.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:116",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:117",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:118",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:119",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:120",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:121",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:122",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:123",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:124",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:125",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:136",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:137",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:138",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:139",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:140",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:141",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:142",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/aifa.rs#1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd:143",
+      "source_sha256": "1d8d2fc8062b69353e0417952c5f22e1729c25c7585facb60c45dac12d50f1cd",
+      "status": "covered",
+      "evidence": "synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure verifica span, input, output e URL con callback sintetiche, successo FI/RCP e fallimento RCP; non prova rete o tutti gli errori filesystem. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/aifa/tests.rs",
+      "evidence_sha256": "8b9b1f8fec248163026118c0130cba77675bbe98dd18b5c754e4649f8c482ac1"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:49",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:50",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:51",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:53",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:54",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:57",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:58",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-core/src/dicom.rs#049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5:59",
+      "source_sha256": "049082d37f3c268b7748f6570de96d1b6118f973fe77e9306b1aab7f33f656c5",
+      "status": "covered",
+      "evidence": "synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters e collect_files_trace_records_file_as_directory_read_error verificano successi ed errore read_dir sintetico; errori delle singole entry e file_type non provati. La voce è revisionata nel contesto del proprietario.",
+      "evidence_file": "crates/sanikey-core/src/dicom/tests.rs",
+      "evidence_sha256": "ff5eaa9e0a10ab5bc4c987cd56555ae816e5cefc14d4523efbee82810d52ef3e"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:83",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_argument_helpers_record_inputs_errors_and_parent_links verifica argomenti, stato precedente, risultati e span correlate nei casi sintetici di successo ed errore; non copre tutte le opzioni.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:86",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_argument_helpers_record_inputs_errors_and_parent_links verifica argomenti, stato precedente, risultati e span correlate nei casi sintetici di successo ed errore; non copre tutte le opzioni.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:89",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_argument_helpers_record_inputs_errors_and_parent_links verifica argomenti, stato precedente, risultati e span correlate nei casi sintetici di successo ed errore; non copre tutte le opzioni.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
+    },
+    {
+      "id": "crates/sanikey-cli/src/main.rs#619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2:99",
+      "source_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2",
+      "status": "covered",
+      "evidence": "trace_cli_argument_helpers_record_inputs_errors_and_parent_links verifica argomenti, stato precedente, risultati e span correlate nei casi sintetici di successo ed errore; non copre tutte le opzioni.",
+      "evidence_file": "crates/sanikey-cli/src/main.rs",
+      "evidence_sha256": "619dc90a0bf42c8ebf031bbdab35af0bef3850c3bc5dee62925460c65784e0e2"
     }
   ]
 }

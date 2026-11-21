@@ -666,42 +666,102 @@ fn parse_build_all_args(args: &[String]) -> Result<(Option<PathBuf>, BuildArgume
 }
 
 fn set_patient_id(target: &mut Option<String>, value: &str) -> Result<(), String> {
-    trace_cli_call(
-        "cli::set_patient_id",
-        || vec![TraceField::new("person_id", trace_text(value))],
-        || {
-            if target.is_some() {
-                return Err("è consentito un solo argomento persona".to_owned());
-            }
-            target.replace(value.to_owned());
-            Ok(())
-        },
-        |result| TraceValue::data(result.is_ok()),
-    )
+    let trace = trace_current(Component::Cli, "cli::set_patient_id", || {
+        vec![
+            TraceField::new("person_id", trace_text(value)),
+            TraceField::new(
+                "target_state",
+                TraceValue::data(if target.is_some() { "set" } else { "empty" }),
+            ),
+            TraceField::new(
+                "target_value",
+                TraceValue::data(target.as_deref().map(redact_secret_assignments)),
+            ),
+        ]
+    });
+    let result = if target.is_some() {
+        Err("è consentito un solo argomento persona".to_owned())
+    } else {
+        target.replace(value.to_owned());
+        Ok(())
+    };
+    if let Some(trace) = trace {
+        let result_value = match &result {
+            Ok(()) => TraceValue::data(true),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("success", TraceValue::data(false)),
+                TraceField::new("error", trace_text(error)),
+            ]),
+        };
+        let _ = trace.finish(result_value);
+    }
+    result
 }
 
 fn set_config_path(target: &mut Option<PathBuf>, value: &str) -> Result<(), String> {
-    trace_cli_call(
-        "cli::set_config_path",
-        || vec![TraceField::new("config_path", trace_text(value))],
-        || {
-            if target.is_some() {
-                return Err("è consentito un solo percorso di configurazione".to_owned());
-            }
-            target.replace(PathBuf::from(value));
-            Ok(())
-        },
-        |result| TraceValue::data(result.is_ok()),
-    )
+    let trace = trace_current(Component::Cli, "cli::set_config_path", || {
+        vec![
+            TraceField::new("config_path", trace_text(value)),
+            TraceField::new(
+                "target_state",
+                TraceValue::data(if target.is_some() { "set" } else { "empty" }),
+            ),
+            TraceField::new(
+                "target_value",
+                TraceValue::data(
+                    target
+                        .as_deref()
+                        .map(|path| redact_secret_assignments(&path.display().to_string())),
+                ),
+            ),
+        ]
+    });
+    let result = if target.is_some() {
+        Err("è consentito un solo percorso di configurazione".to_owned())
+    } else {
+        target.replace(PathBuf::from(value));
+        Ok(())
+    };
+    if let Some(trace) = trace {
+        let result_value = match &result {
+            Ok(()) => TraceValue::data(true),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("success", TraceValue::data(false)),
+                TraceField::new("error", trace_text(error)),
+            ]),
+        };
+        let _ = trace.finish(result_value);
+    }
+    result
 }
 
 fn next_value<'a>(args: &'a [String], index: &mut usize, option: &str) -> Result<&'a str, String> {
+    let index_before = *index;
     trace_cli_call(
         "cli::next_value",
         || {
+            let mut redact_next_value = false;
+            let traced_args = args
+                .iter()
+                .map(|argument| {
+                    if std::mem::take(&mut redact_next_value) {
+                        return "[secret_omitted]".to_owned();
+                    }
+                    if argument.starts_with('-') && !argument.contains('=') {
+                        let probe = format!("{argument}=synthetic");
+                        redact_next_value =
+                            redact_secret_assignments(&probe).contains("[secret_omitted]");
+                    }
+                    redact_secret_assignments(argument)
+                })
+                .collect::<Vec<_>>();
             vec![
                 TraceField::new("option", TraceValue::data(option)),
                 TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
+                TraceField::new("index", TraceValue::data(index_before as u64)),
+                TraceField::new("args", TraceValue::data(traced_args)),
             ]
         },
         || {
@@ -713,7 +773,11 @@ fn next_value<'a>(args: &'a [String], index: &mut usize, option: &str) -> Result
         },
         |result| match result {
             Ok(value) => trace_text(value),
-            Err(_) => TraceValue::data(false),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("success", TraceValue::data(false)),
+                TraceField::new("error", trace_text(error)),
+            ]),
         },
     )
 }
@@ -734,7 +798,14 @@ fn ensure_value(value: &str, option: &str) -> Result<(), String> {
                 Ok(())
             }
         },
-        |result| TraceValue::data(result.is_ok()),
+        |result| match result {
+            Ok(()) => TraceValue::data(true),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("success", TraceValue::data(false)),
+                TraceField::new("error", trace_text(error)),
+            ]),
+        },
     )
 }
 
@@ -752,7 +823,11 @@ fn parse_mode(value: &str) -> Result<BuildMode, String> {
         },
         |result| match result {
             Ok(mode) => TraceValue::data(format!("{mode:?}")),
-            Err(_) => TraceValue::data(false),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("success", TraceValue::data(false)),
+                TraceField::new("error", trace_text(error)),
+            ]),
         },
     )
 }
@@ -1531,7 +1606,14 @@ mod tests {
             (
                 all_error_id,
                 "api_key=[secret_omitted]",
-                json!({"kind":"data", "value":false}),
+                json!({
+                    "kind":"data",
+                    "value":[
+                        {"name":"state", "content":{"kind":"data", "value":"error"}},
+                        {"name":"success", "content":{"kind":"data", "value":false}},
+                        {"name":"error", "content":{"kind":"data", "value":"modalità non valida: api_key=[secret_omitted]; scegliere full, incremental o validation"}},
+                    ]
+                }),
             ),
         ] {
             let mode_entries: Vec<_> = records
@@ -1564,6 +1646,273 @@ mod tests {
             assert!(mode_exits[0]["duration_ms"].as_u64().is_some());
             assert_eq!(mode_exits[0]["result"], expected_result);
         }
+    }
+
+    #[test]
+    fn trace_cli_argument_helpers_record_inputs_errors_and_parent_links() {
+        let temp = TestDirectory::new();
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let patient_success_args = args(&[
+            "synthetic-person",
+            "--config=/synthetic/accounts.toml",
+            "--mode",
+            "full",
+        ]);
+        session
+            .scoped(|| super::parse_build_patient_args(&patient_success_args))
+            .expect("argomenti validi");
+
+        let patient_duplicate_args = args(&["synthetic-first", "synthetic-second"]);
+        assert!(
+            session
+                .scoped(|| super::parse_build_patient_args(&patient_duplicate_args))
+                .is_err()
+        );
+
+        let config_empty_args = args(&["synthetic-person", "--config="]);
+        assert!(
+            session
+                .scoped(|| super::parse_build_patient_args(&config_empty_args))
+                .is_err()
+        );
+
+        let mode_error_args = args(&["synthetic-person", "--mode=unknown-synthetic-mode"]);
+        assert!(
+            session
+                .scoped(|| super::parse_build_patient_args(&mode_error_args))
+                .is_err()
+        );
+
+        let next_value_error_args = args(&["synthetic-person", "--mode"]);
+        assert!(
+            session
+                .scoped(|| super::parse_build_patient_args(&next_value_error_args))
+                .is_err()
+        );
+
+        let config_duplicate_args = args(&["/synthetic/first.toml", "/synthetic/second.toml"]);
+        assert!(
+            session
+                .scoped(|| super::parse_build_all_args(&config_duplicate_args))
+                .is_err()
+        );
+
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+        let log = fs::read_to_string(log_path).expect("log Trace leggibile");
+        let records: Vec<Value> = log
+            .lines()
+            .map(|record| serde_json::from_str(record).expect("record JSON valido"))
+            .collect();
+
+        let root_call = |function: &str, input: &[&str]| {
+            let expected_arguments = json!([
+                {"name":"argument_count", "content":{"kind":"data", "value":input.len()}},
+                {"name":"args", "content":{"kind":"data", "value":input}},
+            ]);
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["arguments"] == expected_arguments
+                })
+                .collect();
+            assert_eq!(
+                entries.len(),
+                1,
+                "entry parser univoca {function} {input:?}; actual: {:?}",
+                records
+                    .iter()
+                    .filter(|record| record["type"] == "function_enter"
+                        && record["function"] == function)
+                    .map(|record| &record["arguments"])
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(entries[0].get("parent_call_id"), Some(&Value::Null));
+            entries[0]["call_id"]
+                .as_u64()
+                .expect("call_id parser numerico")
+        };
+        let helper_call =
+            |function: &str, expected_arguments: Value, expected_result: Value, parent_id: u64| {
+                let entries: Vec<_> = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_enter"
+                            && record["function"] == function
+                            && record["arguments"] == expected_arguments
+                            && record["parent_call_id"].as_u64() == Some(parent_id)
+                    })
+                    .collect();
+                assert_eq!(
+                    entries.len(),
+                    1,
+                    "entry figlia univoca {function}#{parent_id}"
+                );
+                let call_id = entries[0]["call_id"]
+                    .as_u64()
+                    .expect("call_id helper numerico");
+                let exits: Vec<_> = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == function
+                            && record["call_id"].as_u64() == Some(call_id)
+                    })
+                    .collect();
+                assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+                assert_eq!(exits[0]["outcome"], "returned");
+                assert!(exits[0]["duration_ms"].as_u64().is_some());
+                assert_eq!(exits[0]["result"], expected_result);
+                call_id
+            };
+        let error_result = |message: &str| {
+            json!({"kind":"data", "value":[
+                {"name":"state", "content":{"kind":"data", "value":"error"}},
+                {"name":"success", "content":{"kind":"data", "value":false}},
+                {"name":"error", "content":{"kind":"data", "value":message}},
+            ]})
+        };
+
+        let patient_success_id = root_call(
+            "cli::parse_build_patient_args",
+            &[
+                "synthetic-person",
+                "--config=/synthetic/accounts.toml",
+                "--mode",
+                "full",
+            ],
+        );
+        let patient_duplicate_id = root_call(
+            "cli::parse_build_patient_args",
+            &["synthetic-first", "synthetic-second"],
+        );
+        let config_empty_id = root_call(
+            "cli::parse_build_patient_args",
+            &["synthetic-person", "--config="],
+        );
+        let mode_error_id = root_call(
+            "cli::parse_build_patient_args",
+            &["synthetic-person", "--mode=unknown-synthetic-mode"],
+        );
+        let next_value_error_id = root_call(
+            "cli::parse_build_patient_args",
+            &["synthetic-person", "--mode"],
+        );
+        let config_duplicate_id = root_call(
+            "cli::parse_build_all_args",
+            &["/synthetic/first.toml", "/synthetic/second.toml"],
+        );
+
+        let mut ids = vec![
+            patient_success_id,
+            patient_duplicate_id,
+            config_empty_id,
+            mode_error_id,
+            next_value_error_id,
+            config_duplicate_id,
+        ];
+        ids.push(helper_call(
+            "cli::set_patient_id",
+            json!([
+                {"name":"person_id", "content":{"kind":"data", "value":"synthetic-person"}},
+                {"name":"target_state", "content":{"kind":"data", "value":"empty"}},
+                {"name":"target_value", "content":{"kind":"data", "value":null}},
+            ]),
+            json!({"kind":"data", "value":true}),
+            patient_success_id,
+        ));
+        ids.push(helper_call(
+            "cli::ensure_value",
+            json!([
+                {"name":"option", "content":{"kind":"data", "value":"--config"}},
+                {"name":"value", "content":{"kind":"data", "value":"/synthetic/accounts.toml"}},
+            ]),
+            json!({"kind":"data", "value":true}),
+            patient_success_id,
+        ));
+        ids.push(helper_call(
+            "cli::next_value",
+            json!([
+                {"name":"option", "content":{"kind":"data", "value":"--mode"}},
+                {"name":"argument_count", "content":{"kind":"data", "value":4}},
+                {"name":"index", "content":{"kind":"data", "value":2}},
+                {"name":"args", "content":{"kind":"data", "value":["synthetic-person", "--config=/synthetic/accounts.toml", "--mode", "full"]}},
+            ]),
+            json!({"kind":"data", "value":"full"}),
+            patient_success_id,
+        ));
+        ids.push(helper_call(
+            "cli::parse_mode",
+            json!([{"name":"mode", "content":{"kind":"data", "value":"full"}}]),
+            json!({"kind":"data", "value":"Full"}),
+            patient_success_id,
+        ));
+        ids.push(helper_call(
+            "cli::set_patient_id",
+            json!([
+                {"name":"person_id", "content":{"kind":"data", "value":"synthetic-second"}},
+                {"name":"target_state", "content":{"kind":"data", "value":"set"}},
+                {"name":"target_value", "content":{"kind":"data", "value":"synthetic-first"}},
+            ]),
+            error_result("è consentito un solo argomento persona"),
+            patient_duplicate_id,
+        ));
+        ids.push(helper_call(
+            "cli::ensure_value",
+            json!([
+                {"name":"option", "content":{"kind":"data", "value":"--config"}},
+                {"name":"value", "content":{"kind":"data", "value":""}},
+            ]),
+            error_result("--config: atteso un argomento"),
+            config_empty_id,
+        ));
+        ids.push(helper_call(
+            "cli::parse_mode",
+            json!([{"name":"mode", "content":{"kind":"data", "value":"unknown-synthetic-mode"}}]),
+            error_result("modalità non valida: unknown-synthetic-mode; scegliere full, incremental o validation"),
+            mode_error_id,
+        ));
+        ids.push(helper_call(
+            "cli::next_value",
+            json!([
+                {"name":"option", "content":{"kind":"data", "value":"--mode"}},
+                {"name":"argument_count", "content":{"kind":"data", "value":2}},
+                {"name":"index", "content":{"kind":"data", "value":1}},
+                {"name":"args", "content":{"kind":"data", "value":["synthetic-person", "--mode"]}},
+            ]),
+            error_result("--mode: atteso un argomento"),
+            next_value_error_id,
+        ));
+        ids.push(helper_call(
+            "cli::set_config_path",
+            json!([
+                {"name":"config_path", "content":{"kind":"data", "value":"/synthetic/second.toml"}},
+                {"name":"target_state", "content":{"kind":"data", "value":"set"}},
+                {"name":"target_value", "content":{"kind":"data", "value":"/synthetic/first.toml"}},
+            ]),
+            error_result("è consentito un solo percorso di configurazione"),
+            config_duplicate_id,
+        ));
+        ids.push(helper_call(
+            "cli::set_config_path",
+            json!([
+                {"name":"config_path", "content":{"kind":"data", "value":"/synthetic/first.toml"}},
+                {"name":"target_state", "content":{"kind":"data", "value":"empty"}},
+                {"name":"target_value", "content":{"kind":"data", "value":null}},
+            ]),
+            json!({"kind":"data", "value":true}),
+            config_duplicate_id,
+        ));
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 16, "call_id univoci tra parser e helper");
     }
 
     #[test]

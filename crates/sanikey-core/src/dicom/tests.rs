@@ -911,6 +911,81 @@ fn synthetic_trace_records_catalog_arguments_grouping_fallback_and_span() {
 }
 
 #[test]
+fn collect_files_trace_records_file_as_directory_read_error() {
+    let temp = TempDir::new();
+    let file_as_directory = temp.path().join("not-a-directory");
+    fs::write(&file_as_directory, b"synthetic regular file").expect("file sintetico");
+    let existing_file = temp.path().join("already-collected.dcm");
+    fs::write(&existing_file, b"existing collected path").expect("file sentinella");
+    let initial_files = vec![existing_file.clone()];
+    let read_error =
+        fs::read_dir(&file_as_directory).expect_err("read_dir deve rifiutare un file regolare");
+    let expected_error = format!("{:?}: {read_error}", read_error.kind());
+
+    let (files, _, records) = traced(&temp, || {
+        let mut files = initial_files.clone();
+        super::collect_files(&file_as_directory, &mut files);
+        files
+    });
+
+    assert_eq!(files, initial_files);
+    let files_trace = TraceValue::Data(serde_json::Value::Array(vec![serde_json::json!({
+        "index": 0,
+        "path": TraceValue::path(&existing_file).to_json(),
+    })]))
+    .to_json();
+    let (collect_entry, collect_exit) = function_span(&records, "dicom::collect_files");
+    let collect_id = collect_entry["call_id"]
+        .as_u64()
+        .expect("call_id collect_files numerico");
+    assert_eq!(collect_entry["parent_call_id"], Value::Null);
+    assert_eq!(collect_exit["call_id"].as_u64(), Some(collect_id));
+    assert_eq!(
+        collect_entry["arguments"],
+        serde_json::json!([
+            {"name":"directory", "content":TraceValue::path(&file_as_directory).to_json()},
+            {"name":"files_before", "content":files_trace},
+        ])
+    );
+    assert_eq!(
+        collect_exit["result"]["value"]["output"]["paths_added"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        collect_exit["result"]["value"]["output"]["files_after"],
+        files_trace
+    );
+
+    let (recursive_entry, recursive_exit) =
+        function_span(&records, "dicom::collect_files_recursive");
+    let recursive_id = recursive_entry["call_id"]
+        .as_u64()
+        .expect("call_id collect_files_recursive numerico");
+    assert_eq!(recursive_entry["parent_call_id"].as_u64(), Some(collect_id));
+    assert_eq!(recursive_exit["call_id"].as_u64(), Some(recursive_id));
+    assert_eq!(
+        recursive_entry["arguments"],
+        serde_json::json!([
+            {"name":"root", "content":TraceValue::path(&file_as_directory).to_json()},
+            {"name":"directory", "content":TraceValue::path(&file_as_directory).to_json()},
+            {"name":"files_length_at_entry", "content":TraceValue::data(1).to_json()},
+        ])
+    );
+    assert_eq!(
+        recursive_exit["result"]["value"]["output"]["paths_added"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        recursive_exit["result"]["value"]["output"]["files_length_after"],
+        1
+    );
+    assert_eq!(
+        recursive_exit["result"]["value"]["output"]["errors"],
+        serde_json::json!([expected_error])
+    );
+}
+
+#[test]
 fn media_copies_original_instances_and_a_resolvable_dicomdir() {
     let temp = TempDir::new();
     let support = document(

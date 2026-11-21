@@ -10,7 +10,7 @@ use crate::logging::{Component, Level, Session, TraceValue, trace_sensitive_text
 use crate::metadata::{Medication, MedicationLeaflet, MedicationLeafletExclusion};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static TEMP_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
@@ -852,6 +852,386 @@ fn downloads_and_records_only_a_complete_pdf_pair() {
     assert_eq!(leaflet_download_dates(&directory), result.downloaded_at);
     assert!(result.downloaded_at.contains_key("drug-a"));
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");
+}
+
+#[test]
+fn synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure() {
+    let directory = temporary_directory();
+    let success_root = directory.join("successful-build");
+    let failed_root = directory.join("failed-build");
+    let reference = MedicationLeaflet {
+        medication_id: "drug-trace-download".into(),
+        codice_sis: "123".into(),
+        aic6: "456".into(),
+        downloaded_at: None,
+        source_fingerprint: None,
+    };
+    let old_leaflet = b"%PDF-old-leaflet";
+    let old_rcp = b"%PDF-old-rcp";
+    let failed_target = failed_root
+        .join("medication-leaflets")
+        .join(&reference.medication_id);
+    fs::create_dir_all(&failed_target).expect("cache precedente sintetica");
+    fs::write(failed_target.join("foglio-illustrativo.pdf"), old_leaflet)
+        .expect("FI precedente sintetico");
+    fs::write(failed_target.join("rcp.pdf"), old_rcp).expect("RCP precedente sintetico");
+    fs::create_dir_all(failed_root.join("manifests")).expect("manifest precedente");
+    let old_dates = serde_json::json!({
+        "downloaded_at": {reference.medication_id.clone(): "2026-01-02"},
+    });
+    let old_manifest_path = failed_root.join("manifests/medication-leaflets.json");
+    fs::write(
+        &old_manifest_path,
+        serde_json::to_vec_pretty(&old_dates).expect("manifest precedente valido"),
+    )
+    .expect("manifest precedente scritto");
+    let old_manifest = fs::read(&old_manifest_path).expect("manifest precedente leggibile");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let fi_bytes = b"%PDF-synthetic-fi".to_vec();
+    let rcp_bytes = b"%PDF-synthetic-rcp".to_vec();
+    let (success_result, success_requests) = session.scoped(|| {
+        let mut requests = Vec::new();
+        let result = download_confirmed_leaflets_with(
+            &success_root,
+            std::slice::from_ref(&reference),
+            |url| {
+                requests.push(url.to_owned());
+                if url.ends_with("ts=FI") {
+                    Ok(fi_bytes.clone())
+                } else {
+                    Ok(rcp_bytes.clone())
+                }
+            },
+        )
+        .expect("download sintetico completo");
+        (result, requests)
+    });
+    assert!(success_result.failures.is_empty());
+    let expected_urls = [
+        format!(
+            "{}organizzazione/{}/farmaci/{}/stampati?ts=FI",
+            super::API_ROOT,
+            reference.codice_sis,
+            reference.aic6,
+        ),
+        format!(
+            "{}organizzazione/{}/farmaci/{}/stampati?ts=RCP",
+            super::API_ROOT,
+            reference.codice_sis,
+            reference.aic6,
+        ),
+    ];
+    assert_eq!(success_requests, expected_urls);
+    let success_fi_path = success_root
+        .join("medication-leaflets")
+        .join(&reference.medication_id)
+        .join("foglio-illustrativo.pdf");
+    let success_rcp_path = success_root
+        .join("medication-leaflets")
+        .join(&reference.medication_id)
+        .join("rcp.pdf");
+    assert_eq!(fs::read(&success_fi_path).unwrap(), fi_bytes);
+    assert_eq!(fs::read(&success_rcp_path).unwrap(), rcp_bytes);
+    let success_manifest_path = success_root.join("manifests/medication-leaflets.json");
+    let success_manifest: Value =
+        serde_json::from_slice(&fs::read(&success_manifest_path).unwrap())
+            .expect("manifest date sintetico valido");
+    assert_eq!(
+        success_manifest["downloaded_at"][&reference.medication_id],
+        success_result.downloaded_at[&reference.medication_id]
+    );
+
+    let (failed_result, failed_requests) = session.scoped(|| {
+        let mut requests = Vec::new();
+        let result = download_confirmed_leaflets_with(
+            &failed_root,
+            std::slice::from_ref(&reference),
+            |url| {
+                requests.push(url.to_owned());
+                if url.ends_with("ts=FI") {
+                    Ok(b"%PDF-new-fi".to_vec())
+                } else {
+                    Err("synthetic RCP fetch failure".to_owned())
+                }
+            },
+        )
+        .expect("fallimento singolo incluso nel risultato");
+        (result, requests)
+    });
+    assert_eq!(
+        failed_result.downloaded_at[&reference.medication_id],
+        "2026-01-02"
+    );
+    assert_eq!(failed_result.failures.len(), 1);
+    assert_eq!(failed_result.failures[0].kind, "RCP");
+    assert_eq!(
+        failed_result.failures[0].reason,
+        "synthetic RCP fetch failure"
+    );
+    assert_eq!(failed_requests, expected_urls);
+    assert_eq!(
+        fs::read(failed_target.join("foglio-illustrativo.pdf")).unwrap(),
+        old_leaflet
+    );
+    assert_eq!(fs::read(failed_target.join("rcp.pdf")).unwrap(), old_rcp);
+    assert_eq!(fs::read(old_manifest_path).unwrap(), old_manifest);
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let expected_download_projection = |result: &super::LeafletDownloadResult| {
+        json!({
+            "kind":"data",
+            "value":{
+                "downloaded_at":result.downloaded_at,
+                "failures":{
+                    "kind":"data",
+                    "value":result.failures.iter().map(|failure| json!({
+                        "medication_id":failure.medication_id,
+                        "kind":failure.kind,
+                        "url":failure.url,
+                        "reason":failure.reason,
+                    })).collect::<Vec<_>>(),
+                },
+            },
+        })
+    };
+    let spans_for = |function: &str, parent_id: Option<u64>| {
+        records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && match parent_id {
+                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
+                        None => record.get("parent_call_id") == Some(&Value::Null),
+                    }
+            })
+            .map(|entry| {
+                let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+                let exits = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == function
+                            && record["call_id"].as_u64() == Some(call_id)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+                assert_eq!(exits[0]["outcome"], "returned");
+                assert!(exits[0]["duration_ms"].as_u64().is_some());
+                (entry.clone(), exits[0].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let success_root_spans = spans_for("aifa::download_confirmed_leaflets_with", None);
+    let failed_root_spans = spans_for("aifa::download_confirmed_leaflets_with", None);
+    assert_eq!(success_root_spans.len(), 2);
+    let path_value = |path: &Path| TraceValue::path(path).to_json();
+    let root_span_for_path = |spans: &[(Value, Value)], root: &Path| {
+        spans
+            .iter()
+            .find(|(entry, _)| entry["arguments"][0]["content"] == path_value(root))
+            .cloned()
+            .expect("span root per build_root")
+    };
+    let (success_entry, success_exit) = root_span_for_path(&success_root_spans, &success_root);
+    let (failed_entry, failed_exit) = root_span_for_path(&failed_root_spans, &failed_root);
+    let references_value = super::trace_references(std::slice::from_ref(&reference)).to_json();
+    for (entry, root) in [
+        (&success_entry, &success_root),
+        (&failed_entry, &failed_root),
+    ] {
+        assert_eq!(entry["parent_call_id"], Value::Null);
+        assert_eq!(
+            entry["arguments"],
+            json!([
+                {"name":"build_root", "content":path_value(root)},
+                {"name":"references", "content":references_value},
+                {"name":"network_fetch_closure", "content":{"kind":"omitted", "reason":"unsupported_type"}},
+                {"name":"download_policy", "content":TraceValue::data("replace only complete FI/RCP pairs").to_json()},
+            ])
+        );
+    }
+    assert_eq!(
+        success_exit["result"]["value"]["result"],
+        expected_download_projection(&success_result)
+    );
+    assert_eq!(
+        failed_exit["result"]["value"]["result"],
+        expected_download_projection(&failed_result)
+    );
+
+    for (root_entry, root, result) in [
+        (&success_entry, &success_root, &success_result),
+        (&failed_entry, &failed_root, &failed_result),
+    ] {
+        let root_id = root_entry["call_id"].as_u64().unwrap();
+        let (impl_entry, impl_exit) = child_trace_span(
+            &records,
+            "aifa::download_confirmed_leaflets_with_impl",
+            root_id,
+        );
+        let impl_id = impl_entry["call_id"].as_u64().unwrap();
+        assert_eq!(impl_entry["arguments"][0]["content"], path_value(root));
+        assert_eq!(impl_entry["arguments"][1]["content"], references_value);
+        assert_eq!(
+            impl_entry["arguments"][2]["content"],
+            json!({"kind":"omitted", "reason":"unsupported_type"})
+        );
+        assert_eq!(
+            impl_exit["result"]["value"]["result"],
+            expected_download_projection(result)
+        );
+
+        let fetch_spans = spans_for("aifa::fetch_leaflet_documents_with", Some(impl_id));
+        assert_eq!(fetch_spans.len(), 1);
+        for (fetch_entry, fetch_exit) in fetch_spans {
+            let fetch_id = fetch_entry["call_id"].as_u64().unwrap();
+            assert_eq!(
+                fetch_entry["arguments"],
+                json!([
+                    {"name":"reference", "content":super::trace_reference(&reference).to_json()},
+                    {"name":"fetch_closure", "content":{"kind":"omitted", "reason":"unsupported_type"}},
+                ])
+            );
+            let (fetch_impl_entry, fetch_impl_exit) = child_trace_span(
+                &records,
+                "aifa::fetch_leaflet_documents_with_impl",
+                fetch_id,
+            );
+            let fetch_impl_id = fetch_impl_entry["call_id"].as_u64().unwrap();
+            assert_eq!(fetch_impl_entry["arguments"], fetch_entry["arguments"]);
+            let inner = &fetch_exit["result"]["value"]["result"]["value"];
+            let files = inner["downloaded"].as_object().unwrap();
+            if root == &success_root {
+                assert_eq!(files.len(), 2);
+                assert_eq!(files["foglio-illustrativo.pdf"], json!(fi_bytes));
+                assert_eq!(files["rcp.pdf"], json!(rcp_bytes));
+            } else {
+                assert_eq!(files.len(), 1);
+                assert_eq!(files["foglio-illustrativo.pdf"], json!(b"%PDF-new-fi"));
+            }
+            if result.failures.is_empty() {
+                assert_eq!(inner["failures"]["value"], json!([]));
+            } else {
+                assert_eq!(
+                    inner["failures"]["value"],
+                    json!([{
+                        "medication_id":reference.medication_id,
+                        "kind":"RCP",
+                        "url":format!("{}organizzazione/123/farmaci/456/stampati?ts=RCP", super::API_ROOT),
+                        "reason":"synthetic RCP fetch failure",
+                    }])
+                );
+            }
+            assert_eq!(fetch_impl_exit["result"], fetch_exit["result"]);
+
+            let url_spans = spans_for("aifa::leaflet_document_url", Some(fetch_impl_id));
+            assert_eq!(url_spans.len(), 2);
+            for (url_entry, url_exit) in url_spans {
+                let kind = url_entry["arguments"][1]["content"]["value"]
+                    .as_str()
+                    .expect("tipo documento nella span URL");
+                assert!(matches!(kind, "FI" | "RCP"));
+                let expected_url = format!(
+                    "{}organizzazione/{}/farmaci/{}/stampati?ts={kind}",
+                    super::API_ROOT,
+                    reference.codice_sis,
+                    reference.aic6,
+                );
+                assert_eq!(
+                    url_entry["arguments"],
+                    json!([
+                        {"name":"reference", "content":super::trace_reference(&reference).to_json()},
+                        {"name":"document_kind", "content":TraceValue::data(kind).to_json()},
+                    ])
+                );
+                assert_eq!(
+                    url_exit["result"],
+                    json!({"kind":"data", "value":{"result":super::trace_sensitive_text(&expected_url).to_json()}})
+                );
+            }
+        }
+
+        let temp_spans = spans_for("aifa::write_temporary", Some(impl_id));
+        let date_spans = spans_for("aifa::write_download_dates", Some(impl_id));
+        if root == &success_root {
+            assert_eq!(temp_spans.len(), 2);
+            assert_eq!(date_spans.len(), 1);
+            for (entry, exit) in temp_spans {
+                let temp_id = entry["call_id"].as_u64().unwrap();
+                let path_text = entry["arguments"][0]["content"]["value"]["value"]
+                    .as_str()
+                    .expect("path temporaneo UTF-8");
+                let (expected_path, expected_bytes): (PathBuf, &[u8]) =
+                    if path_text.ends_with(".foglio-illustrativo.pdf.tmp") {
+                        (
+                            success_root
+                                .join("medication-leaflets")
+                                .join(&reference.medication_id)
+                                .join(".foglio-illustrativo.pdf.tmp"),
+                            fi_bytes.as_slice(),
+                        )
+                    } else {
+                        (
+                            success_root
+                                .join("medication-leaflets")
+                                .join(&reference.medication_id)
+                                .join(".rcp.pdf.tmp"),
+                            rcp_bytes.as_slice(),
+                        )
+                    };
+                assert_eq!(entry["arguments"][0]["content"], path_value(&expected_path));
+                assert_eq!(
+                    entry["arguments"][1]["content"],
+                    TraceValue::Data(json!(expected_bytes)).to_json()
+                );
+                let (temp_impl_entry, temp_impl_exit) =
+                    child_trace_span(&records, "aifa::write_temporary_impl", temp_id);
+                assert_eq!(temp_impl_entry["arguments"], entry["arguments"]);
+                assert_eq!(
+                    exit["result"]["value"]["result"],
+                    super::trace_sensitive_text("()").to_json()
+                );
+                assert_eq!(temp_impl_exit["result"], exit["result"]);
+            }
+            let (date_entry, date_exit) = &date_spans[0];
+            let date_id = date_entry["call_id"].as_u64().unwrap();
+            assert_eq!(
+                date_entry["arguments"][0]["content"],
+                path_value(&success_root)
+            );
+            let dates_json = serde_json::json!(success_result.downloaded_at);
+            assert_eq!(
+                date_entry["arguments"][1]["content"],
+                super::trace_json_value(&dates_json).to_json()
+            );
+            let (date_impl_entry, date_impl_exit) =
+                child_trace_span(&records, "aifa::write_download_dates_impl", date_id);
+            assert_eq!(date_impl_entry["arguments"], date_entry["arguments"]);
+            assert_eq!(
+                date_exit["result"]["value"]["result"],
+                super::trace_sensitive_text("()").to_json()
+            );
+            assert_eq!(date_impl_exit["result"], date_exit["result"]);
+        } else {
+            assert!(temp_spans.is_empty());
+            assert!(date_spans.is_empty());
+        }
+    }
+
+    fs::remove_dir_all(directory).expect("pulizia fixture sintetica");
 }
 
 #[test]

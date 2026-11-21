@@ -152,3 +152,16 @@ lettura. Per la configurazione, test dei percorsi relativi e assoluti
 controllano argomenti, risultati e span correlate. Restano fuori espansione
 `~`, percorsi non UTF-8 e il ramo di errore di `resolve_person_path`, perché
 nel caso con campo mancante la validazione si arresta prima della chiamata.
+
+## Download sintetico e helper CLI
+
+Una fixture AIFA senza rete verifica download FI/RCP riuscito e fallimento del
+secondo documento, URL ricevuti dalle callback, span correlate e preservazione
+di file e manifest preesistenti. Non qualifica il servizio remoto né tutti gli
+errori filesystem.
+
+Una fixture DICOM passa un file come directory e verifica l'errore `read_dir`
+e la lista invariata. Restano fuori gli errori di iterazione e di `file_type`.
+Gli helper CLI di parsing registrano stato precedente, argomenti rappresentabili
+e messaggi di errore nei casi verificati; le funzioni mantengono gli stessi
+risultati operativi.

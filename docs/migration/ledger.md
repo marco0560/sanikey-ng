@@ -339,6 +339,13 @@ risoluzione dei percorsi configurazione con fixture; la ricevuta indica i
 rami e i messaggi non esercitati.
 Il gate completo `cargo xtask check` con temporanei isolati e l'audit Codira
 globale sono passati anche per questo batch.
+Un successivo lotto verifica download AIFA con callback sintetiche, errore
+`read_dir` DICOM e helper CLI di parsing; questi ultimi registrano anche stato
+precedente e messaggi di errore rappresentabili. La ricevuta conserva i limiti
+di rete e filesystem dei casi provati.
+Il gate completo `cargo xtask check` con temporanei isolati e l'audit Codira
+globale sono passati; la review dei 30 record non ha rilevato attribuzioni
+false nei casi documentati.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
