@@ -116,3 +116,21 @@ completamento degli assert richiesti dalla revisione ne ha richiesti altri 226.
 Il comando finale è durato circa 6,5 secondi. Non sono tempi separati per ogni
 fase del piano né includono il completamento dell'intero modulo: da soli non
 sono una base sufficiente per ricalcolare la stima complessiva.
+
+## Wrapper, ispezione e parsing
+
+Sul sorgente SHA-256
+`d8efd878ef1d60a2489027b0bab04579df9a49698a25561e46f0a6990f8fd7c8`
+le prove sono state ampliate per `inspect_linux_volume`,
+`validate_linux_volume` e `parse_findmnt_output`: verificano argomenti,
+risultati e correlazione delle span con input sintetici o filesystem locale
+temporaneo. I 17 test mirati passano. Gli otto record precedenti sono stati
+ricollegati al nuovo hash e i tre simboli hanno record individuali; questo
+non qualifica un errore reale di `statvfs` né un supporto USB fisico.
+
+Preparazione e modifica hanno richiesto 156 secondi trascorsi; il comando
+mirato circa 14 secondi, compilazione inclusa. Il modulo ha ora prove
+individuali per le 11 funzioni censite; restano da esaminare nel loro contesto
+closure, macro, rami non esercitati e limitazioni operative. I tempi non sono
+ancora separati per tutte le fasi richieste dal piano e non sostengono da soli
+una nuova stima numerica.

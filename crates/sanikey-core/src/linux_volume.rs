@@ -569,10 +569,29 @@ mod tests {
 
     #[test]
     fn parses_findmnt_json_fields_and_missing_values() {
-        let parsed = parse_findmnt_output(
-            br#"{"filesystems":[{"target":"/media/synthetic","fstype":"exfat","uuid":"FIXTURE-UUID"}]}"#,
-        )
-        .expect("fixture JSON is valid");
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-findmnt-parser-trace-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let valid_bytes =
+            br#"{"filesystems":[{"target":"/media/synthetic","fstype":"exfat","uuid":"FIXTURE-UUID"}]}"#;
+        let empty_bytes = br#"{"filesystems":[]}"#;
+        let invalid_bytes = b"not-json";
+
+        let (parsed, empty, invalid) = session.scoped(|| {
+            (
+                parse_findmnt_output(valid_bytes),
+                parse_findmnt_output(empty_bytes),
+                parse_findmnt_output(invalid_bytes),
+            )
+        });
+        drop(session);
+
+        let parsed = parsed.expect("fixture JSON valido");
 
         assert_eq!(
             parsed.get("target").map(String::as_str),
@@ -580,8 +599,61 @@ mod tests {
         );
         assert_eq!(parsed.get("fstype").map(String::as_str), Some("exfat"));
         assert_eq!(parsed.get("uuid").map(String::as_str), Some("FIXTURE-UUID"));
-        assert!(parse_findmnt_output(br#"{"filesystems":[]}"#).is_none());
-        assert!(parse_findmnt_output(b"not-json").is_none());
+        assert!(empty.is_none());
+        assert!(invalid.is_none());
+
+        let contents = fs::read_to_string(&log_path).expect("log parser sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        let function = "linux_volume::parse_findmnt_output";
+        assert_correlated_spans(&records, function, 3);
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect();
+        let expected_outcomes = [Some("/media/synthetic"), None, None];
+        for (index, (entry, expected_target)) in entries.iter().zip(expected_outcomes).enumerate() {
+            let call_id = entry["call_id"].as_u64().expect("call_id parser");
+            let argument = &entry["arguments"][0];
+            assert_eq!(argument["name"], "findmnt_json");
+            match index {
+                0 => {
+                    assert_eq!(argument["content"]["kind"], "data");
+                    assert_eq!(
+                        argument["content"]["value"]["filesystems"][0]["target"],
+                        "/media/synthetic"
+                    );
+                }
+                1 => {
+                    assert_eq!(argument["content"]["kind"], "data");
+                    assert_eq!(argument["content"]["value"]["filesystems"], json!([]));
+                }
+                2 => {
+                    assert_eq!(argument["content"]["kind"], "data");
+                    assert_eq!(argument["content"]["value"]["value"], "not-json");
+                }
+                _ => unreachable!("tre payload sintetici"),
+            }
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita parser correlata");
+            if let Some(target) = expected_target {
+                assert_eq!(exit["result"]["value"]["target"], target);
+                assert_eq!(exit["result"]["value"]["fstype"], "exfat");
+                assert_eq!(exit["result"]["value"]["uuid"], "FIXTURE-UUID");
+            } else {
+                assert!(exit["result"]["value"].is_null());
+            }
+        }
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
     }
 
     #[test]
@@ -858,8 +930,10 @@ mod tests {
                 .expect("sessione Trace sintetica");
         let target = directory.join("missing-target");
         assert!(!target.exists(), "il target sintetico deve mancare");
+        let configured = config(None, &[]);
+        let image_bytes = 0;
 
-        let result = session.scoped(|| validate_linux_volume(&config(None, &[]), &target, 0));
+        let result = session.scoped(|| validate_linux_volume(&configured, &target, image_bytes));
         drop(session);
 
         let error = result.expect_err("target inesistente rifiutato");
@@ -900,8 +974,54 @@ mod tests {
                     && record["function"] == "linux_volume::validate_linux_volume"
             })
             .expect("uscita validate");
+        let validate_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::validate_linux_volume"
+            })
+            .expect("ingresso validate");
+        let validate_call_id = validate_entry["call_id"]
+            .as_u64()
+            .expect("call_id validate");
+        assert_eq!(validate_exit["call_id"], validate_call_id);
+        assert_eq!(validate_entry["arguments"][0]["name"], "config");
+        assert!(
+            validate_entry["arguments"][0]["content"]["value"]["value"]
+                .as_str()
+                .expect("config tracciata")
+                .contains("config_version: 1")
+        );
+        assert_eq!(validate_entry["arguments"][1]["name"], "target");
+        assert_eq!(
+            validate_entry["arguments"][1]["content"]["value"]["value"],
+            target.to_string_lossy().as_ref()
+        );
+        assert_eq!(validate_entry["arguments"][2]["name"], "image_bytes");
+        assert_eq!(
+            validate_entry["arguments"][2]["content"]["value"],
+            image_bytes
+        );
         assert_eq!(validate_exit["result"]["value"]["outcome"], "failed");
         assert_eq!(validate_exit["result"]["value"]["code"], "usb");
+        assert_eq!(
+            validate_exit["result"]["value"]["message"]["value"]["value"],
+            "il target Linux deve essere una directory esistente"
+        );
+
+        let inspect_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume"
+            })
+            .expect("ingresso inspect annidato");
+        assert_eq!(inspect_entry["parent_call_id"], validate_call_id);
+        assert_eq!(inspect_entry["arguments"][0]["name"], "target");
+        assert_eq!(
+            inspect_entry["arguments"][0]["content"]["value"]["value"],
+            target.to_string_lossy().as_ref()
+        );
 
         fs::remove_file(log_path).expect("rimozione log sintetico");
         fs::remove_dir_all(directory).expect("rimozione directory sintetica");
@@ -946,9 +1066,79 @@ mod tests {
                     && record["function"] == "linux_volume::validate_linux_volume"
             })
             .expect("uscita validate locale");
+        let validate_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::validate_linux_volume"
+            })
+            .expect("ingresso validate locale");
+        let validate_call_id = validate_entry["call_id"]
+            .as_u64()
+            .expect("call_id validate locale");
+        assert_eq!(validate_exit["call_id"], validate_call_id);
+        let arguments = validate_entry["arguments"]
+            .as_array()
+            .expect("argomenti validate locali");
+        assert_eq!(arguments.len(), 3);
+        assert_eq!(arguments[0]["name"], "config");
+        let config_text = arguments[0]["content"]["value"]["value"]
+            .as_str()
+            .expect("config locale classificata");
+        assert!(config_text.contains("min_free_space_mb: 0"));
+        assert!(config_text.contains("require_exfat: false"));
+        assert_eq!(arguments[1]["name"], "target");
+        assert_eq!(
+            arguments[1]["content"]["value"]["value"],
+            directory.to_string_lossy().as_ref()
+        );
+        assert_eq!(arguments[2]["name"], "image_bytes");
+        assert_eq!(arguments[2]["content"]["value"], 0);
         assert_eq!(validate_exit["result"]["value"]["outcome"], "succeeded");
         assert_eq!(
+            validate_exit["result"]["value"]["filesystem"],
+            json!(info.filesystem)
+        );
+        assert_eq!(validate_exit["result"]["value"]["uuid"], json!(info.uuid));
+        assert_eq!(
             validate_exit["result"]["value"]["available_bytes"],
+            info.available_bytes
+        );
+        assert_eq!(
+            validate_exit["result"]["value"]["mount_target"],
+            json!(
+                info.mount_target
+                    .as_ref()
+                    .map(|path| crate::logging::TraceValue::path(path).to_json())
+            )
+        );
+
+        let inspect_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume"
+            })
+            .expect("ingresso inspect locale");
+        assert_eq!(inspect_entry["parent_call_id"], validate_call_id);
+        assert_eq!(
+            inspect_entry["arguments"][0]["content"]["value"]["value"],
+            directory.to_string_lossy().as_ref()
+        );
+        let inspect_call_id = inspect_entry["call_id"]
+            .as_u64()
+            .expect("call_id inspect locale");
+        let inspect_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::inspect_linux_volume"
+                    && record["call_id"] == inspect_call_id
+            })
+            .expect("uscita inspect locale correlata");
+        assert_eq!(inspect_exit["result"]["value"]["outcome"], "succeeded");
+        assert_eq!(
+            inspect_exit["result"]["value"]["available_bytes"],
             info.available_bytes
         );
 
@@ -1004,18 +1194,48 @@ mod tests {
             .map(|line| serde_json::from_str(line).expect("record JSON"))
             .collect();
         assert_correlated_spans(&records, "linux_volume::calculate_available_bytes", 3);
+        assert_correlated_spans(&records, "linux_volume::inspect_linux_volume", 1);
         assert!(contents.contains("\"name\":\"f_frsize\""));
         assert!(contents.contains("\"value\":1024"));
         assert!(contents.contains("\"available_bytes\":5120"));
         assert!(contents.contains("\"value\":0"));
         assert!(contents.contains("\"available_bytes\":12288"));
+        let inspect_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume"
+            })
+            .expect("ingresso inspect_linux_volume");
+        assert_eq!(inspect_entry["arguments"][0]["name"], "target");
+        assert_eq!(
+            inspect_entry["arguments"][0]["content"]["value"]["value"],
+            directory.to_string_lossy().as_ref()
+        );
+        let inspect_call_id = inspect_entry["call_id"]
+            .as_u64()
+            .expect("call_id inspect sintetico");
         let inspect_exit = records
             .iter()
             .find(|record| {
                 record["type"] == "function_exit"
                     && record["function"] == "linux_volume::inspect_linux_volume"
+                    && record["call_id"] == inspect_call_id
             })
-            .expect("uscita inspect_linux_volume");
+            .expect("uscita inspect_linux_volume correlata");
+        assert_eq!(inspect_exit["result"]["value"]["outcome"], "succeeded");
+        assert_eq!(
+            inspect_exit["result"]["value"]["available_bytes"],
+            inspected.available_bytes
+        );
+        assert_eq!(
+            inspect_exit["result"]["value"]["filesystem"],
+            json!(inspected.filesystem)
+        );
+        assert_eq!(
+            inspect_exit["result"]["value"]["uuid"],
+            json!(inspected.uuid)
+        );
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_bfree"].is_number());
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_frsize"].is_number());
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_bsize"].is_number());
