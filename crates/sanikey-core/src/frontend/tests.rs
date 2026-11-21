@@ -331,6 +331,52 @@ fn synthetic_trace_captures_frontend_inputs_outputs_and_native_paths_while_event
 }
 
 #[test]
+fn failed_frontend_build_trace_preserves_error_code_and_redacted_message() {
+    use crate::logging::trace_sensitive_text;
+
+    let directory = TestDirectory::new();
+    let build_blocker = directory.path().join("api_key=synthetic-build-secret");
+    fs::write(&build_blocker, b"synthetic file blocks build directory")
+        .expect("file sintetico che blocca la directory");
+    let mut config = person(directory.path());
+    config.local_build = build_blocker;
+
+    let (result, log, entries) = traced(&directory, || build_frontend(&config));
+    let error = result.expect_err("build frontend rifiutata dal file sintetico");
+    assert_eq!(error.code().as_str(), "configuration");
+    assert!(
+        error
+            .message()
+            .contains("impossibile creare la directory frontend")
+    );
+    assert!(!log.contains("synthetic-build-secret"));
+
+    let (enter, exit) = function_span(&entries, "frontend::build_frontend");
+    assert_eq!(enter["arguments"][0]["name"], "person");
+    let output = &exit["result"]["value"]["output"];
+    assert_eq!(output["kind"], "data");
+    assert_eq!(output["value"]["state"], "failed");
+    assert_eq!(output["value"]["code"], "configuration");
+    assert_eq!(
+        output["value"]["message"],
+        trace_sensitive_text(error.message()).to_json()
+    );
+    assert!(
+        output["value"]["message"]
+            .to_string()
+            .contains("secret_omitted")
+    );
+    assert_ne!(output, &serde_json::json!({"kind":"data", "value":null}));
+
+    let (_, create_directory_exit) = function_span(&entries, "frontend::create_directory");
+    assert_eq!(
+        create_directory_exit["result"]["value"]["output"]["value"]["state"],
+        "failed"
+    );
+    let _ = function_span(&entries, "frontend::filesystem_error");
+}
+
+#[test]
 fn synthetic_trace_records_complete_render_and_escape_calls() {
     use crate::logging::{trace_json_value, trace_sensitive_text};
 

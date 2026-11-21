@@ -41,7 +41,8 @@ macro_rules! trace_frontend_call {
         let trace = trace_current(Component::Core, $function, || {
             vec![$($field),*]
         });
-        let result = $body;
+        let operation = &mut || $body;
+        let result = operation();
         if let Some(trace) = trace {
             let output = $output(&result);
             let _ = trace.finish(TraceValue::Data(json!({
@@ -86,7 +87,7 @@ fn person_trace(person: &PersonConfig) -> TraceValue {
 
 fn frontend_result_trace(result: &Result<FrontendResult, OperationError>) -> TraceValue {
     let Some(result) = result.as_ref().ok() else {
-        return TraceValue::Data(json!(null));
+        return TraceValue::Data(trace_operation_result(result));
     };
     TraceValue::Data(json!({
         "web_dir": TraceValue::path(&result.web_dir).to_json(),

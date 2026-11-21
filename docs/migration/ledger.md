@@ -241,6 +241,13 @@ restano da verificare. `cargo xtask check` e audit Codira sui file supportati
 sono superati. Il secondo campione previsto è il frontend condiviso,
 con esecuzione Linux; è stata individuata una proiezione dell'errore di build
 che richiede una riproduzione mirata e un'eventuale correzione.
+Il difetto è stato riprodotto: la propagazione anticipata dell'errore lasciava
+incompleta la span. La macro conclude ora la span e il frontend registra codice
+e messaggio dell'errore; il [campione frontend](verification/2026-11-21-log-frontend-errors.md)
+riporta prove, hash e limiti. Sono stati rivalidati gli otto record esistenti.
+Il primo gate ha rilevato un lint sulla chiamata immediata della closure; dopo
+la correzione, `cargo xtask check` è superato. Audit Codira senza risultati
+sui file supportati; il test browser Chromium rimane ignorato.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

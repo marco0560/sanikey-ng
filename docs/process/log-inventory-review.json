@@ -125,60 +125,60 @@
       "evidence_sha256": "c6a14c7107f5fbd08a21c2cd05e5a8d8030ceb535fe77aedbf6c68e80029b3e9"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:23",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:23",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_render_and_escape_calls confronta argomenti e risultati rappresentabili di render_template, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:25",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:25",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_render_and_escape_calls confronta argomenti e risultati rappresentabili di escape_html, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:27",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:27",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di create_directory, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:29",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:29",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di write_text, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:31",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:31",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di write_bytes, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:34",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:34",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di copy_file, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:36",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:36",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di filesystem_error, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "9402fb8eab2ae8ce781dda323666c653e7acb0e87cd506adc2f61e45eb60af59"
+      "evidence_sha256": "d1adb999da57d2315f6f6d819b8ef0d581736533467bdd22329b68be6585bcab"
     },
     {
       "id": "crates/sanikey-core/src/usb_image.rs#818a10675d03a178b4e5bef47fd5f165fef64d3b3b24c6a9b6376bb2ba7f112c:58",
@@ -1256,8 +1256,8 @@
       "evidence_sha256": "245258a54d965d811571f409d9835d5ac2b70066d86ad0ab603062057dcb3883"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95:21",
-      "source_sha256": "79c8418864fbe1c2483151cd8fcee8a2f6bf73aa3339ae983393fd468c750a95",
+      "id": "crates/sanikey-core/src/frontend.rs#e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014:21",
+      "source_sha256": "e9c2ad8a620ffe21d7a0f2b4d26779f427d2075032274784f44bf2f6299c9014",
       "status": "covered",
       "evidence": "trace_frontend_build::frontend_build_traces_complete_person_paths_and_omits_copied_image_bytes confronta argomenti e risultati nel caso sintetico riuscito, call_id, durata e copia dello sfondo.",
       "evidence_file": "crates/sanikey-core/tests/trace_frontend_build.rs",
