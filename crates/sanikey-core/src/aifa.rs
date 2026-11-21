@@ -2299,7 +2299,7 @@ where
         || query.is_some_and(text_contains_identified_secret);
     let mut payload_has_secret = false;
     trace_aifa_call!(
-        "aifa::lookup_candidate_search_with",
+        "aifa::lookup_candidate_search_with_classification",
         [
             TraceField::new("medication", trace_medication(medication)),
             TraceField::new(

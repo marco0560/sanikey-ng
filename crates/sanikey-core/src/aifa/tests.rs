@@ -923,7 +923,7 @@ fn synthetic_trace_captures_aifa_request_and_pdf_bytes_but_events_stay_terse() {
 
         let log = fs::read_to_string(log_path).expect("log sintetico");
         if level == Level::Trace {
-            assert!(log.contains("aifa::lookup_candidate_search_with"));
+            assert!(log.contains("aifa::lookup_candidate_search_with_classification"));
             assert!(log.contains("aifa::lookup_queries"));
             assert!(log.contains("aifa::catalog_request"));
             assert!(log.contains("formadosaggio/ricerca?query=Synthetic+Private+Medication"));
@@ -1653,7 +1653,7 @@ fn derived_search_results_and_pdf_flows_keep_secret_provenance() {
         .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
         .collect::<Vec<_>>();
     for function in [
-        "aifa::lookup_candidate_search_with",
+        "aifa::lookup_candidate_search_with_classification",
         "aifa::lookup_candidate_search_with_impl",
         "aifa::candidates_from_payload",
         "aifa::candidates_from_payload_impl",
@@ -1675,7 +1675,8 @@ fn derived_search_results_and_pdf_flows_keep_secret_provenance() {
         let (entry, exit) = assert_trace_span(&records, function);
         if !matches!(
             function,
-            "aifa::lookup_candidate_search_with" | "aifa::lookup_candidate_search_with_impl"
+            "aifa::lookup_candidate_search_with_classification"
+                | "aifa::lookup_candidate_search_with_impl"
         ) {
             assert!(
                 entry["arguments"].to_string().contains("secret_omitted"),
@@ -1691,7 +1692,7 @@ fn derived_search_results_and_pdf_flows_keep_secret_provenance() {
         .iter()
         .find(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "aifa::lookup_candidate_search_with"
+                && record["function"] == "aifa::lookup_candidate_search_with_classification"
         })
         .expect("argomenti ricerca AIFA");
     assert!(
@@ -1715,6 +1716,167 @@ fn derived_search_results_and_pdf_flows_keep_secret_provenance() {
     assert!(!log.contains("Ordinary candidate title before redaction"));
     assert!(!log.contains("synthetic-derived-search-secret"));
     assert!(!log.contains("synthetic-derived-pdf-secret"));
+    fs::remove_dir_all(directory).expect("pulizia log sintetico");
+}
+
+#[test]
+fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let medication = Medication {
+        id: "drug-trace-safe".into(),
+        name: "Farmaco sintetico".into(),
+        active_ingredient: Some("Principio attivo".into()),
+        form: Some("capsule".into()),
+        strength_per_unit: Some("10 mg".into()),
+    };
+    let query = "Farmaco sintetico";
+    let payload = response_with_candidates(vec![candidate(
+        "Farmaco sintetico",
+        &["Principio attivo"],
+        "capsule",
+        "10 mg",
+        123,
+    )]);
+
+    let (search, payload_has_secret) = session.scoped(|| {
+        super::lookup_candidate_search_with_classification(&medication, Some(query), |path| {
+            assert_eq!(path, "formadosaggio/ricerca?query=Farmaco+sintetico&page=0");
+            Some(payload.clone())
+        })
+    });
+    assert!(!payload_has_secret);
+    let search = search.expect("ricerca sintetica disponibile");
+    assert_eq!(search.exact.len(), 1);
+    assert!(search.review.is_empty());
+    assert_eq!(search.all_candidates.len(), 1);
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    let (search_entry, search_exit) = assert_trace_span(
+        &records,
+        "aifa::lookup_candidate_search_with_classification",
+    );
+    let (impl_entry, impl_exit) =
+        assert_trace_span(&records, "aifa::lookup_candidate_search_with_impl");
+    let (payload_entry, payload_exit) =
+        assert_trace_span(&records, "aifa::candidates_from_payload");
+    let (payload_impl_entry, payload_impl_exit) =
+        assert_trace_span(&records, "aifa::candidates_from_payload_impl");
+
+    let search_call_id = search_entry["call_id"].as_u64().expect("call_id ricerca");
+    let impl_call_id = impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id ricerca interna");
+    let payload_call_id = payload_entry["call_id"].as_u64().expect("call_id parser");
+    assert_eq!(search_entry["parent_call_id"], Value::Null);
+    assert_eq!(impl_entry["parent_call_id"].as_u64(), Some(search_call_id));
+    assert_eq!(payload_entry["parent_call_id"].as_u64(), Some(impl_call_id));
+    assert_eq!(
+        payload_impl_entry["parent_call_id"].as_u64(),
+        Some(payload_call_id)
+    );
+    assert_eq!(search_exit["call_id"].as_u64(), Some(search_call_id));
+    assert_eq!(impl_exit["call_id"].as_u64(), Some(impl_call_id));
+    assert_eq!(payload_exit["call_id"].as_u64(), Some(payload_call_id));
+
+    let medication_value = json!({
+        "kind":"data",
+        "value":{
+            "id":"drug-trace-safe",
+            "name":"Farmaco sintetico",
+            "active_ingredient":"Principio attivo",
+            "form":"capsule",
+            "strength_per_unit":"10 mg",
+        }
+    });
+    let query_value = json!({
+        "kind":"data",
+        "value":{
+            "format":"text_redacted_known_secret_assignments",
+            "value":"Farmaco sintetico"
+        }
+    });
+    assert_eq!(
+        search_entry["arguments"],
+        json!([
+            {"name":"medication", "content":medication_value},
+            {"name":"query", "content":query_value},
+            {
+                "name":"fetch_json_closure",
+                "content":{"kind":"omitted", "reason":"unsupported_type"}
+            },
+            {
+                "name":"http_transport_internals",
+                "content":{"kind":"omitted", "reason":"external_component"}
+            }
+        ])
+    );
+    assert_eq!(
+        impl_entry["arguments"],
+        json!([
+            {"name":"medication", "content":medication_value},
+            {"name":"query", "content":query_value},
+            {
+                "name":"fetch_json_closure",
+                "content":{"kind":"omitted", "reason":"unsupported_type"}
+            }
+        ])
+    );
+    let payload_value = json!({"kind":"data", "value":payload});
+    for entry in [payload_entry, payload_impl_entry] {
+        assert_eq!(
+            entry["arguments"],
+            json!([{"name":"aifa_json_payload", "content":payload_value}])
+        );
+    }
+
+    let traced_candidate = json!({
+        "kind":"data",
+        "value":{
+            "title":"Farmaco sintetico",
+            "codice_sis":"123",
+            "aic6":"1123",
+            "active_ingredients":["Principio attivo"],
+            "form":"capsule",
+            "strength":"10 mg",
+            "company":null,
+            "atc":[],
+            "routes":[],
+            "packages":[],
+            "mismatches":[],
+        }
+    });
+    let traced_candidates = json!({"kind":"data", "value":[traced_candidate]});
+    for exit in [payload_exit, payload_impl_exit] {
+        assert_eq!(
+            exit["result"],
+            json!({"kind":"data", "value":{"result":traced_candidates}})
+        );
+    }
+    let traced_search = json!({
+        "kind":"data",
+        "value":{
+            "exact":traced_candidates,
+            "review":{"kind":"data", "value":[]},
+            "all_candidates":traced_candidates,
+        }
+    });
+    for exit in [search_exit, impl_exit] {
+        assert_eq!(
+            exit["result"],
+            json!({"kind":"data", "value":{"result":traced_search}})
+        );
+    }
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
 }
 
@@ -2032,7 +2194,7 @@ fn aifa_parser_and_matching_helpers_omit_results_derived_from_identified_secrets
         "aifa::lookup_queries",
         "aifa::catalog_request",
         "aifa::lookup_candidate_search_with_impl",
-        "aifa::lookup_candidate_search_with",
+        "aifa::lookup_candidate_search_with_classification",
     ] {
         let (entry, exit) = assert_trace_span(&records, function);
         assert!(

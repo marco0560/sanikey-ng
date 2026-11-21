@@ -528,6 +528,538 @@ fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace
 }
 
 #[test]
+fn validation_primitives_trace_inputs_successes_errors_ids_and_durations() {
+    use super::validation::{
+        optional_bool, optional_choice, optional_color, optional_float, optional_nullable_string,
+        optional_positive_integer, optional_short_string, optional_string, optional_string_list,
+    };
+    use crate::operation::OperationError;
+
+    let directory = trace_directory();
+    let (session, path) =
+        Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let table_with =
+        |field: &str, value: toml::Value| toml::Table::from_iter([(field.to_owned(), value)]);
+    let string_table =
+        |field: &str, value: &str| table_with(field, toml::Value::String(value.to_owned()));
+    let valid_tables = [
+        string_table("text", "  dato sintetico  "),
+        string_table("nullable", " UUID-SYNTHETIC "),
+        table_with("flag", toml::Value::Boolean(true)),
+        table_with("limit", toml::Value::Integer(12)),
+        string_table("mode", "compact"),
+        string_table("color", "#aB12cD"),
+        string_table("subtitle", "  Titolo sintetico  "),
+        table_with("opacity", toml::Value::Float(0.75)),
+        table_with(
+            "patterns",
+            toml::Value::Array(vec![
+                toml::Value::String("  **/*.pdf  ".to_owned()),
+                toml::Value::String(" referti ".to_owned()),
+            ]),
+        ),
+    ];
+    let invalid_tables = [
+        string_table("text", "  "),
+        table_with("nullable", toml::Value::Integer(7)),
+        string_table("flag", "true"),
+        table_with("limit", toml::Value::Integer(0)),
+        string_table("mode", "unsupported"),
+        string_table("color", "#12"),
+        string_table("subtitle", &"x".repeat(121)),
+        table_with("opacity", toml::Value::Float(1.5)),
+        table_with(
+            "patterns",
+            toml::Value::Array(vec![
+                toml::Value::String("valido".to_owned()),
+                toml::Value::String(String::new()),
+            ]),
+        ),
+    ];
+
+    session.scoped(|| {
+        assert_eq!(
+            optional_string(
+                &valid_tables[0],
+                "text",
+                "[trace.validation.string]",
+                Some("fallback")
+            ),
+            Ok(Some("dato sintetico".to_owned()))
+        );
+        assert!(
+            optional_string(
+                &invalid_tables[0],
+                "text",
+                "[trace.validation.string.invalid]",
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_nullable_string(&valid_tables[1], "nullable", "[trace.validation.nullable]"),
+            Ok(Some("UUID-SYNTHETIC".to_owned()))
+        );
+        assert!(
+            optional_nullable_string(
+                &invalid_tables[1],
+                "nullable",
+                "[trace.validation.nullable.invalid]"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_bool(&valid_tables[2], "flag", "[trace.validation.bool]", false),
+            Ok(true)
+        );
+        assert!(
+            optional_bool(
+                &invalid_tables[2],
+                "flag",
+                "[trace.validation.bool.invalid]",
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_positive_integer(&valid_tables[3], "limit", "[trace.validation.integer]", 1),
+            Ok(12)
+        );
+        assert!(
+            optional_positive_integer(
+                &invalid_tables[3],
+                "limit",
+                "[trace.validation.integer.invalid]",
+                1
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_choice(
+                &valid_tables[4],
+                "mode",
+                "[trace.validation.choice]",
+                &["compact", "comfortable"],
+                "comfortable"
+            ),
+            Ok("compact".to_owned())
+        );
+        assert!(
+            optional_choice(
+                &invalid_tables[4],
+                "mode",
+                "[trace.validation.choice.invalid]",
+                &["compact", "comfortable"],
+                "comfortable"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_color(
+                &valid_tables[5],
+                "color",
+                "[trace.validation.color]",
+                "#ffffff"
+            ),
+            Ok("#ab12cd".to_owned())
+        );
+        assert!(
+            optional_color(
+                &invalid_tables[5],
+                "color",
+                "[trace.validation.color.invalid]",
+                "#ffffff"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_short_string(
+                &valid_tables[6],
+                "subtitle",
+                "[trace.validation.short]",
+                "default"
+            ),
+            Ok("Titolo sintetico".to_owned())
+        );
+        assert!(
+            optional_short_string(
+                &invalid_tables[6],
+                "subtitle",
+                "[trace.validation.short.invalid]",
+                "default"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_float(
+                &valid_tables[7],
+                "opacity",
+                "[trace.validation.float]",
+                0.5,
+                0.0,
+                1.0
+            ),
+            Ok(0.75)
+        );
+        assert!(
+            optional_float(
+                &invalid_tables[7],
+                "opacity",
+                "[trace.validation.float.invalid]",
+                0.5,
+                0.0,
+                1.0
+            )
+            .is_err()
+        );
+        assert_eq!(
+            optional_string_list(&valid_tables[8], "patterns", "[trace.validation.list]"),
+            Ok(vec!["**/*.pdf".to_owned(), "referti".to_owned()])
+        );
+        assert!(
+            optional_string_list(
+                &invalid_tables[8],
+                "patterns",
+                "[trace.validation.list.invalid]"
+            )
+            .is_err()
+        );
+    });
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let debug_argument = |name: &str, value: String| {
+        json!({
+            "name":name,
+            "content":{"kind":"data", "value":{"format":"rust_debug", "value":value}}
+        })
+    };
+    let table_argument = |table: &toml::Table| json!({"name":"table", "content":super::trace::trace_toml_table(table).to_json()});
+    let assert_span = |function: &str,
+                       context: &str,
+                       table: &toml::Table,
+                       expected_prefix: &[Value],
+                       expected_success: Option<String>,
+                       expected_error: Option<&str>| {
+        let mut expected_arguments = expected_prefix.to_vec();
+        expected_arguments.push(table_argument(table));
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == Value::Array(expected_arguments.clone())
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "una span per {function} {context}");
+        let entry = entries[0];
+        assert_eq!(entry["parent_call_id"], Value::Null);
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == call_id
+            })
+            .collect();
+        assert_eq!(
+            exits.len(),
+            1,
+            "una uscita correlata per {function}#{call_id}"
+        );
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        let result = exits[0]["result"]["value"]["value"]
+            .as_str()
+            .expect("risultato rust_debug");
+        if let Some(expected_success) = expected_success {
+            assert_eq!(result, expected_success, "risultato {function}");
+            assert!(result.starts_with("Ok("));
+        } else {
+            assert!(result.starts_with("Err("), "risultato di errore {function}");
+            assert!(
+                result.contains(expected_error.expect("errore atteso")),
+                "messaggio di errore {function}"
+            );
+        }
+        assert_eq!(
+            exits[0]["result"]["value"]["native_paths"],
+            json!({"kind":"data", "value":[]})
+        );
+        call_id
+    };
+    let expected_prefix = |field: &str, context: &str, tail: Vec<Value>| {
+        let mut arguments = vec![
+            debug_argument("field", format!("{field:#?}")),
+            debug_argument("context", format!("{context:#?}")),
+        ];
+        arguments.extend(tail);
+        arguments
+    };
+    let no_tail = Vec::new();
+    let default_string = Some("fallback");
+    let choices = ["compact", "comfortable"];
+    let mut ids = Vec::new();
+
+    for (table, context, default_debug, result, error) in [
+        (
+            &valid_tables[0],
+            "[trace.validation.string]",
+            format!("{default_string:#?}"),
+            Some(format!(
+                "{:#?}",
+                Ok::<_, OperationError>(Some("dato sintetico".to_owned()))
+            )),
+            None,
+        ),
+        (
+            &invalid_tables[0],
+            "[trace.validation.string.invalid]",
+            format!("{:#?}", None::<&str>),
+            None,
+            Some("stringa non vuota"),
+        ),
+    ] {
+        let tail = vec![debug_argument("default", default_debug)];
+        ids.push(assert_span(
+            "config::validation::optional_string",
+            context,
+            table,
+            &expected_prefix("text", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[1],
+            "[trace.validation.nullable]",
+            Some(format!(
+                "{:#?}",
+                Ok::<_, OperationError>(Some("UUID-SYNTHETIC".to_owned()))
+            )),
+            None,
+        ),
+        (
+            &invalid_tables[1],
+            "[trace.validation.nullable.invalid]",
+            None,
+            Some("stringa non vuota o nullo"),
+        ),
+    ] {
+        ids.push(assert_span(
+            "config::validation::optional_nullable_string",
+            context,
+            table,
+            &expected_prefix("nullable", context, no_tail.clone()),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[2],
+            "[trace.validation.bool]",
+            Some(format!("{:#?}", Ok::<_, OperationError>(true))),
+            None,
+        ),
+        (
+            &invalid_tables[2],
+            "[trace.validation.bool.invalid]",
+            None,
+            Some("deve essere booleano"),
+        ),
+    ] {
+        let tail = vec![debug_argument("default", format!("{:#?}", false))];
+        ids.push(assert_span(
+            "config::validation::optional_bool",
+            context,
+            table,
+            &expected_prefix("flag", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[3],
+            "[trace.validation.integer]",
+            Some(format!("{:#?}", Ok::<_, OperationError>(12_i64))),
+            None,
+        ),
+        (
+            &invalid_tables[3],
+            "[trace.validation.integer.invalid]",
+            None,
+            Some("intero positivo"),
+        ),
+    ] {
+        let tail = vec![debug_argument("default", format!("{:#?}", 1_i64))];
+        ids.push(assert_span(
+            "config::validation::optional_positive_integer",
+            context,
+            table,
+            &expected_prefix("limit", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[4],
+            "[trace.validation.choice]",
+            Some(format!(
+                "{:#?}",
+                Ok::<_, OperationError>("compact".to_owned())
+            )),
+            None,
+        ),
+        (
+            &invalid_tables[4],
+            "[trace.validation.choice.invalid]",
+            None,
+            Some("uno tra"),
+        ),
+    ] {
+        let tail = vec![
+            debug_argument("choices", format!("{choices:#?}")),
+            debug_argument("default", format!("{:#?}", "comfortable")),
+        ];
+        ids.push(assert_span(
+            "config::validation::optional_choice",
+            context,
+            table,
+            &expected_prefix("mode", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[5],
+            "[trace.validation.color]",
+            Some(format!(
+                "{:#?}",
+                Ok::<_, OperationError>("#ab12cd".to_owned())
+            )),
+            None,
+        ),
+        (
+            &invalid_tables[5],
+            "[trace.validation.color.invalid]",
+            None,
+            Some("colore #rrggbb"),
+        ),
+    ] {
+        let tail = vec![debug_argument("default", format!("{:#?}", "#ffffff"))];
+        ids.push(assert_span(
+            "config::validation::optional_color",
+            context,
+            table,
+            &expected_prefix("color", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[6],
+            "[trace.validation.short]",
+            Some(format!(
+                "{:#?}",
+                Ok::<_, OperationError>("Titolo sintetico".to_owned())
+            )),
+            None,
+        ),
+        (
+            &invalid_tables[6],
+            "[trace.validation.short.invalid]",
+            None,
+            Some("al massimo 120"),
+        ),
+    ] {
+        let tail = vec![debug_argument("default", format!("{:#?}", "default"))];
+        ids.push(assert_span(
+            "config::validation::optional_short_string",
+            context,
+            table,
+            &expected_prefix("subtitle", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[7],
+            "[trace.validation.float]",
+            Some(format!("{:#?}", Ok::<_, OperationError>(0.75_f64))),
+            None,
+        ),
+        (
+            &invalid_tables[7],
+            "[trace.validation.float.invalid]",
+            None,
+            Some("tra 0 e 1"),
+        ),
+    ] {
+        let tail = vec![
+            debug_argument("default", format!("{:#?}", 0.5_f64)),
+            debug_argument("minimum", format!("{:#?}", 0.0_f64)),
+            debug_argument("maximum", format!("{:#?}", 1.0_f64)),
+        ];
+        ids.push(assert_span(
+            "config::validation::optional_float",
+            context,
+            table,
+            &expected_prefix("opacity", context, tail),
+            result,
+            error,
+        ));
+    }
+    for (table, context, result, error) in [
+        (
+            &valid_tables[8],
+            "[trace.validation.list]",
+            Some(format!(
+                "{:#?}",
+                Ok::<_, OperationError>(vec!["**/*.pdf".to_owned(), "referti".to_owned()])
+            )),
+            None,
+        ),
+        (
+            &invalid_tables[8],
+            "[trace.validation.list.invalid]",
+            None,
+            Some("solo stringhe non vuote"),
+        ),
+    ] {
+        ids.push(assert_span(
+            "config::validation::optional_string_list",
+            context,
+            table,
+            &expected_prefix("patterns", context, no_tail.clone()),
+            result,
+            error,
+        ));
+    }
+
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 18, "call_id distinti per tutte le span");
+    fs::remove_file(path).expect("rimozione log Trace");
+    fs::remove_dir(directory).expect("rimozione directory Trace");
+}
+
+#[test]
 fn rejected_secret_like_toml_fields_are_redacted_without_losing_other_values() {
     let directory = trace_directory();
     let (session, path) =

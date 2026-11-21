@@ -236,12 +236,15 @@ fn function_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'a Va
         .collect();
     assert_eq!(enters.len(), 1, "ingresso univoco di {function}");
     let enter = enters[0];
+    let call_id = enter["call_id"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("call_id ingresso non numerico: {function}"));
     let exits: Vec<_> = records
         .iter()
         .filter(|record| {
             record["type"] == "function_exit"
                 && record["function"] == function
-                && record["call_id"] == enter["call_id"]
+                && record["call_id"].as_u64() == Some(call_id)
         })
         .collect();
     assert_eq!(exits.len(), 1, "uscita correlata di {function}");

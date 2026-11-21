@@ -55,3 +55,23 @@ Le fixture JSON AIFA ora comprendono anche JSON invalido e risposta non oggetto,
 con controlli su stage, body e span. Rimane non riprodotto il fallimento di
 lettura del body; i casi non richiedono rete. Le prove individuali e
 contestuali sono riportate nel registro con i rispettivi hash.
+
+## Validatori e ricerca sintetica
+
+Un test batch esercita a Trace nove primitive di validazione della
+configurazione, con un successo e un errore sintetici per ciascuna, argomenti,
+risultati, `call_id` numerici e durata. Non dimostra tutti i rami né il livello
+Events; l'oracolo della tabella riusa il proiettore TOML di produzione.
+
+Un primo tentativo della suite di configurazione ha fallito la pulizia di una
+directory temporanea non vuota durante esecuzioni concorrenti. La stessa suite
+è poi passata usando un `TMPDIR` dedicato; la causa precisa non è stata
+accertata.
+
+Per AIFA una fixture senza rete verifica i dati rappresentabili e la gerarchia
+della ricerca sintetica, complementando il caso con dati sensibili. La span di
+`lookup_candidate_search_with_classification` è stata rinominata per usare il
+nome della funzione effettiva. La prova non qualifica il wrapper pubblico con
+trasporto reale. Per DICOM il controllo della correlazione delle span richiede
+ora un `call_id` numerico; sette invocazioni di macro hanno prove contestuali
+limitate ai casi dei rispettivi test.

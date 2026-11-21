@@ -305,6 +305,13 @@ collegate nel registro. Restano distinti il fallimento di lettura del body
 AIFA, le prestazioni del log DICOM su cataloghi grandi e le prove reali.
 `cargo xtask check` e audit Codira sui file supportati sono passati per questo
 lotto; il registro mantiene i limiti di ciascuna prova.
+Un successivo batch verifica nove primitive di validazione a Trace e una
+ricerca AIFA sintetica con dati rappresentabili; una span AIFA è stata
+rinominata per corrispondere alla funzione effettiva. Sette invocazioni macro
+DICOM sono state revisionate nel contesto. La ricevuta conserva i limiti e un
+fallimento di pulizia temporanea seguito da riesecuzione isolata riuscita.
+`cargo xtask check` con `TMPDIR` dedicato e audit Codira globale sono passati;
+le prove rimangono limitate ai casi sintetici riportati nella ricevuta.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

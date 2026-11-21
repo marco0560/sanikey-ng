@@ -40,6 +40,12 @@ consente da solo di ricavare un denominatore Linux affidabile. I tempi dei due
 campioni non sono ancora completi e separati per fase: l'intervallo 40–110 ore
 resta preliminare e a bassa confidenza, senza aggiornamento numerico.
 
+Un successivo censimento dello stesso giorno, dopo i lotti AIFA, DICOM e
+configurazione, riporta 3.329 voci: 2.969 `unreviewed`, 341 `covered` e 19
+`exception`. La vista contiene 1.117 gruppi, di cui 1.056 con almeno una voce
+pendente. Anche questo riferimento include sistemi diversi da Linux e rimane
+soggetto ai limiti di classificazione `cfg` descritti sopra.
+
 ## Unità di revisione e identità
 
 - L'unità principale di revisione è la funzione o il metodo dichiarato nel
