@@ -24,6 +24,36 @@ pub struct LinuxVolumeInfo {
     pub available_bytes: u64,
 }
 
+fn findmnt_command(target: &Path) -> Command {
+    let program = "findmnt";
+    let fixed_args = ["--json", "--output", "TARGET,FSTYPE,UUID", "--target"];
+    let argv = || {
+        let mut arguments = fixed_args
+            .iter()
+            .map(|argument| json!(argument))
+            .collect::<Vec<_>>();
+        arguments.push(TraceValue::path(target).to_json());
+        Value::Array(arguments)
+    };
+    let trace = trace_current(Component::Core, "linux_volume::findmnt_command", || {
+        vec![
+            TraceField::new("target", TraceValue::path(target)),
+            TraceField::new("program", TraceValue::Data(json!(program))),
+            TraceField::new("argv", TraceValue::Data(argv())),
+        ]
+    });
+
+    let mut command = Command::new(program);
+    command.args(fixed_args).arg(target);
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "program": program,
+            "argv": argv(),
+        })));
+    }
+    command
+}
+
 /// Legge spazio libero e, quando `findmnt` è disponibile, i metadati del mount.
 ///
 /// La funzione richiede un target già esistente e non crea directory né scrive
@@ -39,12 +69,7 @@ pub fn inspect_linux_volume(target: &Path) -> Result<LinuxVolumeInfo, OperationE
         target,
         trace.is_some(),
         |path| statvfs(path),
-        |path| {
-            Command::new("findmnt")
-                .args(["--json", "--output", "TARGET,FSTYPE,UUID", "--target"])
-                .arg(path)
-                .output()
-        },
+        |path| findmnt_command(path).output(),
     );
     if let Some(trace) = trace {
         let statvfs_trace = statvfs_trace
@@ -515,12 +540,12 @@ fn usb_error(message: impl Into<String>) -> OperationError {
 mod tests {
     use super::{
         LinuxVolumeInfo, calculate_available_bytes, expected_uuid, find_mount_info,
-        inspect_linux_volume, inspect_linux_volume_with, is_likely_physical_target,
-        parse_findmnt_output, trace_findmnt_payload, trace_statvfs_result, usb_error,
-        validate_linux_volume, validate_volume_info,
+        findmnt_command, inspect_linux_volume, inspect_linux_volume_with,
+        is_likely_physical_target, parse_findmnt_output, trace_findmnt_payload,
+        trace_statvfs_result, usb_error, validate_linux_volume, validate_volume_info,
     };
     use crate::config::{AccountsConfig, PersonConfig, UsbConfig};
-    use crate::logging::{Component, Level, Session};
+    use crate::logging::{Component, Level, Session, TraceValue};
     use rustix::fs::{StatVfs, StatVfsMountFlags};
     use serde_json::{Value, json};
     use std::cell::Cell;
@@ -1534,6 +1559,8 @@ mod tests {
         assert_correlated_spans(&records, "linux_volume::calculate_available_bytes", 3);
         assert_correlated_spans(&records, "linux_volume::inspect_linux_volume", 1);
         assert_correlated_spans(&records, "linux_volume::inspect_linux_volume_with", 1);
+        assert_correlated_spans(&records, "linux_volume::find_mount_info", 1);
+        assert_correlated_spans(&records, "linux_volume::findmnt_command", 1);
         assert!(contents.contains("\"name\":\"f_frsize\""));
         assert!(contents.contains("\"value\":1024"));
         assert!(contents.contains("\"available_bytes\":5120"));
@@ -1589,6 +1616,66 @@ mod tests {
             inspect_helper_exit["result"]["value"]["statvfs_result"]["outcome"],
             "succeeded"
         );
+
+        let findmnt_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::find_mount_info"
+            })
+            .expect("ingresso findmnt del wrapper reale");
+        let findmnt_call_id = findmnt_entry["call_id"].as_u64().expect("call_id findmnt");
+        let command_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::findmnt_command"
+            })
+            .expect("ingresso builder dal wrapper reale");
+        assert_eq!(command_entry["parent_call_id"], findmnt_call_id);
+        assert_eq!(command_entry["arguments"][0]["name"], "target");
+        assert_eq!(
+            command_entry["arguments"][0]["content"],
+            json!(TraceValue::path(&directory).to_json())
+        );
+        let expected_argv = json!([
+            "--json",
+            "--output",
+            "TARGET,FSTYPE,UUID",
+            "--target",
+            TraceValue::path(&directory).to_json(),
+        ]);
+        assert_eq!(command_entry["arguments"][1]["content"]["value"], "findmnt");
+        assert_eq!(
+            command_entry["arguments"][2]["content"]["value"],
+            expected_argv
+        );
+        let command_call_id = command_entry["call_id"]
+            .as_u64()
+            .expect("call_id builder wrapper");
+        let command_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::findmnt_command"
+                    && record["call_id"] == command_call_id
+            })
+            .expect("uscita builder wrapper correlata");
+        assert_eq!(command_exit["result"]["value"]["program"], "findmnt");
+        assert_eq!(command_exit["result"]["value"]["argv"], expected_argv);
+        let findmnt_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::find_mount_info"
+                    && record["call_id"] == findmnt_call_id
+            })
+            .expect("uscita findmnt correlata al wrapper");
+        assert!(matches!(
+            findmnt_exit["result"]["value"]["process_result"]["outcome"].as_str(),
+            Some("process_exited" | "spawn_failed")
+        ));
+
         let inspect_exit = records
             .iter()
             .find(|record| {
@@ -1613,6 +1700,24 @@ mod tests {
         assert_eq!(
             inspect_exit["result"]["value"]["uuid"],
             json!(inspected.uuid)
+        );
+        let traced_mount_info = findmnt_exit["result"]["value"]["mount_info"].as_object();
+        let observed_mount_field = |name: &str| {
+            traced_mount_info
+                .and_then(|mount_info| mount_info.get(name))
+                .and_then(Value::as_str)
+        };
+        assert_eq!(
+            observed_mount_field("target"),
+            inspect_exit["result"]["value"]["mount_target"]["value"]["value"].as_str()
+        );
+        assert_eq!(
+            observed_mount_field("fstype"),
+            inspect_exit["result"]["value"]["filesystem"].as_str()
+        );
+        assert_eq!(
+            observed_mount_field("uuid"),
+            inspect_exit["result"]["value"]["uuid"].as_str()
         );
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_bfree"].is_number());
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_frsize"].is_number());
@@ -2386,6 +2491,80 @@ mod tests {
             fs::remove_file(path).expect("rimozione log sintetico");
             fs::remove_dir_all(directory).expect("rimozione directory sintetica");
         }
+    }
+
+    #[test]
+    fn findmnt_command_builds_exact_argv_and_traces_quoted_target_without_execution() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-findmnt-command-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let target = PathBuf::from("/tmp/sanikey volume 'quoted target'");
+
+        let command = session.scoped(|| findmnt_command(&target));
+        drop(session);
+
+        assert_eq!(command.get_program().to_string_lossy(), "findmnt");
+        let actual_args: Vec<_> = command
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            actual_args,
+            [
+                "--json",
+                "--output",
+                "TARGET,FSTYPE,UUID",
+                "--target",
+                "/tmp/sanikey volume 'quoted target'",
+            ]
+        );
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        let function = "linux_volume::findmnt_command";
+        assert_correlated_spans(&records, function, 1);
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .expect("ingresso builder findmnt");
+        assert_eq!(entry["arguments"][0]["name"], "target");
+        assert_eq!(
+            entry["arguments"][0]["content"],
+            json!(TraceValue::path(&target).to_json())
+        );
+        assert_eq!(entry["arguments"][1]["name"], "program");
+        assert_eq!(entry["arguments"][1]["content"]["value"], "findmnt");
+        let expected_argv = json!([
+            "--json",
+            "--output",
+            "TARGET,FSTYPE,UUID",
+            "--target",
+            TraceValue::path(&target).to_json(),
+        ]);
+        assert_eq!(entry["arguments"][2]["name"], "argv");
+        assert_eq!(entry["arguments"][2]["content"]["value"], expected_argv);
+        let call_id = entry["call_id"].as_u64().expect("call_id builder");
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == call_id
+            })
+            .expect("uscita builder correlata");
+        assert_eq!(exit["result"]["value"]["program"], "findmnt");
+        assert_eq!(exit["result"]["value"]["argv"], expected_argv);
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
     }
 
     #[test]

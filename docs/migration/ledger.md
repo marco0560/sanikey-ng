@@ -277,6 +277,13 @@ riconciliati e resta pendente la closure che avvia il comando reale. La
 ricevuta distingue gli esiti sintetici dalla span pubblica e dalla USB fisica.
 Anche il gate completo `cargo xtask check` e l'audit Codira sui file
 supportati sono passati.
+Il builder del comando `findmnt` è verificato su programma e argomenti e nel
+percorso wrapper locale; tutte le 94 voci del campione hanno ora record con
+prove circoscritte, senza qualificare ogni ramo, l'esito esterno o una USB
+fisica. La ricevuta registra anche un primo fallimento `Text file busy` nel
+test Tesseract, seguito da test isolato e suite core riusciti.
+Il gate completo `cargo xtask check` e l'audit Codira sui file supportati
+sono passati anche sul lotto del builder.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

@@ -213,3 +213,23 @@ contestuali. Rimane pendente la closure ordinale 4 che avvia il comando reale:
 la fixture non ne verifica direttamente programma e argomenti. L'errore
 `statvfs` sintetico è verificato nella span interna, non in quella pubblica;
 nessuna prova qualifica una USB fisica o gli interni di `findmnt`.
+
+## Costruzione del comando findmnt
+
+Sul sorgente SHA-256
+`4b277ef8812fb94db2d97343b17ff92a9554246c339961c73e5d44769c75ecfc`,
+il wrapper usa un builder privato tracciato. Il test sintetico verifica il
+programma e gli argomenti effettivi, incluso un target con spazi e apici,
+senza avviare processi. Una prova separata su filesystem locale verifica la
+span del builder nel wrapper, l'esito registrato del processo e la coerenza
+dei metadati osservati; accetta sia l'esecuzione sia l'errore di avvio.
+
+Le 94 voci del modulo hanno ora record riferiti alle prove individuali o
+contestuali descritte. Questo stato non dimostra tutti i rami, l'errore
+`statvfs` sintetico attraverso la span pubblica, la disponibilità o la
+correttezza di `findmnt` su altri host, né l'uso di USB fisiche.
+
+Un primo avvio della suite core ha riportato `Text file busy` nel test
+Tesseract; il test isolato e un successivo avvio della suite sono passati. La
+causa del primo errore non è stata accertata. Il builder è stato poi adattato
+per non costruire la proiezione JSON quando Trace è spento.
