@@ -35,39 +35,17 @@ pub fn inspect_linux_volume(target: &Path) -> Result<LinuxVolumeInfo, OperationE
         "linux_volume::inspect_linux_volume",
         || vec![TraceField::new("target", TraceValue::path(target))],
     );
-    let mut statvfs_trace = None;
-    let result = (|| {
-        if !target.is_dir() {
-            return Err(usb_error(
-                "il target Linux deve essere una directory esistente",
-            ));
-        }
-
-        let statistics_result = statvfs(target);
-        if trace.is_some() {
-            statvfs_trace = Some(trace_statvfs_result(&statistics_result));
-        }
-        let statistics = statistics_result.map_err(|error| {
-            usb_error(format!("lettura spazio del volume Linux fallita: {error}"))
-        })?;
-        let available_bytes = calculate_available_bytes(&statistics)?;
-
-        let mount = find_mount_info(target, || {
+    let (result, statvfs_trace) = inspect_linux_volume_with(
+        target,
+        trace.is_some(),
+        |path| statvfs(path),
+        |path| {
             Command::new("findmnt")
                 .args(["--json", "--output", "TARGET,FSTYPE,UUID", "--target"])
-                .arg(target)
+                .arg(path)
                 .output()
-        });
-        Ok(LinuxVolumeInfo {
-            mount_target: mount
-                .as_ref()
-                .and_then(|info| info.get("target"))
-                .map(PathBuf::from),
-            filesystem: mount.as_ref().and_then(|info| info.get("fstype")).cloned(),
-            uuid: mount.and_then(|info| info.get("uuid").cloned()),
-            available_bytes,
-        })
-    })();
+        },
+    );
     if let Some(trace) = trace {
         let statvfs_trace = statvfs_trace
             .unwrap_or_else(|| json!({"outcome":"not_called","reason":"target_not_directory"}));
@@ -87,6 +65,83 @@ pub fn inspect_linux_volume(target: &Path) -> Result<LinuxVolumeInfo, OperationE
         let _ = trace.finish(TraceValue::Data(result_value));
     }
     result
+}
+
+fn inspect_linux_volume_with(
+    target: &Path,
+    public_trace_enabled: bool,
+    run_statvfs: impl FnOnce(&Path) -> rustix::io::Result<StatVfs>,
+    run_findmnt: impl FnOnce(&Path) -> std::io::Result<Output>,
+) -> (Result<LinuxVolumeInfo, OperationError>, Option<Value>) {
+    let trace = trace_current(
+        Component::Core,
+        "linux_volume::inspect_linux_volume_with",
+        || {
+            vec![
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new(
+                    "public_trace_enabled",
+                    TraceValue::Data(json!(public_trace_enabled)),
+                ),
+                TraceField::new(
+                    "statvfs_callback",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+                TraceField::new(
+                    "findmnt_callback",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
+    let mut statvfs_trace = None;
+    let result = (|| {
+        if !target.is_dir() {
+            return Err(usb_error(
+                "il target Linux deve essere una directory esistente",
+            ));
+        }
+
+        let statistics_result = run_statvfs(target);
+        if trace.is_some() || public_trace_enabled {
+            statvfs_trace = Some(trace_statvfs_result(&statistics_result));
+        }
+        let statistics = statistics_result.map_err(|error| {
+            usb_error(format!("lettura spazio del volume Linux fallita: {error}"))
+        })?;
+        let available_bytes = calculate_available_bytes(&statistics)?;
+
+        let mount = find_mount_info(target, || run_findmnt(target));
+        Ok(LinuxVolumeInfo {
+            mount_target: mount
+                .as_ref()
+                .and_then(|info| info.get("target"))
+                .map(PathBuf::from),
+            filesystem: mount.as_ref().and_then(|info| info.get("fstype")).cloned(),
+            uuid: mount.and_then(|info| info.get("uuid").cloned()),
+            available_bytes,
+        })
+    })();
+    if let Some(trace) = trace {
+        let projected_statvfs = statvfs_trace
+            .clone()
+            .unwrap_or_else(|| json!({"outcome":"not_called","reason":"target_not_directory"}));
+        let result_value = match &result {
+            Ok(info) => json!({
+                "outcome": "succeeded",
+                "statvfs_result": projected_statvfs,
+                "mount_target": info.mount_target.as_ref().map(|path| TraceValue::path(path).to_json()),
+                "filesystem": info.filesystem,
+                "uuid": info.uuid,
+                "available_bytes": info.available_bytes,
+            }),
+            Err(error) => {
+                json!({"outcome": "failed", "code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json(), "statvfs_result": projected_statvfs})
+            }
+        };
+        let _ = trace.finish(TraceValue::Data(result_value));
+    }
+    (result, statvfs_trace)
 }
 
 fn trace_statvfs_result(result: &rustix::io::Result<StatVfs>) -> serde_json::Value {
@@ -460,17 +515,18 @@ fn usb_error(message: impl Into<String>) -> OperationError {
 mod tests {
     use super::{
         LinuxVolumeInfo, calculate_available_bytes, expected_uuid, find_mount_info,
-        inspect_linux_volume, is_likely_physical_target, parse_findmnt_output,
-        trace_findmnt_payload, trace_statvfs_result, usb_error, validate_linux_volume,
-        validate_volume_info,
+        inspect_linux_volume, inspect_linux_volume_with, is_likely_physical_target,
+        parse_findmnt_output, trace_findmnt_payload, trace_statvfs_result, usb_error,
+        validate_linux_volume, validate_volume_info,
     };
     use crate::config::{AccountsConfig, PersonConfig, UsbConfig};
     use crate::logging::{Component, Level, Session};
     use rustix::fs::{StatVfs, StatVfsMountFlags};
     use serde_json::{Value, json};
+    use std::cell::Cell;
     use std::fs;
     use std::os::unix::process::ExitStatusExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::{ExitStatus, Output};
 
     fn process_output(code: i32, stdout: &[u8], stderr: &[u8]) -> Output {
@@ -699,6 +755,254 @@ mod tests {
         let info = inspect_linux_volume(PathBuf::from(".").as_path())
             .expect("repository directory is on a readable Linux filesystem");
         assert!(info.available_bytes > 0);
+    }
+
+    #[test]
+    fn inspect_seam_traces_statvfs_permission_error_without_running_findmnt() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-inspect-statvfs-error-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let statvfs_calls = Cell::new(0);
+        let findmnt_calls = Cell::new(0);
+
+        let (result, statvfs_projection) = session.scoped(|| {
+            inspect_linux_volume_with(
+                &directory,
+                true,
+                |path| {
+                    assert_eq!(path, directory.as_path());
+                    statvfs_calls.set(statvfs_calls.get() + 1);
+                    Err(rustix::io::Errno::PERM)
+                },
+                |path| {
+                    assert_eq!(path, directory.as_path());
+                    findmnt_calls.set(findmnt_calls.get() + 1);
+                    Err(std::io::Error::other("findmnt non atteso"))
+                },
+            )
+        });
+        drop(session);
+
+        assert_eq!(statvfs_calls.get(), 1);
+        assert_eq!(findmnt_calls.get(), 0, "Err(PERM) deve fermare findmnt");
+        let error = result.expect_err("errore statvfs sintetico propagato");
+        assert_eq!(error.code().as_str(), "usb");
+        assert!(
+            error
+                .message()
+                .contains(&rustix::io::Errno::PERM.to_string())
+        );
+        assert_eq!(
+            statvfs_projection.as_ref().expect("proiezione statvfs")["outcome"],
+            "failed"
+        );
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for (function, count) in [
+            ("linux_volume::inspect_linux_volume_with", 1),
+            ("linux_volume::trace_statvfs_result", 1),
+            ("linux_volume::usb_error", 1),
+            ("linux_volume::find_mount_info", 0),
+        ] {
+            assert_correlated_spans(&records, function, count);
+        }
+
+        let entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+            })
+            .expect("ingresso inspection seam");
+        assert_eq!(entry["arguments"][0]["name"], "target");
+        assert_eq!(
+            entry["arguments"][0]["content"]["value"]["value"],
+            directory.to_string_lossy().as_ref()
+        );
+        for name in ["statvfs_callback", "findmnt_callback"] {
+            let callback = entry["arguments"]
+                .as_array()
+                .expect("argomenti seam")
+                .iter()
+                .find(|argument| argument["name"] == name)
+                .expect("callback omesso");
+            assert_eq!(callback["content"]["kind"], "omitted");
+            assert_eq!(callback["content"]["reason"], "external_component");
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id seam");
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+                    && record["call_id"] == call_id
+            })
+            .expect("uscita seam correlata");
+        assert_eq!(exit["result"]["value"]["outcome"], "failed");
+        assert_eq!(exit["result"]["value"]["code"], "usb");
+        assert_eq!(
+            exit["result"]["value"]["statvfs_result"]["outcome"],
+            "failed"
+        );
+        assert_eq!(
+            exit["result"]["value"]["statvfs_result"]["error"]["value"]["value"],
+            rustix::io::Errno::PERM.to_string()
+        );
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
+    }
+
+    #[test]
+    fn inspect_seam_traces_complete_and_missing_findmnt_metadata() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-inspect-findmnt-metadata-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let complete_json =
+            br#"{"filesystems":[{"target":"/media/synthetic","fstype":"exfat","uuid":"FIXTURE-UUID"}]}"#;
+        let missing_json = br#"{"filesystems":[]}"#;
+        let statvfs_calls = Cell::new(0);
+        let findmnt_calls = Cell::new(0);
+
+        let (complete, missing) = session.scoped(|| {
+            (
+                inspect_linux_volume_with(
+                    &directory,
+                    true,
+                    |path| {
+                        assert_eq!(path, directory.as_path());
+                        statvfs_calls.set(statvfs_calls.get() + 1);
+                        Ok(statvfs_fixture(5, 1024, 4096))
+                    },
+                    |path| {
+                        assert_eq!(path, directory.as_path());
+                        findmnt_calls.set(findmnt_calls.get() + 1);
+                        Ok(process_output(0, complete_json, b"synthetic warning"))
+                    },
+                ),
+                inspect_linux_volume_with(
+                    &directory,
+                    true,
+                    |path| {
+                        assert_eq!(path, directory.as_path());
+                        statvfs_calls.set(statvfs_calls.get() + 1);
+                        Ok(statvfs_fixture(5, 1024, 4096))
+                    },
+                    |path| {
+                        assert_eq!(path, directory.as_path());
+                        findmnt_calls.set(findmnt_calls.get() + 1);
+                        Ok(process_output(0, missing_json, b""))
+                    },
+                ),
+            )
+        });
+        drop(session);
+        assert_eq!(statvfs_calls.get(), 2);
+        assert_eq!(findmnt_calls.get(), 2);
+
+        let complete_info = complete.0.expect("volume con metadati completi");
+        assert_eq!(
+            complete_info.mount_target.as_deref(),
+            Some(Path::new("/media/synthetic"))
+        );
+        assert_eq!(complete_info.filesystem.as_deref(), Some("exfat"));
+        assert_eq!(complete_info.uuid.as_deref(), Some("FIXTURE-UUID"));
+        assert_eq!(complete_info.available_bytes, 5 * 1024);
+        let missing_info = missing.0.expect("statvfs riuscito con metadati assenti");
+        assert_eq!(missing_info.mount_target, None);
+        assert_eq!(missing_info.filesystem, None);
+        assert_eq!(missing_info.uuid, None);
+        assert_eq!(missing_info.available_bytes, 5 * 1024);
+        assert_eq!(
+            complete.1.as_ref().expect("proiezione statvfs")["outcome"],
+            "succeeded"
+        );
+        assert_eq!(
+            missing.1.as_ref().expect("proiezione statvfs")["outcome"],
+            "succeeded"
+        );
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for (function, count) in [
+            ("linux_volume::inspect_linux_volume_with", 2),
+            ("linux_volume::trace_statvfs_result", 2),
+            ("linux_volume::calculate_available_bytes", 2),
+            ("linux_volume::find_mount_info", 2),
+            ("linux_volume::parse_findmnt_output", 2),
+        ] {
+            assert_correlated_spans(&records, function, count);
+        }
+
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+            })
+            .collect();
+        assert_eq!(entries.len(), 2);
+        for (entry, expected_metadata) in entries.iter().zip([
+            json!({
+                "mount_target": {"kind":"data","value":{"encoding":"utf8","value":"/media/synthetic"}},
+                "filesystem": "exfat",
+                "uuid": "FIXTURE-UUID",
+            }),
+            json!({
+                "mount_target": null,
+                "filesystem": null,
+                "uuid": null,
+            }),
+        ]) {
+            for name in ["statvfs_callback", "findmnt_callback"] {
+                let callback = entry["arguments"]
+                    .as_array()
+                    .expect("argomenti seam")
+                    .iter()
+                    .find(|argument| argument["name"] == name)
+                    .expect("callback omesso");
+                assert_eq!(callback["content"]["kind"], "omitted");
+                assert_eq!(callback["content"]["reason"], "external_component");
+            }
+            let call_id = entry["call_id"].as_u64().expect("call_id seam");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "linux_volume::inspect_linux_volume_with"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita seam correlata");
+            assert_eq!(exit["result"]["value"]["outcome"], "succeeded");
+            assert_eq!(exit["result"]["value"]["available_bytes"], 5 * 1024);
+            assert_eq!(exit["result"]["value"]["statvfs_result"]["outcome"], "succeeded");
+            assert_eq!(
+                exit["result"]["value"]["mount_target"],
+                expected_metadata["mount_target"]
+            );
+            assert_eq!(exit["result"]["value"]["filesystem"], expected_metadata["filesystem"]);
+            assert_eq!(exit["result"]["value"]["uuid"], expected_metadata["uuid"]);
+        }
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
     }
 
     #[test]
@@ -946,6 +1250,7 @@ mod tests {
         for (function, expected_count) in [
             ("linux_volume::validate_linux_volume", 1),
             ("linux_volume::inspect_linux_volume", 1),
+            ("linux_volume::inspect_linux_volume_with", 1),
             ("linux_volume::usb_error", 1),
         ] {
             assert_correlated_spans(&records, function, expected_count);
@@ -1021,6 +1326,39 @@ mod tests {
         assert_eq!(
             inspect_entry["arguments"][0]["content"]["value"]["value"],
             target.to_string_lossy().as_ref()
+        );
+        let inspect_call_id = inspect_entry["call_id"].as_u64().expect("call_id inspect");
+        let inspect_helper_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+            })
+            .expect("ingresso seam annidato");
+        assert_eq!(inspect_helper_entry["parent_call_id"], inspect_call_id);
+        assert_eq!(
+            inspect_helper_entry["arguments"][1]["name"],
+            "public_trace_enabled"
+        );
+        assert_eq!(
+            inspect_helper_entry["arguments"][1]["content"]["value"],
+            true
+        );
+        let inspect_helper_call_id = inspect_helper_entry["call_id"]
+            .as_u64()
+            .expect("call_id inspect seam");
+        let inspect_helper_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+                    && record["call_id"] == inspect_helper_call_id
+            })
+            .expect("uscita seam correlata");
+        assert_eq!(inspect_helper_exit["result"]["value"]["outcome"], "failed");
+        assert_eq!(
+            inspect_helper_exit["result"]["value"]["statvfs_result"]["outcome"],
+            "not_called"
         );
 
         fs::remove_file(log_path).expect("rimozione log sintetico");
@@ -1195,6 +1533,7 @@ mod tests {
             .collect();
         assert_correlated_spans(&records, "linux_volume::calculate_available_bytes", 3);
         assert_correlated_spans(&records, "linux_volume::inspect_linux_volume", 1);
+        assert_correlated_spans(&records, "linux_volume::inspect_linux_volume_with", 1);
         assert!(contents.contains("\"name\":\"f_frsize\""));
         assert!(contents.contains("\"value\":1024"));
         assert!(contents.contains("\"available_bytes\":5120"));
@@ -1215,6 +1554,41 @@ mod tests {
         let inspect_call_id = inspect_entry["call_id"]
             .as_u64()
             .expect("call_id inspect sintetico");
+        let inspect_helper_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+            })
+            .expect("ingresso seam annidato");
+        assert_eq!(inspect_helper_entry["parent_call_id"], inspect_call_id);
+        assert_eq!(
+            inspect_helper_entry["arguments"][1]["name"],
+            "public_trace_enabled"
+        );
+        assert_eq!(
+            inspect_helper_entry["arguments"][1]["content"]["value"],
+            true
+        );
+        let inspect_helper_call_id = inspect_helper_entry["call_id"]
+            .as_u64()
+            .expect("call_id inspect seam");
+        let inspect_helper_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::inspect_linux_volume_with"
+                    && record["call_id"] == inspect_helper_call_id
+            })
+            .expect("uscita seam correlata");
+        assert_eq!(
+            inspect_helper_exit["result"]["value"]["outcome"],
+            "succeeded"
+        );
+        assert_eq!(
+            inspect_helper_exit["result"]["value"]["statvfs_result"]["outcome"],
+            "succeeded"
+        );
         let inspect_exit = records
             .iter()
             .find(|record| {
@@ -1224,6 +1598,10 @@ mod tests {
             })
             .expect("uscita inspect_linux_volume correlata");
         assert_eq!(inspect_exit["result"]["value"]["outcome"], "succeeded");
+        assert_eq!(
+            inspect_exit["result"]["value"]["statvfs_result"]["outcome"],
+            "succeeded"
+        );
         assert_eq!(
             inspect_exit["result"]["value"]["available_bytes"],
             inspected.available_bytes

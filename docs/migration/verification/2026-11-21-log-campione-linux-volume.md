@@ -193,3 +193,23 @@ zero ed errore di avvio sintetici. La suite volume passa con 18 test. La
 macro ordinale 60 ha ora un record di prova contestuale; restano pendenti gli
 ordinali 4–9, relativi a `statvfs` e al collegamento con il comando reale.
 Preparazione iniziale circa 71 secondi, test mirato finale circa 10 secondi.
+
+## Iniezione sintetica per l'ispezione
+
+Sul sorgente SHA-256
+`bce36037b092ec1d70139a32ebaa0428515b6864bec9008d6cd259e2f54fea03`
+una funzione privata permette di iniettare gli esiti delle chiamate a
+`statvfs` e `findmnt`; il wrapper pubblico mantiene la propria span e lo schema
+del risultato. La nuova span interna registra i callback come non
+rappresentabili e mantiene la proiezione `statvfs_result` anche quando è
+attiva soltanto la span pubblica.
+
+Le fixture verificano `Err(PERM)` e arresto prima di `findmnt`, target e
+conteggio delle chiamate, metadati completi e assenti. La suite core è passata
+con 370 test unitari, due ignorati, nove test di integrazione e due doctest;
+Clippy mirato e formattazione sono passati. I 72 record precedenti sono stati
+riconciliati per simbolo e contesto; 14 nuove voci hanno prove individuali o
+contestuali. Rimane pendente la closure ordinale 4 che avvia il comando reale:
+la fixture non ne verifica direttamente programma e argomenti. L'errore
+`statvfs` sintetico è verificato nella span interna, non in quella pubblica;
+nessuna prova qualifica una USB fisica o gli interni di `findmnt`.

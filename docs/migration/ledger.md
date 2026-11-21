@@ -270,6 +270,13 @@ Una prova sintetica successiva verifica l'assemblaggio dell'esito `findmnt`
 correlato per successo, exit non zero e avvio fallito: 18 test volume superati,
 macro ordinale 60 associata alla prova; rimangono pendenti gli ordinali 4–9.
 `cargo xtask check` e audit Codira sui file supportati sono superati.
+Un punto di iniezione privato consente prove deterministiche dell'errore
+`statvfs` e dei metadati `findmnt`; il wrapper conserva lo schema della span.
+La suite core e Clippy mirato sono passati; i record del campione sono stati
+riconciliati e resta pendente la closure che avvia il comando reale. La
+ricevuta distingue gli esiti sintetici dalla span pubblica e dalla USB fisica.
+Anche il gate completo `cargo xtask check` e l'audit Codira sui file
+supportati sono passati.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
