@@ -494,10 +494,25 @@ fn parse_build_patient_args(
     trace_cli_call(
         "cli::parse_build_patient_args",
         || {
-            vec![TraceField::new(
-                "argument_count",
-                TraceValue::data(args.len() as u64),
-            )]
+            let mut redact_next_value = false;
+            let traced_args = args
+                .iter()
+                .map(|argument| {
+                    if std::mem::take(&mut redact_next_value) {
+                        return "[secret_omitted]".to_owned();
+                    }
+                    if argument.starts_with('-') && !argument.contains('=') {
+                        let probe = format!("{argument}=synthetic");
+                        redact_next_value =
+                            redact_secret_assignments(&probe).contains("[secret_omitted]");
+                    }
+                    redact_secret_assignments(argument)
+                })
+                .collect::<Vec<_>>();
+            vec![
+                TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
+                TraceField::new("args", TraceValue::data(traced_args)),
+            ]
         },
         || {
             let mut patient_id = None;
@@ -545,6 +560,7 @@ fn parse_build_patient_args(
         |result| match result {
             Ok((person_id, config_path, build)) => {
                 let mut fields = vec![
+                    TraceField::new("state", TraceValue::data("success")),
                     TraceField::new("person_id", trace_text(person_id.as_str())),
                     TraceField::new("mode", TraceValue::data(format!("{:?}", build.mode))),
                     TraceField::new("force_pdf_ocr", TraceValue::data(build.force_pdf_ocr)),
@@ -558,7 +574,10 @@ fn parse_build_patient_args(
                 }
                 TraceValue::record(&fields)
             }
-            Err(_) => TraceValue::data(false),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("error", trace_text(error)),
+            ]),
         },
     )
 }
@@ -567,10 +586,25 @@ fn parse_build_all_args(args: &[String]) -> Result<(Option<PathBuf>, BuildArgume
     trace_cli_call(
         "cli::parse_build_all_args",
         || {
-            vec![TraceField::new(
-                "argument_count",
-                TraceValue::data(args.len() as u64),
-            )]
+            let mut redact_next_value = false;
+            let traced_args = args
+                .iter()
+                .map(|argument| {
+                    if std::mem::take(&mut redact_next_value) {
+                        return "[secret_omitted]".to_owned();
+                    }
+                    if argument.starts_with('-') && !argument.contains('=') {
+                        let probe = format!("{argument}=synthetic");
+                        redact_next_value =
+                            redact_secret_assignments(&probe).contains("[secret_omitted]");
+                    }
+                    redact_secret_assignments(argument)
+                })
+                .collect::<Vec<_>>();
+            vec![
+                TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
+                TraceField::new("args", TraceValue::data(traced_args)),
+            ]
         },
         || {
             let mut config_path = None;
@@ -610,6 +644,7 @@ fn parse_build_all_args(args: &[String]) -> Result<(Option<PathBuf>, BuildArgume
         |result| match result {
             Ok((config_path, build)) => {
                 let mut fields = vec![
+                    TraceField::new("state", TraceValue::data("success")),
                     TraceField::new("mode", TraceValue::data(format!("{:?}", build.mode))),
                     TraceField::new("force_pdf_ocr", TraceValue::data(build.force_pdf_ocr)),
                     TraceField::new("no_progress", TraceValue::data(build.no_progress)),
@@ -622,7 +657,10 @@ fn parse_build_all_args(args: &[String]) -> Result<(Option<PathBuf>, BuildArgume
                 }
                 TraceValue::record(&fields)
             }
-            Err(_) => TraceValue::data(false),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("error", trace_text(error)),
+            ]),
         },
     )
 }
@@ -888,6 +926,7 @@ mod tests {
     use super::{
         CommandResult, Component, Level, PatientBuildResult, Session, execute, format_build_result,
     };
+    use serde_json::{Value, json};
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1121,6 +1160,259 @@ mod tests {
                 log.contains(&format!("\"function\":\"{function}\"")),
                 "{function}"
             );
+        }
+    }
+
+    #[test]
+    fn trace_build_argument_parsers_record_redacted_inputs_and_errors() {
+        let temp = TestDirectory::new();
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let patient_success_args = args(&[
+            "synthetic-person",
+            "--config",
+            "/synthetic/accounts.toml",
+            "--mode",
+            "full",
+            "--repo-root",
+            "/synthetic/repository",
+            "-O",
+            "-q",
+        ]);
+        let patient_success = session
+            .scoped(|| super::parse_build_patient_args(&patient_success_args))
+            .expect("argomenti build-patient validi");
+        assert_eq!(patient_success.0, "synthetic-person");
+        assert_eq!(
+            patient_success.1.as_deref(),
+            Some(Path::new("/synthetic/accounts.toml"))
+        );
+        assert_eq!(patient_success.2.mode, super::BuildMode::Full);
+        assert!(patient_success.2.force_pdf_ocr);
+        assert!(patient_success.2.no_progress);
+        assert_eq!(
+            patient_success.2.repo_root.as_deref(),
+            Some(Path::new("/synthetic/repository"))
+        );
+
+        let patient_error_args = args(&["--api-key", "PRIVATE-SYNTHETIC-PARSER-SECRET"]);
+        let patient_error = session.scoped(|| super::parse_build_patient_args(&patient_error_args));
+        assert!(
+            patient_error
+                .as_ref()
+                .expect_err("opzione build-patient non riconosciuta")
+                .contains("opzione non riconosciuta")
+        );
+
+        let all_success_args = args(&[
+            "/synthetic/accounts-all.toml",
+            "--mode=incremental",
+            "--repo-root=/synthetic/repository-all",
+            "-O",
+        ]);
+        let all_success = session
+            .scoped(|| super::parse_build_all_args(&all_success_args))
+            .expect("argomenti build-all validi");
+        assert_eq!(
+            all_success.0.as_deref(),
+            Some(Path::new("/synthetic/accounts-all.toml"))
+        );
+        assert_eq!(all_success.1.mode, super::BuildMode::Incremental);
+        assert!(all_success.1.force_pdf_ocr);
+        assert_eq!(
+            all_success.1.repo_root.as_deref(),
+            Some(Path::new("/synthetic/repository-all"))
+        );
+
+        let all_error_args = args(&["--mode=api_key=PRIVATE-SYNTHETIC-PARSER-SECRET"]);
+        let all_error = session.scoped(|| super::parse_build_all_args(&all_error_args));
+        assert!(
+            all_error
+                .as_ref()
+                .expect_err("modalità build-all non valida")
+                .contains("modalità non valida")
+        );
+
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+        let log = fs::read_to_string(log_path).expect("log Trace leggibile");
+        assert!(!log.contains("PRIVATE-SYNTHETIC-PARSER-SECRET"));
+        assert!(log.contains("api_key=[secret_omitted]"));
+
+        let records: Vec<Value> = log
+            .lines()
+            .map(|record| serde_json::from_str(record).expect("record JSON valido"))
+            .collect();
+        let assert_span = |function: &str, arguments: &[&str], expected_result: Value| {
+            let expected_arguments = json!([
+                {
+                    "name":"argument_count",
+                    "content":{"kind":"data", "value":arguments.len()},
+                },
+                {
+                    "name":"args",
+                    "content":{"kind":"data", "value":arguments},
+                },
+            ]);
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["arguments"] == expected_arguments
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "entry univoca {function}");
+            let entry = entries[0];
+            assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+            let exit = exits[0];
+            assert_eq!(exit["outcome"], "returned");
+            assert!(exit["duration_ms"].as_u64().is_some());
+            assert_eq!(exit["result"], expected_result);
+            call_id
+        };
+        let patient_success_args = [
+            "synthetic-person",
+            "--config",
+            "/synthetic/accounts.toml",
+            "--mode",
+            "full",
+            "--repo-root",
+            "/synthetic/repository",
+            "-O",
+            "-q",
+        ];
+        let patient_success_id = assert_span(
+            "cli::parse_build_patient_args",
+            &patient_success_args,
+            json!({
+                "kind":"data",
+                "value":[
+                    {"name":"state", "content":{"kind":"data", "value":"success"}},
+                    {"name":"person_id", "content":{"kind":"data", "value":"synthetic-person"}},
+                    {"name":"mode", "content":{"kind":"data", "value":"Full"}},
+                    {"name":"force_pdf_ocr", "content":{"kind":"data", "value":true}},
+                    {"name":"no_progress", "content":{"kind":"data", "value":true}},
+                    {"name":"config_path", "content":{"kind":"data", "value":{"encoding":"utf8", "value":"/synthetic/accounts.toml"}}},
+                    {"name":"repo_root", "content":{"kind":"data", "value":{"encoding":"utf8", "value":"/synthetic/repository"}}},
+                ]
+            }),
+        );
+        let patient_error_args = ["--api-key", "[secret_omitted]"];
+        let patient_error_id = assert_span(
+            "cli::parse_build_patient_args",
+            &patient_error_args,
+            json!({
+                "kind":"data",
+                "value":[
+                    {"name":"state", "content":{"kind":"data", "value":"error"}},
+                    {"name":"error", "content":{"kind":"data", "value":"opzione non riconosciuta per build-patient: --api-key"}},
+                ]
+            }),
+        );
+        let all_success_args = [
+            "/synthetic/accounts-all.toml",
+            "--mode=incremental",
+            "--repo-root=/synthetic/repository-all",
+            "-O",
+        ];
+        let all_success_id = assert_span(
+            "cli::parse_build_all_args",
+            &all_success_args,
+            json!({
+                "kind":"data",
+                "value":[
+                    {"name":"state", "content":{"kind":"data", "value":"success"}},
+                    {"name":"mode", "content":{"kind":"data", "value":"Incremental"}},
+                    {"name":"force_pdf_ocr", "content":{"kind":"data", "value":true}},
+                    {"name":"no_progress", "content":{"kind":"data", "value":false}},
+                    {"name":"config_path", "content":{"kind":"data", "value":{"encoding":"utf8", "value":"/synthetic/accounts-all.toml"}}},
+                    {"name":"repo_root", "content":{"kind":"data", "value":{"encoding":"utf8", "value":"/synthetic/repository-all"}}},
+                ]
+            }),
+        );
+        let all_error_args = ["--mode=api_key=[secret_omitted]"];
+        let all_error_id = assert_span(
+            "cli::parse_build_all_args",
+            &all_error_args,
+            json!({
+                "kind":"data",
+                "value":[
+                    {"name":"state", "content":{"kind":"data", "value":"error"}},
+                    {"name":"error", "content":{"kind":"data", "value":"modalità non valida: api_key=[secret_omitted]; scegliere full, incremental o validation"}},
+                ]
+            }),
+        );
+        let mut parser_ids = vec![
+            patient_success_id,
+            patient_error_id,
+            all_success_id,
+            all_error_id,
+        ];
+        parser_ids.sort_unstable();
+        parser_ids.dedup();
+        assert_eq!(parser_ids.len(), 4, "call_id parser distinti");
+
+        for (parent_id, expected_mode, expected_result) in [
+            (
+                patient_success_id,
+                "full",
+                json!({"kind":"data", "value":"Full"}),
+            ),
+            (
+                all_success_id,
+                "incremental",
+                json!({"kind":"data", "value":"Incremental"}),
+            ),
+            (
+                all_error_id,
+                "api_key=[secret_omitted]",
+                json!({"kind":"data", "value":false}),
+            ),
+        ] {
+            let mode_entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "cli::parse_mode"
+                        && record["parent_call_id"].as_u64() == Some(parent_id)
+                        && record["arguments"]
+                            == json!([{
+                                "name":"mode",
+                                "content":{"kind":"data", "value":expected_mode}
+                            }])
+                })
+                .collect();
+            assert_eq!(mode_entries.len(), 1, "parse_mode figlio di #{parent_id}");
+            let mode_id = mode_entries[0]["call_id"]
+                .as_u64()
+                .expect("call_id parse_mode numerico");
+            let mode_exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "cli::parse_mode"
+                        && record["call_id"].as_u64() == Some(mode_id)
+                })
+                .collect();
+            assert_eq!(mode_exits.len(), 1, "exit correlata parse_mode#{mode_id}");
+            assert_eq!(mode_exits[0]["outcome"], "returned");
+            assert!(mode_exits[0]["duration_ms"].as_u64().is_some());
+            assert_eq!(mode_exits[0]["result"], expected_result);
         }
     }
 

@@ -106,3 +106,21 @@ mancanti o vuoti né tutte le modalità di errore del parser.
 Un conflitto AIFA sintetico verifica la catena di aggiornamento e lock, l'errore
 e il file delle reference invariato byte per byte. Non verifica il ramo di
 fingerprint obsoleto né il servizio remoto.
+
+## Scoring AIFA, DICOMDIR e parser CLI
+
+Un test sintetico AIFA confronta input e risultati delle nove funzioni di
+scoring e parte da candidati in ordine inverso per verificare il riordino.
+Non prova tutte le forme di input, i componenti attivi multipli o la rete.
+
+Una fixture DICOMDIR IMAGE verifica validazione riuscita, rifiuto di `..` e
+file mancante; una prova separata controlla la span di fallback per un DICOM
+danneggiato. Restano fuori altre forme di record corrotti e la validazione di
+DICOMDIR reali.
+
+I parser CLI `build-patient` e `build-all` conservano il conteggio degli
+argomenti e registrano quelli rappresentabili, oltre allo stato e al messaggio
+degli errori. Un test controlla i record JSON e la correlazione nei casi
+sintetici di successo e errore. `serde_json` è una sola dev-dependency CLI,
+già presente nel lockfile tramite il core; nessun nuovo pacchetto è stato
+introdotto. Il test non copre tutte le opzioni o tutti i possibili errori.

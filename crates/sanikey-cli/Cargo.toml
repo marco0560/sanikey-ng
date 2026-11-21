@@ -11,3 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 sanikey-core = { path = "../sanikey-core" }
+
+[dev-dependencies]
+serde_json = "1.0.154"

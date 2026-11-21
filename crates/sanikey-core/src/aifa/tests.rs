@@ -118,6 +118,49 @@ fn child_trace_span<'a>(
     (entry, exit)
 }
 
+fn trace_span_for_argument<'a>(
+    records: &'a [Value],
+    function: &str,
+    parent_call_id: u64,
+    argument_name: &str,
+    argument_content: &Value,
+) -> (&'a Value, &'a Value) {
+    let entries = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["parent_call_id"].as_u64() == Some(parent_call_id)
+                && record["arguments"].as_array().is_some_and(|arguments| {
+                    arguments.iter().any(|argument| {
+                        argument["name"] == argument_name
+                            && argument["content"] == *argument_content
+                    })
+                })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        entries.len(),
+        1,
+        "span univoca di {function} per {argument_name}"
+    );
+    let entry = entries[0];
+    let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+    let exits = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(exits.len(), 1, "uscita correlata di {function}#{call_id}");
+    let exit = exits[0];
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    (entry, exit)
+}
+
 fn temporary_directory() -> PathBuf {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("sanikey-ng-aifa-{}-{sequence}", std::process::id()))
@@ -2432,6 +2475,320 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
     );
 
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");
+}
+
+#[test]
+fn synthetic_candidate_scoring_traces_exact_and_review_candidates_individually() {
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let medication = Medication {
+        id: "drug-scoring".into(),
+        name: "Farmaco sintetico".into(),
+        active_ingredient: Some("Principio attivo".into()),
+        form: Some("capsule".into()),
+        strength_per_unit: Some("10 mg".into()),
+    };
+    let exact_payload_candidate = candidate(
+        "Farmaco sintetico",
+        &["Principio attivo"],
+        "capsule",
+        "10 mg",
+        123,
+    );
+    let review_payload_candidate = candidate(
+        "Farmaco sintetico",
+        &["Principio diverso"],
+        "compresse",
+        "20 mg",
+        124,
+    );
+    let payload = response_with_candidates(vec![
+        review_payload_candidate.clone(),
+        exact_payload_candidate.clone(),
+    ]);
+
+    let (search, classified) = session.scoped(|| {
+        super::lookup_candidate_search_with_classification(
+            &medication,
+            Some("Farmaco sintetico"),
+            |path| {
+                assert_eq!(path, "formadosaggio/ricerca?query=Farmaco+sintetico&page=0");
+                Some(payload.clone())
+            },
+        )
+    });
+    assert!(!classified);
+    let search = search.expect("catalogo sintetico disponibile");
+    assert_eq!(search.exact.len(), 1);
+    assert_eq!(search.exact[0].aic6, "1123");
+    assert_eq!(search.review.len(), 1);
+    assert_eq!(search.review[0].aic6, "1124");
+    assert_eq!(
+        search.review[0].mismatches,
+        ["principio attivo", "forma", "dosaggio"]
+    );
+    assert_eq!(search.all_candidates.len(), 2);
+    drop(session);
+
+    let records = fs::read_to_string(log_path)
+        .expect("log Trace sintetico leggibile")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    let (search_entry, search_exit) = assert_trace_span(
+        &records,
+        "aifa::lookup_candidate_search_with_classification",
+    );
+    let search_id = search_entry["call_id"].as_u64().unwrap();
+    assert_eq!(search_entry.get("parent_call_id"), Some(&Value::Null));
+    let (impl_entry, impl_exit) = child_trace_span(
+        &records,
+        "aifa::lookup_candidate_search_with_impl",
+        search_id,
+    );
+    let impl_id = impl_entry["call_id"].as_u64().unwrap();
+
+    let exact_candidate = AifaCandidate {
+        title: "Farmaco sintetico".into(),
+        codice_sis: "123".into(),
+        aic6: "1123".into(),
+        active_ingredients: vec!["Principio attivo".into()],
+        form: Some("capsule".into()),
+        strength: Some("10 mg".into()),
+        company: None,
+        atc: Vec::new(),
+        routes: Vec::new(),
+        packages: Vec::new(),
+        mismatches: Vec::new(),
+    };
+    let review_candidate = AifaCandidate {
+        title: "Farmaco sintetico".into(),
+        codice_sis: "124".into(),
+        aic6: "1124".into(),
+        active_ingredients: vec!["Principio diverso".into()],
+        form: Some("compresse".into()),
+        strength: Some("20 mg".into()),
+        company: None,
+        atc: Vec::new(),
+        routes: Vec::new(),
+        packages: Vec::new(),
+        mismatches: Vec::new(),
+    };
+    let exact_candidate_value = super::trace_candidate(&exact_candidate).to_json();
+    let review_candidate_value = super::trace_candidate(&review_candidate).to_json();
+    let medication_value = super::trace_medication(&medication).to_json();
+
+    let (ordered_entry, ordered_exit) = trace_span_for_argument(
+        &records,
+        "aifa::ordered_candidates",
+        impl_id,
+        "candidates",
+        &json!({
+            "kind":"data",
+            "value":[review_candidate_value.clone(), exact_candidate_value.clone()],
+        }),
+    );
+    let ordered_id = ordered_entry["call_id"].as_u64().unwrap();
+    assert_eq!(ordered_entry["parent_call_id"].as_u64(), Some(impl_id));
+    assert_eq!(
+        ordered_exit["result"]["value"]["result"]["value"],
+        json!([exact_candidate_value, review_candidate_value])
+    );
+
+    let (exact_mismatch_entry, exact_mismatch_exit) = trace_span_for_argument(
+        &records,
+        "aifa::candidate_mismatches",
+        impl_id,
+        "candidate",
+        &super::trace_candidate(&exact_candidate).to_json(),
+    );
+    let exact_mismatch_id = exact_mismatch_entry["call_id"].as_u64().unwrap();
+    assert_eq!(
+        exact_mismatch_entry["arguments"][1]["content"],
+        medication_value
+    );
+    assert_eq!(
+        exact_mismatch_exit["result"]["value"]["result"],
+        TraceValue::Data(json!([])).to_json()
+    );
+
+    let (review_mismatch_entry, review_mismatch_exit) = trace_span_for_argument(
+        &records,
+        "aifa::candidate_mismatches",
+        impl_id,
+        "candidate",
+        &super::trace_candidate(&review_candidate).to_json(),
+    );
+    let review_mismatch_id = review_mismatch_entry["call_id"].as_u64().unwrap();
+    assert_eq!(
+        review_mismatch_entry["arguments"][1]["content"],
+        medication_value
+    );
+    assert_eq!(
+        review_mismatch_exit["result"]["value"]["result"],
+        TraceValue::Data(json!(["principio attivo", "forma", "dosaggio"])).to_json()
+    );
+
+    let (exact_active_entry, exact_active_exit) = trace_span_for_argument(
+        &records,
+        "aifa::active_ingredients_match",
+        exact_mismatch_id,
+        "candidate",
+        &super::trace_candidate(&exact_candidate).to_json(),
+    );
+    let exact_active_id = exact_active_entry["call_id"].as_u64().unwrap();
+    assert_eq!(
+        exact_active_entry["arguments"][1]["content"],
+        medication_value
+    );
+    assert_eq!(
+        exact_active_exit["result"]["value"]["result"],
+        TraceValue::data(true).to_json()
+    );
+
+    let (review_active_entry, review_active_exit) = trace_span_for_argument(
+        &records,
+        "aifa::active_ingredients_match",
+        review_mismatch_id,
+        "candidate",
+        &super::trace_candidate(&review_candidate).to_json(),
+    );
+    let review_active_id = review_active_entry["call_id"].as_u64().unwrap();
+    assert_eq!(
+        review_active_entry["arguments"][1]["content"],
+        medication_value
+    );
+    assert_eq!(
+        review_active_exit["result"]["value"]["result"],
+        TraceValue::data(false).to_json()
+    );
+
+    for (parent_id, expected_components) in [
+        (exact_active_id, json!(["principio attivo"])),
+        (review_active_id, json!(["principio attivo"])),
+    ] {
+        let (entry, exit) = trace_span_for_argument(
+            &records,
+            "aifa::active_ingredient_components",
+            parent_id,
+            "value",
+            &trace_sensitive_text("Principio attivo").to_json(),
+        );
+        assert!(entry["call_id"].as_u64().is_some());
+        assert_eq!(
+            exit["result"]["value"]["result"],
+            TraceValue::Data(expected_components).to_json()
+        );
+    }
+
+    let (plausible_entry, plausible_exit) = trace_span_for_argument(
+        &records,
+        "aifa::candidate_is_plausible",
+        impl_id,
+        "candidate",
+        &super::trace_candidate(&AifaCandidate {
+            mismatches: vec!["principio attivo".into(), "forma".into(), "dosaggio".into()],
+            ..review_candidate.clone()
+        })
+        .to_json(),
+    );
+    let plausible_id = plausible_entry["call_id"].as_u64().unwrap();
+    assert_eq!(plausible_entry["arguments"][1]["content"], medication_value);
+    assert_eq!(
+        plausible_exit["result"]["value"]["result"],
+        TraceValue::data(true).to_json()
+    );
+
+    let (commercial_entry, commercial_exit) = trace_span_for_argument(
+        &records,
+        "aifa::commercial_names_match",
+        plausible_id,
+        "candidate_name",
+        &trace_sensitive_text("Farmaco sintetico").to_json(),
+    );
+    assert_eq!(
+        commercial_entry["arguments"][1]["content"],
+        trace_sensitive_text("Farmaco sintetico").to_json()
+    );
+    assert_eq!(
+        commercial_exit["result"]["value"]["result"],
+        TraceValue::data(true).to_json()
+    );
+
+    let (form_entry, form_exit) = trace_span_for_argument(
+        &records,
+        "aifa::form_stems",
+        review_mismatch_id,
+        "value",
+        &trace_sensitive_text("compresse").to_json(),
+    );
+    assert!(form_entry["call_id"].as_u64().is_some());
+    assert_eq!(
+        form_exit["result"]["value"]["result"],
+        TraceValue::Data(json!(["compress"])).to_json()
+    );
+
+    let (dose_entry, dose_exit) = trace_span_for_argument(
+        &records,
+        "aifa::dose_signatures",
+        review_mismatch_id,
+        "value",
+        &trace_sensitive_text("20 mg").to_json(),
+    );
+    assert!(dose_entry["call_id"].as_u64().is_some());
+    assert_eq!(
+        dose_exit["result"]["value"]["result"],
+        TraceValue::Data(json!([["20", "mg"]])).to_json()
+    );
+
+    let normalized_spans = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::normalized_text"
+                && record["parent_call_id"].as_u64() == commercial_entry["call_id"].as_u64()
+                && record["arguments"][0]["name"] == "value"
+                && record["arguments"][0]["content"]
+                    == trace_sensitive_text("Farmaco sintetico").to_json()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(normalized_spans.len(), 2, "normalizzazione dei due nomi");
+    let mut normalized_ids = Vec::new();
+    for entry in normalized_spans {
+        let call_id = entry["call_id"].as_u64().expect("call_id normalizzazione");
+        let exits = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "aifa::normalized_text"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exits.len(), 1, "uscita unica normalizzazione#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        assert_eq!(
+            exits[0]["result"]["value"]["result"],
+            trace_sensitive_text("farmaco sintetico").to_json()
+        );
+        normalized_ids.push(call_id);
+    }
+    normalized_ids.sort_unstable();
+    normalized_ids.dedup();
+    assert_eq!(normalized_ids.len(), 2);
+
+    for exit in [search_exit, impl_exit] {
+        assert!(exit["duration_ms"].as_u64().is_some());
+        assert!(exit["result"].to_string().contains("1123"));
+        assert!(exit["result"].to_string().contains("1124"));
+    }
+    assert_ne!(ordered_id, exact_mismatch_id);
+    fs::remove_dir_all(directory).expect("pulizia log sintetico");
 }
 
 #[test]

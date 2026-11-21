@@ -323,6 +323,11 @@ anche i tag del DICOMDIR e il conflitto di aggiornamento AIFA senza scrittura.
 La ricevuta distingue tag ed errori non provati e assenza di servizio reale.
 Il gate completo `cargo xtask check` con temporanei isolati e l'audit Codira
 globale sono passati anche su questo lotto.
+Un batch successivo verifica scoring AIFA e riferimenti IMAGE DICOMDIR con
+fixture sintetiche; i parser CLI registrano ora anche argomenti ed errori
+rappresentabili. La ricevuta documenta le prove e i rami non esercitati.
+Il gate completo `cargo xtask check` e l'audit Codira globale sono passati
+sui file supportati anche per questo lotto.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

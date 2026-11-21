@@ -155,6 +155,27 @@ fn dicomdir(path: &Path, records: &[(&str, &str, &str)]) {
     write_dicom(path, dataset);
 }
 
+fn dicomdir_with_image_reference(path: &Path, referenced_file_id: &str) {
+    let mut item = Vec::new();
+    element(&mut item, (0x0004, 0x1430), "CS", b"IMAGE");
+    element(
+        &mut item,
+        (0x0004, 0x1500),
+        "CS",
+        referenced_file_id.as_bytes(),
+    );
+    let mut sequence = vec![0xfe, 0xff, 0x00, 0xe0];
+    sequence.extend_from_slice(&(item.len() as u32).to_le_bytes());
+    sequence.extend_from_slice(&item);
+
+    let mut dataset = Vec::new();
+    dataset.extend_from_slice(&[0x04, 0x00, 0x20, 0x12]);
+    dataset.extend_from_slice(b"SQ\0\0");
+    dataset.extend_from_slice(&(sequence.len() as u32).to_le_bytes());
+    dataset.extend_from_slice(&sequence);
+    write_dicom(path, dataset);
+}
+
 fn write_dicom(path: &Path, dataset: Vec<u8>) {
     write_dicom_with_meta(
         path,
@@ -656,6 +677,26 @@ fn synthetic_trace_records_catalog_arguments_grouping_fallback_and_span() {
         ]
     });
     assert_eq!(exit["result"]["value"]["output"], expected_output);
+
+    let (fallback_entry, fallback_exit) = function_span(&records, "dicom::fallback_study");
+    assert_eq!(fallback_entry["parent_call_id"].as_u64(), Some(call_id));
+    assert_eq!(
+        fallback_entry["arguments"],
+        serde_json::json!([
+            {
+                "name":"document",
+                "content":TraceValue::Data(super::trace_document(&documents[2])).to_json(),
+            },
+            {
+                "name":"warning",
+                "content":TraceValue::data("metadati DICOM non leggibili").to_json(),
+            },
+        ])
+    );
+    assert_eq!(
+        fallback_exit["result"]["value"]["output"],
+        TraceValue::Data(super::trace_study(&expected_studies[1])).to_json()
+    );
 }
 
 #[test]
@@ -1589,6 +1630,53 @@ fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
             assert!(!log.contains("synthetic-dicom-secret"));
         }
     }
+}
+
+#[test]
+fn synthetic_trace_validates_dicomdir_image_references_and_rejections() {
+    let temp = TempDir::new();
+    let source_root = temp.path().join("source");
+    let valid_instance = source_root.join("PT/ST/SE/IM000001");
+    fs::create_dir_all(valid_instance.parent().expect("directory istanza"))
+        .expect("directory DICOM sintetica");
+    dicom_image(&valid_instance);
+
+    let check_validation = |path: &Path, expected: bool| {
+        let (result, _log, records) =
+            traced(&temp, || super::validate_dicomdir(path, &source_root));
+        assert_eq!(result, expected);
+        let (entry, exit) = function_span(&records, "dicom::validate_dicomdir");
+        let call_id = entry["call_id"].as_u64().expect("call_id validator");
+        assert_eq!(entry["parent_call_id"], Value::Null);
+        assert_eq!(
+            entry["arguments"],
+            serde_json::json!([
+                {"name":"path", "content":TraceValue::path(path).to_json()},
+                {"name":"source_root", "content":TraceValue::path(&source_root).to_json()},
+                {
+                    "name":"directory_record_sequence",
+                    "content":{"kind":"omitted", "reason":"external_component"},
+                },
+            ])
+        );
+        assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+        assert_eq!(
+            exit["result"]["value"]["output"],
+            TraceValue::data(expected).to_json()
+        );
+    };
+
+    let valid_directory = temp.path().join("DICOMDIR-valid-image");
+    dicomdir_with_image_reference(&valid_directory, "PT\\ST\\SE\\IM000001");
+    check_validation(&valid_directory, true);
+
+    let traversal_directory = temp.path().join("DICOMDIR-path-traversal");
+    dicomdir_with_image_reference(&traversal_directory, "..\\outside.dcm");
+    check_validation(&traversal_directory, false);
+
+    let missing_target_directory = temp.path().join("DICOMDIR-missing-target");
+    dicomdir_with_image_reference(&missing_target_directory, "PT\\ST\\SE\\MISSING");
+    check_validation(&missing_target_directory, false);
 }
 
 #[test]
