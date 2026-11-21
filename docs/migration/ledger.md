@@ -328,6 +328,12 @@ fixture sintetiche; i parser CLI registrano ora anche argomenti ed errori
 rappresentabili. La ricevuta documenta le prove e i rami non esercitati.
 Il gate completo `cargo xtask check` e l'audit Codira globale sono passati
 sui file supportati anche per questo lotto.
+Un lotto successivo verifica le span della persistenza atomica AIFA, del
+merge DICOM e del dispatch CLI nei casi sintetici descritti nella ricevuta.
+Il merge DICOM registra i vettori rappresentabili in formato Debug a Trace;
+gli errori filesystem e gli altri rami rimangono distinti dalle prove riuscite.
+Il gate completo `cargo xtask check` e l'audit Codira globale sono passati
+per il lotto; gli stati restano riferiti alle sole prove documentate.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

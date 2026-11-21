@@ -1,6 +1,9 @@
 //! Fixture sintetiche per catalogazione e anteprime DICOM.
 
-use super::{DicomStudy, catalog_dicom_studies, generate_dicom_previews, prepare_dicom_media};
+use super::{
+    DicomStudy, catalog_dicom_studies, coalesce_and_link, generate_dicom_previews,
+    prepare_dicom_media, trace_studies,
+};
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::logging::{Component, Level, Session, TraceValue};
 use crate::metadata::DocumentRecord;
@@ -426,6 +429,214 @@ fn catalog_reads_dicomdir_and_prefers_instances_when_coalescing_uid() {
             .iter()
             .any(|study| study.study_instance_uid.as_deref() == Some("1.2.4"))
     );
+}
+
+#[test]
+fn coalesce_trace_captures_merged_values_and_append_unique_calls() {
+    use crate::logging::trace_sensitive_text;
+
+    let temp = TempDir::new();
+    let support_a = temp.path().join("a.dcm");
+    let support_shared = temp.path().join("shared.dcm");
+    let support_b = temp.path().join("b.dcm");
+    let viewer_shared = temp.path().join("viewer-shared");
+    let viewer_b = temp.path().join("viewer-b");
+    let warning_a = "api_key=synthetic-append-unique-secret".to_owned();
+    let warning_shared = "warning-shared".to_owned();
+    let warning_b = "warning-b".to_owned();
+
+    #[cfg(unix)]
+    let viewer_a = {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        temp.path()
+            .join(OsString::from_vec(b"viewer-\xff".to_vec()))
+    };
+    #[cfg(not(unix))]
+    let viewer_a = temp.path().join("viewer-a");
+
+    let input = vec![
+        DicomStudy {
+            study_id: "same-study".to_owned(),
+            patient_id: "synthetic-patient".to_owned(),
+            support_path: support_a.clone(),
+            support_kind: "dicom_study".to_owned(),
+            extracted_path: None,
+            viewer_paths: vec![viewer_a.clone(), viewer_shared.clone()],
+            html_viewer_path: None,
+            warnings: vec![warning_a.clone(), warning_shared.clone()],
+            study_instance_uid: Some("1.2.3".to_owned()),
+            study_date: Some("2026-01-01".to_owned()),
+            study_description: None,
+            instance_count: 2,
+            support_paths: vec![support_a.clone(), support_shared.clone()],
+        },
+        DicomStudy {
+            study_id: "same-study".to_owned(),
+            patient_id: "synthetic-patient".to_owned(),
+            support_path: temp.path().join("b-support"),
+            support_kind: "dicomdir_study".to_owned(),
+            extracted_path: Some(temp.path().join("staging")),
+            viewer_paths: vec![viewer_shared.clone(), viewer_b.clone()],
+            html_viewer_path: Some(temp.path().join("index.html")),
+            warnings: vec![warning_shared.clone(), warning_b.clone()],
+            study_instance_uid: Some("1.2.3".to_owned()),
+            study_date: Some("2026-01-02".to_owned()),
+            study_description: Some("Metadato completato".to_owned()),
+            instance_count: 3,
+            support_paths: vec![support_shared.clone(), support_b.clone()],
+        },
+    ];
+    let trace_input = input.clone();
+
+    let (result, log, records) = traced(&temp, || coalesce_and_link(input));
+
+    assert_eq!(result.len(), 1);
+    let merged = &result[0];
+    assert_eq!(merged.study_id, "same-study");
+    assert_eq!(merged.support_path, support_a);
+    assert_eq!(merged.extracted_path, Some(temp.path().join("staging")));
+    assert_eq!(merged.study_date.as_deref(), Some("2026-01-01"));
+    assert_eq!(
+        merged.study_description.as_deref(),
+        Some("Metadato completato")
+    );
+    assert_eq!(merged.instance_count, 3);
+    assert_eq!(
+        merged.viewer_paths,
+        vec![viewer_a.clone(), viewer_shared.clone(), viewer_b.clone()]
+    );
+    assert_eq!(
+        merged.html_viewer_path,
+        Some(temp.path().join("index.html"))
+    );
+    assert_eq!(
+        merged.warnings,
+        vec![warning_a.clone(), warning_shared.clone(), warning_b.clone()]
+    );
+    assert!(merged.warnings[0].contains("synthetic-append-unique-secret"));
+    assert_eq!(
+        merged.support_paths,
+        vec![support_a.clone(), support_shared.clone(), support_b.clone()]
+    );
+
+    let (enter, exit) = function_span(&records, "dicom::coalesce_and_link");
+    let call_id = enter["call_id"]
+        .as_u64()
+        .expect("call_id coalesce numerico");
+    assert_eq!(enter["parent_call_id"], Value::Null);
+    assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+    let arguments = enter["arguments"].as_array().expect("argomenti coalesce");
+    assert_eq!(arguments.len(), 1);
+    assert_eq!(arguments[0]["name"], "studies");
+    assert_eq!(
+        arguments[0]["content"],
+        trace_studies(&trace_input).to_json()
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        trace_studies(&result).to_json()
+    );
+
+    let append_entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter" && record["function"] == "dicom::append_unique"
+        })
+        .collect();
+    assert_eq!(append_entries.len(), 3);
+    let expected_inputs = [
+        (
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![viewer_a.clone(), viewer_shared.clone()]
+            ))
+            .to_json(),
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![viewer_shared.clone(), viewer_b.clone()]
+            ))
+            .to_json(),
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![viewer_a.clone(), viewer_shared.clone(), viewer_b.clone()]
+            ))
+            .to_json(),
+        ),
+        (
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![support_a.clone(), support_shared.clone()]
+            ))
+            .to_json(),
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![support_shared.clone(), support_b.clone()]
+            ))
+            .to_json(),
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![support_a.clone(), support_shared.clone(), support_b.clone()]
+            ))
+            .to_json(),
+        ),
+        (
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![warning_a.clone(), warning_shared.clone()]
+            ))
+            .to_json(),
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![warning_shared.clone(), warning_b.clone()]
+            ))
+            .to_json(),
+            trace_sensitive_text(&format!(
+                "{:?}",
+                vec![warning_a.clone(), warning_shared.clone(), warning_b.clone()]
+            ))
+            .to_json(),
+        ),
+    ];
+    for (entry, (target_before, source, target_after)) in append_entries.iter().zip(expected_inputs)
+    {
+        let child_call_id = entry["call_id"]
+            .as_u64()
+            .expect("call_id append_unique numerico");
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(call_id));
+        let args = entry["arguments"]
+            .as_array()
+            .expect("argomenti append_unique");
+        assert_eq!(args.len(), 4);
+        assert_eq!(args[0]["name"], "target_values");
+        assert_eq!(args[0]["content"], target_before);
+        assert_eq!(args[1]["name"], "source_values");
+        assert_eq!(args[1]["content"], source);
+        assert_eq!(args[2]["name"], "target_length");
+        assert_eq!(args[2]["content"]["value"], 2);
+        assert_eq!(args[3]["name"], "source_length");
+        assert_eq!(args[3]["content"]["value"], 2);
+
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "dicom::append_unique"
+                    && record["call_id"].as_u64() == Some(child_call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "uscita append_unique#{child_call_id}");
+        let child_exit = exits[0];
+        assert_eq!(child_exit["outcome"], "returned");
+        assert!(child_exit["duration_ms"].as_u64().is_some());
+        assert_eq!(child_exit["result"]["value"]["target_values"], target_after);
+        assert_eq!(child_exit["result"]["value"]["target_length_before"], 2);
+        assert_eq!(child_exit["result"]["value"]["source_length"], 2);
+        assert_eq!(child_exit["result"]["value"]["target_length_after"], 3);
+        assert_eq!(child_exit["result"]["value"]["items_added"], 1);
+    }
+    assert!(!log.contains("synthetic-append-unique-secret"));
 }
 
 #[test]

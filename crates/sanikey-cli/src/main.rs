@@ -1164,6 +1164,156 @@ mod tests {
     }
 
     #[test]
+    fn trace_cli_dispatch_and_command_result_factories_record_structured_spans() {
+        let temp = TestDirectory::new();
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let help_args = args(&["--help"]);
+        let help_result = session.scoped(|| super::execute_command(&help_args, &mut |_| {}));
+        assert_eq!(help_result.status, 0);
+        assert_eq!(help_result.stdout, super::HELP);
+        assert!(help_result.stderr.is_empty());
+
+        let unknown_args = args(&["COMANDO-SINTETICO-UNKNOWN"]);
+        let usage_result = session.scoped(|| super::execute_command(&unknown_args, &mut |_| {}));
+        assert_eq!(usage_result.status, 2);
+        assert!(usage_result.stdout.is_empty());
+        assert_eq!(
+            usage_result.stderr,
+            "sanikey: errore: comando non supportato: COMANDO-SINTETICO-UNKNOWN\n"
+        );
+
+        let operation_result =
+            session.scoped(|| CommandResult::operation_error("errore sintetico operativo"));
+        assert_eq!(operation_result.status, 1);
+        assert_eq!(
+            operation_result.stdout,
+            "ERRORE: errore sintetico operativo\n"
+        );
+        assert!(operation_result.stderr.is_empty());
+
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+        let log = fs::read_to_string(log_path).expect("log Trace leggibile");
+        let records: Vec<Value> = log
+            .lines()
+            .map(|record| serde_json::from_str(record).expect("record JSON valido"))
+            .collect();
+
+        let assert_span = |function: &str,
+                           expected_arguments: Value,
+                           expected_result: Value,
+                           parent: Option<u64>| {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["arguments"] == expected_arguments
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "entry univoca {function}");
+            let entry = entries[0];
+            match parent {
+                Some(parent_id) => assert_eq!(
+                    entry["parent_call_id"].as_u64(),
+                    Some(parent_id),
+                    "parent di {function}"
+                ),
+                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+            }
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+            assert_eq!(exits[0]["outcome"], "returned");
+            assert!(exits[0]["duration_ms"].as_u64().is_some());
+            assert_eq!(exits[0]["result"], expected_result);
+            call_id
+        };
+
+        let help_id = assert_span(
+            "cli::execute_command",
+            json!([
+                {"name":"args", "content":{"kind":"data", "value":["--help"]}},
+                {"name":"report_progress_notice", "content":{"kind":"omitted", "reason":"unsupported_type"}},
+            ]),
+            json!({
+                "kind":"data",
+                "value":[
+                    {"name":"stdout", "content":{"kind":"data", "value":super::HELP}},
+                    {"name":"stderr", "content":{"kind":"data", "value":""}},
+                    {"name":"status", "content":{"kind":"data", "value":0}},
+                ]
+            }),
+            None,
+        );
+        let success_id = assert_span(
+            "cli::CommandResult::success",
+            json!([
+                {"name":"stdout_bytes", "content":{"kind":"data", "value":super::HELP.len()}},
+                {"name":"stderr_bytes", "content":{"kind":"data", "value":0}},
+            ]),
+            json!({"kind":"data", "value":0}),
+            Some(help_id),
+        );
+        let unknown_id = assert_span(
+            "cli::execute_command",
+            json!([
+                {"name":"args", "content":{"kind":"data", "value":["COMANDO-SINTETICO-UNKNOWN"]}},
+                {"name":"report_progress_notice", "content":{"kind":"omitted", "reason":"unsupported_type"}},
+            ]),
+            json!({
+                "kind":"data",
+                "value":[
+                    {"name":"stdout", "content":{"kind":"data", "value":""}},
+                    {"name":"stderr", "content":{"kind":"data", "value":"sanikey: errore: comando non supportato: COMANDO-SINTETICO-UNKNOWN\n"}},
+                    {"name":"status", "content":{"kind":"data", "value":2}},
+                ]
+            }),
+            None,
+        );
+        let usage_id = assert_span(
+            "cli::CommandResult::usage_error",
+            json!([{
+                "name":"message",
+                "content":{"kind":"data", "value":"comando non supportato: COMANDO-SINTETICO-UNKNOWN"},
+            }]),
+            json!({"kind":"data", "value":2}),
+            Some(unknown_id),
+        );
+        let operation_id = assert_span(
+            "cli::CommandResult::operation_error",
+            json!([{
+                "name":"message",
+                "content":{"kind":"data", "value":"errore sintetico operativo"},
+            }]),
+            json!({"kind":"data", "value":1}),
+            None,
+        );
+        let call_ids = [help_id, success_id, unknown_id, usage_id, operation_id];
+        assert_eq!(
+            call_ids
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            call_ids.len(),
+            "call_id distinti per tutti gli span sintetici"
+        );
+    }
+
+    #[test]
     fn trace_build_argument_parsers_record_redacted_inputs_and_errors() {
         let temp = TestDirectory::new();
         let (session, log_path) =

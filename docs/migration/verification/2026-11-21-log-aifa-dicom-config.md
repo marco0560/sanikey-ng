@@ -124,3 +124,18 @@ degli errori. Un test controlla i record JSON e la correlazione nei casi
 sintetici di successo e errore. `serde_json` è una sola dev-dependency CLI,
 già presente nel lockfile tramite il core; nessun nuovo pacchetto è stato
 introdotto. Il test non copre tutte le opzioni o tutti i possibili errori.
+
+## Persistenza atomica, merge DICOM e dispatch CLI
+
+Una prova sintetica AIFA verifica le span della scrittura atomica e del file
+temporaneo, inclusi contenuto, percorsi e correlazione; rilegge i campi
+persistiti dopo l'aggiornamento. Non copre collisioni o errori filesystem.
+
+Il merge DICOM registra ora a Trace i vettori rappresentabili prima e dopo
+`append_unique`, come testo `Debug` classificato, oltre alle lunghezze. Il
+test verifica merge e deduplicazione; non esercita il successivo ramo di
+linking né prova qui la codifica nativa di percorsi non UTF-8.
+
+Un test CLI strutturato verifica dispatch e factory dei risultati per help,
+comando sconosciuto e errore sintetico, con parent, `call_id` e durata. Non
+attesta tutti i rami del dispatcher o una condizione reale di errore operativo.

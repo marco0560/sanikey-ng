@@ -2219,28 +2219,32 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
         Level::Trace,
     )
     .expect("sessione Trace sintetica");
-    let (confirmed, fingerprint_result, written_path, updated_metadata) = session.scoped(|| {
-        let confirmed = confirm_aifa_candidate(&medication, &candidate);
-        let fingerprint_result = medication_fingerprint(&medication);
-        let written_path =
-            write_confirmed_references(&directory, std::slice::from_ref(&confirmed), &[])
-                .expect("persistenza iniziale riferimento");
-        let updated_metadata = update_confirmed_reference(
-            &directory,
-            &medication.id,
-            &fingerprint,
-            Some(&confirmed),
-            None,
-            decision.clone(),
-        )
-        .expect("aggiornamento sintetico riferimento");
-        (
-            confirmed,
-            fingerprint_result,
-            written_path,
-            updated_metadata,
-        )
-    });
+    let (confirmed, fingerprint_result, written_path, initial_persisted_toml, updated_metadata) =
+        session.scoped(|| {
+            let confirmed = confirm_aifa_candidate(&medication, &candidate);
+            let fingerprint_result = medication_fingerprint(&medication);
+            let written_path =
+                write_confirmed_references(&directory, std::slice::from_ref(&confirmed), &[])
+                    .expect("persistenza iniziale riferimento");
+            let initial_persisted_toml =
+                fs::read_to_string(&written_path).expect("TOML della prima scrittura");
+            let updated_metadata = update_confirmed_reference(
+                &directory,
+                &medication.id,
+                &fingerprint,
+                Some(&confirmed),
+                None,
+                decision.clone(),
+            )
+            .expect("aggiornamento sintetico riferimento");
+            (
+                confirmed,
+                fingerprint_result,
+                written_path,
+                initial_persisted_toml,
+                updated_metadata,
+            )
+        });
     drop(session);
 
     assert_eq!(confirmed, expected_reference);
@@ -2249,6 +2253,18 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
     assert_eq!(
         updated_metadata.medication_leaflets.as_slice(),
         std::slice::from_ref(&updated_reference)
+    );
+    let persisted_toml = fs::read_to_string(&written_path).expect("TOML aggiornato");
+    let persisted_value: toml::Value =
+        toml::from_str(&persisted_toml).expect("TOML aggiornato valido");
+    assert_eq!(
+        persisted_value["leaflet"][0]["medication_id"].as_str(),
+        Some("drug-trace")
+    );
+    assert_eq!(persisted_value["leaflet"][0]["aic6"].as_str(), Some("456"));
+    assert_eq!(
+        persisted_value["leaflet"][0]["source_fingerprint"].as_str(),
+        Some(fingerprint.as_str())
     );
     let log = fs::read_to_string(log_path).expect("log Trace sintetico");
     let records = log
@@ -2358,17 +2374,100 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
     let unlocked_id = unlocked_entry["call_id"]
         .as_u64()
         .expect("call_id writer interno");
-    let (_, unlocked_impl_exit) = child_trace_span(
+    let (unlocked_impl_entry, unlocked_impl_exit) = child_trace_span(
         &records,
         "aifa::write_confirmed_references_unlocked_impl",
         unlocked_id,
     );
+    let unlocked_impl_id = unlocked_impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id implementazione writer iniziale");
+    let (atomic_entry, atomic_exit) =
+        child_trace_span(&records, "aifa::write_file_atomically", unlocked_impl_id);
+    let atomic_id = atomic_entry["call_id"]
+        .as_u64()
+        .expect("call_id atomic write");
+    let (atomic_impl_entry, atomic_impl_exit) =
+        child_trace_span(&records, "aifa::write_file_atomically_impl", atomic_id);
+    let atomic_impl_id = atomic_impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id implementazione atomic write");
+    let (temp_entry, temp_exit) =
+        child_trace_span(&records, "aifa::create_private_temp_file", atomic_impl_id);
+    let temp_id = temp_entry["call_id"]
+        .as_u64()
+        .expect("call_id file temporaneo");
+    let (temp_impl_entry, temp_impl_exit) =
+        child_trace_span(&records, "aifa::create_private_temp_file_impl", temp_id);
     assert_eq!(write_entry["parent_call_id"], Value::Null);
     assert_eq!(write_exit["call_id"].as_u64(), Some(write_id));
     assert_eq!(write_impl_exit["call_id"].as_u64(), Some(write_impl_id));
     assert!(lock_exit["call_id"].is_u64());
     assert_eq!(unlocked_exit["call_id"].as_u64(), Some(unlocked_id));
     assert!(unlocked_impl_exit["call_id"].is_u64());
+    for (entry, exit, parent_id) in [
+        (atomic_entry, atomic_exit, unlocked_impl_id),
+        (atomic_impl_entry, atomic_impl_exit, atomic_id),
+        (temp_entry, temp_exit, atomic_impl_id),
+        (temp_impl_entry, temp_impl_exit, temp_id),
+    ] {
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
+        assert_eq!(exit["call_id"], entry["call_id"]);
+        assert!(exit["duration_ms"].as_u64().is_some());
+    }
+    let atomic_arguments = atomic_entry["arguments"]
+        .as_array()
+        .expect("argomenti atomic");
+    assert_eq!(atomic_arguments.len(), 3);
+    assert_eq!(atomic_arguments[0]["name"], "directory");
+    assert_eq!(
+        atomic_arguments[0]["content"],
+        TraceValue::path(&directory).to_json()
+    );
+    assert_eq!(atomic_arguments[1]["name"], "target");
+    assert_eq!(
+        atomic_arguments[1]["content"],
+        TraceValue::path(&written_path).to_json()
+    );
+    assert_eq!(atomic_arguments[2]["name"], "contents");
+    assert_eq!(
+        atomic_arguments[2]["content"],
+        trace_sensitive_text(&initial_persisted_toml).to_json()
+    );
+    assert_eq!(atomic_impl_entry["arguments"], atomic_entry["arguments"]);
+    assert_eq!(
+        atomic_exit["result"]["value"]["result"],
+        trace_sensitive_text("()").to_json()
+    );
+    assert_eq!(
+        atomic_impl_exit["result"]["value"]["result"],
+        trace_sensitive_text("()").to_json()
+    );
+    assert_eq!(temp_entry["arguments"][0]["name"], "directory");
+    assert_eq!(
+        temp_entry["arguments"][0]["content"],
+        TraceValue::path(&directory).to_json()
+    );
+    assert_eq!(temp_impl_entry["arguments"], temp_entry["arguments"]);
+    assert_eq!(
+        temp_impl_exit["result"]["value"]["result"]["value"]["file_handle"],
+        json!({
+            "kind":"omitted",
+            "reason":"external_component",
+        })
+    );
+    assert_eq!(temp_exit["result"], temp_impl_exit["result"]);
+    let temp_path = temp_impl_exit["result"]["value"]["result"]["value"]["path"]["value"]["value"]
+        .as_str()
+        .expect("path temporaneo UTF-8 rappresentato");
+    let temp_path = PathBuf::from(temp_path);
+    assert_eq!(temp_path.parent(), Some(directory.as_path()));
+    assert!(
+        temp_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(".medication_leaflets.") && name.ends_with(".tmp"))
+    );
     let reference_list = json!({"kind":"data", "value":[reference_value]});
     for entry in [write_entry, write_impl_entry, unlocked_entry] {
         let arguments = entry["arguments"].as_array().expect("argomenti write");

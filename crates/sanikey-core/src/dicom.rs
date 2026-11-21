@@ -1521,18 +1521,18 @@ fn coalesce_and_link(mut studies: Vec<DicomStudy>) -> Vec<DicomStudy> {
     )
 }
 
-fn append_unique<T: Eq>(target: &mut Vec<T>, source: Vec<T>) {
+fn append_unique<T: Eq + std::fmt::Debug>(target: &mut Vec<T>, source: Vec<T>) {
     let target_length_before = target.len();
     let source_length = source.len();
     let trace = trace_current(Component::Core, "dicom::append_unique", || {
         vec![
             TraceField::new(
                 "target_values",
-                TraceValue::Omitted(TraceOmission::UnsupportedType),
+                trace_sensitive_text(&format!("{target:?}")),
             ),
             TraceField::new(
                 "source_values",
-                TraceValue::Omitted(TraceOmission::UnsupportedType),
+                trace_sensitive_text(&format!("{source:?}")),
             ),
             TraceField::new("target_length", TraceValue::data(target_length_before)),
             TraceField::new("source_length", TraceValue::data(source_length)),
@@ -1545,6 +1545,7 @@ fn append_unique<T: Eq>(target: &mut Vec<T>, source: Vec<T>) {
     }
     if let Some(trace) = trace {
         let _ = trace.finish(TraceValue::Data(json!({
+            "target_values": trace_sensitive_text(&format!("{target:?}")).to_json(),
             "target_length_before": target_length_before,
             "source_length": source_length,
             "target_length_after": target.len(),
