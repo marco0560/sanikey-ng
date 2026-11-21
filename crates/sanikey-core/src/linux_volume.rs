@@ -423,7 +423,8 @@ mod tests {
     use super::{
         LinuxVolumeInfo, calculate_available_bytes, expected_uuid, find_mount_info,
         inspect_linux_volume, is_likely_physical_target, parse_findmnt_output,
-        trace_findmnt_payload, trace_statvfs_result, usb_error, validate_volume_info,
+        trace_findmnt_payload, trace_statvfs_result, usb_error, validate_linux_volume,
+        validate_volume_info,
     };
     use crate::config::{AccountsConfig, PersonConfig, UsbConfig};
     use crate::logging::{Component, Level, Session};
@@ -588,6 +589,132 @@ mod tests {
         let info = inspect_linux_volume(PathBuf::from(".").as_path())
             .expect("repository directory is on a readable Linux filesystem");
         assert!(info.available_bytes > 0);
+    }
+
+    #[test]
+    fn statvfs_permission_error_projection_is_explicit() {
+        let result: rustix::io::Result<StatVfs> = Err(rustix::io::Errno::PERM);
+        let projected = trace_statvfs_result(&result);
+
+        assert_eq!(projected["outcome"], "failed");
+        assert_eq!(
+            projected["error"]["value"]["value"],
+            rustix::io::Errno::PERM.to_string()
+        );
+        assert_eq!(
+            projected["error"]["value"]["format"],
+            "text_redacted_known_secret_assignments"
+        );
+    }
+
+    #[test]
+    fn validates_missing_target_and_traces_nested_directory_error() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-validate-missing-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let target = directory.join("missing-target");
+        assert!(!target.exists(), "il target sintetico deve mancare");
+
+        let result = session.scoped(|| validate_linux_volume(&config(None, &[]), &target, 0));
+        drop(session);
+
+        let error = result.expect_err("target inesistente rifiutato");
+        assert_eq!(error.code().as_str(), "usb");
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for (function, expected_count) in [
+            ("linux_volume::validate_linux_volume", 1),
+            ("linux_volume::inspect_linux_volume", 1),
+            ("linux_volume::usb_error", 1),
+        ] {
+            assert_correlated_spans(&records, function, expected_count);
+        }
+        let inspect_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::inspect_linux_volume"
+            })
+            .expect("uscita inspect");
+        assert_eq!(inspect_exit["result"]["value"]["outcome"], "failed");
+        assert_eq!(inspect_exit["result"]["value"]["code"], "usb");
+        assert_eq!(
+            inspect_exit["result"]["value"]["statvfs_result"]["outcome"],
+            "not_called"
+        );
+        assert_eq!(
+            inspect_exit["result"]["value"]["statvfs_result"]["reason"],
+            "target_not_directory"
+        );
+        let validate_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::validate_linux_volume"
+            })
+            .expect("uscita validate");
+        assert_eq!(validate_exit["result"]["value"]["outcome"], "failed");
+        assert_eq!(validate_exit["result"]["value"]["code"], "usb");
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
+    }
+
+    #[test]
+    // Directory temporanea dell'host: prova read-only, non qualifica una USB.
+    fn validates_local_temporary_filesystem_without_usb_requirements() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-validate-local-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let mut configured = config(None, &[]);
+        configured.usb.min_free_space_mb = 0;
+
+        let result = session.scoped(|| validate_linux_volume(&configured, &directory, 0));
+        drop(session);
+
+        let info = result.expect("filesystem temporaneo leggibile e senza requisiti USB");
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for function in [
+            "linux_volume::validate_linux_volume",
+            "linux_volume::inspect_linux_volume",
+            "linux_volume::calculate_available_bytes",
+            "linux_volume::find_mount_info",
+            "linux_volume::validate_volume_info",
+        ] {
+            assert_correlated_spans(&records, function, 1);
+        }
+        let validate_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::validate_linux_volume"
+            })
+            .expect("uscita validate locale");
+        assert_eq!(validate_exit["result"]["value"]["outcome"], "succeeded");
+        assert_eq!(
+            validate_exit["result"]["value"]["available_bytes"],
+            info.available_bytes
+        );
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
     }
 
     #[test]

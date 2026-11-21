@@ -219,6 +219,14 @@ superati su Linux. `codira index` e `audit` non hanno rilevato documentazione
 mancante nei file supportati; 12 asset non sono supportati. La revisione ha
 individuato un limite preesistente sulle esclusioni `cfg(test)`, documentato
 nel piano. Rimangono da completare le verifiche del campione e le prove fisiche.
+Un successivo lotto del campione aggiunge tre test: 14 test mirati superati,
+inclusi il fallimento del wrapper e un flusso in sola lettura sul filesystem
+locale, che non qualifica una USB. Tre funzioni hanno ora un record individuale
+con prove circoscritte; le altre voci restano pendenti. La proiezione di errore
+`statvfs` è verificata sinteticamente, non la propagazione di un errore reale
+della syscall. Tempi e hash sono nella ricevuta del campione.
+Anche per questo lotto `cargo xtask check` è superato e l'audit Codira, dopo
+reindicizzazione, non riporta documentazione mancante nei file supportati.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

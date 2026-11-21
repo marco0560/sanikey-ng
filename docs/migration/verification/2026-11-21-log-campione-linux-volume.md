@@ -7,6 +7,10 @@ Data: 2026-11-21. Riferimento: commit
 Perimetro: solo il modulo di produzione Linux e i suoi test sintetici; non
 sono state usate configurazioni private o supporti USB fisici.
 
+Le osservazioni nella tabella descrivono il riferimento iniziale sopra
+indicato; le prove aggiunte successivamente sono riportate nelle sezioni
+seguenti.
+
 Il censimento `cargo xtask log-inventory` riporta nel modulo 11 funzioni,
 30 closure e 28 invocazioni macro. Il modulo è incluso dal crate solo su
 Linux; le condizioni riportate per le singole voci non descrivono da sole
@@ -65,3 +69,20 @@ Restano da verificare, fra gli altri, il flusso completo di
 fisica è stata eseguita. Le voci del registro rimangono `unreviewed`: la nuova
 prova non assegna automaticamente copertura e non basta a ricalcolare una
 stima affidabile.
+
+## Prove aggiuntive del wrapper
+
+Sul sorgente SHA-256
+`9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475`
+tre test verificano la proiezione sintetica di un errore `statvfs`, il
+fallimento del wrapper con directory inesistente e il successo in sola lettura
+su una directory temporanea del filesystem locale. Quest'ultimo usa il
+filesystem dell'host e non qualifica una USB. La suite mirata ha superato 14
+test; preparazione e revisione hanno richiesto 106 secondi trascorsi e il
+comando finale circa 6 secondi. Resta non verificata la conversione di un
+errore reale della syscall `statvfs` dentro `inspect_linux_volume`.
+
+Il registro individuale associa ora prove a `calculate_available_bytes`,
+`find_mount_info` e `usb_error`, limitatamente ai casi descritti nei record;
+non attribuisce copertura agli interni del programma esterno `findmnt`. Le
+altre voci del modulo restano pendenti, incluse le closure e le macro.

@@ -1342,6 +1342,30 @@
       "evidence": "trace_parameter_report_writers::parameter_report_writers_trace_inputs_results_call_ids_and_durations confronta input e risultati sintetici completi, call_id e durata.",
       "evidence_file": "crates/sanikey-core/tests/trace_parameter_report_writers.rs",
       "evidence_sha256": "836fb59d70e49094d411c56e34ab7547b9af44129e8382f052061c6dfe02d313"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475:17",
+      "source_sha256": "9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475",
+      "status": "covered",
+      "evidence": "I test synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated verificano argomenti, esiti, correlazione e durata nei casi sintetici di calcolo e overflow.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475:52",
+      "source_sha256": "9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475",
+      "status": "covered",
+      "evidence": "findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated verificano il confine del wrapper, argomenti, stream, esiti e correlazione; non coprono gli interni di findmnt.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475:65",
+      "source_sha256": "9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475",
+      "status": "covered",
+      "evidence": "linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica argomento, risultato, correlazione e durata per un errore sintetico.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "9f1d68faa40ba59ab1056650c02bde2f5703aeedc3257c3440a6342f0a0b4475"
     }
   ]
 }
