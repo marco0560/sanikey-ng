@@ -1,0 +1,195 @@
+# Piano di verifica della traccia aggregata
+
+## Scopo e autorità
+
+Questo documento organizza la verifica della traccia completa descritta nel
+[piano approvato dei log multilivello](piano-log-multilivello.md). Quel piano
+resta la fonte del contratto funzionale, dei livelli, della gestione dei dati e
+dell'ambito GUI, core e CLI. Qui si definiscono unità di revisione, raccolta
+delle prove, viste derivate e criteri per stimare il lavoro. Il documento non
+attesta che una funzione sia già strumentata o coperta.
+
+Le prove usano soltanto fixture e valori sintetici. La priorità iniziale è
+Linux; i risultati non si estendono automaticamente a macOS o Windows.
+
+## Proposta approvata e punto di partenza
+
+Il 2026-11-17 il manutentore ha approvato di raggruppare la revisione per
+funzioni e metodi e le prove per flusso, esaminando nel contesto closure e
+macro ordinarie. La vista compatta è derivata: le voci originarie e il loro
+stato restano consultabili. Questa organizzazione riduce duplicazioni e lavoro
+amministrativo senza attribuire copertura per appartenenza a un gruppo.
+
+Il 2026-11-21, su `c9b0ef0`, `cargo xtask log-inventory` riporta 3.126 voci
+`unreviewed`: 764 funzioni, 146 metodi, 930 closure, 1.243 invocazioni e 25
+definizioni di macro, 15 metodi `const` e 3 dichiarazioni di trait. Il numero
+non è una misura di funzioni mancanti né di copertura. La stima preliminare
+per analisi e prove Linux è 40–110 ore di lavoro, con confidenza bassa; esclude
+l'entità delle correzioni ancora sconosciute e le qualifiche native non Linux.
+Il campione della fase 3 deve sostituirla con una stima fondata su tempi
+misurati, mantenendo espliciti limiti e lavoro escluso.
+
+## Unità di revisione e identità
+
+- L'unità principale di revisione è la funzione o il metodo dichiarato nel
+  codice sorgente. Si registrano anche visibilità, modulo proprietario e
+  caratteristiche che incidono sulla tracciabilità, quando determinabili;
+  il generatore attuale non fornisce automaticamente tutti questi attributi.
+- Closure e macro ordinarie si esaminano nel contesto della funzione o del
+  metodo che le contiene o le invoca. La revisione descrive se generano lavoro
+  osservabile distinto e quale prova ne dimostra il comportamento; non conta
+  automaticamente ogni espansione come una funzione sorgente aggiuntiva.
+- Macro che producono strumentazione, funzioni `const`, codice generato e
+  confini con librerie, FFI o programmi esterni sono casi speciali. Per ciascuno
+  si registra il punto osservabile, la limitazione e la prova o eccezione
+  motivata. Il codice interno di una dipendenza esterna non diventa coperto per
+  il solo fatto di osservarne l'interfaccia.
+- L'inventario attuale usa ID `percorso#SHA256:ordinale`: l'ordinale può
+  cambiare se si inseriscono elementi precedenti nel file. Il riesame deve
+  verificare anche tipo, nome e contesto del simbolo, non solo hash e ID. La
+  vista compatta è derivata dalle voci e conserva
+  i loro identificatori e hash: non sostituisce né aggrega via le prove
+  individuali. Se cambia la sorgente, l'identità precedente non prova la nuova
+  versione e la voce richiede revisione.
+
+Gli stati descrivono solo ciò che è stato verificato, per esempio revisione
+completata, prova associata, eccezione motivata o verifica pendente. Non sono
+percentuali di copertura e non autorizzano a promuovere automaticamente una
+funzione a coperta perché il modulo o il flusso ha superato una prova.
+
+## Fasi
+
+### 1. Preparare il riferimento
+
+1. Leggere il piano dei log multilivello, l'inventario corrente e lo stato Git.
+2. Fissare il commit e gli hash dei sorgenti inclusi nel ciclo di revisione.
+   Conservare separatamente le modifiche locali non pertinenti e non includere
+   dati privati o log reali.
+3. Definire il perimetro di produzione per crate e moduli, separando codice di
+   test, fixture, dipendenze e artefatti generati.
+
+**Accettazione:** il riferimento è riproducibile; ogni esclusione di ambito è
+motivata; nessun dato sanitario o configurazione privata entra nelle prove.
+
+### 2. Censire e revisionare le voci
+
+1. Estrarre l'elenco delle funzioni e dei metodi di produzione per modulo,
+   includendo simboli pubblici e privati.
+2. Collegare ogni voce al contesto proprietario di closure e macro ordinarie.
+3. Segnalare separatamente macro di tracing, `const`, generazione di codice e
+   confini esterni; annotare come verificare gli argomenti e i risultati
+   rappresentabili senza attribuire osservabilità a codice non strumentabile.
+4. Assegnare identificatore, hash, stato, motivazione e riferimenti alle prove
+   per ogni voce. Non dedurre l'implementazione dalla sola presenza di una macro
+   o da un grafo statico delle chiamate.
+
+**Accettazione:** l'inventario copre il perimetro sorgente dichiarato; ogni
+elemento escluso, speciale o non risolto compare esplicitamente con motivazione.
+
+### 3. Misurare un campione e aggiornare la stima
+
+1. Selezionare uno o due moduli rappresentativi, includendo ove possibile
+   funzioni semplici, flussi ramificati e almeno un caso speciale.
+2. Registrare separatamente il tempo per censimento, revisione, preparazione
+   delle fixture, prova del flusso e analisi delle eccezioni. Annotare numero
+   di funzioni/metodi, dimensione e caratteristiche del modulo, interruzioni e
+   attività escluse.
+3. Calcolare una stima aggiornata per il perimetro rimanente a partire dai
+   tempi e dalle caratteristiche osservate, mostrando intervallo e ipotesi.
+   Distinguere il tempo di revisione statica da quello necessario a costruire
+   e far girare le prove. Non estrapolare una precisione maggiore di quella
+   sostenuta dal campione.
+
+**Accettazione:** tempi e denominatori del campione sono verificabili; la
+stima aggiornata esplicita incertezza, differenze tra moduli e lavoro escluso.
+Il campione non vale come dimostrazione di copertura dell'intero repository.
+
+### 4. Verificare per flusso con prove batch
+
+1. Raggruppare le prove sintetiche per flusso operativo, così che una singola
+   esecuzione eserciti le funzioni pertinenti e verifichi il comportamento
+   coordinato.
+2. Per ciascun flusso controllare gli eventi attesi, correlazione e ordine,
+   ingresso e risultato rappresentabili, durata ed errori, secondo il contratto
+   del piano multilivello.
+3. Verificare separatamente redazione dei segreti, isolamento del livello
+   Eventi, acquisizione dei testi GUI previsti in Diagnostica e dichiarazione
+   delle omissioni o dei limiti di Traccia completa.
+4. Associare l'esito batch alle singole voci effettivamente esercitate. La
+   revisione statica, l'esecuzione del flusso e la prova specifica di una voce
+   restano evidenze distinte; una prova batch non marca come coperti i membri
+   solo perché appartengono allo stesso flusso.
+5. Per i casi speciali, aggiungere prove mirate o un'eccezione con ragione,
+   confine osservabile, rischio residuo e criterio per riaprire la revisione.
+
+**Accettazione:** ogni esito è ripetibile con fixture sintetiche e collegato
+alle voci che ha effettivamente verificato; i mancati passaggi e le eccezioni
+restano visibili.
+
+### 5. Produrre e controllare la vista compatta
+
+1. Generare la vista compatta dai record individuali, mantenendo per ogni riga
+   ID, hash, modulo, stato e riferimento alle prove o alla motivazione.
+2. Rendere distinguibili voci verificate, pendenti, escluse ed eccezioni senza
+   un totale che possa essere interpretato come copertura automatica.
+3. Riconciliare ogni riga compatta con il record sorgente e rilevare ID o hash
+   mancanti, duplicati e obsoleti.
+4. Definire una sola appartenenza primaria deterministica per ogni voce;
+   eventuali collegamenti secondari ai flussi non devono duplicare i conteggi.
+   Le associazioni non ricavabili dal generatore vanno dichiarate e verificate.
+
+**Accettazione:** la vista è ricostruibile dai record dettagliati, non perde
+identità né eccezioni e non trasforma uno stato aggregato in copertura
+individuale. Il confronto automatico deve riconciliare ogni voce esattamente
+una volta nella partizione primaria, riportare gli elementi senza proprietario
+e conservare i conteggi dei singoli stati; gli indizi non sono prove.
+
+### 6. Qualificare le piattaforme e chiudere il ciclo
+
+1. Eseguire prima le verifiche disponibili su Linux e registrare sistema,
+   toolchain, comando, esito e limiti.
+2. Pianificare e registrare prove native distinte per macOS e Windows. Finché
+   non sono eseguite, indicarle come pendenti; il successo Linux non le
+   sostituisce.
+3. Aggiornare la stima dopo il campione e dopo cambiamenti sostanziali al
+   perimetro. Riportare separatamente lavoro completato, fallimenti,
+   eccezioni e qualifiche mancanti.
+
+**Accettazione:** ogni affermazione di piattaforma è sostenuta da un'esecuzione
+su quella piattaforma e dalla relativa evidenza; nessuna parità è dedotta.
+
+## Validazioni del documento e delle evidenze
+
+Per ogni ciclo, verificare consistenza degli hash contro il riferimento fissato,
+completezza dei collegamenti tra record individuali, batch e vista compatta,
+assenza di segreti o dati reali, e riproducibilità dei comandi e delle fixture.
+I test del prodotto e il gate completo restano quelli richiesti dal piano
+multilivello e da `CONTRIBUTING.md`; la presente pianificazione, da sola, non li
+esegue né ne dichiara il superamento. Una modifica alla strumentazione deve
+essere validata con i controlli pertinenti e, alla chiusura della fase coerente,
+con `cargo xtask check`, senza saltare hook o controlli.
+
+Per modifiche esclusivamente documentali si applicano i controlli documentali
+di `CONTRIBUTING.md`: collegamenti Markdown locali, coerenza del contenuto e
+`git diff --cached --check` prima del commit.
+
+## Rischi e mitigazioni
+
+| Rischio | Mitigazione |
+| --- | --- |
+| Una prova batch viene letta come copertura di ogni funzione del flusso. | Collegare gli esiti solo alle voci dimostrate e conservare distinto lo stato di revisione. |
+| Cambiamenti di sorgente rendono obsolete le prove. | Vincolare ID ed evidenza all'hash e riaprire le voci il cui hash cambia. |
+| Macro, `const` o codice generato nascondono lavoro o non accettano tracing runtime. | Esaminare il contesto proprietario, documentare il confine e richiedere prova mirata o eccezione motivata. |
+| L'osservazione dei confini esterni è scambiata per traccia interna della dipendenza. | Registrare solo dati disponibili all'interfaccia e dichiarare non osservato il codice interno. |
+| La stima basata su pochi moduli è troppo ottimistica o precisa. | Pubblicare ipotesi e intervallo, distinguere i tempi e aggiornarli con nuove misure. |
+| Evidenze sintetiche o Linux sono interpretate come validazione multipiattaforma o realistica. | Etichettare origine, piattaforma e limite; usare prove sintetiche e qualifiche OS distinte. |
+
+## Reversibilità
+
+Il piano non richiede modifiche al logger o al contratto funzionale. Se il
+formato della vista o il metodo di raccolta non è praticabile, conservare gli
+inventari e le prove individuali già prodotti, segnare il limite e sospendere
+la sola vista derivata o la stima interessata. Correggere il metodo e
+rigenerare gli artefatti derivati dal riferimento fissato; non alterare le
+evidenze originali per farle coincidere con la nuova vista. Un cambio di
+contratto torna al piano multilivello e al processo di approvazione G2.

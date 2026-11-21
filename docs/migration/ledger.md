@@ -195,6 +195,14 @@ La verifica dei riferimenti dell’inventario ha confrontato simboli, tipi, hash
 e presenza dei test; non sostituisce un’analisi semantica esaustiva. Trace
 registra il foglio XLSX selezionato e la modalità di selezione; il test
 sintetico non verifica ancora i casi di workbook o foglio mancanti.
+
+Il manutentore ha approvato l'aggregazione della verifica: la proposta, il
+campione di misura e le fasi operative sono nel
+[piano di verifica aggregata](../process/piano-verifica-log-aggregata.md).
+Il piano è documentato, non ancora eseguito: il prossimo passo è fissare il
+riferimento, scegliere uno o due moduli rappresentativi e misurare il campione.
+Rimangono validi gli ID e le evidenze individuali; nessuna voce è promossa a
+coperta per la sola appartenenza a un gruppo.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
