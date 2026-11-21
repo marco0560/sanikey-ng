@@ -52,6 +52,20 @@ misurati, mantenendo espliciti limiti e lavoro escluso.
   individuali. Se cambia la sorgente, l'identità precedente non prova la nuova
   versione e la voce richiede revisione.
 
+La vista aggregata è consultabile con:
+
+```bash
+cargo xtask log-inventory | jq '.compact_view'
+```
+
+Ogni gruppo indica il simbolo proprietario, gli ID delle voci e i conteggi per
+stato; le voci prive di una funzione proprietaria sono raccolte per file. I
+conteggi riassumono gli stati individuali esistenti e non li modificano.
+Il censimento è sintattico: non espande le macro né valuta le condizioni per
+piattaforma o feature. Inoltre macro dichiarate con `cfg(test)` e funzioni in
+blocchi `extern` marcati `cfg(test)` possono comparire tra le voci; vanno
+riconosciute durante il triage, senza considerarle automaticamente produzione.
+
 Gli stati descrivono solo ciò che è stato verificato, per esempio revisione
 completata, prova associata, eccezione motivata o verifica pendente. Non sono
 percentuali di copertura e non autorizzano a promuovere automaticamente una

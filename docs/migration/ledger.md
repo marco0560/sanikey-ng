@@ -208,6 +208,17 @@ Il 2026-11-21 è iniziato un campione sul modulo dei volumi Linux:
 [censimento, tempi e limiti](verification/2026-11-21-log-campione-linux-volume.md).
 Il triage e i test esistenti sono stati misurati; le prove mancanti e le
 eccezioni non sono ancora completate, quindi la stima non è stata ricalcolata.
+Successivamente una prova sintetica aggiunge i casi overflow, payload non
+UTF-8 e `usb_error` (11 test mirati superati); la ricevuta conserva tempi e
+limiti. La vista `compact_view` dell'inventario raggruppa closure e macro per
+proprietario lessicale, conserva ID e stati e non assegna copertura: sul
+censimento corrente 3.293 voci sono ripartite in 1.115 gruppi. Il confronto
+con il censimento precedente non rileva variazioni nelle voci salvo l'hash
+del file contenente il nuovo test. Test xtask 17/17 e `cargo xtask check`
+superati su Linux. `codira index` e `audit` non hanno rilevato documentazione
+mancante nei file supportati; 12 asset non sono supportati. La revisione ha
+individuato un limite preesistente sulle esclusioni `cfg(test)`, documentato
+nel piano. Rimangono da completare le verifiche del campione e le prove fisiche.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

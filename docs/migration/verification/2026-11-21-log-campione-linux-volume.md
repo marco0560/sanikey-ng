@@ -47,3 +47,21 @@ confidenza e non viene aggiornata numericamente sulla base di questi tempi
 parziali. Il prossimo passo è completare le prove mancanti e misurare anche
 preparazione, revisione delle eccezioni e correzioni, prima di ricalcolare
 l'intervallo secondo il piano di verifica aggregata.
+
+## Proseguimento del campione
+
+Sul sorgente aggiornato, SHA-256
+`84fbb34324853f286144feb0ccd14fc746901f9096fdf1a89a165ffd810cdd88`,
+un nuovo test sintetico esercita l'overflow del calcolo dello spazio, un
+payload `findmnt` non UTF-8 e `usb_error`. Controlla anche argomenti e
+risultati registrati, correlazione tramite `call_id` e durata delle span.
+Il comando mirato ha restituito 11 test passati e zero falliti, in circa
+6 secondi complessivi; la preparazione e revisione del test hanno richiesto
+150 secondi trascorsi. Questi tempi non comprendono la verifica completa del
+modulo né il gate completo.
+
+Restano da verificare, fra gli altri, il flusso completo di
+`validate_linux_volume` e gli errori di `statvfs`; nessuna prova su USB
+fisica è stata eseguita. Le voci del registro rimangono `unreviewed`: la nuova
+prova non assegna automaticamente copertura e non basta a ricalcolare una
+stima affidabile.

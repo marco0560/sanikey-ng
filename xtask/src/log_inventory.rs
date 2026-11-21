@@ -31,6 +31,7 @@ pub(crate) fn run() -> Result<(), String> {
     let mut trace_hints = Vec::new();
     let mut trace_macro_hints = Vec::new();
     let mut trace_function_hints = Vec::new();
+    let mut compact_links = Vec::new();
     for path in files {
         let source =
             fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -43,9 +44,19 @@ pub(crate) fn run() -> Result<(), String> {
         visitor.visit_file(&syntax);
         let digest = format!("{:x}", Sha256::digest(source.as_bytes()));
         let file = relative.to_string_lossy().replace('\\', "/");
+        let ids: Vec<String> = (0..visitor.entries.len())
+            .map(|ordinal| format!("{}#{}:{ordinal}", file, digest))
+            .collect();
         for (ordinal, item) in visitor.entries.into_iter().enumerate() {
+            compact_links.push(CompactLink {
+                id: ids[ordinal].clone(),
+                file: file.clone(),
+                source_sha256: digest.clone(),
+                ordinal,
+                owner_id: item.owner.map(|owner| ids[owner].clone()),
+            });
             functions.push(json!({
-                "id": format!("{}#{}:{}", file, digest, ordinal),
+                "id": ids[ordinal],
                 "file": file,
                 "source_sha256": digest,
                 "ordinal": ordinal,
@@ -71,11 +82,13 @@ pub(crate) fn run() -> Result<(), String> {
     let reviews = parse_review_manifest(&review_source, &functions, &root)
         .map_err(|error| format!("{}: {error}", review_path.display()))?;
     annotate_reviews(&mut functions, &reviews);
+    let compact_view = build_compact_view(&functions, &compact_links);
     let report = json!({
         "schema": 2,
         "review_manifest": "docs/process/log-inventory-review.json",
         "review_schema": 2,
         "entries": functions,
+        "compact_view": compact_view,
         "opaque_macros": opaque_macros,
         "trace_current_call_sites": trace_hints,
         "trace_macro_call_sites": trace_macro_hints,
@@ -343,6 +356,7 @@ struct Inventory {
     trace_current_sites: Vec<String>,
     trace_function_sites: Vec<(String, String)>,
     foreign_abi: Option<String>,
+    owner: Option<usize>,
 }
 
 struct Entry {
@@ -352,6 +366,102 @@ struct Entry {
     conditions: Vec<String>,
     instrument_attribute: bool,
     abi: Option<String>,
+    owner: Option<usize>,
+}
+
+#[derive(Debug)]
+struct CompactLink {
+    id: String,
+    file: String,
+    source_sha256: String,
+    ordinal: usize,
+    owner_id: Option<String>,
+}
+
+/// Build a derived partition while preserving every source entry as a member.
+fn build_compact_view(entries: &[serde_json::Value], links: &[CompactLink]) -> serde_json::Value {
+    #[derive(Debug)]
+    struct Group {
+        file: String,
+        source_sha256: String,
+        owner_id: Option<String>,
+        first_ordinal: usize,
+        members: Vec<(usize, String)>,
+        states: HashMap<String, usize>,
+    }
+
+    let entry_by_id: HashMap<&str, &serde_json::Value> = entries
+        .iter()
+        .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
+        .collect();
+    let mut groups: HashMap<(String, Option<String>), Group> = HashMap::new();
+    for link in links {
+        let entry = entry_by_id
+            .get(link.id.as_str())
+            .expect("compact links refer to inventory entries");
+        let key = (link.file.clone(), link.owner_id.clone());
+        let group = groups.entry(key).or_insert_with(|| Group {
+            file: link.file.clone(),
+            source_sha256: link.source_sha256.clone(),
+            owner_id: link.owner_id.clone(),
+            first_ordinal: link.ordinal,
+            members: Vec::new(),
+            states: HashMap::new(),
+        });
+        group.first_ordinal = group.first_ordinal.min(link.ordinal);
+        group.members.push((link.ordinal, link.id.clone()));
+        let status = entry["coverage"]["status"]
+            .as_str()
+            .unwrap_or("unreviewed")
+            .to_string();
+        *group.states.entry(status).or_default() += 1;
+    }
+
+    let mut groups: Vec<Group> = groups.into_values().collect();
+    groups.sort_by(|left, right| {
+        (&left.file, left.first_ordinal, &left.owner_id).cmp(&(
+            &right.file,
+            right.first_ordinal,
+            &right.owner_id,
+        ))
+    });
+    let rendered: Vec<serde_json::Value> = groups
+        .into_iter()
+        .map(|mut group| {
+            group.members.sort_by_key(|(ordinal, _)| *ordinal);
+            let members: Vec<String> = group.members.into_iter().map(|(_, id)| id).collect();
+            let states = json!({
+                "unreviewed": group.states.get("unreviewed").copied().unwrap_or(0),
+                "covered": group.states.get("covered").copied().unwrap_or(0),
+                "exception": group.states.get("exception").copied().unwrap_or(0),
+            });
+            let owner = match group.owner_id {
+                Some(id) => {
+                    let symbol = entry_by_id
+                        .get(id.as_str())
+                        .expect("symbol owners refer to inventory entries");
+                    json!({
+                        "type": "symbol",
+                        "id": id,
+                        "file": symbol["file"],
+                        "kind": symbol["kind"],
+                        "scope": symbol["scope"],
+                        "name": symbol["name"],
+                    })
+                }
+                None => json!({
+                    "type": "file",
+                    "file": group.file,
+                    "source_sha256": group.source_sha256,
+                }),
+            };
+            json!({"owner": owner, "members": members, "states": states})
+        })
+        .collect();
+    json!({
+        "policy": "Ogni voce appartiene una volta al simbolo lessicale più interno; le voci senza simbolo proprietario restano nel bucket del file. I conteggi riassumono gli stati individuali e non promuovono la copertura.",
+        "groups": rendered,
+    })
 }
 
 fn has_test_condition(meta: &Meta) -> bool {
@@ -440,7 +550,8 @@ fn test_only(attributes: &[Attribute]) -> bool {
 
 /// Records syntax entries and their enclosing conditions and scopes.
 impl Inventory {
-    fn add(&mut self, kind: &'static str, name: String, attributes: &[Attribute]) {
+    fn add(&mut self, kind: &'static str, name: String, attributes: &[Attribute]) -> usize {
+        let index = self.entries.len();
         self.entries.push(Entry {
             kind,
             scope: self.scope.join("::"),
@@ -467,7 +578,21 @@ impl Inventory {
                     .is_some_and(|segment| segment.ident == "instrument")
             }),
             abi: None,
+            owner: self.owner,
         });
+        index
+    }
+
+    fn enter_owner(
+        &mut self,
+        owner: usize,
+        name: String,
+        attributes: &[Attribute],
+        f: impl FnOnce(&mut Self),
+    ) {
+        let previous_owner = self.owner.replace(owner);
+        self.enter(name, attributes, f);
+        self.owner = previous_owner;
     }
 
     fn enter(&mut self, name: String, attributes: &[Attribute], f: impl FnOnce(&mut Self)) {
@@ -548,7 +673,7 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_impl_item_fn(&mut self, node: &'ast ImplItemFn) {
         if !test_only(&node.attrs) {
-            self.add(
+            let owner = self.add(
                 if node.sig.constness.is_some() {
                     "const_method"
                 } else {
@@ -557,7 +682,8 @@ impl<'ast> Visit<'ast> for Inventory {
                 node.sig.ident.to_string(),
                 &node.attrs,
             );
-            self.enter(node.sig.ident.to_string(), &node.attrs, |this| {
+            self.entries[owner].owner = Some(owner);
+            self.enter_owner(owner, node.sig.ident.to_string(), &node.attrs, |this| {
                 visit::visit_impl_item_fn(this, node)
             });
         }
@@ -565,7 +691,7 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_trait_item_fn(&mut self, node: &'ast TraitItemFn) {
         if !test_only(&node.attrs) {
-            self.add(
+            let owner = self.add(
                 if node.default.is_some() {
                     "trait_default"
                 } else {
@@ -574,7 +700,8 @@ impl<'ast> Visit<'ast> for Inventory {
                 node.sig.ident.to_string(),
                 &node.attrs,
             );
-            self.enter(node.sig.ident.to_string(), &node.attrs, |this| {
+            self.entries[owner].owner = Some(owner);
+            self.enter_owner(owner, node.sig.ident.to_string(), &node.attrs, |this| {
                 visit::visit_trait_item_fn(this, node)
             });
         }
@@ -627,7 +754,8 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_foreign_item_fn(&mut self, node: &'ast ForeignItemFn) {
         if !test_only(&node.attrs) {
-            self.add("ffi_declaration", node.sig.ident.to_string(), &node.attrs);
+            let owner = self.add("ffi_declaration", node.sig.ident.to_string(), &node.attrs);
+            self.entries[owner].owner = Some(owner);
             if let Some(entry) = self.entries.last_mut() {
                 entry.abi = self.foreign_abi.clone();
             }
@@ -637,7 +765,7 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
         if !test_only(&node.attrs) {
-            self.add(
+            let owner = self.add(
                 if node.sig.abi.is_some() {
                     "ffi_function"
                 } else if node.sig.constness.is_some() {
@@ -648,6 +776,7 @@ impl<'ast> Visit<'ast> for Inventory {
                 node.sig.ident.to_string(),
                 &node.attrs,
             );
+            self.entries[owner].owner = Some(owner);
             if let (Some(abi), Some(entry)) = (&node.sig.abi, self.entries.last_mut()) {
                 entry.abi = Some(
                     abi.name
@@ -655,7 +784,7 @@ impl<'ast> Visit<'ast> for Inventory {
                         .map_or_else(|| "C".into(), |name| name.value()),
                 );
             }
-            self.enter(node.sig.ident.to_string(), &node.attrs, |this| {
+            self.enter_owner(owner, node.sig.ident.to_string(), &node.attrs, |this| {
                 visit::visit_item_fn(this, node)
             });
         }
@@ -665,8 +794,9 @@ impl<'ast> Visit<'ast> for Inventory {
 #[cfg(test)]
 mod tests {
     use super::{
-        Inventory, Visit, annotate_reviews, is_trace_function_hint, is_trace_macro_hint,
-        mechanical_exception_hint, parse_review_manifest, sha256_hex,
+        CompactLink, Inventory, Visit, annotate_reviews, build_compact_view,
+        is_trace_function_hint, is_trace_macro_hint, mechanical_exception_hint,
+        parse_review_manifest, sha256_hex,
     };
     use serde_json::{Value, json};
     use std::fs;
@@ -736,6 +866,151 @@ mod tests {
         assert!(!is_trace_macro_hint("some_other_call"));
         assert!(is_trace_function_hint("trace_export_operation"));
         assert!(!is_trace_function_hint("trace_sensitive_text"));
+    }
+
+    #[test]
+    fn compact_ownership_partitions_entries_by_nearest_symbol_and_keeps_orphans() {
+        let file = syn::parse_file(
+            r#"
+            macro_rules! file_macro { () => {} }
+            fn duplicate() {
+                let _outer = || {
+                    trace_core_call!("inner closure macro");
+                    let _nested = || {};
+                };
+                fn nested() { trace_core_call!("nested function macro"); }
+            }
+            impl Example {
+                fn duplicate(&self) { trace_core_call!("method macro"); }
+            }
+        "#,
+        )
+        .unwrap();
+        let mut inventory = Inventory::default();
+        inventory.visit_file(&file);
+
+        let mut ids = Vec::new();
+        for (ordinal, entry) in inventory.entries.iter().enumerate() {
+            ids.push(format!("fixture.rs#{}:{ordinal}", "a".repeat(64)));
+            if !matches!(
+                entry.kind,
+                "closure" | "macro_invocation" | "macro_definition"
+            ) {
+                assert_eq!(
+                    entry.owner,
+                    Some(ordinal),
+                    "symbol {} owns itself",
+                    entry.name
+                );
+            }
+        }
+        let links: Vec<CompactLink> = inventory
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(ordinal, entry)| CompactLink {
+                id: ids[ordinal].clone(),
+                file: "fixture.rs".into(),
+                source_sha256: "a".repeat(64),
+                ordinal,
+                owner_id: entry.owner.map(|owner| ids[owner].clone()),
+            })
+            .collect();
+        let statuses = ["unreviewed", "covered", "exception"];
+        let entries: Vec<Value> = inventory
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(ordinal, entry)| {
+                json!({
+                    "id": ids[ordinal],
+                    "file": "fixture.rs",
+                    "kind": entry.kind,
+                    "scope": entry.scope,
+                    "name": entry.name,
+                    "coverage": {"status": statuses[ordinal % statuses.len()]},
+                })
+            })
+            .collect();
+        let compact = build_compact_view(&entries, &links);
+        let groups = compact["groups"].as_array().unwrap();
+        let mut members = Vec::new();
+        for group in groups {
+            for member in group["members"].as_array().unwrap() {
+                members.push(member.as_str().unwrap());
+            }
+            let tally_sum: usize = ["unreviewed", "covered", "exception"]
+                .iter()
+                .map(|status| group["states"][status].as_u64().unwrap() as usize)
+                .sum();
+            assert_eq!(tally_sum, group["members"].as_array().unwrap().len());
+        }
+        members.sort_unstable();
+        let mut expected = ids.iter().map(String::as_str).collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(
+            members, expected,
+            "every entry belongs to exactly one group"
+        );
+        assert_eq!(compact, build_compact_view(&entries, &links));
+        for status in ["unreviewed", "covered", "exception"] {
+            let expected_total = entries
+                .iter()
+                .filter(|entry| entry["coverage"]["status"] == status)
+                .count();
+            let compact_total: usize = groups
+                .iter()
+                .map(|group| group["states"][status].as_u64().unwrap() as usize)
+                .sum();
+            assert_eq!(compact_total, expected_total);
+        }
+
+        let owner_for = |name: &str, kind: &str| {
+            let owner_index = inventory
+                .entries
+                .iter()
+                .position(|entry| entry.name == name && entry.kind == kind)
+                .unwrap();
+            ids[owner_index].as_str()
+        };
+        for (index, entry) in inventory.entries.iter().enumerate() {
+            match (entry.kind, entry.scope.as_str()) {
+                ("closure", "duplicate") => assert_eq!(
+                    links[index].owner_id.as_deref(),
+                    Some(owner_for("duplicate", "function"))
+                ),
+                ("macro_invocation", "duplicate") => assert_eq!(
+                    links[index].owner_id.as_deref(),
+                    Some(owner_for("duplicate", "function"))
+                ),
+                ("closure", "duplicate::nested") | ("macro_invocation", "duplicate::nested") => {
+                    assert_eq!(
+                        links[index].owner_id.as_deref(),
+                        Some(owner_for("nested", "function"))
+                    )
+                }
+                ("macro_invocation", "Example::duplicate") => assert_eq!(
+                    links[index].owner_id.as_deref(),
+                    Some(owner_for("duplicate", "method"))
+                ),
+                ("macro_definition", "") => assert_eq!(links[index].owner_id, None),
+                _ => {}
+            }
+        }
+        let duplicate_owner_ids: Vec<&str> = groups
+            .iter()
+            .filter(|group| {
+                group["owner"]["type"] == "symbol" && group["owner"]["name"] == "duplicate"
+            })
+            .map(|group| group["owner"]["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(duplicate_owner_ids.len(), 2);
+        assert_ne!(duplicate_owner_ids[0], duplicate_owner_ids[1]);
+        let orphan = groups
+            .iter()
+            .find(|group| group["owner"]["type"] == "file")
+            .unwrap();
+        assert_eq!(orphan["members"].as_array().unwrap().len(), 1);
     }
 
     #[test]

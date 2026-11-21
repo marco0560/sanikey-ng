@@ -423,7 +423,7 @@ mod tests {
     use super::{
         LinuxVolumeInfo, calculate_available_bytes, expected_uuid, find_mount_info,
         inspect_linux_volume, is_likely_physical_target, parse_findmnt_output,
-        trace_statvfs_result, validate_volume_info,
+        trace_findmnt_payload, trace_statvfs_result, usb_error, validate_volume_info,
     };
     use crate::config::{AccountsConfig, PersonConfig, UsbConfig};
     use crate::logging::{Component, Level, Session};
@@ -655,6 +655,120 @@ mod tests {
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_bsize"].is_number());
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_namemax"].is_number());
         assert!(inspect_exit["result"]["value"]["statvfs_result"]["f_flag_bits"].is_number());
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
+    }
+
+    #[test]
+    fn linux_volume_error_and_non_utf8_trace_branches_are_correlated() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-volume-error-trace-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let overflowing = statvfs_fixture(u64::MAX, 2, 4096);
+        let target = PathBuf::from("/media/synthetic");
+
+        let (overflow_result, payload_value, findmnt_result, error) = session.scoped(|| {
+            let overflow_result = calculate_available_bytes(&overflowing);
+            let payload_value = trace_findmnt_payload(&[0xff, 0xfe]).to_json();
+            let findmnt_result =
+                find_mount_info(&target, || Ok(process_output(0, &[0xff, 0xfe], &[0xfd])));
+            let error = usb_error("errore USB sintetico");
+            (overflow_result, payload_value, findmnt_result, error)
+        });
+        drop(session);
+
+        let overflow_error = overflow_result.expect_err("overflow rifiutato");
+        assert_eq!(overflow_error.code().as_str(), "usb");
+        assert_eq!(payload_value["kind"], "omitted");
+        assert_eq!(payload_value["reason"], "unsupported_type");
+        assert!(findmnt_result.is_none());
+        assert_eq!(error.code().as_str(), "usb");
+        assert_eq!(error.message(), "errore USB sintetico");
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for (function, expected_count) in [
+            ("linux_volume::calculate_available_bytes", 1),
+            ("linux_volume::find_mount_info", 1),
+            ("linux_volume::parse_findmnt_output", 1),
+            ("linux_volume::usb_error", 2),
+        ] {
+            assert_correlated_spans(&records, function, expected_count);
+        }
+        let entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::calculate_available_bytes"
+            })
+            .expect("ingresso overflow");
+        let arguments = entry["arguments"].as_array().expect("argomenti overflow");
+        assert!(arguments.iter().any(|argument| {
+            argument["name"] == "f_bfree" && argument["content"]["value"] == u64::MAX
+        }));
+        let overflow_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::calculate_available_bytes"
+            })
+            .expect("uscita overflow");
+        assert_eq!(overflow_exit["result"]["value"]["outcome"], "failed");
+        assert_eq!(overflow_exit["result"]["value"]["code"], "usb");
+
+        let usb_error_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::usb_error"
+                    && record["arguments"][0]["content"]["value"]["value"] == "errore USB sintetico"
+            })
+            .expect("ingresso usb_error");
+        assert_eq!(
+            usb_error_entry["arguments"][0]["content"]["value"]["value"],
+            "errore USB sintetico"
+        );
+        let usb_error_call_id = usb_error_entry["call_id"]
+            .as_u64()
+            .expect("call_id di usb_error");
+        let usb_error_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::usb_error"
+                    && record["call_id"] == usb_error_call_id
+            })
+            .expect("uscita usb_error");
+        assert_eq!(usb_error_exit["result"]["value"]["code"], "usb");
+        assert_eq!(
+            usb_error_exit["result"]["value"]["message"]["value"]["value"],
+            "errore USB sintetico"
+        );
+
+        let findmnt_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "linux_volume::find_mount_info"
+            })
+            .expect("uscita findmnt non UTF-8");
+        assert_eq!(
+            findmnt_exit["result"]["value"]["process_result"]["stdout"]["kind"],
+            "omitted"
+        );
+        assert_eq!(
+            findmnt_exit["result"]["value"]["process_result"]["stderr"]["kind"],
+            "omitted"
+        );
+
         fs::remove_file(log_path).expect("rimozione log sintetico");
         fs::remove_dir_all(directory).expect("rimozione directory sintetica");
     }
