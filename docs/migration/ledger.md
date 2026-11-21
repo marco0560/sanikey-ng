@@ -299,6 +299,12 @@ documenta le fixture e i limiti: niente servizio AIFA, dati clinici o dispositiv
 reali; il successo del wrapper AIFA tramite trasporto reale non è dimostrato.
 Il gate `cargo xtask check` è passato con 374 test core e due ignorati;
 l'audit Codira non rileva documentazione mancante nei file supportati.
+Il lotto successivo aggiunge prove di span per ricerca/dizionario, catalogo
+DICOM sintetico e rami JSON AIFA invalidi o non oggetto; le evidenze sono
+collegate nel registro. Restano distinti il fallimento di lettura del body
+AIFA, le prestazioni del log DICOM su cataloghi grandi e le prove reali.
+`cargo xtask check` e audit Codira sui file supportati sono passati per questo
+lotto; il registro mantiene i limiti di ciascuna prova.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

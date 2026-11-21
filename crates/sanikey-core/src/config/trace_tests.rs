@@ -299,6 +299,235 @@ copy_strategy = "python""#,
 }
 
 #[test]
+fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace_level() {
+    let directory = trace_directory();
+    fs::create_dir_all(&directory).expect("directory sintetica");
+    let valid_dictionary = directory.join("dictionary.toml");
+    fs::write(
+        &valid_dictionary,
+        "[terms]\nrx = [\" radiografia \", \"raggi x\"]\n[months]\ngennaio = [\"01\", \"1\"]\n",
+    )
+    .expect("dizionario sintetico valido");
+    let invalid_dictionary = directory.join("invalid-dictionary.toml");
+    fs::write(&invalid_dictionary, "[terms]\nrx = []\n").expect("dizionario sintetico invalido");
+    let base_dir = directory.as_path();
+    let valid_context = "[global.search.valid]";
+    let invalid_context = "[global.search.invalid]";
+    let value_for = |path: &Path| {
+        toml::Value::try_from(serde_json::json!({
+            "dictionary":path.display().to_string(),
+            "advanced_index_warning_mb":64
+        }))
+        .expect("sezione ricerca sintetica")
+    };
+    let valid_value = value_for(&valid_dictionary);
+    let invalid_value = value_for(&invalid_dictionary);
+    let (session, trace_path) = Session::create_in_directory_with_level(
+        &directory.join("trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let valid_result = session
+        .scoped(|| super::sections::parse_search(&valid_value, valid_context, base_dir, None));
+    let expected_config = SearchConfig {
+        dictionary: Some(valid_dictionary.clone()),
+        dictionary_data: super::SearchDictionary {
+            terms: indexmap::IndexMap::from([(
+                "rx".to_owned(),
+                vec!["radiografia".to_owned(), "raggi x".to_owned()],
+            )]),
+            months: indexmap::IndexMap::from([(
+                "gennaio".to_owned(),
+                vec!["01".to_owned(), "1".to_owned()],
+            )]),
+        },
+        advanced_index_warning_mb: 64,
+    };
+    assert_eq!(
+        valid_result.as_ref().expect("ricerca valida"),
+        &expected_config
+    );
+
+    let invalid_result = session
+        .scoped(|| super::sections::parse_search(&invalid_value, invalid_context, base_dir, None));
+    assert!(invalid_result.is_err());
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let trace_records: Vec<Value> = fs::read_to_string(&trace_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let assert_span = |function: &str,
+                       expected_arguments: Value,
+                       expected_parent: Option<u64>,
+                       expected_result: Option<String>| {
+        let entries: Vec<_> = trace_records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == expected_arguments
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "ingresso univoco per {function}");
+        let entry = entries[0];
+        assert_eq!(entry["component"], "core");
+        assert_eq!(entry["parent_call_id"].as_u64(), expected_parent);
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = trace_records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == call_id
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "uscita correlata per {function}#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        let result = exits[0]["result"]["value"]["value"]
+            .as_str()
+            .expect("risultato rust_debug");
+        if let Some(expected_result) = expected_result {
+            assert_eq!(result, expected_result);
+        } else {
+            assert!(result.starts_with("Err("), "risultato di errore {function}");
+        }
+        (call_id, exits[0]["result"].clone())
+    };
+    let debug_context = |context: &str| super::trace::trace_debug(&context).to_json();
+    let debug_value =
+        |name: &str, context: &str| json!({"name":name, "content":debug_context(context)});
+    let path_value = |path: &Path| crate::logging::TraceValue::path(path).to_json();
+
+    let valid_parse_id = assert_span(
+        "config::parse_search",
+        json!([
+            debug_value("context", valid_context),
+            {"name":"base", "content":super::trace::trace_debug(&None::<&SearchConfig>).to_json()},
+            {"name":"base_dir", "content":path_value(base_dir)},
+            {"name":"value", "content":super::trace::trace_toml_value(&valid_value).to_json()},
+            {"name":"base_dictionary_path", "content":super::trace::trace_optional_path(None).to_json()},
+        ]),
+        None,
+        Some(format!(
+            "{:#?}",
+            Ok::<_, crate::operation::OperationError>(expected_config.clone())
+        )),
+    );
+    assert_eq!(
+        valid_parse_id.1["value"]["native_paths"]["value"]["value"][0]["path"],
+        path_value(&valid_dictionary)
+    );
+
+    let valid_load_id = assert_span(
+        "config::load_search_dictionary",
+        json!([
+            debug_value("context", valid_context),
+            {"name":"path_native", "content":super::trace::trace_optional_path(Some(valid_dictionary.as_path())).to_json()},
+        ]),
+        Some(valid_parse_id.0),
+        Some(format!("{:#?}", Ok::<_, crate::operation::OperationError>(expected_config.dictionary_data.clone()))),
+    )
+    .0;
+    let valid_terms_value =
+        toml::Value::try_from(serde_json::json!({"rx":[" radiografia ","raggi x"]}))
+            .expect("sezione terms valida");
+    let valid_months_value = toml::Value::try_from(serde_json::json!({"gennaio":["01","1"]}))
+        .expect("sezione months valida");
+    for (section, value, expected) in [
+        (
+            "terms",
+            valid_terms_value,
+            indexmap::IndexMap::from([(
+                "rx".to_owned(),
+                vec!["radiografia".to_owned(), "raggi x".to_owned()],
+            )]),
+        ),
+        (
+            "months",
+            valid_months_value,
+            indexmap::IndexMap::from([(
+                "gennaio".to_owned(),
+                vec!["01".to_owned(), "1".to_owned()],
+            )]),
+        ),
+    ] {
+        assert_span(
+            "config::parse_dictionary_section",
+            json!([
+                debug_value("context", &format!("{valid_context}.{section}")),
+                {"name":"value", "content":super::trace::trace_optional_toml_value(Some(&value)).to_json()},
+            ]),
+            Some(valid_load_id),
+            Some(format!(
+                "{:#?}",
+                Ok::<_, crate::operation::OperationError>(expected)
+            )),
+        );
+    }
+
+    let invalid_parse_id = assert_span(
+        "config::parse_search",
+        json!([
+            debug_value("context", invalid_context),
+            {"name":"base", "content":super::trace::trace_debug(&None::<&SearchConfig>).to_json()},
+            {"name":"base_dir", "content":path_value(base_dir)},
+            {"name":"value", "content":super::trace::trace_toml_value(&invalid_value).to_json()},
+            {"name":"base_dictionary_path", "content":super::trace::trace_optional_path(None).to_json()},
+        ]),
+        None,
+        None,
+    );
+    let invalid_load_id = assert_span(
+        "config::load_search_dictionary",
+        json!([
+            debug_value("context", invalid_context),
+            {"name":"path_native", "content":super::trace::trace_optional_path(Some(invalid_dictionary.as_path())).to_json()},
+        ]),
+        Some(invalid_parse_id.0),
+        None,
+    )
+    .0;
+    assert_span(
+        "config::parse_dictionary_section",
+        json!([
+            debug_value("context", &format!("{invalid_context}.terms")),
+            {"name":"value", "content":super::trace::trace_optional_toml_value(Some(&toml::Value::try_from(serde_json::json!({"rx":[]})).expect("sezione terms invalida"))).to_json()},
+        ]),
+        Some(invalid_load_id),
+        None,
+    );
+
+    let (events, events_path) = Session::create_in_directory_with_level(
+        &directory.join("events"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Events sintetica");
+    let event_result = events
+        .scoped(|| super::sections::parse_search(&valid_value, valid_context, base_dir, None));
+    assert_eq!(
+        event_result.expect("ricerca valida a Events"),
+        expected_config
+    );
+    events
+        .finish(Component::Core)
+        .expect("chiusura sessione Events");
+    drop(events);
+    let event_log = fs::read_to_string(events_path).expect("log Events leggibile");
+    assert!(!event_log.contains("function_enter"));
+    assert!(!event_log.contains("radiografia"));
+
+    fs::remove_dir_all(directory).expect("rimozione fixture Trace");
+}
+
+#[test]
 fn rejected_secret_like_toml_fields_are_redacted_without_losing_other_values() {
     let directory = trace_directory();
     let (session, path) =

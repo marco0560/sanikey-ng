@@ -36,3 +36,22 @@ Il gate completo `cargo xtask check` è passato: 374 test unitari core
 eseguiti, due ignorati, oltre ai test degli altri crate e alle integrazioni.
 L'audit Codira non ha rilevato documentazione mancante nei 262 file supportati;
 12 asset non hanno analyzer e non sono inclusi in tale risultato.
+
+## Successive prove di ricerca e catalogazione
+
+Un test con dizionario temporaneo verifica le span annidate di `parse_search`,
+`load_search_dictionary` e `parse_dictionary_section`: argomenti, risultati
+riusciti, forma generale degli errori, correlazione e durata. Il test verifica
+anche l'assenza delle span a Events; non confronta i messaggi specifici degli
+errori.
+
+Per `catalog_dicom_studies`, tre documenti sintetici esercitano il
+raggruppamento per UID e il fallback di un file danneggiato. Sono confrontati
+la proiezione completa degli argomenti, il risultato e la span correlata. La
+prova non misura dimensione o prestazioni del log su cataloghi grandi e non
+qualifica DICOMDIR, documenti di supporto o dati clinici reali.
+
+Le fixture JSON AIFA ora comprendono anche JSON invalido e risposta non oggetto,
+con controlli su stage, body e span. Rimane non riprodotto il fallimento di
+lettura del body; i casi non richiedono rete. Le prove individuali e
+contestuali sono riportate nel registro con i rispettivi hash.

@@ -418,6 +418,200 @@ fn catalog_reports_damaged_dicom_without_discarding_its_provenance() {
 }
 
 #[test]
+fn synthetic_trace_records_catalog_arguments_grouping_fallback_and_span() {
+    use crate::logging::trace_sensitive_text;
+    use sha2::{Digest, Sha256};
+
+    let temp = TempDir::new();
+    let first_path = temp.path().join("a-instance.dcm");
+    let second_path = temp.path().join("b-instance.dcm");
+    let damaged_path = temp.path().join("damaged.dcm");
+    let uid = "1.2.826.0.1.3680043.10.999.31";
+    dicom_file(
+        &first_path,
+        Some(uid),
+        Some("20260304"),
+        Some("Studio sintetico"),
+    );
+    dicom_file(
+        &second_path,
+        Some(uid),
+        Some("20260304"),
+        Some("Studio sintetico"),
+    );
+    fs::write(&damaged_path, b"fixture DICOM danneggiato sintetico")
+        .expect("file DICOM danneggiato sintetico");
+
+    let person = person(temp.path());
+    let mut documents = [
+        document(first_path.clone(), "dicom_file", "instance-a", None),
+        document(second_path.clone(), "dicom_file", "instance-b", None),
+        document(damaged_path.clone(), "dicom_file", "damaged-id", None),
+    ];
+    documents[0].title = "Studio sintetico, istanza A".to_owned();
+    documents[0].category = "imaging".to_owned();
+    documents[0].date = Some("2026-03-04".to_owned());
+    documents[0].series = Some("serie-sintetica".to_owned());
+    documents[0].tags = vec!["dicom".to_owned(), "test".to_owned()];
+    documents[1].title = "Studio sintetico, istanza B".to_owned();
+    documents[1].category = "imaging".to_owned();
+    documents[1].date = Some("2026-03-04".to_owned());
+    documents[1].series = Some("serie-sintetica".to_owned());
+    documents[1].tags = vec!["dicom".to_owned(), "test".to_owned()];
+    documents[2].title = "Documento danneggiato sintetico".to_owned();
+    documents[2].category = "imaging".to_owned();
+    documents[2].tags = vec!["damaged".to_owned()];
+    let (studies, _log, records) = traced(&temp, || catalog_dicom_studies(&person, &documents));
+
+    let study_id = format!(
+        "{:x}",
+        Sha256::digest(format!("dicom-study\0{}\0{uid}", person.id).as_bytes())
+    );
+    let expected_studies = vec![
+        DicomStudy {
+            study_id: study_id.clone(),
+            patient_id: person.id.clone(),
+            support_path: first_path.clone(),
+            support_kind: "dicom_study".to_owned(),
+            extracted_path: None,
+            viewer_paths: Vec::new(),
+            html_viewer_path: None,
+            warnings: Vec::new(),
+            study_instance_uid: Some(uid.to_owned()),
+            study_date: Some("2026-03-04".to_owned()),
+            study_description: Some("Studio sintetico".to_owned()),
+            instance_count: 2,
+            support_paths: vec![first_path.clone(), second_path.clone()],
+        },
+        DicomStudy {
+            study_id: "damaged-id".to_owned(),
+            patient_id: "persona-test".to_owned(),
+            support_path: damaged_path.clone(),
+            support_kind: "dicom_file".to_owned(),
+            extracted_path: None,
+            viewer_paths: Vec::new(),
+            html_viewer_path: None,
+            warnings: vec!["metadati DICOM non leggibili".to_owned()],
+            study_instance_uid: None,
+            study_date: None,
+            study_description: None,
+            instance_count: 1,
+            support_paths: vec![damaged_path.clone()],
+        },
+    ];
+    assert_eq!(studies, expected_studies);
+
+    let (enter, exit) = function_span(&records, "dicom::catalog_dicom_studies");
+    let call_id = enter["call_id"].as_u64().expect("call_id catalog numerico");
+    assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+    assert_eq!(enter["parent_call_id"], serde_json::Value::Null);
+    let arguments = enter["arguments"].as_array().expect("argomenti catalog");
+    assert_eq!(arguments.len(), 3);
+    assert_eq!(arguments[0]["name"], "person");
+    assert_eq!(
+        arguments[0]["content"],
+        trace_sensitive_text(&format!("{person:#?}")).to_json()
+    );
+    assert_eq!(arguments[1]["name"], "person_paths");
+    assert_eq!(
+        arguments[1]["content"],
+        serde_json::json!({
+            "kind":"data",
+            "value":{
+                "source_documents":TraceValue::path(&person.source_documents).to_json(),
+                "metadata_directory":TraceValue::path(&person.metadata_directory).to_json(),
+                "local_build":TraceValue::path(&person.local_build).to_json(),
+                "background_image":null,
+                "search_dictionary":null,
+            }
+        })
+    );
+    assert_eq!(arguments[2]["name"], "documents");
+    assert_eq!(
+        arguments[2]["content"],
+        serde_json::json!({
+            "kind":"data",
+            "value":documents.iter().map(|document| serde_json::json!({
+                "kind":"data",
+                "value":{
+                    "document_id":document.document_id,
+                    "patient_id":document.patient_id,
+                    "path":TraceValue::path(&document.path).to_json(),
+                    "title":document.title,
+                    "category":document.category,
+                    "kind":document.kind,
+                    "sha256":document.sha256,
+                    "date":document.date,
+                    "series":document.series,
+                    "tags":document.tags,
+                    "origin":document.origin,
+                    "container_id":document.container_id,
+                    "internal_path":document.internal_path,
+                }
+            })).collect::<Vec<_>>(),
+        })
+    );
+
+    let path_list = |paths: &[PathBuf]| {
+        TraceValue::Data(serde_json::Value::Array(
+            paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    serde_json::json!({
+                        "index":index,
+                        "path":TraceValue::path(path).to_json(),
+                    })
+                })
+                .collect(),
+        ))
+        .to_json()
+    };
+    let expected_output = serde_json::json!({
+        "kind":"data",
+        "value":[
+            {
+                "kind":"data",
+                "value":{
+                    "study_id":study_id,
+                    "patient_id":person.id,
+                    "support_path":TraceValue::path(&first_path).to_json(),
+                    "support_kind":"dicom_study",
+                    "extracted_path":null,
+                    "viewer_paths":path_list(&[]),
+                    "html_viewer_path":null,
+                    "warnings":[],
+                    "study_instance_uid":uid,
+                    "study_date":"2026-03-04",
+                    "study_description":"Studio sintetico",
+                    "instance_count":2,
+                    "support_paths":path_list(&[first_path.clone(), second_path.clone()]),
+                }
+            },
+            {
+                "kind":"data",
+                "value":{
+                    "study_id":"damaged-id",
+                    "patient_id":"persona-test",
+                    "support_path":TraceValue::path(&damaged_path).to_json(),
+                    "support_kind":"dicom_file",
+                    "extracted_path":null,
+                    "viewer_paths":path_list(&[]),
+                    "html_viewer_path":null,
+                    "warnings":["metadati DICOM non leggibili"],
+                    "study_instance_uid":null,
+                    "study_date":null,
+                    "study_description":null,
+                    "instance_count":1,
+                    "support_paths":path_list(std::slice::from_ref(&damaged_path)),
+                }
+            }
+        ]
+    });
+    assert_eq!(exit["result"]["value"]["output"], expected_output);
+}
+
+#[test]
 fn media_copies_original_instances_and_a_resolvable_dicomdir() {
     let temp = TempDir::new();
     let support = document(
