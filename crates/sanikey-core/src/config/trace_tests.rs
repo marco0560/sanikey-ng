@@ -1167,6 +1167,285 @@ usb_uuid = "UUID-SYNTHETIC-1234"
 }
 
 #[test]
+fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
+    use crate::logging::TraceValue;
+    use crate::operation::OperationError;
+
+    let directory = trace_directory().join(format!(
+        "profile-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("orologio successivo all'epoch")
+            .as_nanos()
+    ));
+    let config_directory = directory.join("config");
+    fs::create_dir_all(&config_directory).expect("directory config sintetica");
+    for path in ["source", "metadata", "generated"] {
+        fs::create_dir_all(directory.join(path)).expect("directory account sintetica");
+    }
+    let source_path = config_directory.join("accounts.toml");
+    let source_contents = concat!(
+        "# commento di profilo sintetico\n",
+        "# password = \"synthetic-profile-secret\"\n",
+        "[global]\nconfig_version = 1\n\n",
+        "[[person]]\nid = \"patient-synthetic\"\n",
+        "display_name = \"Persona sintetica\"\n",
+        "source_documents = \"source\"\n",
+        "metadata_directory = \"metadata\"\n",
+        "local_build = \"generated\"\n",
+        "usb_uuid = \"UUID-SYNTHETIC\"\n",
+    );
+    fs::write(&source_path, source_contents).expect("profilo sintetico");
+    let destination = config_directory.join("accounts-copy.toml");
+    let existing_destination = config_directory.join("existing.toml");
+    fs::write(&existing_destination, "contenuto preesistente sintetico")
+        .expect("destinazione preesistente sintetica");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let profile = session
+        .scoped(|| super::AccountsProfile::import(&source_path))
+        .expect("importazione profilo sintetico");
+    assert_eq!(profile.accounts().people[0].id, "patient-synthetic");
+    assert_eq!(profile.base_directory(), directory);
+    assert_eq!(profile.source_path(), source_path);
+
+    let exported = session
+        .scoped(|| profile.export_copy(&destination))
+        .expect("esportazione sintetica verificata");
+    assert_eq!(
+        exported,
+        destination.canonicalize().expect("export assoluto")
+    );
+    assert_eq!(
+        fs::read_to_string(&exported).expect("copia esportata leggibile"),
+        source_contents
+    );
+
+    let relative_import =
+        session.scoped(|| super::AccountsProfile::import("relative-profile.toml"));
+    assert!(relative_import.is_err());
+    let export_error = session.scoped(|| profile.export_copy(&existing_destination));
+    assert!(export_error.is_err());
+    assert_eq!(
+        fs::read_to_string(&existing_destination).expect("file preesistente conservato"),
+        "contenuto preesistente sintetico"
+    );
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let assert_span = |function: &str, arguments: Value, parent: Option<u64>| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == arguments
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "ingresso univoco per {function}");
+        let entry = entries[0];
+        assert_eq!(entry["component"], "core");
+        match parent {
+            Some(parent_call_id) => {
+                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_call_id));
+            }
+            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == call_id
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "uscita correlata per {function}#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        (call_id, exits[0]["result"].clone())
+    };
+    let path_value = |path: &Path| TraceValue::path(path).to_json();
+    let debug_argument = |name: &str, value: &str| {
+        json!({
+            "name":name,
+            "content":{"kind":"data", "value":{"format":"rust_debug", "value":value}}
+        })
+    };
+    let mut ids = Vec::new();
+
+    let (import_id, import_result) = assert_span(
+        "config::AccountsProfile::import",
+        json!([{"name":"requested_path", "content":path_value(&source_path)}]),
+        None,
+    );
+    ids.push(import_id);
+    assert_eq!(import_result["kind"], "data");
+    assert_eq!(import_result["value"]["format"], "rust_debug_redacted");
+    assert!(
+        import_result["value"]["source_contents"]
+            .to_string()
+            .contains("secret_omitted")
+    );
+    assert!(
+        !import_result
+            .to_string()
+            .contains("synthetic-profile-secret")
+    );
+    assert_eq!(
+        import_result["value"]["native_paths"]["value"]["source_path"],
+        path_value(&source_path)
+    );
+
+    let (base_id, base_result) = assert_span(
+        "config::AccountsProfile::base_directory",
+        json!([{"name":"source_path", "content":path_value(&source_path)}]),
+        Some(import_id),
+    );
+    ids.push(base_id);
+    assert_eq!(base_result, path_value(&directory));
+
+    let (source_id, source_result) = assert_span(
+        "config::AccountsProfile::source_path",
+        json!([{"name":"base_directory", "content":path_value(&directory)}]),
+        Some(import_id),
+    );
+    ids.push(source_id);
+    assert_eq!(source_result, path_value(&source_path));
+
+    let (export_id, export_result) = assert_span(
+        "config::AccountsProfile::export_copy",
+        json!([
+            {"name":"destination", "content":path_value(&destination)},
+            {"name":"source_path", "content":path_value(&source_path)},
+            {"name":"base_directory", "content":path_value(&directory)},
+        ]),
+        None,
+    );
+    ids.push(export_id);
+    assert_eq!(
+        export_result["value"]["value"],
+        format!("{:#?}", Ok::<_, OperationError>(destination.clone()))
+    );
+    assert_eq!(
+        export_result["value"]["native_paths"]["value"]["state"],
+        "complete"
+    );
+    assert_eq!(
+        export_result["value"]["native_paths"]["value"]["path"],
+        path_value(&destination)
+    );
+
+    let (verify_id, verify_result) = assert_span(
+        "config::verify_export",
+        json!([
+            debug_argument("expected", super::trace::trace_debug(profile.accounts()).to_json()["value"]["value"].as_str().expect("config debug")),
+            debug_argument("expected_contents", super::trace::trace_debug(&source_contents).to_json()["value"]["value"].as_str().expect("contenuto debug")),
+            {"name":"destination", "content":path_value(&destination)},
+        ]),
+        Some(export_id),
+    );
+    ids.push(verify_id);
+    assert_eq!(
+        verify_result["value"]["value"],
+        format!("{:#?}", Ok::<_, OperationError>(()))
+    );
+
+    let (relative_import_id, relative_import_result) = assert_span(
+        "config::AccountsProfile::import",
+        json!([{"name":"requested_path", "content":path_value(Path::new("relative-profile.toml"))}]),
+        None,
+    );
+    ids.push(relative_import_id);
+    assert_eq!(relative_import_result["value"]["state"], "error");
+    assert_eq!(relative_import_result["value"]["code"], "configuration");
+    assert!(
+        relative_import_result["value"]["message"]
+            .to_string()
+            .contains("assoluto")
+    );
+
+    let (failed_export_id, failed_export_result) = assert_span(
+        "config::AccountsProfile::export_copy",
+        json!([
+            {"name":"destination", "content":path_value(&existing_destination)},
+            {"name":"source_path", "content":path_value(&source_path)},
+            {"name":"base_directory", "content":path_value(&directory)},
+        ]),
+        None,
+    );
+    ids.push(failed_export_id);
+    assert!(
+        failed_export_result["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Err("))
+    );
+    assert_eq!(
+        failed_export_result["value"]["native_paths"]["value"]["state"],
+        "error"
+    );
+
+    let relative_import_message = "il percorso del profilo da importare deve essere assoluto";
+    let (import_error_id, import_error_result) = assert_span(
+        "config::configuration_error",
+        json!([debug_argument(
+            "message",
+            &format!("{relative_import_message:#?}")
+        )]),
+        Some(relative_import_id),
+    );
+    ids.push(import_error_id);
+    assert!(
+        import_error_result["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains(relative_import_message))
+    );
+
+    let failed_message = export_error
+        .expect_err("export su file esistente")
+        .message()
+        .to_owned();
+    let (export_error_id, export_error_result) = assert_span(
+        "config::configuration_error",
+        json!([debug_argument("message", &format!("{failed_message:#?}"))]),
+        Some(failed_export_id),
+    );
+    ids.push(export_error_id);
+    assert!(
+        export_error_result["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains("impossibile creare il profilo esportato"))
+    );
+    assert!(
+        !export_error_result
+            .to_string()
+            .contains("synthetic-profile-secret")
+    );
+
+    let mut unique_ids = ids.clone();
+    unique_ids.sort_unstable();
+    unique_ids.dedup();
+    assert_eq!(
+        unique_ids.len(),
+        ids.len(),
+        "call_id distinti per span verificate"
+    );
+    fs::remove_dir_all(directory).expect("rimozione fixture profilo");
+}
+
+#[test]
 fn malformed_toml_errors_and_debug_results_do_not_reproduce_secret_values() {
     let directory = trace_directory();
     fs::create_dir_all(&directory).expect("directory sintetica");

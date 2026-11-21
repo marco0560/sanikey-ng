@@ -254,6 +254,50 @@ fn function_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'a Va
     (enter, exit)
 }
 
+fn function_span_for_path<'a>(
+    records: &'a [Value],
+    function: &str,
+    argument_name: &str,
+    path: &Path,
+) -> (&'a Value, &'a Value) {
+    let path_value = TraceValue::path(path).to_json();
+    let enters: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["arguments"].as_array().is_some_and(|arguments| {
+                    arguments.iter().any(|argument| {
+                        argument["name"] == argument_name && argument["content"] == path_value
+                    })
+                })
+        })
+        .collect();
+    assert_eq!(
+        enters.len(),
+        1,
+        "ingresso univoco di {function} per {}",
+        path.display()
+    );
+    let enter = enters[0];
+    let call_id = enter["call_id"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("call_id ingresso non numerico: {function}"));
+    let exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "uscita correlata di {function}#{call_id}");
+    let exit = exits[0];
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    (enter, exit)
+}
+
 fn assert_path_content(content: &Value, path: &Path) {
     assert_eq!(content["kind"], "data");
     assert_eq!(content["value"]["encoding"], "utf8");
@@ -802,6 +846,264 @@ fn catalog_rejects_viewer_pages_with_external_runtime_dependencies() {
         .find(|study| study.support_kind == "dicom_iso")
         .unwrap();
     assert_eq!(support_study.html_viewer_path, None);
+}
+
+#[test]
+fn synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters() {
+    use crate::logging::trace_sensitive_text;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-viewers",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-viewers");
+    let preferred = stage.join("IHE_PDI/PAGES/STUDIES/STUDY1.HTM");
+    fs::create_dir_all(preferred.parent().expect("directory viewer IHE"))
+        .expect("directory viewer IHE sintetica");
+    let preferred_source = "<html>viewer offline sintetico</html>";
+    fs::write(&preferred, preferred_source).expect("viewer IHE offline sintetico");
+
+    let fallback = stage.join("index.html");
+    let fallback_source = "<html>fallback offline sintetico</html>";
+    fs::write(&fallback, fallback_source).expect("viewer fallback sintetico");
+    let external = stage.join("external.html");
+    let external_source = "<script src='https://example.invalid/viewer.js'></script>";
+    fs::write(&external, external_source).expect("viewer esterno sintetico");
+
+    let excluded = stage.join("Help/index.htm");
+    fs::create_dir_all(excluded.parent().expect("directory Help"))
+        .expect("directory Help sintetica");
+    fs::write(&excluded, "<html>Help sintetico</html>").expect("viewer escluso sintetico");
+
+    let instance_path = stage.join("IM000001.dcm");
+    dicom_image(&instance_path);
+    let instance = document(
+        instance_path.clone(),
+        "dicom_file",
+        "instance-viewers",
+        Some("container-viewers"),
+    );
+    let mut person = person(temp.path());
+    person.ingestion.exclude_patterns = vec!["**/Help/**".to_owned()];
+
+    let (studies, _log, records) = traced(&temp, || {
+        catalog_dicom_studies(&person, &[support.clone(), instance.clone()])
+    });
+    let support_study = studies
+        .iter()
+        .find(|study| study.support_kind == "dicom_iso")
+        .expect("studio del contenitore sintetico");
+    assert_eq!(
+        support_study.html_viewer_path.as_deref(),
+        Some(preferred.as_path())
+    );
+    assert_eq!(support_study.viewer_paths, vec![fallback.clone()]);
+
+    let (catalog_entry, catalog_exit) = function_span(&records, "dicom::catalog_dicom_studies");
+    let catalog_call_id = catalog_entry["call_id"]
+        .as_u64()
+        .expect("call_id catalog numerico");
+    assert_eq!(catalog_exit["call_id"].as_u64(), Some(catalog_call_id));
+    assert_eq!(catalog_entry["parent_call_id"], serde_json::Value::Null);
+
+    let (support_entry, support_exit) = function_span(&records, "dicom::is_dicom_support");
+    assert_eq!(
+        support_entry["parent_call_id"].as_u64(),
+        Some(catalog_call_id)
+    );
+    assert_eq!(support_entry["arguments"].as_array().unwrap().len(), 1);
+    assert_eq!(support_entry["arguments"][0]["name"], "document");
+    assert_eq!(
+        support_entry["arguments"][0]["content"],
+        TraceValue::Data(super::trace_document(&support)).to_json()
+    );
+    assert_eq!(
+        support_exit["result"]["value"]["output"],
+        TraceValue::data(true).to_json()
+    );
+
+    let (discover_entry, discover_exit) = function_span(&records, "dicom::discover_viewers");
+    let discover_call_id = discover_entry["call_id"]
+        .as_u64()
+        .expect("call_id discover numerico");
+    assert_eq!(
+        discover_entry["parent_call_id"].as_u64(),
+        Some(catalog_call_id)
+    );
+    assert_eq!(
+        discover_entry["arguments"],
+        serde_json::json!([
+            {
+                "name":"person",
+                "content":trace_sensitive_text(&format!("{person:#?}")).to_json(),
+            },
+            {
+                "name":"person_paths",
+                "content":super::trace_person_paths(&person).to_json(),
+            },
+            {"name":"root", "content":TraceValue::path(&stage).to_json()},
+        ])
+    );
+    let viewer_paths = &discover_exit["result"]["value"]["output"]["value"]["viewer_paths"];
+    let viewer_path_set = viewer_paths["value"]
+        .as_array()
+        .expect("lista viewer proiettata")
+        .iter()
+        .map(|entry| entry["path"]["value"]["value"].as_str().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        viewer_path_set,
+        BTreeSet::from([fallback.to_str().unwrap().to_owned()])
+    );
+    assert_eq!(
+        discover_exit["result"]["value"]["output"]["value"]["html_viewer_path"],
+        TraceValue::path(&preferred).to_json()
+    );
+
+    let expected_files = [
+        preferred.clone(),
+        fallback.clone(),
+        external.clone(),
+        excluded.clone(),
+        instance_path.clone(),
+    ];
+    let path_list_to_set = |value: &Value| {
+        value["value"]
+            .as_array()
+            .expect("lista percorsi proiettata")
+            .iter()
+            .map(|entry| entry["path"]["value"]["value"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let expected_file_set = expected_files
+        .iter()
+        .map(|path| path.to_str().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+
+    let (collect_entry, collect_exit) = function_span(&records, "dicom::collect_files");
+    let collect_call_id = collect_entry["call_id"]
+        .as_u64()
+        .expect("call_id collect_files numerico");
+    assert_eq!(
+        collect_entry["parent_call_id"].as_u64(),
+        Some(discover_call_id)
+    );
+    assert_eq!(collect_entry["arguments"][0]["name"], "directory");
+    assert_path_content(&collect_entry["arguments"][0]["content"], &stage);
+    assert_eq!(collect_entry["arguments"][1]["name"], "files_before");
+    assert_eq!(
+        collect_entry["arguments"][1]["content"],
+        serde_json::json!({"kind":"data", "value":[]})
+    );
+    let collect_paths_added = collect_exit["result"]["value"]["output"]["paths_added"]
+        .as_array()
+        .expect("paths_added raccolta file");
+    assert_eq!(
+        collect_paths_added
+            .iter()
+            .map(|entry| entry["path"]["value"]["value"].as_str().unwrap().to_owned())
+            .collect::<BTreeSet<_>>(),
+        expected_file_set
+    );
+    assert_eq!(
+        path_list_to_set(&collect_exit["result"]["value"]["output"]["files_after"]),
+        expected_file_set
+    );
+
+    let recursive_directories = [
+        stage.clone(),
+        stage.join("IHE_PDI"),
+        stage.join("IHE_PDI/PAGES"),
+        stage.join("IHE_PDI/PAGES/STUDIES"),
+        stage.join("Help"),
+    ];
+    let recursive_spans = recursive_directories
+        .iter()
+        .map(|directory| {
+            let span = function_span_for_path(
+                &records,
+                "dicom::collect_files_recursive",
+                "directory",
+                directory,
+            );
+            (directory.clone(), span)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let recursive_ids = recursive_spans
+        .iter()
+        .map(|(directory, (entry, _))| {
+            (
+                directory.clone(),
+                entry["call_id"]
+                    .as_u64()
+                    .expect("call_id ricorsivo numerico"),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut recursively_added = BTreeSet::new();
+    for (directory, (entry, exit)) in &recursive_spans {
+        assert_eq!(entry["arguments"][0]["name"], "root");
+        assert_path_content(&entry["arguments"][0]["content"], &stage);
+        assert_eq!(entry["arguments"][1]["name"], "directory");
+        assert_path_content(&entry["arguments"][1]["content"], directory);
+        assert_eq!(entry["arguments"][2]["name"], "files_length_at_entry");
+        assert!(entry["arguments"][2]["content"]["value"].is_u64());
+        let parent_call_id = if directory == &stage {
+            collect_call_id
+        } else {
+            recursive_ids[directory.parent().expect("parent directory")]
+        };
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_call_id));
+        let output = &exit["result"]["value"]["output"];
+        assert!(output["errors"].as_array().unwrap().is_empty());
+        for added in output["paths_added"].as_array().unwrap() {
+            recursively_added.insert(added["path"]["value"]["value"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(recursively_added, expected_file_set);
+
+    for (path, should_exclude) in [
+        (&preferred, false),
+        (&fallback, false),
+        (&external, false),
+        (&excluded, true),
+        (&instance_path, false),
+    ] {
+        let (entry, exit) =
+            function_span_for_path(&records, "dicom::is_excluded_path", "path", path);
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(discover_call_id));
+        assert_eq!(entry["arguments"][2]["name"], "root");
+        assert_path_content(&entry["arguments"][2]["content"], &stage);
+        assert_eq!(exit["result"]["value"]["output"]["value"], should_exclude);
+    }
+
+    for (path, source, compatible) in [
+        (&preferred, preferred_source, true),
+        (&fallback, fallback_source, true),
+        (&external, external_source, false),
+    ] {
+        let (entry, exit) = function_span_for_path(
+            &records,
+            "dicom::viewer_is_offline_compatible",
+            "path",
+            path,
+        );
+        assert_eq!(entry["parent_call_id"].as_u64(), Some(discover_call_id));
+        assert_eq!(entry["arguments"].as_array().unwrap().len(), 1);
+        let output = &exit["result"]["value"]["output"];
+        assert_eq!(output["compatible"], compatible);
+        assert_eq!(
+            output["source_contents"],
+            TraceValue::data(source).to_json()
+        );
+        assert_eq!(exit["result"]["value"]["return"], compatible);
+    }
 }
 
 #[test]

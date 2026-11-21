@@ -75,3 +75,19 @@ nome della funzione effettiva. La prova non qualifica il wrapper pubblico con
 trasporto reale. Per DICOM il controllo della correlazione delle span richiede
 ora un `call_id` numerico; sette invocazioni di macro hanno prove contestuali
 limitate ai casi dei rispettivi test.
+
+## Profili, viewer e persistenza
+
+Un test di profilo sintetico verifica span e risultati di importazione,
+accessori, esportazione e riapertura, oltre agli errori per percorso relativo e
+destinazione già esistente. L'accessor `accounts` è `const`: il registro ne
+documenta l'eccezione alla span runtime e la prova nel flusso del profilo.
+
+Le fixture DICOM verificano scoperta di viewer offline, fallback e filtri di
+percorsi con span correlate; i risultati sono confrontati come insiemi. Non
+dimostrano errori di lettura delle directory o indici della raccolta ricorsiva.
+La fixture AIFA conferma un candidato e persiste/aggiorna un riferimento in
+directory temporanea; controlla campi, risultati e gerarchia delle span nei
+casi riusciti. Non qualifica errori di filesystem, tutti gli helper annidati o
+il servizio remoto. Il test controlla chiamata riuscita, percorso e metadati
+restituiti; non rilegge il contenuto TOML dopo l'aggiornamento.

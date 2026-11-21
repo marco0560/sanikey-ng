@@ -312,6 +312,12 @@ DICOM sono state revisionate nel contesto. La ricevuta conserva i limiti e un
 fallimento di pulizia temporanea seguito da riesecuzione isolata riuscita.
 `cargo xtask check` con `TMPDIR` dedicato e audit Codira globale sono passati;
 le prove rimangono limitate ai casi sintetici riportati nella ricevuta.
+Un successivo batch verifica profili di configurazione, viewer e filtri
+DICOM, conferma e persistenza locale AIFA; le prove nel registro indicano i
+soli casi esercitati. Restano separati gli errori filesystem e i servizi o
+dispositivi reali non provati.
+Il gate `cargo xtask check` con temporanei isolati e l'audit Codira globale
+sono passati sul lotto profilo, viewer e persistenza.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

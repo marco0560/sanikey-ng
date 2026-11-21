@@ -6,7 +6,7 @@ use super::{
     leaflet_download_dates, local_leaflet_documents, lookup_candidate_search_with,
     medication_fingerprint, update_confirmed_reference, write_confirmed_references,
 };
-use crate::logging::{Component, Level, Session};
+use crate::logging::{Component, Level, Session, TraceValue, trace_sensitive_text};
 use crate::metadata::{Medication, MedicationLeaflet, MedicationLeafletExclusion};
 use serde_json::{Value, json};
 use std::fs;
@@ -86,6 +86,35 @@ fn assert_trace_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'
             .is_some_and(|arguments| !arguments.is_empty()),
         "argomenti di ingresso assenti: {function}"
     );
+    (entry, exit)
+}
+
+fn child_trace_span<'a>(
+    records: &'a [Value],
+    function: &str,
+    parent_call_id: u64,
+) -> (&'a Value, &'a Value) {
+    let entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["parent_call_id"].as_u64() == Some(parent_call_id)
+        })
+        .unwrap_or_else(|| panic!("span figlia assente: {function} sotto {parent_call_id}"));
+    let call_id = entry["call_id"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("call_id figlia non numerico: {function}"));
+    let exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .unwrap_or_else(|| panic!("uscita figlia assente: {function}#{call_id}"));
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
     (entry, exit)
 }
 
@@ -1878,6 +1907,325 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
         );
     }
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
+}
+
+#[test]
+fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
+    use sha2::{Digest, Sha256};
+
+    let directory = temporary_directory();
+    fs::create_dir_all(&directory).expect("directory metadati sintetica");
+    fs::write(
+        directory.join("medications.toml"),
+        "[[medication]]\nid = 'drug-trace'\nname = 'Farmaco sintetico'\nactive_ingredient = 'Principio attivo'\nform = 'capsule'\nstrength_per_unit = '10 mg'\n",
+    )
+    .expect("farmaco sintetico");
+    let medication = Medication {
+        id: "drug-trace".into(),
+        name: "Farmaco sintetico".into(),
+        active_ingredient: Some("Principio attivo".into()),
+        form: Some("capsule".into()),
+        strength_per_unit: Some("10 mg".into()),
+    };
+    let candidate = AifaCandidate {
+        title: "Farmaco sintetico".into(),
+        codice_sis: "123".into(),
+        aic6: "456".into(),
+        active_ingredients: vec!["Principio attivo".into()],
+        form: Some("capsule".into()),
+        strength: Some("10 mg".into()),
+        company: Some("Azienda sintetica".into()),
+        atc: vec!["A01".into()],
+        routes: vec!["orale".into()],
+        packages: vec!["confezione sintetica".into()],
+        mismatches: Vec::new(),
+    };
+    let identity = [
+        medication.name.as_str(),
+        medication.active_ingredient.as_deref().unwrap_or_default(),
+        medication.form.as_deref().unwrap_or_default(),
+        medication.strength_per_unit.as_deref().unwrap_or_default(),
+    ]
+    .into_iter()
+    .map(|value| value.trim().to_lowercase())
+    .collect::<Vec<_>>()
+    .join("\u{1f}");
+    let fingerprint = format!("{:x}", Sha256::digest(identity.as_bytes()));
+    let expected_reference = MedicationLeaflet {
+        medication_id: "drug-trace".into(),
+        codice_sis: "123".into(),
+        aic6: "456".into(),
+        downloaded_at: None,
+        source_fingerprint: Some(fingerprint.clone()),
+    };
+    let updated_reference = MedicationLeaflet {
+        downloaded_at: Some("2026-11-21".into()),
+        ..expected_reference.clone()
+    };
+    let decision = ConfirmedReferenceDecision::Confirm(updated_reference.clone());
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let (confirmed, fingerprint_result, written_path, updated_metadata) = session.scoped(|| {
+        let confirmed = confirm_aifa_candidate(&medication, &candidate);
+        let fingerprint_result = medication_fingerprint(&medication);
+        let written_path =
+            write_confirmed_references(&directory, std::slice::from_ref(&confirmed), &[])
+                .expect("persistenza iniziale riferimento");
+        let updated_metadata = update_confirmed_reference(
+            &directory,
+            &medication.id,
+            &fingerprint,
+            Some(&confirmed),
+            None,
+            decision.clone(),
+        )
+        .expect("aggiornamento sintetico riferimento");
+        (
+            confirmed,
+            fingerprint_result,
+            written_path,
+            updated_metadata,
+        )
+    });
+    drop(session);
+
+    assert_eq!(confirmed, expected_reference);
+    assert_eq!(fingerprint_result, fingerprint);
+    assert_eq!(written_path, directory.join("medication_leaflets.toml"));
+    assert_eq!(
+        updated_metadata.medication_leaflets.as_slice(),
+        std::slice::from_ref(&updated_reference)
+    );
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+
+    let (confirm_entry, confirm_exit) = assert_trace_span(&records, "aifa::confirm_aifa_candidate");
+    let confirm_id = confirm_entry["call_id"].as_u64().expect("call_id conferma");
+    let (confirm_impl_entry, confirm_impl_exit) =
+        child_trace_span(&records, "aifa::confirm_aifa_candidate_impl", confirm_id);
+    let confirm_impl_id = confirm_impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id implementazione conferma");
+    let (fingerprint_entry, fingerprint_exit) =
+        child_trace_span(&records, "aifa::medication_fingerprint", confirm_impl_id);
+    let fingerprint_id = fingerprint_entry["call_id"]
+        .as_u64()
+        .expect("call_id fingerprint annidato");
+    let (_, fingerprint_impl_exit) = child_trace_span(
+        &records,
+        "aifa::medication_fingerprint_impl",
+        fingerprint_id,
+    );
+    assert_eq!(confirm_entry["parent_call_id"], Value::Null);
+    assert_eq!(confirm_exit["call_id"].as_u64(), Some(confirm_id));
+    assert_eq!(confirm_impl_exit["call_id"].as_u64(), Some(confirm_impl_id));
+    assert_eq!(fingerprint_exit["call_id"].as_u64(), Some(fingerprint_id));
+    let medication_value = json!({
+        "kind":"data",
+        "value":{
+            "id":"drug-trace",
+            "name":"Farmaco sintetico",
+            "active_ingredient":"Principio attivo",
+            "form":"capsule",
+            "strength_per_unit":"10 mg",
+        }
+    });
+    let candidate_value = json!({
+        "kind":"data",
+        "value":{
+            "title":"Farmaco sintetico",
+            "codice_sis":"123",
+            "aic6":"456",
+            "active_ingredients":["Principio attivo"],
+            "form":"capsule",
+            "strength":"10 mg",
+            "company":"Azienda sintetica",
+            "atc":["A01"],
+            "routes":["orale"],
+            "packages":["confezione sintetica"],
+            "mismatches":[],
+        }
+    });
+    let reference_value = json!({
+        "kind":"data",
+        "value":{
+            "medication_id":"drug-trace",
+            "codice_sis":"123",
+            "aic6":"456",
+            "downloaded_at":null,
+            "source_fingerprint":fingerprint,
+        }
+    });
+    for entry in [confirm_entry, confirm_impl_entry] {
+        assert_eq!(
+            entry["arguments"],
+            json!([
+                {"name":"medication", "content":medication_value},
+                {"name":"candidate", "content":candidate_value},
+            ])
+        );
+    }
+    for exit in [confirm_exit, confirm_impl_exit] {
+        assert_eq!(
+            exit["result"],
+            json!({"kind":"data", "value":{"result":reference_value}})
+        );
+    }
+    assert_eq!(
+        fingerprint_entry["arguments"],
+        json!([{"name":"medication", "content":medication_value}])
+    );
+    assert_eq!(
+        fingerprint_exit["result"]["value"]["result"]["value"],
+        fingerprint
+    );
+    assert_eq!(
+        fingerprint_impl_exit["result"]["value"]["result"]["value"],
+        fingerprint
+    );
+
+    let (write_entry, write_exit) = assert_trace_span(&records, "aifa::write_confirmed_references");
+    let write_id = write_entry["call_id"].as_u64().expect("call_id write");
+    let (write_impl_entry, write_impl_exit) =
+        child_trace_span(&records, "aifa::write_confirmed_references_impl", write_id);
+    let write_impl_id = write_impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id implementazione write");
+    let (_, lock_exit) =
+        child_trace_span(&records, "aifa::lock_confirmed_references", write_impl_id);
+    let (unlocked_entry, unlocked_exit) = child_trace_span(
+        &records,
+        "aifa::write_confirmed_references_unlocked",
+        write_impl_id,
+    );
+    let unlocked_id = unlocked_entry["call_id"]
+        .as_u64()
+        .expect("call_id writer interno");
+    let (_, unlocked_impl_exit) = child_trace_span(
+        &records,
+        "aifa::write_confirmed_references_unlocked_impl",
+        unlocked_id,
+    );
+    assert_eq!(write_entry["parent_call_id"], Value::Null);
+    assert_eq!(write_exit["call_id"].as_u64(), Some(write_id));
+    assert_eq!(write_impl_exit["call_id"].as_u64(), Some(write_impl_id));
+    assert!(lock_exit["call_id"].is_u64());
+    assert_eq!(unlocked_exit["call_id"].as_u64(), Some(unlocked_id));
+    assert!(unlocked_impl_exit["call_id"].is_u64());
+    let reference_list = json!({"kind":"data", "value":[reference_value]});
+    for entry in [write_entry, write_impl_entry, unlocked_entry] {
+        let arguments = entry["arguments"].as_array().expect("argomenti write");
+        assert_eq!(arguments[0]["name"], "metadata_directory");
+        assert_eq!(
+            arguments[0]["content"],
+            TraceValue::path(&directory).to_json()
+        );
+        assert_eq!(arguments[1]["name"], "references");
+        assert_eq!(arguments[1]["content"], reference_list);
+        assert_eq!(arguments[2]["name"], "exclusions");
+        assert_eq!(
+            arguments[2]["content"],
+            trace_sensitive_text("[]").to_json()
+        );
+    }
+    for exit in [
+        write_exit,
+        write_impl_exit,
+        unlocked_exit,
+        unlocked_impl_exit,
+    ] {
+        assert_eq!(
+            exit["result"]["value"]["result"],
+            TraceValue::path(&written_path).to_json()
+        );
+    }
+
+    let (update_entry, update_exit) =
+        assert_trace_span(&records, "aifa::update_confirmed_reference");
+    let update_id = update_entry["call_id"].as_u64().expect("call_id update");
+    let (update_impl_entry, update_impl_exit) =
+        child_trace_span(&records, "aifa::update_confirmed_reference_impl", update_id);
+    let update_impl_id = update_impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id implementazione update");
+    let (_, update_fingerprint_exit) =
+        child_trace_span(&records, "aifa::medication_fingerprint", update_impl_id);
+    let (_, update_lock_exit) =
+        child_trace_span(&records, "aifa::lock_confirmed_references", update_impl_id);
+    let (update_unlocked_entry, update_unlocked_exit) = child_trace_span(
+        &records,
+        "aifa::write_confirmed_references_unlocked",
+        update_impl_id,
+    );
+    let update_unlocked_id = update_unlocked_entry["call_id"]
+        .as_u64()
+        .expect("call_id writer update");
+    let (_, update_unlocked_impl_exit) = child_trace_span(
+        &records,
+        "aifa::write_confirmed_references_unlocked_impl",
+        update_unlocked_id,
+    );
+    assert_eq!(update_entry["parent_call_id"], Value::Null);
+    assert_eq!(update_exit["call_id"].as_u64(), Some(update_id));
+    assert_eq!(update_impl_exit["call_id"].as_u64(), Some(update_impl_id));
+    assert!(update_fingerprint_exit["call_id"].is_u64());
+    assert!(update_lock_exit["call_id"].is_u64());
+    assert_eq!(
+        update_unlocked_exit["call_id"].as_u64(),
+        Some(update_unlocked_id)
+    );
+    assert!(update_unlocked_impl_exit["call_id"].is_u64());
+    assert_eq!(update_entry["arguments"][0]["name"], "metadata_directory");
+    assert_eq!(
+        update_entry["arguments"][0]["content"],
+        TraceValue::path(&directory).to_json()
+    );
+    assert_eq!(update_entry["arguments"][1]["name"], "medication_id");
+    assert_eq!(
+        update_entry["arguments"][1]["content"],
+        trace_sensitive_text("drug-trace").to_json()
+    );
+    assert_eq!(
+        update_entry["arguments"][2]["name"],
+        "expected_source_fingerprint"
+    );
+    assert_eq!(
+        update_entry["arguments"][2]["content"],
+        trace_sensitive_text(&fingerprint).to_json()
+    );
+    assert_eq!(update_entry["arguments"][3]["name"], "expected_reference");
+    assert_eq!(update_entry["arguments"][3]["content"], reference_value);
+    assert_eq!(update_entry["arguments"][4]["name"], "expected_exclusion");
+    assert_eq!(
+        update_entry["arguments"][4]["content"],
+        trace_sensitive_text("None").to_json()
+    );
+    assert_eq!(update_entry["arguments"][5]["name"], "decision");
+    assert_eq!(
+        update_entry["arguments"][5]["content"],
+        trace_sensitive_text(&format!("{decision:#?}")).to_json()
+    );
+    let updated_result = trace_sensitive_text(&format!("{updated_metadata:#?}")).to_json();
+    let updated_impl_result = trace_sensitive_text(&format!(
+        "{:#?}",
+        Ok::<_, crate::operation::OperationError>(updated_metadata.clone())
+    ))
+    .to_json();
+    assert_eq!(update_exit["result"]["value"]["result"], updated_result);
+    assert_eq!(
+        update_impl_exit["result"]["value"]["result"],
+        updated_impl_result
+    );
+
+    fs::remove_dir_all(directory).expect("pulizia directory sintetica");
 }
 
 #[test]
