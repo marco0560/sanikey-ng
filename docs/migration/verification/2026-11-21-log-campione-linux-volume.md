@@ -98,3 +98,21 @@ verificano anche l'annidamento sotto il wrapper. La suite mirata passa con
 16 test. I tre record precedenti sono stati rivalidati e ricollegati al nuovo
 hash; i due proiettori hanno record individuali propri. La proiezione di
 errore sintetica non dimostra un errore reale della syscall.
+
+## Span della validazione
+
+Sul sorgente SHA-256
+`3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f`
+un test batch controlla argomenti, risultati, `call_id` e durata per
+`expected_uuid`, `is_likely_physical_target` e `validate_volume_info`.
+Le fixture comprendono UUID discordanti, percorsi sintetici e una directory
+locale canonicalizzata, successo e rifiuti per spazio, UUID e filesystem.
+La suite mirata passa con 17 test. Il registro collega le tre funzioni alle
+prove specifiche e riallinea i cinque record precedenti al nuovo hash. Le
+fixture non qualificano mount o USB fisiche.
+
+La prima preparazione del test ha richiesto 84 secondi trascorsi; il
+completamento degli assert richiesti dalla revisione ne ha richiesti altri 226.
+Il comando finale è durato circa 6,5 secondi. Non sono tempi separati per ogni
+fase del piano né includono il completamento dell'intero modulo: da soli non
+sono una base sufficiente per ricalcolare la stima complessiva.

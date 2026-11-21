@@ -1196,6 +1196,264 @@ mod tests {
     }
 
     #[test]
+    fn synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-linux-volume-policy-spans-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let global_uuid = config(Some("GLOBAL-UUID"), &[("PERSON-UUID", true)]);
+        let conflicting_people = config(None, &[("FIRST-UUID", true), ("SECOND-UUID", true)]);
+        let configured_people = config(None, &[("PERSON-UUID", true)]);
+        let mut validation_config = config(Some("FIXTURE-UUID"), &[]);
+        validation_config.usb.require_exfat = true;
+
+        let pid = std::process::id();
+        let media_target = PathBuf::from(format!("/media/sanikey-synthetic-{pid}"));
+        let run_media_target = PathBuf::from(format!("/run/media/sanikey-synthetic-{pid}"));
+        let local_target = PathBuf::from(format!("/tmp/sanikey-synthetic-{pid}"));
+        let image_bytes = 1024;
+        let enough_space = 2 * 1024 * 1024;
+        let canonical_directory = directory.canonicalize().expect("directory temporanea");
+        let directory_is_physical = canonical_directory.starts_with("/media")
+            || canonical_directory.starts_with("/run/media");
+
+        let (uuid_results, physical_results, validation_results) = session.scoped(|| {
+            let uuid_results = [
+                expected_uuid(&global_uuid, true),
+                expected_uuid(&conflicting_people, true),
+                expected_uuid(&configured_people, false),
+            ];
+            let physical_results = [
+                is_likely_physical_target(&media_target),
+                is_likely_physical_target(&run_media_target),
+                is_likely_physical_target(&local_target),
+                is_likely_physical_target(&directory),
+            ];
+            let validation_results = [
+                validate_volume_info(
+                    &validation_config,
+                    &local_target,
+                    image_bytes,
+                    volume(Some("exfat"), Some("FIXTURE-UUID"), enough_space),
+                ),
+                validate_volume_info(
+                    &validation_config,
+                    &local_target,
+                    image_bytes,
+                    volume(Some("exfat"), Some("FIXTURE-UUID"), 0),
+                ),
+                validate_volume_info(
+                    &validation_config,
+                    &local_target,
+                    image_bytes,
+                    volume(Some("exfat"), Some("OTHER-UUID"), enough_space),
+                ),
+                validate_volume_info(
+                    &validation_config,
+                    &local_target,
+                    image_bytes,
+                    volume(Some("ext4"), Some("FIXTURE-UUID"), enough_space),
+                ),
+            ];
+            (uuid_results, physical_results, validation_results)
+        });
+        drop(session);
+
+        assert_eq!(uuid_results, [Some("GLOBAL-UUID"), None, None]);
+        assert_eq!(physical_results, [true, true, false, directory_is_physical]);
+        assert!(validation_results[0].is_ok());
+        assert_eq!(
+            validation_results[1]
+                .as_ref()
+                .expect_err("spazio insufficiente rifiutato")
+                .message(),
+            "target USB Linux con spazio libero insufficiente"
+        );
+        assert_eq!(
+            validation_results[2]
+                .as_ref()
+                .expect_err("UUID discordante rifiutato")
+                .message(),
+            "UUID filesystem USB Linux non corrispondente"
+        );
+        assert_eq!(
+            validation_results[3]
+                .as_ref()
+                .expect_err("filesystem errato rifiutato")
+                .message(),
+            "il filesystem del volume USB Linux deve essere exFAT"
+        );
+
+        let contents = fs::read_to_string(&log_path).expect("log Trace sintetico");
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        for (function, count) in [
+            ("linux_volume::expected_uuid", 6),
+            ("linux_volume::is_likely_physical_target", 7),
+            ("linux_volume::validate_volume_info", 4),
+        ] {
+            assert_correlated_spans(&records, function, count);
+        }
+
+        let uuid_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::expected_uuid"
+            })
+            .collect();
+        for (entry, (expected_uuid, expected_enforce, expected_config_values)) in
+            uuid_entries.iter().take(3).zip([
+                (json!("GLOBAL-UUID"), true, &["GLOBAL-UUID"] as &[_]),
+                (Value::Null, true, &["FIRST-UUID", "SECOND-UUID"] as &[_]),
+                (Value::Null, false, &["PERSON-UUID"] as &[_]),
+            ])
+        {
+            let arguments = entry["arguments"].as_array().expect("argomenti UUID");
+            assert_eq!(arguments[0]["name"], "config");
+            let config_text = arguments[0]["content"]["value"]["value"]
+                .as_str()
+                .expect("config sintetica classificata");
+            for expected_value in expected_config_values {
+                assert!(config_text.contains(expected_value));
+            }
+            assert!(arguments.iter().any(|argument| {
+                argument["name"] == "enforce_person_uuid"
+                    && argument["content"]["value"] == expected_enforce
+            }));
+            let call_id = entry["call_id"].as_u64().expect("call_id UUID");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "linux_volume::expected_uuid"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita UUID correlata");
+            assert_eq!(exit["result"]["value"], expected_uuid);
+        }
+
+        let physical_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::is_likely_physical_target"
+            })
+            .collect();
+        for (entry, (target, expected_physical)) in physical_entries.iter().take(4).zip([
+            (media_target.to_string_lossy(), true),
+            (run_media_target.to_string_lossy(), true),
+            (local_target.to_string_lossy(), false),
+            (directory.to_string_lossy(), directory_is_physical),
+        ]) {
+            assert_eq!(entry["arguments"][0]["name"], "target");
+            assert_eq!(
+                entry["arguments"][0]["content"]["value"]["value"],
+                target.as_ref()
+            );
+            let call_id = entry["call_id"].as_u64().expect("call_id target");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "linux_volume::is_likely_physical_target"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita target correlata");
+            assert_eq!(
+                exit["result"]["value"]["likely_physical"],
+                expected_physical
+            );
+            if target == directory.to_string_lossy() {
+                assert_eq!(
+                    exit["result"]["value"]["resolved"]["value"]["value"],
+                    canonical_directory.to_string_lossy().as_ref()
+                );
+            }
+        }
+
+        let validation_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "linux_volume::validate_volume_info"
+            })
+            .collect();
+        for (index, (entry, (filesystem, uuid, available_bytes, expected_outcome))) in
+            validation_entries
+                .iter()
+                .zip([
+                    ("exfat", "FIXTURE-UUID", enough_space, "succeeded"),
+                    ("exfat", "FIXTURE-UUID", 0, "failed"),
+                    ("exfat", "OTHER-UUID", enough_space, "failed"),
+                    ("ext4", "FIXTURE-UUID", enough_space, "failed"),
+                ])
+                .enumerate()
+        {
+            let arguments = entry["arguments"].as_array().expect("argomenti volume");
+            assert_eq!(arguments.len(), 4);
+            assert_eq!(arguments[0]["name"], "config");
+            let config_text = arguments[0]["content"]["value"]["value"]
+                .as_str()
+                .expect("config validazione classificata");
+            assert!(config_text.contains("FIXTURE-UUID"));
+            assert!(config_text.contains("require_exfat: true"));
+            assert_eq!(arguments[1]["name"], "target");
+            assert_eq!(
+                arguments[1]["content"]["value"]["value"],
+                local_target.to_string_lossy().as_ref()
+            );
+            assert_eq!(arguments[2]["name"], "image_bytes");
+            assert_eq!(arguments[2]["content"]["value"], image_bytes);
+            assert_eq!(arguments[3]["name"], "volume_info");
+            let volume_text = arguments[3]["content"]["value"]["value"]
+                .as_str()
+                .expect("metadati volume classificati");
+            assert!(volume_text.contains("filesystem: Some("));
+            assert!(volume_text.contains(&format!("\"{filesystem}\"")));
+            assert!(volume_text.contains("uuid: Some("));
+            assert!(volume_text.contains(&format!("\"{uuid}\"")));
+            assert!(volume_text.contains(&format!("available_bytes: {available_bytes}")));
+
+            let call_id = entry["call_id"].as_u64().expect("call_id validazione");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "linux_volume::validate_volume_info"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita validazione correlata");
+            assert_eq!(exit["result"]["value"]["outcome"], expected_outcome);
+            if expected_outcome == "failed" {
+                assert_eq!(exit["result"]["value"]["code"], "usb");
+                assert_eq!(
+                    exit["result"]["value"]["message"]["value"]["value"],
+                    validation_results[index].as_ref().unwrap_err().message()
+                );
+            } else {
+                assert_eq!(
+                    exit["result"]["value"]["mount_target"]["value"]["value"],
+                    "/media/synthetic"
+                );
+                assert_eq!(exit["result"]["value"]["filesystem"], filesystem);
+                assert_eq!(exit["result"]["value"]["uuid"], uuid);
+                assert_eq!(exit["result"]["value"]["available_bytes"], available_bytes);
+            }
+        }
+
+        fs::remove_file(log_path).expect("rimozione log sintetico");
+        fs::remove_dir_all(directory).expect("rimozione directory sintetica");
+    }
+
+    #[test]
     // Fixture sintetiche e directory locale: non è una prova con USB fisica.
     fn synthetic_logging_separates_trace_details_from_events() {
         for (suffix, level) in [("events", Level::Events), ("trace", Level::Trace)] {

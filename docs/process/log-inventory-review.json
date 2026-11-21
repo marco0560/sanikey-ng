@@ -1344,44 +1344,68 @@
       "evidence_sha256": "836fb59d70e49094d411c56e34ab7547b9af44129e8382f052061c6dfe02d313"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9:20",
-      "source_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9",
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:20",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
       "status": "covered",
       "evidence": "I test synthetic_statvfs_fields_and_available_space_calculation_are_traced e linux_volume_error_and_non_utf8_trace_branches_are_correlated verificano argomenti, esiti, correlazione e durata nei casi sintetici di calcolo e overflow.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9"
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9:55",
-      "source_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9",
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:55",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
       "status": "covered",
       "evidence": "findmnt_trace_records_exit_streams_and_spawn_errors e linux_volume_error_and_non_utf8_trace_branches_are_correlated verificano il confine del wrapper, argomenti, stream, esiti e correlazione; non coprono gli interni di findmnt.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9"
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9:74",
-      "source_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9",
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:74",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
       "status": "covered",
       "evidence": "linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica argomento, risultato, correlazione e durata per un errore sintetico.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9"
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9:14",
-      "source_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9",
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:14",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
       "status": "covered",
       "evidence": "statvfs_projection_traces_success_and_permission_error verifica ingresso, risultato, correlazione e durata per successo ed errore sintetici.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9"
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9:68",
-      "source_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9",
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:68",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
       "status": "covered",
       "evidence": "findmnt_payload_projection_traces_json_text_and_non_utf8 verifica ingresso, risultato, correlazione, durata e annidamento per JSON, testo e byte non UTF-8.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
-      "evidence_sha256": "603ebc7c674687938f25b9d3722c477c312e75022abc7d4f9852a1fe6726edf9"
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:42",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
+      "status": "covered",
+      "evidence": "synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica argomenti, risultati, correlazione e durata su fixture di UUID, percorsi e validazione del volume; non qualifica USB reali.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:50",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
+      "status": "covered",
+      "evidence": "synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica argomenti, risultati, correlazione e durata su fixture di UUID, percorsi e validazione del volume; non qualifica USB reali.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
+    },
+    {
+      "id": "crates/sanikey-core/src/linux_volume.rs#3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f:32",
+      "source_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f",
+      "status": "covered",
+      "evidence": "synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica argomenti, risultati, correlazione e durata su fixture di UUID, percorsi e validazione del volume; non qualifica USB reali.",
+      "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
+      "evidence_sha256": "3aec8cc8930d80f8cacb237e328497fc2e6a8cd1ac4ab7d081f2ea140e7eb21f"
     }
   ]
 }

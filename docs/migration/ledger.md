@@ -233,6 +233,14 @@ di span proprie e prove sintetiche individuali; 16 test mirati e
 stati rivalidati sul nuovo hash e sono stati aggiunti i due record dei
 proiettori. L'audit Codira non ha rilevato documentazione mancante nei file
 supportati; la ricevuta del campione conserva i limiti della verifica.
+Una prova batch aggiunge verifiche individuali per UUID, classificazione del
+percorso e validazione dei metadati del volume; 17 test mirati superati. I
+record precedenti sono rivalidati sul nuovo hash e le tre funzioni hanno prove
+associate. I rami non esercitati, l'errore reale di `statvfs` e la USB fisica
+restano da verificare. `cargo xtask check` e audit Codira sui file supportati
+sono superati. Il secondo campione previsto è il frontend condiviso,
+con esecuzione Linux; è stata individuata una proiezione dell'errore di build
+che richiede una riproduzione mirata e un'eventuale correzione.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
