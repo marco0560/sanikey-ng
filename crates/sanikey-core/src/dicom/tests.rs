@@ -692,6 +692,91 @@ fn trace_redacts_secret_in_preview_warning_without_changing_the_warning() {
 }
 
 #[test]
+fn synthetic_trace_projects_media_operation_errors_and_correlates_children() {
+    use crate::logging::trace_sensitive_text;
+
+    let temp = TempDir::new();
+    let mut person = person(temp.path());
+    let blocked_build = temp.path().join("api_key=synthetic-media-error-secret");
+    fs::write(&blocked_build, b"file fixture blocking child output paths")
+        .expect("file sintetico che blocca le directory");
+    person.local_build = blocked_build.clone();
+
+    let assert_error_span =
+        |records: &[Value], log: &str, function: &str, error: &crate::operation::OperationError| {
+            assert_eq!(error.code().as_str(), "configuration");
+            let (enter, exit) = function_span(records, function);
+            let call_id = enter["call_id"].as_u64().expect("call_id numerico");
+            assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+            let arguments = enter["arguments"].as_array().expect("argomenti operation");
+            assert_eq!(arguments.len(), 3);
+            assert_eq!(arguments[0]["name"], "person");
+            assert_eq!(
+                arguments[0]["content"],
+                trace_sensitive_text(&format!("{person:#?}")).to_json()
+            );
+            assert_eq!(arguments[1]["name"], "person_paths");
+            assert_eq!(
+                arguments[1]["content"]["value"]["local_build"],
+                TraceValue::path(&blocked_build).to_json()
+            );
+            assert_eq!(arguments[2]["name"], "studies");
+            assert_eq!(arguments[2]["content"]["value"], serde_json::json!([]));
+
+            let output = &exit["result"]["value"]["output"]["value"];
+            assert_eq!(output["state"], "failed");
+            assert_eq!(output["code"], "configuration");
+            assert_eq!(
+                output["message"],
+                trace_sensitive_text(error.message()).to_json()
+            );
+            assert!(output["message"].to_string().contains("secret_omitted"));
+            assert!(!log.contains("synthetic-media-error-secret"));
+
+            let (reset_enter, reset_exit) = function_span(records, "dicom::reset_directory");
+            let reset_call_id = reset_enter["call_id"]
+                .as_u64()
+                .expect("call_id reset_directory numerico");
+            assert_eq!(reset_exit["call_id"].as_u64(), Some(reset_call_id));
+            assert_eq!(reset_enter["parent_call_id"].as_u64(), Some(call_id));
+            let reset_output = &reset_exit["result"]["value"]["output"]["value"];
+            assert_eq!(reset_output["state"], "error");
+            assert_eq!(reset_output["code"], "configuration");
+
+            let (filesystem_enter, filesystem_exit) =
+                function_span(records, "dicom::filesystem_error");
+            assert_eq!(
+                filesystem_enter["parent_call_id"].as_u64(),
+                Some(reset_call_id)
+            );
+            assert_eq!(
+                filesystem_exit["call_id"].as_u64(),
+                filesystem_enter["call_id"].as_u64()
+            );
+        };
+
+    let (media_result, media_log, media_records) =
+        traced(&temp, || prepare_dicom_media(&person, &[]));
+    let media_error = media_result.expect_err("media rifiutato dal file sintetico");
+    assert_error_span(
+        &media_records,
+        &media_log,
+        "dicom::prepare_dicom_media",
+        &media_error,
+    );
+
+    let (preview_result, preview_log, preview_records) =
+        traced(&temp, || generate_dicom_previews(&person, &[]));
+    let preview_error = preview_result.expect_err("anteprime rifiutate dal file sintetico");
+    assert_error_span(
+        &preview_records,
+        &preview_log,
+        "dicom::generate_dicom_previews",
+        &preview_error,
+    );
+}
+
+#[test]
 fn synthetic_trace_records_complete_dicom_helper_calls() {
     use crate::logging::trace_sensitive_text;
     use sha2::{Digest, Sha256};

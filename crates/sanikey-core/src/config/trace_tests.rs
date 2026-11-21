@@ -3,6 +3,7 @@
 use super::trace::trace_person_paths;
 use super::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::logging::{Component, Level, Session};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,10 +49,14 @@ usb_uuid = "UUID-SYNTHETIC-1234"
         let contents = fs::read_to_string(&path).expect("log sintetico leggibile");
         if level == Level::Trace {
             assert!(contents.contains("config::parse_accounts_data"));
+            assert!(contents.contains("config::parse_ingestion"));
+            assert!(contents.contains("config::parse_usb"));
             assert!(contents.contains("Persona sintetica"));
             assert!(contents.contains("UUID-SYNTHETIC-1234"));
             assert!(contents.contains("unix_bytes") || contents.contains("utf8"));
         } else {
+            assert!(!contents.contains("config::parse_ingestion"));
+            assert!(!contents.contains("config::parse_usb"));
             assert!(!contents.contains("patient-synthetic"));
             assert!(!contents.contains("Persona sintetica"));
             assert!(!contents.contains("UUID-SYNTHETIC-1234"));
@@ -59,6 +64,238 @@ usb_uuid = "UUID-SYNTHETIC-1234"
         fs::remove_file(path).expect("rimozione log");
         fs::remove_dir(directory).expect("rimozione directory log");
     }
+}
+
+#[test]
+fn ingestion_and_usb_parsers_trace_representable_arguments_results_ids_and_durations() {
+    let directory = trace_directory();
+    let (session, path) =
+        Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+            .expect("sessione log sintetica");
+
+    let ingestion_value: toml::Value = toml::from_str(
+        r#"exclude_patterns = ["**/Help/**"]
+include_patterns = ["**/Help/keep.txt"]"#,
+    )
+    .expect("ingestione TOML sintetica");
+    let ingestion_base = IngestionConfig {
+        exclude_patterns: vec!["*.tmp".to_owned()],
+        include_patterns: Vec::new(),
+    };
+    let ingestion_result = session.scoped(|| {
+        super::sections::parse_ingestion(
+            &ingestion_value,
+            "[global.ingestion]",
+            Some(&ingestion_base),
+        )
+    });
+    assert_eq!(
+        ingestion_result.as_ref().expect("config ingestione valida"),
+        &IngestionConfig {
+            exclude_patterns: vec!["*.tmp".to_owned(), "**/Help/**".to_owned()],
+            include_patterns: vec!["**/Help/keep.txt".to_owned()],
+        }
+    );
+
+    let usb_value: toml::Value = toml::from_str(
+        r#"usb_uuid = "UUID-SYNTHETIC-1234"
+require_exfat = true
+min_free_space_mb = 512
+copy_strategy = "python""#,
+    )
+    .expect("sezione USB TOML sintetica");
+    let usb_result = session.scoped(|| super::sections::parse_usb(&usb_value, "[global.usb]"));
+    assert_eq!(
+        usb_result.as_ref().expect("config USB valida"),
+        &super::UsbConfig {
+            usb_uuid: Some("UUID-SYNTHETIC-1234".to_owned()),
+            require_exfat: true,
+            min_free_space_mb: 512,
+            copy_strategy: "python".to_owned(),
+        }
+    );
+
+    let invalid_ingestion: toml::Value = toml::from_str(r#"exclude_patterns = [""]"#)
+        .expect("sezione ingestione non valida ma TOML valido");
+    let ingestion_error = session.scoped(|| {
+        super::sections::parse_ingestion(&invalid_ingestion, "[global.ingestion]", None)
+    });
+    assert!(ingestion_error.is_err());
+
+    let invalid_usb: toml::Value =
+        toml::from_str("min_free_space_mb = 0").expect("sezione USB non valida ma TOML valido");
+    let usb_error = session.scoped(|| super::sections::parse_usb(&invalid_usb, "[global.usb]"));
+    assert!(usb_error.is_err());
+
+    session.finish(Component::Core).expect("chiusura log");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&path)
+        .expect("log Trace sintetico leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let assert_span = |function: &str,
+                       expected_context: &str,
+                       expected_base_debug: Option<String>,
+                       expected_value: &toml::Value,
+                       expected_result: String| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"].as_array().is_some_and(|arguments| {
+                        arguments.iter().any(|argument| {
+                            argument["name"] == "value"
+                                && argument["content"]
+                                    == super::trace::trace_toml_value(expected_value).to_json()
+                        })
+                    })
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "una entrata per {function}");
+        let entry = entries[0];
+        assert_eq!(entry["component"], "core");
+        assert_eq!(entry["parent_call_id"], Value::Null);
+        let mut expected_arguments = vec![json!({
+            "name":"context",
+            "content":{
+                "kind":"data",
+                "value":{"format":"rust_debug", "value":format!("{expected_context:?}")}
+            }
+        })];
+        if let Some(base_debug) = expected_base_debug {
+            expected_arguments.push(json!({
+                "name":"base",
+                "content":{
+                    "kind":"data",
+                    "value":{"format":"rust_debug", "value":base_debug}
+                }
+            }));
+        }
+        expected_arguments.push(json!({
+            "name":"value",
+            "content":super::trace::trace_toml_value(expected_value).to_json()
+        }));
+        assert_eq!(entry["arguments"], Value::Array(expected_arguments));
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == call_id
+            })
+            .collect();
+        assert_eq!(
+            exits.len(),
+            1,
+            "una uscita correlata per {function}#{call_id}"
+        );
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        assert_eq!(
+            exits[0]["result"],
+            json!({
+                "kind":"data",
+                "value":{
+                    "format":"rust_debug",
+                    "value":expected_result,
+                    "native_paths":{"kind":"data", "value":[]}
+                }
+            })
+        );
+        call_id
+    };
+
+    let ingestion_id = assert_span(
+        "config::parse_ingestion",
+        "[global.ingestion]",
+        Some(format!("{:#?}", Some(&ingestion_base))),
+        &ingestion_value,
+        format!(
+            "{:#?}",
+            Ok::<_, crate::operation::OperationError>(IngestionConfig {
+                exclude_patterns: vec!["*.tmp".to_owned(), "**/Help/**".to_owned()],
+                include_patterns: vec!["**/Help/keep.txt".to_owned()],
+            })
+        ),
+    );
+    let usb_id = assert_span(
+        "config::parse_usb",
+        "[global.usb]",
+        None,
+        &usb_value,
+        format!(
+            "{:#?}",
+            Ok::<_, crate::operation::OperationError>(super::UsbConfig {
+                usb_uuid: Some("UUID-SYNTHETIC-1234".to_owned()),
+                require_exfat: true,
+                min_free_space_mb: 512,
+                copy_strategy: "python".to_owned(),
+            })
+        ),
+    );
+    assert_ne!(ingestion_id, usb_id, "call_id distinti per le due span");
+
+    for (function, context, value) in [
+        (
+            "config::parse_ingestion",
+            "[global.ingestion]",
+            &invalid_ingestion,
+        ),
+        ("config::parse_usb", "[global.usb]", &invalid_usb),
+    ] {
+        let entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"].as_array().is_some_and(|arguments| {
+                        arguments.iter().any(|argument| {
+                            argument["name"] == "value"
+                                && argument["content"]
+                                    == super::trace::trace_toml_value(value).to_json()
+                        })
+                    })
+            })
+            .expect("entrata per input non valido");
+        assert!(entry["arguments"].as_array().is_some_and(|arguments| {
+            arguments.iter().any(|argument| {
+                argument["name"] == "context"
+                    && argument["content"]
+                        == json!({
+                            "kind":"data",
+                            "value":{
+                                "format":"rust_debug",
+                                "value":format!("{context:?}")
+                            }
+                        })
+            })
+        }));
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == call_id
+            })
+            .expect("uscita correlata per input non valido");
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+        assert_eq!(exit["result"]["kind"], "data");
+        assert_eq!(exit["result"]["value"]["format"], "rust_debug");
+        assert!(
+            exit["result"]["value"]["value"]
+                .as_str()
+                .is_some_and(|result| result.starts_with("Err("))
+        );
+    }
+
+    fs::remove_file(path).expect("rimozione log");
+    fs::remove_dir(directory).expect("rimozione directory log");
 }
 
 #[test]

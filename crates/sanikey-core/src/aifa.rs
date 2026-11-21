@@ -1296,13 +1296,43 @@ impl AifaClient {
     }
 
     fn get_json(&self, path: &str) -> Option<Value> {
-        self.get_json_with_request(path, |url| {
-            self.agent
-                .get(url)
-                .set("Accept", "application/json")
-                .call()
-                .map_err(Box::new)
-        })
+        trace_aifa_call!(
+            "aifa::AifaClient::get_json",
+            [TraceField::new(
+                "url",
+                trace_aifa_request_url(&format!("{}{path}", self.api_root), path),
+            )],
+            self.get_json_with_request(path, |url| {
+                self.agent
+                    .get(url)
+                    .set("Accept", "application/json")
+                    .call()
+                    .map_err(Box::new)
+            }),
+            |result: &Option<Value>| {
+                if request_path_contains_identified_secret(path) {
+                    TraceValue::Secret
+                } else {
+                    TraceValue::record(&[
+                        TraceField::new(
+                            "outcome",
+                            TraceValue::data(if result.is_some() {
+                                "succeeded"
+                            } else {
+                                "unavailable"
+                            }),
+                        ),
+                        TraceField::new(
+                            "payload",
+                            result.as_ref().map_or_else(
+                                || TraceValue::data(Value::Null),
+                                trace_aifa_json_value,
+                            ),
+                        ),
+                    ])
+                }
+            }
+        )
     }
 
     fn get_json_with_request(
@@ -1312,17 +1342,21 @@ impl AifaClient {
     ) -> Option<Value> {
         let url = format!("{}{path}", self.api_root);
         let input_has_secret = request_path_contains_identified_secret(path);
-        let trace = trace_current(Component::Core, "aifa::AifaClient::get_json", || {
-            vec![
-                TraceField::new("url", trace_aifa_request_url(&url, path)),
-                TraceField::new("accept_header", TraceValue::data("application/json")),
-                TraceField::new("authorization_header_present", TraceValue::data(false)),
-                TraceField::new(
-                    "http_transport_internals",
-                    TraceValue::Omitted(TraceOmission::ExternalComponent),
-                ),
-            ]
-        });
+        let trace = trace_current(
+            Component::Core,
+            "aifa::AifaClient::get_json_with_request",
+            || {
+                vec![
+                    TraceField::new("url", trace_aifa_request_url(&url, path)),
+                    TraceField::new("accept_header", TraceValue::data("application/json")),
+                    TraceField::new("authorization_header_present", TraceValue::data(false)),
+                    TraceField::new(
+                        "http_transport_internals",
+                        TraceValue::Omitted(TraceOmission::ExternalComponent),
+                    ),
+                ]
+            },
+        );
         let mut response_body = None;
         let mut failure_stage = None;
         let mut request_error = None;
@@ -1868,11 +1902,38 @@ fn trace_aifa_json_request_error(
     trace_enabled: bool,
     input_has_secret: bool,
 ) -> Option<TraceValue> {
-    if trace_enabled && !input_has_secret {
-        Some(trace_sensitive_text(&aifa_request_error(error)))
+    let error_kind = match &error {
+        ureq::Error::Status(..) => "http_status",
+        ureq::Error::Transport(..) => "transport",
+    };
+    let trace = trace_current(
+        Component::Core,
+        "aifa::trace_aifa_json_request_error",
+        || {
+            vec![
+                TraceField::new("trace_enabled", TraceValue::data(trace_enabled)),
+                TraceField::new("input_has_secret", TraceValue::data(input_has_secret)),
+                TraceField::new("error_kind", TraceValue::data(error_kind)),
+                TraceField::new(
+                    "error_details",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
+    let error_message = if trace_enabled && !input_has_secret {
+        Some(aifa_request_error(error))
     } else {
         None
+    };
+    if let Some(trace) = trace {
+        let output = error_message.as_deref().map_or_else(
+            || TraceValue::data(serde_json::Value::Null),
+            trace_sensitive_text,
+        );
+        let _ = trace.finish(output);
     }
+    error_message.as_deref().map(trace_sensitive_text)
 }
 
 fn aifa_error_detail(body: &str) -> Option<String> {

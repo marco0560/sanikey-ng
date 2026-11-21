@@ -61,12 +61,15 @@ fn assert_trace_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'
         .iter()
         .find(|record| record["type"] == "function_enter" && record["function"] == function)
         .unwrap_or_else(|| panic!("span di ingresso assente: {function}"));
+    let call_id = entry["call_id"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("call_id non numerico: {function}"));
     let exit = records
         .iter()
         .find(|record| {
             record["type"] == "function_exit"
                 && record["function"] == function
-                && record["call_id"] == entry["call_id"]
+                && record["call_id"].as_u64() == Some(call_id)
         })
         .unwrap_or_else(|| panic!("span di uscita abbinata assente: {function}"));
     assert_eq!(
@@ -961,6 +964,13 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
 
     session.scoped(|| {
         let client = AifaClient::new();
+        let success_result = client.get_json_with_request("synthetic/success", |url| {
+            assert!(url.ends_with("synthetic/success"));
+            Ok(
+                ureq::Response::new(200, "OK", r#"{"status":"synthetic ready"}"#)
+                    .expect("risposta JSON sintetica"),
+            )
+        });
         let http_result = client.get_json_with_request("synthetic/http", |url| {
             assert!(url.ends_with("synthetic/http"));
             let response = ureq::Response::new(
@@ -984,6 +994,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
                 Err(Box::new(ureq::Error::Status(503, response)))
             },
         );
+        assert_eq!(success_result, Some(json!({"status":"synthetic ready"})));
         assert!(http_result.is_none());
         assert!(transport_result.is_none());
         assert!(secret_result.is_none());
@@ -995,12 +1006,38 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
         .collect::<Vec<_>>();
+    let success_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
+                && record["arguments"]
+                    .to_string()
+                    .contains("synthetic/success")
+        })
+        .expect("ingresso risposta JSON riuscita");
+    let success_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
+                && record["call_id"] == success_entry["call_id"]
+        })
+        .expect("uscita risposta JSON riuscita correlata");
+    assert!(success_entry["call_id"].is_u64());
+    assert_eq!(success_exit["outcome"], "returned");
+    assert!(success_exit["duration_ms"].is_u64());
+    assert_eq!(success_exit["result"]["value"]["outcome"], "succeeded");
+    assert_eq!(
+        success_exit["result"]["value"]["parsed_payload"],
+        json!({"kind":"data", "value":{"status":"synthetic ready"}})
+    );
     for path in ["synthetic/http", "synthetic/transport"] {
         let entry = records
             .iter()
             .find(|record| {
                 record["type"] == "function_enter"
-                    && record["function"] == "aifa::AifaClient::get_json"
+                    && record["function"] == "aifa::AifaClient::get_json_with_request"
                     && record["arguments"].to_string().contains(path)
             })
             .unwrap_or_else(|| panic!("ingresso get_json assente per {path}"));
@@ -1008,7 +1045,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
             .iter()
             .find(|record| {
                 record["type"] == "function_exit"
-                    && record["function"] == "aifa::AifaClient::get_json"
+                    && record["function"] == "aifa::AifaClient::get_json_with_request"
                     && record["call_id"] == entry["call_id"]
             })
             .unwrap_or_else(|| panic!("uscita get_json assente per {path}"));
@@ -1021,7 +1058,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         .iter()
         .find(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "aifa::AifaClient::get_json"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
                 && record["arguments"].to_string().contains("synthetic/http")
         })
         .expect("ingresso HTTP sintetico");
@@ -1029,7 +1066,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         .iter()
         .find(|record| {
             record["type"] == "function_exit"
-                && record["function"] == "aifa::AifaClient::get_json"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
                 && record["call_id"] == http_entry["call_id"]
         })
         .expect("uscita HTTP sintetica");
@@ -1043,7 +1080,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         .iter()
         .find(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "aifa::AifaClient::get_json"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
                 && record["arguments"]
                     .to_string()
                     .contains("synthetic/transport")
@@ -1053,7 +1090,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         .iter()
         .find(|record| {
             record["type"] == "function_exit"
-                && record["function"] == "aifa::AifaClient::get_json"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
                 && record["call_id"] == transport_entry["call_id"]
         })
         .expect("uscita trasporto sintetica");
@@ -1070,21 +1107,104 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
     let get_json_entries = records
         .iter()
         .filter(|record| {
-            record["type"] == "function_enter" && record["function"] == "aifa::AifaClient::get_json"
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
         })
         .collect::<Vec<_>>();
-    assert_eq!(get_json_entries.len(), 3);
+    assert_eq!(get_json_entries.len(), 4);
     let secret_exit = records
         .iter()
         .find(|record| {
             record["type"] == "function_exit"
-                && record["function"] == "aifa::AifaClient::get_json"
-                && record["call_id"] == get_json_entries[2]["call_id"]
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
+                && record["call_id"] == get_json_entries[3]["call_id"]
         })
         .expect("uscita get_json con input sensibile");
     assert_eq!(secret_exit["result"]["kind"], "secret_omitted");
     assert!(!log.contains("synthetic-aifa-secret"));
-    assert!(log.contains("aifa::aifa_request_error"));
+
+    let request_error_entries = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::trace_aifa_json_request_error"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(request_error_entries.len(), 3);
+    let http_request_error = request_error_entries
+        .iter()
+        .find(|entry| entry["parent_call_id"] == http_entry["call_id"])
+        .copied()
+        .expect("helper errore HTTP annidato nel request seam");
+    let request_error_call_id = http_request_error["call_id"]
+        .as_u64()
+        .expect("call_id helper errore HTTP");
+    assert_eq!(http_request_error["arguments"][0]["name"], "trace_enabled");
+    assert_eq!(http_request_error["arguments"][0]["content"]["value"], true);
+    assert_eq!(
+        http_request_error["arguments"][1]["name"],
+        "input_has_secret"
+    );
+    assert_eq!(
+        http_request_error["arguments"][1]["content"]["value"],
+        false
+    );
+    let request_error_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "aifa::trace_aifa_json_request_error"
+                && record["call_id"].as_u64() == Some(request_error_call_id)
+        })
+        .expect("uscita helper errore HTTP correlata");
+    assert!(request_error_exit["duration_ms"].is_u64());
+    assert!(
+        request_error_exit["result"]
+            .to_string()
+            .contains("HTTP 503")
+    );
+    let request_error = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::aifa_request_error"
+                && record["parent_call_id"].as_u64() == Some(request_error_call_id)
+        })
+        .expect("aifa_request_error annidato nel gate");
+    let request_error_call_id = request_error["call_id"]
+        .as_u64()
+        .expect("call_id aifa_request_error");
+    let detail_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::aifa_error_detail"
+                && record["parent_call_id"].as_u64() == Some(request_error_call_id)
+        })
+        .expect("dettaglio HTTP annidato nell'errore AIFA");
+    let (_, detail_exit) = assert_trace_span(&records, "aifa::aifa_error_detail");
+    assert_eq!(detail_entry["call_id"], detail_exit["call_id"]);
+
+    let secret_request = request_error_entries
+        .iter()
+        .find(|entry| entry["parent_call_id"] == get_json_entries[3]["call_id"])
+        .copied()
+        .expect("gate errore con input sensibile");
+    assert_eq!(secret_request["arguments"][1]["content"]["value"], true);
+    let secret_request_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "aifa::trace_aifa_json_request_error"
+                && record["call_id"] == secret_request["call_id"]
+        })
+        .expect("uscita gate input sensibile");
+    assert_eq!(secret_request_exit["result"]["value"], Value::Null);
+    assert!(!records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "aifa::aifa_request_error"
+            && record["parent_call_id"] == secret_request["call_id"]
+    }));
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");
 
     let event_directory = temporary_directory();
@@ -1107,6 +1227,109 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
     assert!(!events_log.contains("function_enter"));
     assert!(!events_log.contains("HTTP 503"));
     fs::remove_dir_all(event_directory).expect("pulizia directory Events sintetica");
+}
+
+#[test]
+fn aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network() {
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let result = session.scoped(|| {
+        let mut client = AifaClient::new();
+        // Uno schema non supportato fa fallire ureq prima di aprire una connessione.
+        client.api_root = "unsupported://example.invalid/".to_owned();
+        client.get_json("synthetic/path")
+    });
+    assert!(result.is_none());
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    let (wrapper_entry, wrapper_exit) = assert_trace_span(&records, "aifa::AifaClient::get_json");
+    assert!(wrapper_entry["call_id"].is_u64());
+    assert_eq!(wrapper_entry["arguments"][0]["name"], "url");
+    assert!(
+        wrapper_entry["arguments"][0]["content"]
+            .to_string()
+            .contains("unsupported://example.invalid/synthetic/path")
+    );
+    let wrapper_result_fields = wrapper_exit["result"]["value"]["result"]["value"]
+        .as_array()
+        .expect("campi risultato wrapper");
+    let wrapper_outcome = wrapper_result_fields
+        .iter()
+        .find(|field| field["name"] == "outcome")
+        .expect("campo outcome wrapper");
+    assert_eq!(wrapper_outcome["content"]["value"], "unavailable");
+    let wrapper_payload = wrapper_result_fields
+        .iter()
+        .find(|field| field["name"] == "payload")
+        .expect("campo payload wrapper");
+    assert_eq!(
+        wrapper_payload["content"],
+        json!({"kind":"data", "value":null})
+    );
+
+    let wrapper_call_id = wrapper_entry["call_id"].as_u64().expect("call_id wrapper");
+    let (request_entry, request_exit) =
+        assert_trace_span(&records, "aifa::AifaClient::get_json_with_request");
+    assert_eq!(
+        request_entry["parent_call_id"].as_u64(),
+        Some(wrapper_call_id)
+    );
+    assert_eq!(request_entry["arguments"][0]["name"], "url");
+    assert_eq!(request_entry["arguments"][1]["name"], "accept_header");
+    assert_eq!(request_entry["arguments"][3]["content"]["kind"], "omitted");
+    assert_eq!(
+        request_entry["arguments"][3]["content"]["reason"],
+        "external_component"
+    );
+    assert_eq!(
+        request_exit["result"]["value"]["failure_stage"],
+        "request_failed"
+    );
+
+    let request_call_id = request_entry["call_id"].as_u64().expect("call_id seam");
+    let (error_gate_entry, error_gate_exit) =
+        assert_trace_span(&records, "aifa::trace_aifa_json_request_error");
+    assert_eq!(
+        error_gate_entry["parent_call_id"].as_u64(),
+        Some(request_call_id)
+    );
+    assert_eq!(
+        error_gate_entry["arguments"][2]["content"]["value"],
+        "transport"
+    );
+    assert!(
+        error_gate_exit["result"]
+            .to_string()
+            .contains("errore di rete")
+    );
+
+    let error_gate_call_id = error_gate_entry["call_id"]
+        .as_u64()
+        .expect("call_id gate errore");
+    let (request_error_entry, request_error_exit) =
+        assert_trace_span(&records, "aifa::aifa_request_error");
+    assert_eq!(
+        request_error_entry["parent_call_id"].as_u64(),
+        Some(error_gate_call_id)
+    );
+    assert!(
+        request_error_exit["result"]
+            .to_string()
+            .contains("errore di rete")
+    );
+    assert!(!log.contains("HTTP 503"));
+    fs::remove_dir_all(directory).expect("pulizia directory sintetica");
 }
 
 #[test]

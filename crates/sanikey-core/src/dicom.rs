@@ -492,7 +492,11 @@ pub fn prepare_dicom_media(
         },
         |result: &Result<Vec<DicomMedia>, OperationError>| match result {
             Ok(entries) => trace_media(entries),
-            Err(_) => TraceValue::Data(json!(null)),
+            Err(error) => TraceValue::Data(json!({
+                "state": "failed",
+                "code": error.code().as_str(),
+                "message": trace_sensitive_text(error.message()).to_json(),
+            })),
         }
     )
 }
@@ -656,7 +660,11 @@ pub fn generate_dicom_previews(
         },
         |result: &Result<Vec<DicomPreview>, OperationError>| match result {
             Ok(previews) => trace_previews(previews),
-            Err(_) => TraceValue::Data(json!(null)),
+            Err(error) => TraceValue::Data(json!({
+                "state": "failed",
+                "code": error.code().as_str(),
+                "message": trace_sensitive_text(error.message()).to_json(),
+            })),
         }
     )
 }

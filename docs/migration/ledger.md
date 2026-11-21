@@ -291,6 +291,14 @@ della stima sono riportati nel piano di verifica aggregata: 1.117 gruppi,
 1.086 con almeno una voce pendente, inclusi macOS e Windows.
 La suite frontend ha 13 test passati e uno ignorato; `cargo xtask check` e
 audit Codira sui file supportati sono passati per questo lotto.
+Un lotto sui sottosistemi prioritari rafforza le prove Trace dei parser di
+configurazione ingestion/USB, registra gli errori dei due wrapper DICOM e
+distingue le span del wrapper e della seam JSON AIFA. La
+[ricevuta AIFA, DICOM e configurazione](verification/2026-11-21-log-aifa-dicom-config.md)
+documenta le fixture e i limiti: niente servizio AIFA, dati clinici o dispositivi
+reali; il successo del wrapper AIFA tramite trasporto reale non è dimostrato.
+Il gate `cargo xtask check` è passato con 374 test core e due ignorati;
+l'audit Codira non rileva documentazione mancante nei file supportati.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
