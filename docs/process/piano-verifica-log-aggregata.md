@@ -29,6 +29,17 @@ l'entità delle correzioni ancora sconosciute e le qualifiche native non Linux.
 Il campione della fase 3 deve sostituirla con una stima fondata su tempi
 misurati, mantenendo espliciti limiti e lavoro escluso.
 
+Nel censimento successivo del 2026-11-21, con le revisioni dei campioni
+volume e frontend, le 3.326 voci si raggruppano in 1.117 gruppi; 1.086
+contengono almeno una voce `unreviewed`. Le voci individuali sono 3.026
+`unreviewed`, 281 `covered` e 19 `exception`. Il totale include anche
+Windows e macOS e non è un conteggio del solo lavoro Linux. Gli stati si
+riferiscono ai casi descritti nei record, non a percentuali di copertura.
+L'inventario non eredita tutte le condizioni `cfg` dai moduli esterni e non
+consente da solo di ricavare un denominatore Linux affidabile. I tempi dei due
+campioni non sono ancora completi e separati per fase: l'intervallo 40–110 ore
+resta preliminare e a bassa confidenza, senza aggiornamento numerico.
+
 ## Unità di revisione e identità
 
 - L'unità principale di revisione è la funzione o il metodo dichiarato nel

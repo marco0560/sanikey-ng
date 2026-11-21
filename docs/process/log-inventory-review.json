@@ -1285,7 +1285,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_render_and_escape_calls confronta argomenti e risultati rappresentabili di render_template, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:32",
@@ -1293,7 +1293,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_render_and_escape_calls confronta argomenti e risultati rappresentabili di escape_html, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:34",
@@ -1301,7 +1301,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di create_directory, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:36",
@@ -1309,7 +1309,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di write_text, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:38",
@@ -1317,7 +1317,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di write_bytes, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:43",
@@ -1325,7 +1325,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di copy_file, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:45",
@@ -1333,7 +1333,7 @@
       "status": "covered",
       "evidence": "frontend::tests::synthetic_trace_records_complete_frontend_file_operation_calls confronta argomenti e risultati rappresentabili di filesystem_error, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:28",
@@ -1349,7 +1349,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_person_projection_arguments_result_and_duration verifica campi persona, risultato e durata della span.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:17",
@@ -1357,7 +1357,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_frontend_result_success_and_redacted_error verifica successo, errore e span figlia della proiezione errore.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:22",
@@ -1365,7 +1365,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted verifica successo, errore e omissione del valore generico non rappresentato.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:39",
@@ -1373,7 +1373,7 @@
       "status": "covered",
       "evidence": "synthetic_trace_records_frontend_bytes_and_omits_non_utf8 verifica ingresso e uscita UTF-8, omissione non UTF-8 e durata.",
       "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
-      "evidence_sha256": "64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a"
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     },
     {
       "id": "crates/sanikey-core/src/linux_volume.rs#4b277ef8812fb94db2d97343b17ff92a9554246c339961c73e5d44769c75ecfc:36",
@@ -2126,6 +2126,299 @@
       "evidence": "synthetic_statvfs_fields_and_available_space_calculation_are_traced verifica nel wrapper su directory locale la span del builder, argv e esito process_result del parent; non qualifica il programma esterno o USB fisiche. La voce è revisionata nel contesto del proprietario, senza attribuirle una span autonoma.",
       "evidence_file": "crates/sanikey-core/src/linux_volume.rs",
       "evidence_sha256": "4b277ef8812fb94db2d97343b17ff92a9554246c339961c73e5d44769c75ecfc"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:0",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:1",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:2",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:3",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:4",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:5",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:6",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:7",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:8",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:9",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:10",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:11",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "vendored_frontend_assets_match_the_pinned_python_baseline verifica gli hash degli asset incorporati; frontend_generator_writes_offline_pages_assets_and_vendor_license ne verifica la generazione su fixture.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La macro include_str/include_bytes incorpora dati in compilazione e non costituisce una chiamata runtime con span autonoma; l’uso runtime degli asset è verificato nelle operazioni del frontend."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:12",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "exception",
+      "evidence": "I test sintetici frontend esercitano le espansioni della macro trace_frontend_call, incluse chiusura e propagazione degli errori.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6",
+      "rationale": "La definizione macro è codice espanso a compilazione, non una funzione runtime autonoma; le invocazioni e le funzioni proprietarie sono revisionate individualmente."
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:14",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_person_projection_arguments_result_and_duration verifica campi persona, proiezione e span correlata. Revisione contestuale senza span autonoma della closure.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:18",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_frontend_result_success_and_redacted_error verifica i dieci percorsi e il caso errore con span correlata. Revisione contestuale senza span autonoma della closure.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:23",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted verifica input e output di successo ed errore e omissione del generico. Revisione contestuale senza span autonoma della closure.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:40",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_frontend_bytes_and_omits_non_utf8 verifica testo e omissione dei byte non UTF-8. Revisione contestuale senza span autonoma della closure.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:15",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_person_projection_arguments_result_and_duration verifica campi persona, proiezione e span correlata. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:16",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_person_projection_arguments_result_and_duration verifica campi persona, proiezione e span correlata. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:19",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_frontend_result_success_and_redacted_error verifica i dieci percorsi e il caso errore con span correlata. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:20",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_frontend_result_success_and_redacted_error verifica i dieci percorsi e il caso errore con span correlata. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:21",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_frontend_result_success_and_redacted_error verifica i dieci percorsi e il caso errore con span correlata. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:24",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted verifica input e output di successo ed errore e omissione del generico. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:25",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted verifica input e output di successo ed errore e omissione del generico. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:26",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted verifica input e output di successo ed errore e omissione del generico. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:41",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_frontend_bytes_and_omits_non_utf8 verifica testo e omissione dei byte non UTF-8. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:46",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_frontend_file_operation_calls verifica ingresso, risultato e span correlata di filesystem_error. Revisione contestuale dell’invocazione macro nei casi provati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:27",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "frontend_build_traces_complete_person_paths_and_omits_copied_image_bytes verifica argomenti, risultato e span della build sintetica riuscita. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/tests/trace_frontend_build.rs",
+      "evidence_sha256": "6030dbf6785c897b9052faba91521f48c40a6247a905771fedc0c094a05ed674"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:29",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_render_and_escape_calls verifica template, sostituzioni e output. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:31",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_render_and_escape_calls verifica input e output con caratteri speciali. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:33",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_frontend_file_operation_calls verifica path, esito e directory creata. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:35",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_frontend_file_operation_calls verifica path, contenuto e scrittura riuscita; il ramo fallito resta distinto. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:37",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_frontend_file_operation_calls verifica bytes, omissione non UTF-8 e scrittura riuscita; il ramo fallito resta distinto. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:42",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_frontend_file_operation_calls verifica source, destination e copia riuscita; il ramo fallito resta distinto. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
+    },
+    {
+      "id": "crates/sanikey-core/src/frontend.rs#2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52:44",
+      "source_sha256": "2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52",
+      "status": "covered",
+      "evidence": "synthetic_trace_records_complete_frontend_file_operation_calls verifica argomenti, errore I/O sintetico e risultato. La prova controlla correlazione e durata della span nei casi indicati.",
+      "evidence_file": "crates/sanikey-core/src/frontend/tests.rs",
+      "evidence_sha256": "07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6"
     }
   ]
 }

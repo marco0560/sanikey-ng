@@ -87,12 +87,15 @@ fn function_span<'a>(entries: &'a [Value], function: &str) -> (&'a Value, &'a Va
         .collect();
     assert_eq!(enters.len(), 1, "ingresso univoco di {function}");
     let enter = enters[0];
+    let call_id = enter["call_id"]
+        .as_u64()
+        .expect("call_id numerico nell'ingresso");
     let exits: Vec<_> = entries
         .iter()
         .filter(|entry| {
             entry["type"] == "function_exit"
                 && entry["function"] == function
-                && entry["call_id"] == enter["call_id"]
+                && entry["call_id"].as_u64() == Some(call_id)
         })
         .collect();
     assert_eq!(exits.len(), 1, "uscita correlata di {function}");
@@ -606,24 +609,90 @@ fn synthetic_trace_records_complete_frontend_file_operation_calls() {
 fn synthetic_trace_records_person_projection_arguments_result_and_duration() {
     let directory = TestDirectory::new();
     let mut config = person(directory.path());
+    config.id = "person-projection-id".to_owned();
     config.display_name = "Persona privata sintetica".to_owned();
-    config.ui.subtitle = "subtitle = api_key=synthetic-person-secret".to_owned();
+    config.source_documents = directory.path().join("source-documents");
+    config.metadata_directory = directory.path().join("metadata-directory");
+    config.local_build = directory.path().join("local-build");
+    config.usb_uuid = "person-projection-uuid".to_owned();
+    config.enabled = false;
+    config.ui.accent_color = "#eab308".to_owned();
+    config.ui.density = "compact".to_owned();
+    config.ui.default_tab = "timeline".to_owned();
+    config.ui.timeline_order = "asc".to_owned();
+    config.ui.document_link_mode = "absolute".to_owned();
+    config.ui.subtitle = "Sottotitolo sintetico di verifica".to_owned();
+    let background = directory.path().join("background.svg");
+    config.ui.background_image = Some(background.clone());
+    config.ui.background_opacity = 0.65;
     config.search.dictionary = Some(directory.path().join("api_key=synthetic-path-secret"));
+    config.search.dictionary_data.terms.insert(
+        "pressione".to_owned(),
+        vec!["PA".to_owned(), "sistolica".to_owned()],
+    );
+    config
+        .search
+        .dictionary_data
+        .months
+        .insert("gennaio".to_owned(), vec!["01".to_owned()]);
+    config.search.advanced_index_warning_mb = 73;
+    config.ingestion.exclude_patterns = vec!["**/private/**".to_owned()];
+    config.ingestion.include_patterns = vec!["**/private/keep.pdf".to_owned()];
 
     let (projection, log, entries) = traced(&directory, || person_trace(&config));
     let (enter, exit) = function_span(&entries, "frontend::person_trace");
     assert_eq!(enter["arguments"][0]["name"], "person");
     assert_eq!(enter["arguments"][0]["content"], projection.to_json());
     assert_eq!(exit["result"]["value"]["output"], projection.to_json());
+    let value = projection.to_json()["value"].clone();
+    assert_eq!(value["id"], "person-projection-id");
+    assert_eq!(value["display_name"], "Persona privata sintetica");
     assert_eq!(
-        projection.to_json()["value"]["display_name"],
-        "Persona privata sintetica"
+        value["source_documents"],
+        crate::logging::TraceValue::path(&config.source_documents).to_json()
     );
     assert_eq!(
-        projection.to_json()["value"]["search"]["dictionary"],
-        serde_json::json!({"kind":"secret_omitted"})
+        value["metadata_directory"],
+        crate::logging::TraceValue::path(&config.metadata_directory).to_json()
     );
-    assert!(!log.contains("synthetic-person-secret"));
+    assert_eq!(
+        value["local_build"],
+        crate::logging::TraceValue::path(&config.local_build).to_json()
+    );
+    assert_eq!(value["usb_uuid"], "person-projection-uuid");
+    assert_eq!(value["enabled"], false);
+    assert_eq!(value["ui"]["accent_color"], "#eab308");
+    assert_eq!(value["ui"]["density"], "compact");
+    assert_eq!(value["ui"]["default_tab"], "timeline");
+    assert_eq!(value["ui"]["timeline_order"], "asc");
+    assert_eq!(value["ui"]["document_link_mode"], "absolute");
+    assert_eq!(value["ui"]["subtitle"], "Sottotitolo sintetico di verifica");
+    assert_eq!(
+        value["ui"]["background_image"],
+        crate::logging::TraceValue::path(&background).to_json()
+    );
+    assert_eq!(value["ui"]["background_opacity"], 0.65);
+    assert_eq!(
+        value["search"]["dictionary"],
+        crate::logging::TraceValue::path(config.search.dictionary.as_ref().unwrap()).to_json()
+    );
+    assert_eq!(
+        value["search"]["dictionary_terms"],
+        serde_json::json!([["pressione", ["PA", "sistolica"]]])
+    );
+    assert_eq!(
+        value["search"]["dictionary_months"],
+        serde_json::json!([["gennaio", ["01"]]])
+    );
+    assert_eq!(value["search"]["advanced_index_warning_mb"], 73);
+    assert_eq!(
+        value["ingestion"]["exclude_patterns"],
+        serde_json::json!(["**/private/**"])
+    );
+    assert_eq!(
+        value["ingestion"]["include_patterns"],
+        serde_json::json!(["**/private/keep.pdf"])
+    );
     assert!(!log.contains("synthetic-path-secret"));
 }
 
@@ -651,15 +720,28 @@ fn synthetic_trace_records_frontend_result_success_and_redacted_error() {
     assert_eq!(enter["arguments"][0]["name"], "result");
     assert_eq!(enter["arguments"][0]["content"], projection.to_json());
     assert_eq!(exit["result"]["value"]["output"], projection.to_json());
-    assert_eq!(
-        projection.to_json()["value"]["index"]["value"]["value"],
-        frontend.index.to_str().expect("percorso sintetico UTF-8")
-    );
+    let success_value = projection.to_json()["value"].clone();
+    for (field, path) in [
+        ("web_dir", &frontend.web_dir),
+        ("index", &frontend.index),
+        ("extended_chart", &frontend.extended_chart),
+        ("script", &frontend.script),
+        ("stylesheet", &frontend.stylesheet),
+        ("helper", &frontend.helper),
+        ("material_script", &frontend.material_script),
+        ("material_stylesheet", &frontend.material_stylesheet),
+        ("chart_script", &frontend.chart_script),
+        ("chart_license", &frontend.chart_license),
+    ] {
+        assert_eq!(
+            success_value[field],
+            crate::logging::TraceValue::path(path).to_json(),
+            "percorso proiettato per {field}"
+        );
+    }
 
-    let error = OperationError::new(
-        ErrorCode::Configuration,
-        "errore sintetico api_key=synthetic-result-secret",
-    );
+    let error_message = "errore sintetico api_key=synthetic-result-secret";
+    let error = OperationError::new(ErrorCode::Configuration, error_message);
     let (projection, log, entries) = traced(&directory, || {
         frontend_result_trace(&Err::<super::FrontendResult, _>(error))
     });
@@ -678,6 +760,30 @@ fn synthetic_trace_records_frontend_result_success_and_redacted_error() {
         })
         .expect("ingresso trace_operation_result per errore frontend");
     assert_eq!(operation_entry["parent_call_id"], enter["call_id"]);
+    let operation_exit = entries
+        .iter()
+        .find(|entry| {
+            entry["type"] == "function_exit"
+                && entry["function"] == "frontend::trace_operation_result"
+                && entry["call_id"] == operation_entry["call_id"]
+        })
+        .expect("uscita trace_operation_result correlata");
+    assert_eq!(
+        operation_exit["result"]["value"]["output"]["value"]["projection"]["state"],
+        "failed"
+    );
+    assert_eq!(
+        operation_exit["result"]["value"]["output"]["value"]["projection"]["code"],
+        "configuration"
+    );
+    assert_eq!(
+        operation_exit["result"]["value"]["output"]["value"]["projection"]["message"],
+        crate::logging::trace_sensitive_text(error_message).to_json()
+    );
+    let nested_generic_result = operation_exit["result"]["value"]["output"]["value"]
+        .get("generic_result")
+        .expect("chiave generic_result nell'uscita annidata");
+    assert!(nested_generic_result.is_null());
 }
 
 #[test]
@@ -724,6 +830,14 @@ fn synthetic_trace_records_operation_result_and_marks_generic_success_value_omit
         enter["arguments"][0]["content"]["value"]["projection"],
         projection
     );
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["projection"],
+        projection
+    );
+    let generic_result = exit["result"]["value"]["output"]["value"]
+        .get("generic_result")
+        .expect("chiave generic_result nell'uscita diretta");
+    assert!(generic_result.is_null());
     assert!(log.contains("secret_omitted"));
     assert!(!log.contains("synthetic-operation-secret"));
     assert_eq!(exit["outcome"], "returned");

@@ -48,3 +48,27 @@ dentro le span. Con Trace attivo la preparazione degli argomenti e il corpo
 ricalcolano alcune proiezioni; nel normale percorso senza tracing la
 preparazione resta lazy. I tempi di sviluppo di questo lotto non sono stati
 misurati separatamente e non vengono usati per stimare il lavoro residuo.
+
+## Precisazione sull'inventario
+
+Gli otto record preesistenti rivalidati riguardano invocazioni di macro, non
+le funzioni adiacenti. La loro presenza non attribuisce automaticamente uno
+stato alle funzioni proprietarie, che richiedono una revisione individuale.
+
+## Revisione contestuale del frontend
+
+La revisione successiva ha controllato le otto funzioni proprietarie e quattro
+closure con le prove sintetiche pertinenti; gli assert confrontano i campi
+della persona, i dieci percorsi generati, gli esiti e i `call_id` numerici.
+Il file di test usato come evidenza ha SHA-256
+`07ea910dc85b6a16757bf823e37ec978802bd6fe9d0210e84dba02ded73eafb6`.
+Un primo tentativo di un nuovo assert era errato; corretto l'assert, i 13 test
+frontend eseguiti sono passati e quello Chromium rimane ignorato.
+
+Le dodici invocazioni `include_str!`/`include_bytes!` sono eccezioni motivate:
+incorporano asset a compilazione e non hanno una span runtime autonoma. Il test
+degli hash verifica gli asset incorporati; le operazioni runtime sono registrate
+separatamente. Anche la definizione della macro di tracing è un'eccezione di
+compilazione; le sue invocazioni e i proprietari hanno record propri. Le voci
+del modulo risultano così riconciliate nei casi documentati, senza attestare
+tutti i rami di errore di scrittura e copia né la prova browser ignorata.

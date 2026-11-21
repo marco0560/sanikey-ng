@@ -284,6 +284,13 @@ fisica. La ricevuta registra anche un primo fallimento `Text file busy` nel
 test Tesseract, seguito da test isolato e suite core riusciti.
 Il gate completo `cargo xtask check` e l'audit Codira sui file supportati
 sono passati anche sul lotto del builder.
+La revisione frontend distingue ora esplicitamente le otto funzioni dai
+precedenti record delle macro adiacenti; le prove sono state rafforzate e le
+13 eccezioni di compilazione motivate. Il censimento aggiornato e i limiti
+della stima sono riportati nel piano di verifica aggregata: 1.117 gruppi,
+1.086 con almeno una voce pendente, inclusi macOS e Windows.
+La suite frontend ha 13 test passati e uno ignorato; `cargo xtask check` e
+audit Codira sui file supportati sono passati per questo lotto.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.
