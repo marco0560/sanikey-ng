@@ -256,6 +256,11 @@ file supportati sono superati; dettagli e tempi nella ricevuta del campione.
 La revisione contestuale delle 37 closure e 30 macro del volume, con ordinali,
 tempi e casi ancora non dimostrati, è riportata nella stessa ricevuta; gli
 stati individuali non sono stati promossi automaticamente.
+Nel frontend i quattro proiettori ora hanno span proprie, con prove per input,
+risultati, omissioni e gerarchia; i 13 test mirati eseguiti, l'integrazione
+Trace e `cargo xtask check` sono superati. La ricevuta frontend documenta gli
+hash e il costo delle proiezioni duplicate a livello Trace. Audit Codira senza
+rilievi sui file supportati; il test Chromium rimane ignorato.
 La conferma del candidato AIFA ha un evento GUI distinto; Trace registra
 l’esito e il percorso selezionato dal picker USB, senza attribuire una causa
 a `None`. Il test di integrazione database è stato eseguito separatamente.

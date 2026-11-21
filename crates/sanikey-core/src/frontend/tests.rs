@@ -3,8 +3,9 @@
 use super::{
     APP_JS, CHART_JS, CHART_LICENSE, CHART_NAVIGATION_JS, EXTENDED_CHART_TEMPLATE, INDEX_TEMPLATE,
     MATERIAL_WEB_CSS, MATERIAL_WEB_JS, PARAMETER_CHART_JS, SANKEY_LOGO, STYLE_CSS, UI_HELPER_JS,
-    build_frontend, copy_file, create_directory, escape_html, filesystem_error, render_template,
-    write_bytes, write_text,
+    build_frontend, copy_file, create_directory, escape_html, filesystem_error,
+    frontend_result_trace, person_trace, render_template, trace_frontend_bytes,
+    trace_operation_result, write_bytes, write_text,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use serde_json::Value;
@@ -301,6 +302,43 @@ fn synthetic_trace_captures_frontend_inputs_outputs_and_native_paths_while_event
                         && entry["function"] == "frontend::build_frontend"
                 })
                 .expect("ingresso build_frontend");
+            let person_entry = entries
+                .iter()
+                .find(|entry| {
+                    entry["type"] == "function_enter"
+                        && entry["function"] == "frontend::person_trace"
+                })
+                .expect("ingresso person_trace");
+            assert_eq!(
+                person_entry["parent_call_id"],
+                build_entry["parent_call_id"]
+            );
+            let result_entry = entries
+                .iter()
+                .find(|entry| {
+                    entry["type"] == "function_enter"
+                        && entry["function"] == "frontend::frontend_result_trace"
+                })
+                .expect("ingresso frontend_result_trace");
+            assert_eq!(result_entry["parent_call_id"], build_entry["call_id"]);
+            let bytes_entry = entries
+                .iter()
+                .find(|entry| {
+                    entry["type"] == "function_enter"
+                        && entry["function"] == "frontend::trace_frontend_bytes"
+                })
+                .expect("ingresso trace_frontend_bytes");
+            let write_bytes_entry = entries
+                .iter()
+                .find(|entry| {
+                    entry["type"] == "function_enter"
+                        && entry["function"] == "frontend::write_bytes"
+                })
+                .expect("ingresso write_bytes");
+            assert_eq!(
+                bytes_entry["parent_call_id"],
+                write_bytes_entry["parent_call_id"]
+            );
             let arguments = build_entry["arguments"]
                 .as_array()
                 .expect("argomenti build");
@@ -562,6 +600,167 @@ fn synthetic_trace_records_complete_frontend_file_operation_calls() {
         exit["result"]["value"]["output"],
         trace_sensitive_text(error.message()).to_json()
     );
+}
+
+#[test]
+fn synthetic_trace_records_person_projection_arguments_result_and_duration() {
+    let directory = TestDirectory::new();
+    let mut config = person(directory.path());
+    config.display_name = "Persona privata sintetica".to_owned();
+    config.ui.subtitle = "subtitle = api_key=synthetic-person-secret".to_owned();
+    config.search.dictionary = Some(directory.path().join("api_key=synthetic-path-secret"));
+
+    let (projection, log, entries) = traced(&directory, || person_trace(&config));
+    let (enter, exit) = function_span(&entries, "frontend::person_trace");
+    assert_eq!(enter["arguments"][0]["name"], "person");
+    assert_eq!(enter["arguments"][0]["content"], projection.to_json());
+    assert_eq!(exit["result"]["value"]["output"], projection.to_json());
+    assert_eq!(
+        projection.to_json()["value"]["display_name"],
+        "Persona privata sintetica"
+    );
+    assert_eq!(
+        projection.to_json()["value"]["search"]["dictionary"],
+        serde_json::json!({"kind":"secret_omitted"})
+    );
+    assert!(!log.contains("synthetic-person-secret"));
+    assert!(!log.contains("synthetic-path-secret"));
+}
+
+#[test]
+fn synthetic_trace_records_frontend_result_success_and_redacted_error() {
+    use crate::operation::{ErrorCode, OperationError};
+
+    let directory = TestDirectory::new();
+    let frontend = super::FrontendResult {
+        web_dir: directory.path().join("web"),
+        index: directory.path().join("web/index.html"),
+        extended_chart: directory.path().join("web/parameter-chart.html"),
+        script: directory.path().join("web/app.js"),
+        stylesheet: directory.path().join("web/style.css"),
+        helper: directory.path().join("web/assets/ui-helper.js"),
+        material_script: directory.path().join("web/assets/material-web.js"),
+        material_stylesheet: directory.path().join("web/assets/material-web.css"),
+        chart_script: directory.path().join("web/assets/chart.umd.min.js"),
+        chart_license: directory.path().join("web/assets/LICENSE.md"),
+    };
+    let (projection, _, entries) = traced(&directory, || {
+        frontend_result_trace(&Ok::<_, OperationError>(frontend.clone()))
+    });
+    let (enter, exit) = function_span(&entries, "frontend::frontend_result_trace");
+    assert_eq!(enter["arguments"][0]["name"], "result");
+    assert_eq!(enter["arguments"][0]["content"], projection.to_json());
+    assert_eq!(exit["result"]["value"]["output"], projection.to_json());
+    assert_eq!(
+        projection.to_json()["value"]["index"]["value"]["value"],
+        frontend.index.to_str().expect("percorso sintetico UTF-8")
+    );
+
+    let error = OperationError::new(
+        ErrorCode::Configuration,
+        "errore sintetico api_key=synthetic-result-secret",
+    );
+    let (projection, log, entries) = traced(&directory, || {
+        frontend_result_trace(&Err::<super::FrontendResult, _>(error))
+    });
+    let (enter, exit) = function_span(&entries, "frontend::frontend_result_trace");
+    assert_eq!(enter["arguments"][0]["content"], projection.to_json());
+    assert_eq!(exit["result"]["value"]["output"], projection.to_json());
+    assert_eq!(projection.to_json()["value"]["state"], "failed");
+    assert_eq!(projection.to_json()["value"]["code"], "configuration");
+    assert!(projection.to_json().to_string().contains("secret_omitted"));
+    assert!(!log.contains("synthetic-result-secret"));
+    let operation_entry = entries
+        .iter()
+        .find(|entry| {
+            entry["type"] == "function_enter"
+                && entry["function"] == "frontend::trace_operation_result"
+        })
+        .expect("ingresso trace_operation_result per errore frontend");
+    assert_eq!(operation_entry["parent_call_id"], enter["call_id"]);
+}
+
+#[test]
+fn synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted() {
+    use crate::operation::{ErrorCode, OperationError};
+
+    struct UnrepresentedResult;
+
+    let directory = TestDirectory::new();
+    let (projection, log, entries) = traced(&directory, || {
+        trace_operation_result(&Ok::<_, OperationError>(UnrepresentedResult))
+    });
+    let (enter, exit) = function_span(&entries, "frontend::trace_operation_result");
+    assert_eq!(enter["arguments"][0]["name"], "result");
+    assert_eq!(
+        enter["arguments"][0]["content"]["value"]["projection"],
+        serde_json::json!({"state":"succeeded"})
+    );
+    assert_eq!(
+        enter["arguments"][0]["content"]["value"]["generic_result"],
+        serde_json::json!({"kind":"omitted", "reason":"unsupported_type"})
+    );
+    assert_eq!(projection, serde_json::json!({"state":"succeeded"}));
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["projection"],
+        projection
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["generic_result"],
+        serde_json::json!({"kind":"omitted", "reason":"unsupported_type"})
+    );
+    assert!(!log.contains("UnrepresentedResult"));
+
+    let error = OperationError::new(
+        ErrorCode::Configuration,
+        "errore sintetico api_key=synthetic-operation-secret",
+    );
+    let (projection, log, entries) =
+        traced(&directory, || trace_operation_result::<()>(&Err(error)));
+    let (enter, exit) = function_span(&entries, "frontend::trace_operation_result");
+    assert_eq!(projection["state"], "failed");
+    assert_eq!(projection["code"], "configuration");
+    assert_eq!(
+        enter["arguments"][0]["content"]["value"]["projection"],
+        projection
+    );
+    assert!(log.contains("secret_omitted"));
+    assert!(!log.contains("synthetic-operation-secret"));
+    assert_eq!(exit["outcome"], "returned");
+}
+
+#[test]
+fn synthetic_trace_records_frontend_bytes_and_omits_non_utf8() {
+    use crate::logging::trace_sensitive_text;
+
+    let directory = TestDirectory::new();
+    let valid = b"contenuto privato; api_key=synthetic-bytes-secret";
+    let (projection, log, entries) = traced(&directory, || trace_frontend_bytes(valid));
+    let (enter, exit) = function_span(&entries, "frontend::trace_frontend_bytes");
+    assert_eq!(enter["arguments"][0]["name"], "contents");
+    assert_eq!(
+        enter["arguments"][0]["content"],
+        trace_sensitive_text(std::str::from_utf8(valid).expect("fixture UTF-8")).to_json()
+    );
+    assert_eq!(enter["arguments"][0]["content"], projection.to_json());
+    assert_eq!(exit["result"]["value"]["output"], projection.to_json());
+    assert!(
+        projection
+            .to_json()
+            .to_string()
+            .contains("contenuto privato")
+    );
+    assert!(!log.contains("synthetic-bytes-secret"));
+
+    let invalid = [0, 0xff, 0x61];
+    let (projection, _, entries) = traced(&directory, || trace_frontend_bytes(&invalid));
+    let (enter, exit) = function_span(&entries, "frontend::trace_frontend_bytes");
+    assert_eq!(
+        projection.to_json(),
+        serde_json::json!({"kind":"omitted", "reason":"unsupported_type"})
+    );
+    assert_eq!(enter["arguments"][0]["content"], projection.to_json());
+    assert_eq!(exit["result"]["value"]["output"], projection.to_json());
 }
 
 #[cfg(unix)]

@@ -28,3 +28,23 @@ Diagnosi, correzione e controlli mirati hanno richiesto 226 secondi trascorsi,
 senza separazione completa delle fasi. La verifica non comprende Chromium,
 altre piattaforme o tutti i rami di errore dei singoli chiamanti della macro.
 Il campione è parziale e non basta a ricalcolare la stima complessiva.
+
+## Span dei proiettori frontend
+
+Sul sorgente SHA-256
+`2c4369afa00cd438e46e1dd1edfa7403c953b45afc192b21fed00961590f6d52`
+e test SHA-256
+`64329b907af2a92e1043659527e193c5002e7acad653a71fc41fb4e44993388a`,
+`person_trace`, `frontend_result_trace`, `trace_operation_result` e
+`trace_frontend_bytes` dispongono di span proprie. I test sintetici controllano
+argomenti e risultati rappresentabili, errore, omissione del valore generico
+non ispezionabile, byte non UTF-8, durata e relazioni fra le span. I 13 test
+frontend eseguiti e il test di integrazione sono passati; Chromium rimane
+ignorato. Le otto prove precedenti sono ricollegate ai nuovi hash e quattro
+record individuali descrivono le nuove prove.
+
+La revisione indipendente ha verificato che il lavoro principale si svolga
+dentro le span. Con Trace attivo la preparazione degli argomenti e il corpo
+ricalcolano alcune proiezioni; nel normale percorso senza tracing la
+preparazione resta lazy. I tempi di sviluppo di questo lotto non sono stati
+misurati separatamente e non vengono usati per stimare il lavoro residuo.

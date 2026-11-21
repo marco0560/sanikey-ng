@@ -54,64 +54,117 @@ macro_rules! trace_frontend_call {
 }
 
 fn person_trace(person: &PersonConfig) -> TraceValue {
-    trace_json_value(&json!({
-        "id": person.id,
-        "display_name": person.display_name,
-        "source_documents": TraceValue::path(&person.source_documents).to_json(),
-        "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
-        "local_build": TraceValue::path(&person.local_build).to_json(),
-        "usb_uuid": person.usb_uuid,
-        "enabled": person.enabled,
-        "ui": {
-            "accent_color": person.ui.accent_color,
-            "density": person.ui.density,
-            "default_tab": person.ui.default_tab,
-            "timeline_order": person.ui.timeline_order,
-            "document_link_mode": person.ui.document_link_mode,
-            "subtitle": person.ui.subtitle,
-            "background_image": person.ui.background_image.as_deref().map(|path| TraceValue::path(path).to_json()),
-            "background_opacity": person.ui.background_opacity,
-        },
-        "search": {
-            "dictionary": person.search.dictionary.as_deref().map(|path| TraceValue::path(path).to_json()),
-            "dictionary_terms": person.search.dictionary_data.terms.iter().collect::<Vec<_>>(),
-            "dictionary_months": person.search.dictionary_data.months.iter().collect::<Vec<_>>(),
-            "advanced_index_warning_mb": person.search.advanced_index_warning_mb,
-        },
-        "ingestion": {
-            "exclude_patterns": person.ingestion.exclude_patterns,
-            "include_patterns": person.ingestion.include_patterns,
-        },
-    }))
+    let project = || {
+        trace_json_value(&json!({
+            "id": person.id,
+            "display_name": person.display_name,
+            "source_documents": TraceValue::path(&person.source_documents).to_json(),
+            "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
+            "local_build": TraceValue::path(&person.local_build).to_json(),
+            "usb_uuid": person.usb_uuid,
+            "enabled": person.enabled,
+            "ui": {
+                "accent_color": person.ui.accent_color,
+                "density": person.ui.density,
+                "default_tab": person.ui.default_tab,
+                "timeline_order": person.ui.timeline_order,
+                "document_link_mode": person.ui.document_link_mode,
+                "subtitle": person.ui.subtitle,
+                "background_image": person.ui.background_image.as_deref().map(|path| TraceValue::path(path).to_json()),
+                "background_opacity": person.ui.background_opacity,
+            },
+            "search": {
+                "dictionary": person.search.dictionary.as_deref().map(|path| TraceValue::path(path).to_json()),
+                "dictionary_terms": person.search.dictionary_data.terms.iter().collect::<Vec<_>>(),
+                "dictionary_months": person.search.dictionary_data.months.iter().collect::<Vec<_>>(),
+                "advanced_index_warning_mb": person.search.advanced_index_warning_mb,
+            },
+            "ingestion": {
+                "exclude_patterns": person.ingestion.exclude_patterns,
+                "include_patterns": person.ingestion.include_patterns,
+            },
+        }))
+    };
+    trace_frontend_call!(
+        "frontend::person_trace",
+        [TraceField::new("person", project())],
+        project(),
+        |result: &TraceValue| match result {
+            TraceValue::Data(value) => TraceValue::Data(value.clone()),
+            TraceValue::Secret => TraceValue::Secret,
+            TraceValue::Omitted(reason) => TraceValue::Omitted(*reason),
+        }
+    )
 }
 
 fn frontend_result_trace(result: &Result<FrontendResult, OperationError>) -> TraceValue {
-    let Some(result) = result.as_ref().ok() else {
-        return TraceValue::Data(trace_operation_result(result));
+    let project_success = || match result {
+        Ok(result) => TraceValue::Data(json!({
+            "web_dir": TraceValue::path(&result.web_dir).to_json(),
+            "index": TraceValue::path(&result.index).to_json(),
+            "extended_chart": TraceValue::path(&result.extended_chart).to_json(),
+            "script": TraceValue::path(&result.script).to_json(),
+            "stylesheet": TraceValue::path(&result.stylesheet).to_json(),
+            "helper": TraceValue::path(&result.helper).to_json(),
+            "material_script": TraceValue::path(&result.material_script).to_json(),
+            "material_stylesheet": TraceValue::path(&result.material_stylesheet).to_json(),
+            "chart_script": TraceValue::path(&result.chart_script).to_json(),
+            "chart_license": TraceValue::path(&result.chart_license).to_json(),
+        })),
+        Err(error) => TraceValue::Data(json!({
+            "state":"failed",
+            "code":error.code().as_str(),
+            "message":trace_sensitive_text(error.message()).to_json(),
+        })),
     };
-    TraceValue::Data(json!({
-        "web_dir": TraceValue::path(&result.web_dir).to_json(),
-        "index": TraceValue::path(&result.index).to_json(),
-        "extended_chart": TraceValue::path(&result.extended_chart).to_json(),
-        "script": TraceValue::path(&result.script).to_json(),
-        "stylesheet": TraceValue::path(&result.stylesheet).to_json(),
-        "helper": TraceValue::path(&result.helper).to_json(),
-        "material_script": TraceValue::path(&result.material_script).to_json(),
-        "material_stylesheet": TraceValue::path(&result.material_stylesheet).to_json(),
-        "chart_script": TraceValue::path(&result.chart_script).to_json(),
-        "chart_license": TraceValue::path(&result.chart_license).to_json(),
-    }))
+    let result_argument = project_success();
+    trace_frontend_call!(
+        "frontend::frontend_result_trace",
+        [TraceField::new("result", result_argument)],
+        match result {
+            Ok(_) => project_success(),
+            Err(_) => TraceValue::Data(trace_operation_result(result)),
+        },
+        |value: &TraceValue| match value {
+            TraceValue::Data(value) => TraceValue::Data(value.clone()),
+            TraceValue::Secret => TraceValue::Secret,
+            TraceValue::Omitted(reason) => TraceValue::Omitted(*reason),
+        }
+    )
 }
 
 fn trace_operation_result<T>(result: &Result<T, OperationError>) -> Value {
-    match result {
+    let project = || match result {
         Ok(_) => json!({"state":"succeeded"}),
         Err(error) => json!({
             "state":"failed",
             "code":error.code().as_str(),
             "message":trace_sensitive_text(error.message()).to_json(),
         }),
-    }
+    };
+    trace_frontend_call!(
+        "frontend::trace_operation_result",
+        [TraceField::new(
+            "result",
+            TraceValue::Data(json!({
+                "projection": project(),
+                "generic_result": if result.is_ok() {
+                    TraceValue::Omitted(TraceOmission::UnsupportedType).to_json()
+                } else {
+                    Value::Null
+                },
+            }))
+        )],
+        project(),
+        |projection: &Value| TraceValue::Data(json!({
+            "projection": projection,
+            "generic_result": if result.is_ok() {
+                TraceValue::Omitted(TraceOmission::UnsupportedType).to_json()
+            } else {
+                Value::Null
+            },
+        }))
+    )
 }
 
 /// Percorsi degli artefatti statici generati per una persona.
@@ -349,10 +402,20 @@ fn write_bytes(path: &Path, contents: &[u8]) -> Result<(), OperationError> {
 }
 
 fn trace_frontend_bytes(contents: &[u8]) -> TraceValue {
-    match std::str::from_utf8(contents) {
+    let project = || match std::str::from_utf8(contents) {
         Ok(text) => trace_sensitive_text(text),
         Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
-    }
+    };
+    trace_frontend_call!(
+        "frontend::trace_frontend_bytes",
+        [TraceField::new("contents", project())],
+        project(),
+        |result: &TraceValue| match result {
+            TraceValue::Data(value) => TraceValue::Data(value.clone()),
+            TraceValue::Secret => TraceValue::Secret,
+            TraceValue::Omitted(reason) => TraceValue::Omitted(*reason),
+        }
+    )
 }
 
 fn copy_file(source: &Path, destination: &Path) -> Result<(), OperationError> {
