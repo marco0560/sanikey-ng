@@ -246,3 +246,14 @@ fuori path non UTF-8, errori di path e altri validator.
 La span manuale del decoder DICOM è verificata per successo e file sintetico
 senza pixel. Non sono qualificati altri codec o dati clinici; il test errore
 controlla un messaggio non vuoto, non il suo contenuto esatto.
+
+## Persistenza AIFA, validazione TOML e copia DICOM
+
+La prova della persistenza AIFA confronta anche tutti gli argomenti della span
+`write_confirmed_references_unlocked_impl`, nel caso sintetico di successo.
+Gli helper TOML sono verificati su tabelle valide e invalide, campi sconosciuti
+e stringhe richieste; alcuni risultati Debug sono confrontati solo in parte e
+restano fuori stringhe vuote, chiavi multiple e ordinamento degli errori.
+
+La copia DICOM con sorgente mancante verifica risultato, warning e span; non
+simula errori reali USB né un fallimento di creazione della directory.

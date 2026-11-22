@@ -2112,6 +2112,52 @@ fn short_digest_and_preview_html_trace_inputs_outputs_and_correlation() {
 }
 
 #[test]
+fn copy_file_missing_source_traces_warning_and_failure_result() {
+    let temp = TempDir::new();
+    let source = temp.path().join("missing-source.dcm");
+    let target = temp.path().join("media").join("missing-source.dcm");
+    let mut warnings = vec!["warning precedente".to_owned()];
+
+    let (copied, _, records) = traced(&temp, || super::copy_file(&source, &target, &mut warnings));
+
+    assert!(!copied);
+    assert!(target.parent().unwrap().is_dir());
+    assert!(!target.exists());
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0], "warning precedente");
+    assert!(warnings[1].starts_with(&format!(
+        "{}: copia nel media non riuscita:",
+        source.display()
+    )));
+
+    let (entry, exit) = function_span(&records, "dicom::copy_file");
+    let call_id = entry["call_id"]
+        .as_u64()
+        .expect("call_id copy_file numerico");
+    assert_eq!(entry["parent_call_id"], Value::Null);
+    assert_eq!(
+        entry["arguments"],
+        serde_json::json!([
+            {"name":"source", "content":TraceValue::path(&source).to_json()},
+            {"name":"target", "content":TraceValue::path(&target).to_json()},
+            {"name":"transferred_contents", "content":TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json()},
+        ])
+    );
+    assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        serde_json::json!({
+            "kind":"data",
+            "value":{
+                "copied":false,
+                "bytes_copied":null,
+                "warnings_added":[warnings[1]],
+            }
+        })
+    );
+}
+
+#[test]
 fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
     use crate::logging::{Component, Level, Session};
 

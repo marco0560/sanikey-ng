@@ -2349,3 +2349,315 @@ fn nested_person_paths_preserve_non_unicode_native_bytes() {
         serde_json::json!(b"/synthetic/doc\xffs")
     );
 }
+
+#[test]
+fn table_validation_helpers_trace_arguments_results_and_error_parents() {
+    use super::validation::{
+        error, reject_unknown, require_table, required_string, table_or_empty,
+    };
+
+    let directory = trace_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let table_value: toml::Value =
+        toml::from_str("name = \"synthetic\"").expect("tabella sintetica valida");
+    let table = table_value.as_table().expect("tabella TOML");
+    let wrong_value = toml::Value::Integer(7);
+    let empty_table = toml::Table::new();
+
+    let direct_error = session.scoped(|| error("errore tabella sintetico"));
+    assert_eq!(direct_error.message(), "errore tabella sintetico");
+
+    let empty_result = session.scoped(|| table_or_empty(None, "[trace.tables.empty]"));
+    assert_eq!(
+        empty_result.expect("tabella assente diventa vuota"),
+        empty_table
+    );
+    let cloned_result =
+        session.scoped(|| table_or_empty(Some(&table_value), "[trace.tables.valid]"));
+    assert_eq!(cloned_result.expect("tabella presente"), *table);
+    let invalid_table_result =
+        session.scoped(|| table_or_empty(Some(&wrong_value), "[trace.tables.invalid]"));
+    assert!(invalid_table_result.is_err());
+
+    let required_table_result =
+        session.scoped(|| require_table(&table_value, "[trace.tables.required]"));
+    assert_eq!(required_table_result.expect("tabella richiesta"), table);
+    let required_table_error =
+        session.scoped(|| require_table(&wrong_value, "[trace.tables.required-invalid]"));
+    assert!(required_table_error.is_err());
+
+    let reject_ok = session.scoped(|| reject_unknown(table, &["name"], "[trace.tables.allowed]"));
+    assert!(reject_ok.is_ok());
+    let reject_error = session.scoped(|| reject_unknown(table, &[], "[trace.tables.unknown]"));
+    assert!(reject_error.is_err());
+
+    let required_string_result =
+        session.scoped(|| required_string(table, "name", "[trace.tables.string]"));
+    assert_eq!(
+        required_string_result.expect("stringa richiesta"),
+        "synthetic"
+    );
+    let required_string_error =
+        session.scoped(|| required_string(table, "missing", "[trace.tables.missing]"));
+    assert!(required_string_error.is_err());
+
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let debug_content = |value: &dyn std::fmt::Debug| {
+        json!({
+            "kind":"data",
+            "value":{"format":"rust_debug", "value":format!("{value:#?}")},
+        })
+    };
+    let data_content = |value: Value| json!({"kind":"data", "value":value});
+    let table_content = || {
+        json!({
+            "kind":"data",
+            "value":{"name":{"type":"string", "value":"synthetic"}},
+        })
+    };
+    let assert_span = |function: &str, arguments: Value, parent: Option<u64>| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == arguments
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "entry univoca {function}");
+        let entry = entries[0];
+        match parent {
+            Some(parent_id) => assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id)),
+            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata {function}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        (call_id, exits[0]["result"].clone())
+    };
+    let message_argument = |message: &str| {
+        json!([{
+            "name":"message",
+            "content":{
+                "kind":"data",
+                "value":{"format":"text_redacted_known_secret_assignments", "value":message},
+            },
+        }])
+    };
+    let (direct_error_id, direct_error_trace) = assert_span(
+        "config::validation::error",
+        message_argument("errore tabella sintetico"),
+        None,
+    );
+    let direct_error_debug = direct_error_trace["value"]["value"]
+        .as_str()
+        .expect("risultato error serializzato");
+    assert!(direct_error_debug.contains("Configuration"));
+    assert!(direct_error_debug.contains("errore tabella sintetico"));
+
+    let context = "[trace.tables.empty]";
+    let (empty_id, empty_trace) = assert_span(
+        "config::validation::table_or_empty",
+        json!([
+            {"name":"context", "content":debug_content(&context)},
+            {"name":"value", "content":data_content(Value::Null)},
+        ]),
+        None,
+    );
+    assert_eq!(
+        empty_trace,
+        data_content(json!({"kind":"data", "value":{}}))
+    );
+
+    let context = "[trace.tables.valid]";
+    let (valid_id, valid_trace) = assert_span(
+        "config::validation::table_or_empty",
+        json!([
+            {"name":"context", "content":debug_content(&context)},
+            {"name":"value", "content":table_content()},
+        ]),
+        None,
+    );
+    assert_eq!(
+        valid_trace,
+        data_content(
+            json!({"kind":"data", "value":{"name":{"type":"string", "value":"synthetic"}}})
+        )
+    );
+
+    let context = "[trace.tables.invalid]";
+    let (invalid_id, invalid_trace) = assert_span(
+        "config::validation::table_or_empty",
+        json!([
+            {"name":"context", "content":debug_content(&context)},
+            {"name":"value", "content":data_content(json!({"type":"integer", "value":7}))},
+        ]),
+        None,
+    );
+    assert_eq!(invalid_trace["value"]["state"], "error");
+    assert_eq!(invalid_trace["value"]["code"], "configuration");
+    assert_eq!(
+        invalid_trace["value"]["message"]["value"]["value"],
+        "[trace.tables.invalid] deve essere una tabella"
+    );
+    let (invalid_error_id, _) = assert_span(
+        "config::validation::error",
+        message_argument("[trace.tables.invalid] deve essere una tabella"),
+        Some(invalid_id),
+    );
+
+    let context = "[trace.tables.required]";
+    let (required_id, required_trace) = assert_span(
+        "config::validation::require_table",
+        json!([
+            {"name":"value", "content":table_content()},
+            {"name":"context", "content":debug_content(&context)},
+        ]),
+        None,
+    );
+    assert_eq!(
+        required_trace,
+        data_content(json!({
+            "kind":"data",
+            "value":{"name":{"type":"string", "value":"synthetic"}},
+        }))
+    );
+
+    let context = "[trace.tables.required-invalid]";
+    let (required_invalid_id, required_invalid_trace) = assert_span(
+        "config::validation::require_table",
+        json!([
+            {"name":"value", "content":data_content(json!({"type":"integer", "value":7}))},
+            {"name":"context", "content":debug_content(&context)},
+        ]),
+        None,
+    );
+    assert_eq!(required_invalid_trace["value"]["state"], "error");
+    assert_eq!(required_invalid_trace["value"]["code"], "configuration");
+    let (required_error_id, _) = assert_span(
+        "config::validation::error",
+        message_argument("[trace.tables.required-invalid] deve essere una tabella"),
+        Some(required_invalid_id),
+    );
+
+    let (reject_ok_id, reject_ok_trace) = assert_span(
+        "config::validation::reject_unknown",
+        json!([
+            {"name":"allowed", "content":debug_content(&["name"])},
+            {"name":"context", "content":debug_content(&"[trace.tables.allowed]")},
+            {"name":"table", "content":table_content()},
+        ]),
+        None,
+    );
+    assert!(
+        reject_ok_trace["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Ok("))
+    );
+
+    let no_allowed_fields: [&str; 0] = [];
+    let (reject_error_id, reject_error_trace) = assert_span(
+        "config::validation::reject_unknown",
+        json!([
+            {"name":"allowed", "content":debug_content(&no_allowed_fields)},
+            {"name":"context", "content":debug_content(&"[trace.tables.unknown]")},
+            {"name":"table", "content":table_content()},
+        ]),
+        None,
+    );
+    assert!(
+        reject_error_trace["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Err("))
+    );
+    let (reject_nested_error_id, _) = assert_span(
+        "config::validation::error",
+        message_argument("[trace.tables.unknown] campi sconosciuti: name"),
+        Some(reject_error_id),
+    );
+
+    let (string_id, string_trace) = assert_span(
+        "config::validation::required_string",
+        json!([
+            {"name":"field", "content":debug_content(&"name")},
+            {"name":"context", "content":debug_content(&"[trace.tables.string]")},
+            {"name":"table", "content":table_content()},
+        ]),
+        None,
+    );
+    assert!(
+        string_trace["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Ok(") && value.contains("synthetic"))
+    );
+
+    let (missing_id, missing_trace) = assert_span(
+        "config::validation::required_string",
+        json!([
+            {"name":"field", "content":debug_content(&"missing")},
+            {"name":"context", "content":debug_content(&"[trace.tables.missing]")},
+            {"name":"table", "content":table_content()},
+        ]),
+        None,
+    );
+    assert!(
+        missing_trace["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Err("))
+    );
+    let (missing_nested_error_id, _) = assert_span(
+        "config::validation::error",
+        message_argument("[trace.tables.missing] campo missing deve essere una stringa non vuota"),
+        Some(missing_id),
+    );
+
+    let call_ids = [
+        direct_error_id,
+        empty_id,
+        valid_id,
+        invalid_id,
+        invalid_error_id,
+        required_id,
+        required_invalid_id,
+        required_error_id,
+        reject_ok_id,
+        reject_error_id,
+        reject_nested_error_id,
+        string_id,
+        missing_id,
+        missing_nested_error_id,
+    ];
+    assert_eq!(
+        call_ids
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        call_ids.len(),
+        "call_id distinti per helper e errori annidati"
+    );
+    fs::remove_dir_all(directory).expect("rimozione fixture di validazione");
+}

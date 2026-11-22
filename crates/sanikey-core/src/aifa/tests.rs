@@ -3195,7 +3195,12 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
             .is_some_and(|name| name.starts_with(".medication_leaflets.") && name.ends_with(".tmp"))
     );
     let reference_list = json!({"kind":"data", "value":[reference_value]});
-    for entry in [write_entry, write_impl_entry, unlocked_entry] {
+    for entry in [
+        write_entry,
+        write_impl_entry,
+        unlocked_entry,
+        unlocked_impl_entry,
+    ] {
         let arguments = entry["arguments"].as_array().expect("argomenti write");
         assert_eq!(arguments[0]["name"], "metadata_directory");
         assert_eq!(
