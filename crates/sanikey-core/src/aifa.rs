@@ -1360,6 +1360,8 @@ impl AifaClient {
         let mut response_body = None;
         let mut failure_stage = None;
         let mut request_error = None;
+        let mut response_status = None;
+        let mut response_body_read_error = None;
         let result = (|| {
             let response = match request(&url) {
                 Ok(response) => response,
@@ -1370,10 +1372,12 @@ impl AifaClient {
                     return None;
                 }
             };
+            response_status = Some(response.status());
             let body = match response.into_string() {
                 Ok(body) => body,
-                Err(_) => {
+                Err(error) => {
                     failure_stage = Some("response_body_read_failed");
+                    response_body_read_error = Some(error);
                     return None;
                 }
             };
@@ -1405,6 +1409,13 @@ impl AifaClient {
                     "outcome": if result.is_some() { "succeeded" } else { "unavailable" },
                     "failure_stage": failure_stage,
                     "request_error": request_error.as_ref().map(TraceValue::to_json),
+                    "response_status": response_status,
+                    "response_body_read_error": response_body_read_error.as_ref().map(|error| {
+                        serde_json::json!({
+                            "kind": format!("{:?}", error.kind()),
+                            "message": trace_sensitive_text(&error.to_string()).to_json(),
+                        })
+                    }),
                     "response_body": response_body.map(|body| trace_aifa_json_body(&body).to_json()),
                     "response_wire_bytes": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
                     "parsed_payload": result

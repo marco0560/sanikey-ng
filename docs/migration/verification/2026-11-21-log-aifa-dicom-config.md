@@ -269,3 +269,19 @@ il fallimento avviene in `symlink_metadata`, prima della validazione del
 volume. Le span figlie di errore sono correlate, ma non tutti i loro input e
 risultati sono confrontati. Non sono provati volume fisico, preflight, copia
 né verifica post-copia; l'assert del parent root accetta anche chiave assente.
+
+## Risposta AIFA, percorso opzionale e immagine USB Linux
+
+In caso di lettura fallita del body AIFA, il Trace conserva ora status HTTP,
+tipo e messaggio dell'errore; la funzione continua a restituire `None`. Una
+risposta chunked malformata sintetica verifica il caso senza rete; non simula
+ogni possibile errore del trasporto.
+
+Fixture UI verificano il percorso opzionale con default, override e errori di
+tipo, stringa vuota e file mancante. Il test associa la span al parser UI per
+nome e ID, senza confrontare il contesto del parent; default assente ed Events
+non sono coperti.
+
+Il wrapper Linux per copia immagine USB è verificato con sorgente mancante e
+span di errore correlate. Il test non raggiunge validazione immagine, volume,
+preflight, copia o postflight; l'assert del parent root accetta chiave assente.

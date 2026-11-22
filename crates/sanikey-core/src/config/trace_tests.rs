@@ -402,6 +402,191 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
 }
 
 #[test]
+fn optional_path_trace_records_defaults_paths_and_validation_errors() {
+    let directory = trace_directory();
+    let base_dir = directory.join("config");
+    fs::create_dir_all(&base_dir).expect("directory config sintetica");
+    let default_path = base_dir.join("default.png");
+    let valid_path = base_dir.join("valid.png");
+    fs::write(&default_path, b"synthetic default image").expect("default sintetico");
+    fs::write(&valid_path, b"synthetic valid image").expect("percorso valido sintetico");
+    let base = UiConfig {
+        background_image: Some(default_path.clone()),
+        ..UiConfig::default()
+    };
+    let cases = [
+        (
+            "[trace.optional_path.default]",
+            toml::from_str::<toml::Value>("").expect("tabella TOML vuota"),
+            Some(default_path.as_path()),
+            Some(default_path.as_path()),
+            None,
+        ),
+        (
+            "[trace.optional_path.valid]",
+            toml::from_str::<toml::Value>("background_image = \"valid.png\"")
+                .expect("percorso TOML valido"),
+            Some(default_path.as_path()),
+            Some(valid_path.as_path()),
+            None,
+        ),
+        (
+            "[trace.optional_path.type_error]",
+            toml::from_str::<toml::Value>("background_image = [\"not-a-path\"]")
+                .expect("tipo TOML non stringa"),
+            Some(default_path.as_path()),
+            None,
+            Some("deve essere una stringa non vuota"),
+        ),
+        (
+            "[trace.optional_path.empty]",
+            toml::from_str::<toml::Value>("background_image = \"  \"")
+                .expect("percorso TOML vuoto"),
+            Some(default_path.as_path()),
+            None,
+            Some("deve essere una stringa non vuota"),
+        ),
+        (
+            "[trace.optional_path.missing]",
+            toml::from_str::<toml::Value>("background_image = \"missing.png\"")
+                .expect("percorso TOML inesistente"),
+            Some(default_path.as_path()),
+            None,
+            Some("percorso inesistente"),
+        ),
+    ];
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let results: Vec<_> = cases
+        .iter()
+        .map(|(context, value, _, expected_path, expected_error)| {
+            let result = session
+                .scoped(|| super::sections::parse_ui(value, context, &base_dir, Some(&base)));
+            match expected_error {
+                Some(message) => {
+                    let error = result
+                        .as_ref()
+                        .expect_err("validazione optional_path attesa");
+                    assert!(error.message().contains(message));
+                }
+                None => {
+                    let config = result.as_ref().expect("config UI valida");
+                    assert_eq!(config.background_image.as_deref(), *expected_path);
+                }
+            }
+            result
+        })
+        .collect();
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let path_value = |path: &Path| crate::logging::TraceValue::path(path).to_json();
+    let arguments = |context: &str, value: &toml::Value, default: Option<&Path>| {
+        let table = value.as_table().expect("valore di sezione UI tabellare");
+        json!([
+            {"name":"field", "content":super::trace::trace_debug(&"background_image").to_json()},
+            {"name":"context", "content":super::trace::trace_debug(&context).to_json()},
+            {"name":"base_dir", "content":path_value(&base_dir)},
+            {"name":"table", "content":super::trace::trace_toml_table(table).to_json()},
+            {"name":"default_native_path", "content":super::trace::trace_optional_path(default).to_json()},
+        ])
+    };
+    let mut call_ids = std::collections::BTreeSet::new();
+
+    for ((context, value, default, expected_path, expected_error), result) in
+        cases.iter().zip(results.iter())
+    {
+        let expected_arguments = arguments(context, value, *default);
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "config::optional_path"
+                    && record["arguments"] == expected_arguments
+            })
+            .collect();
+        assert_eq!(
+            entries.len(),
+            1,
+            "entry optional_path univoca per {context}"
+        );
+        let entry = entries[0];
+        let parent_id = entry["parent_call_id"]
+            .as_u64()
+            .expect("optional_path figlia di parse_ui");
+        let parent_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "config::parse_ui"
+                    && record["call_id"].as_u64() == Some(parent_id)
+            })
+            .collect();
+        assert_eq!(parent_entries.len(), 1, "parent parse_ui per {context}");
+
+        let call_id = entry["call_id"]
+            .as_u64()
+            .expect("call_id optional_path numerico");
+        assert!(call_ids.insert(call_id), "call_id optional_path univoco");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "config::optional_path"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata optional_path#{call_id}");
+        let exit = exits[0];
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+
+        if let Some(expected_error) = expected_error {
+            assert!(result.is_err());
+            assert_eq!(
+                exit["result"]["value"]["native_paths"]["value"]["state"],
+                "error"
+            );
+            assert!(
+                exit["result"]["value"]["value"]
+                    .as_str()
+                    .is_some_and(
+                        |debug| debug.starts_with("Err(") && debug.contains(expected_error)
+                    )
+            );
+            assert_eq!(
+                exit["result"]["value"]["native_paths"]["value"]["path"],
+                Value::Null
+            );
+        } else {
+            assert!(result.is_ok());
+            assert_eq!(
+                exit["result"]["value"]["native_paths"]["value"]["state"],
+                "complete"
+            );
+            assert_eq!(
+                exit["result"]["value"]["native_paths"]["value"]["path"],
+                expected_path.map(path_value).unwrap_or(Value::Null)
+            );
+        }
+    }
+
+    fs::remove_dir_all(directory).expect("rimozione fixture optional_path");
+}
+
+#[test]
 fn ui_parser_trace_records_overrides_inheritance_and_validation_error() {
     use crate::operation::OperationError;
 

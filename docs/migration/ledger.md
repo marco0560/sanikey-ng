@@ -312,6 +312,10 @@ dopo la correzione `cargo xtask check` e l'audit Codira sono passati.
 Il lotto successivo verifica la proiezione candidati AIFA, il parser UI e la
 span del decoder DICOM con fixture sintetiche; la ricevuta descrive i limiti.
 `cargo xtask check` e audit Codira sui file supportati sono passati.
+Il lotto successivo conserva nel Trace status e dettaglio di lettura del body
+AIFA fallita e verifica percorso opzionale e wrapper immagine USB Linux con
+fixture sintetiche. La ricevuta riporta i limiti; `cargo xtask check` e audit
+Codira sui file supportati sono passati.
 Un lotto successivo verifica i resolver dei percorsi configurazione e il
 fallimento iniziale del wrapper USB Linux senza dispositivi fisici. Restano
 fuori preflight, copia e postflight USB, come precisato nella ricevuta;

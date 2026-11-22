@@ -164,6 +164,34 @@ fn assert_usb_trace(records: &[Value], function: &str, arguments: Value, result:
     );
 }
 
+fn correlated_span<'a>(
+    records: &'a [Value],
+    function: &str,
+    parent_call_id: Option<u64>,
+) -> (u64, &'a Value, &'a Value) {
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+        .collect();
+    assert_eq!(entries.len(), 1, "una entry per {function}");
+    let entry = entries[0];
+    let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+    assert_eq!(entry["parent_call_id"].as_u64(), parent_call_id);
+    let exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "una exit correlata per {function}");
+    let exit = exits[0];
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    (call_id, entry, exit)
+}
+
 #[test]
 fn synthetic_trace_checks_usb_normalization_empty_result_and_secret_error() {
     use crate::logging::{Component, Level, Session};
@@ -607,6 +635,143 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
     assert_eq!(usb_error_exit["outcome"], "returned");
     assert!(usb_error_exit["duration_ms"].as_u64().is_some());
 
+    assert!(
+        !records
+            .iter()
+            .any(|record| { record["function"] == "linux_volume::inspect_linux_volume" })
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_linux_usb_image_source_traces_wrapper_and_correlated_failure() {
+    use crate::logging::{Component, Level, Session, trace_sensitive_text};
+
+    let temp = TestDirectory::new();
+    let configured_person = person(&temp.0);
+    let config = accounts_config(&configured_person);
+    let source = temp.0.join("missing-usb-image");
+    let target = temp.0.join("missing-volume");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let result = session.scoped(|| {
+        super::mirror_validated_usb_image_on_linux_volume(
+            &config,
+            &source,
+            &target,
+            &CancellationToken::default(),
+        )
+    });
+    let error = match &result.outcome {
+        OperationOutcome::Failed(error) => error,
+        outcome => panic!("fallimento sorgente atteso, ottenuto {outcome:?}"),
+    };
+    assert_eq!(error.code(), ErrorCode::Usb);
+    assert!(error.message().contains("immagine sorgente non leggibile"));
+    assert!(!target.exists());
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let (wrapper_id, wrapper_entry, wrapper_exit) = correlated_span(
+        &records,
+        "usb_copy::mirror_validated_usb_image_on_linux_volume",
+        None,
+    );
+    assert_eq!(
+        wrapper_entry["arguments"],
+        json!([
+            trace_argument(
+                "config",
+                trace_sensitive_text(&format!("{config:#?}")).to_json(),
+            ),
+            trace_argument("config_paths", super::trace_config_paths(&config).to_json()),
+            trace_argument("source", trace_path(&source)),
+            trace_argument("target", trace_path(&target)),
+            trace_argument(
+                "cancellation_requested",
+                json!({"kind":"data", "value":false})
+            ),
+        ])
+    );
+    let wrapper_result = &wrapper_exit["result"]["value"]["output"]["value"];
+    assert_eq!(wrapper_result["outcome"]["state"], "failed");
+    assert_eq!(wrapper_result["outcome"]["error"]["value"]["code"], "usb");
+    assert!(
+        wrapper_result["outcome"]["error"]["value"]["message"]["value"]["value"]
+            .as_str()
+            .is_some_and(|message| message.contains("immagine sorgente non leggibile"))
+    );
+    assert_eq!(wrapper_result["successful_paths"], Value::Null);
+    assert_eq!(
+        wrapper_result["events"].as_array().unwrap().last().unwrap()["state"],
+        "failed"
+    );
+
+    let (operation_id, operation_entry, operation_exit) =
+        correlated_span(&records, "operation::run_operation", Some(wrapper_id));
+    assert_eq!(
+        operation_entry["arguments"][0]["content"]["value"],
+        "usb.copy.validate_image_linux_volume"
+    );
+    assert_eq!(operation_exit["result"]["value"]["outcome"], "failed");
+    assert_eq!(operation_exit["result"]["value"]["code"], "usb");
+
+    let (reject_id, reject_entry, reject_exit) = correlated_span(
+        &records,
+        "usb_copy::reject_symlink_image_root",
+        Some(operation_id),
+    );
+    assert_eq!(
+        reject_entry["arguments"],
+        json!([trace_argument("source", trace_path(&source))])
+    );
+    assert_eq!(
+        reject_exit["result"]["value"]["output"]["value"]["state"],
+        "error"
+    );
+    assert_eq!(
+        reject_exit["result"]["value"]["output"]["value"]["code"],
+        "usb"
+    );
+
+    let (filesystem_error_id, filesystem_entry, filesystem_exit) =
+        correlated_span(&records, "usb_copy::filesystem_error", Some(reject_id));
+    assert_eq!(
+        filesystem_entry["arguments"][0]["content"]["value"],
+        "immagine sorgente non leggibile"
+    );
+    assert_eq!(
+        filesystem_entry["arguments"][1]["content"],
+        trace_path(&source)
+    );
+    assert_eq!(
+        filesystem_exit["result"]["value"]["output"]["value"]["code"],
+        "usb"
+    );
+
+    let (_, usb_error_entry, usb_error_exit) =
+        correlated_span(&records, "usb_copy::usb_error", Some(filesystem_error_id));
+    assert!(
+        usb_error_entry["arguments"][0]["content"]["value"]["value"]
+            .as_str()
+            .is_some_and(|message| message.contains("immagine sorgente non leggibile"))
+    );
+    assert_eq!(
+        usb_error_exit["result"]["value"]["output"]["value"]["code"],
+        "usb"
+    );
     assert!(
         !records
             .iter()

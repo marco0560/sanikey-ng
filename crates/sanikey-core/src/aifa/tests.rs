@@ -1804,6 +1804,17 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
             assert!(url.ends_with("synthetic/non-object"));
             Ok(ureq::Response::new(200, "OK", "[1,2,3]").expect("risposta array JSON"))
         });
+        let response_body_read_failed_result =
+            client.get_json_with_request("synthetic/reader-failed", |url| {
+                assert!(url.ends_with("synthetic/reader-failed"));
+                let response: ureq::Response = "HTTP/1.1 206 Partial Content\r\n\
+                    Transfer-Encoding: chunked\r\n\
+                    \r\n\
+                    Z\r\n"
+                    .parse()
+                    .expect("risposta sintetica con chunk incompleto");
+                Ok(response)
+            });
         let secret_result = client.get_json_with_request(
             "synthetic?query=password%3Dsynthetic-aifa-secret",
             |_| {
@@ -1821,6 +1832,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         assert!(transport_result.is_none());
         assert!(invalid_json_result.is_none());
         assert!(non_object_result.is_none());
+        assert!(response_body_read_failed_result.is_none());
         assert!(secret_result.is_none());
         assert_eq!(
             fallback_detail.as_deref(),
@@ -1857,6 +1869,8 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
     assert_eq!(success_exit["outcome"], "returned");
     assert!(success_exit["duration_ms"].is_u64());
     assert_eq!(success_exit["result"]["value"]["outcome"], "succeeded");
+    assert_eq!(success_exit["result"]["value"]["response_status"], 200);
+    assert!(success_exit["result"]["value"]["response_body_read_error"].is_null());
     assert_eq!(
         success_exit["result"]["value"]["parsed_payload"],
         json!({"kind":"data", "value":{"status":"synthetic ready"}})
@@ -1905,6 +1919,8 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         assert!(exit["duration_ms"].as_u64().is_some());
         assert_eq!(exit["result"]["value"]["outcome"], "unavailable");
         assert_eq!(exit["result"]["value"]["failure_stage"], "request_failed");
+        assert!(exit["result"]["value"]["response_status"].is_null());
+        assert!(exit["result"]["value"]["response_body_read_error"].is_null());
     }
     for (path, expected_stage, expected_body) in [
         ("synthetic/invalid-json", "json_decode_failed", "not-json"),
@@ -1931,6 +1947,8 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         assert!(exit["duration_ms"].as_u64().is_some());
         assert_eq!(exit["result"]["value"]["outcome"], "unavailable");
         assert_eq!(exit["result"]["value"]["failure_stage"], expected_stage);
+        assert_eq!(exit["result"]["value"]["response_status"], 200);
+        assert!(exit["result"]["value"]["response_body_read_error"].is_null());
         assert!(
             exit["result"]["value"]["response_body"]
                 .to_string()
@@ -1938,6 +1956,49 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         );
         assert!(exit["result"]["value"]["parsed_payload"].is_null());
     }
+    let read_failure_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
+                && record["arguments"]
+                    .to_string()
+                    .contains("synthetic/reader-failed")
+        })
+        .expect("ingresso body reader sintetico fallito");
+    let read_failure_id = read_failure_entry["call_id"]
+        .as_u64()
+        .expect("call_id reader failure numerico");
+    let read_failure_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "aifa::AifaClient::get_json_with_request"
+                && record["call_id"].as_u64() == Some(read_failure_id)
+        })
+        .expect("uscita reader failure correlata");
+    assert_eq!(read_failure_entry.get("parent_call_id"), Some(&Value::Null));
+    assert_eq!(read_failure_exit["outcome"], "returned");
+    assert!(read_failure_exit["duration_ms"].as_u64().is_some());
+    assert_eq!(
+        read_failure_exit["result"]["value"]["outcome"],
+        "unavailable"
+    );
+    assert_eq!(
+        read_failure_exit["result"]["value"]["failure_stage"],
+        "response_body_read_failed"
+    );
+    assert_eq!(read_failure_exit["result"]["value"]["response_status"], 206);
+    assert_eq!(
+        read_failure_exit["result"]["value"]["response_body_read_error"]["kind"],
+        "InvalidInput"
+    );
+    assert!(read_failure_exit["result"]["value"]["response_body_read_error"]["message"]
+        ["value"]["value"]
+        .as_str()
+        .is_some_and(|message| message.contains("Error while decoding chunks")));
+    assert!(read_failure_exit["result"]["value"]["response_body"].is_null());
+    assert!(read_failure_exit["result"]["value"]["parsed_payload"].is_null());
     let http_entry = records
         .iter()
         .find(|record| {
@@ -1995,13 +2056,13 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
                 && record["function"] == "aifa::AifaClient::get_json_with_request"
         })
         .collect::<Vec<_>>();
-    assert_eq!(get_json_entries.len(), 6);
+    assert_eq!(get_json_entries.len(), 7);
     let secret_exit = records
         .iter()
         .find(|record| {
             record["type"] == "function_exit"
                 && record["function"] == "aifa::AifaClient::get_json_with_request"
-                && record["call_id"] == get_json_entries[5]["call_id"]
+                && record["call_id"] == get_json_entries[6]["call_id"]
         })
         .expect("uscita get_json con input sensibile");
     assert_eq!(secret_exit["result"]["kind"], "secret_omitted");
@@ -2250,7 +2311,7 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
 
     let secret_request = request_error_entries
         .iter()
-        .find(|entry| entry["parent_call_id"] == get_json_entries[5]["call_id"])
+        .find(|entry| entry["parent_call_id"] == get_json_entries[6]["call_id"])
         .copied()
         .expect("gate errore con input sensibile");
     assert_eq!(secret_request["arguments"][1]["content"]["value"], true);
