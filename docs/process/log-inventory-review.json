@@ -891,7 +891,7 @@
       "status": "covered",
       "evidence": "usb_copy::tests::synthetic_trace_checks_usb_normalization_empty_result_and_secret_error confronta argomenti e risultati rappresentabili di normalize, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:68",
@@ -899,7 +899,7 @@
       "status": "covered",
       "evidence": "usb_copy::tests::synthetic_trace_checks_usb_normalization_empty_result_and_secret_error confronta argomenti e risultati rappresentabili di empty_result, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:70",
@@ -907,7 +907,7 @@
       "status": "covered",
       "evidence": "usb_copy::tests::synthetic_trace_checks_usb_normalization_empty_result_and_secret_error confronta argomenti e risultati rappresentabili di usb_error, call_id e durata.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/operation.rs#9ead94eaf97e98dd3cb1b461c94c806a6d234631d6a49dc3e8872dc27f75f59a:0",
@@ -4859,7 +4859,7 @@
       "status": "covered",
       "evidence": "missing_linux_volume_source_traces_wrapper_and_correlated_failure verifica mirror_validated_txt_image_on_linux_volume e trace_usb_call sul solo errore sintetico di sorgente assente: input config/config_paths/source/target/cancellation puntuali; output controlla outcome failed, code usb, messaggio parziale, successful_paths null ed ultimo evento failed; call_id, durata e catena figlia operation/reject_symlink/filesystem_error/usb_error. Il parent root è letto con indicizzazione JSON, quindi l’assert null non distingue chiave assente; non copre successo, preflight/mount, copia, verifica post-copia o volume reale.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:32",
@@ -4867,7 +4867,7 @@
       "status": "covered",
       "evidence": "missing_linux_volume_source_traces_wrapper_and_correlated_failure verifica mirror_validated_txt_image_on_linux_volume e trace_usb_call sul solo errore sintetico di sorgente assente: input config/config_paths/source/target/cancellation puntuali; output controlla outcome failed, code usb, messaggio parziale, successful_paths null ed ultimo evento failed; call_id, durata e catena figlia operation/reject_symlink/filesystem_error/usb_error. Il parent root è letto con indicizzazione JSON, quindi l’assert null non distingue chiave assente; non copre successo, preflight/mount, copia, verifica post-copia o volume reale.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/config/sections/paths.rs#30cb98616190063f94c5b5d8a5f51264c163b56a5125bd4de4e9c93da3f65074:0",
@@ -4891,7 +4891,7 @@
       "status": "covered",
       "evidence": "usb_copy::tests::missing_linux_usb_image_source_traces_wrapper_and_correlated_failure verifica il wrapper Linux USB-image con sorgente assente: argomenti config/config_paths/source/target/cancellation, output failed con code USB, parent/call_id/durata e catena operation/reject_symlink_image_root/filesystem_error/usb_error; la destinazione resta assente e inspect_linux_volume non viene chiamata. Il helper di parent confronta None, quindi non distingue il campo nullo da quello assente. Solo errore prima della validazione immagine/preflight: non copre successo, validazione USB-image, statvfs/findmnt o hardware.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:34",
@@ -4899,7 +4899,7 @@
       "status": "covered",
       "evidence": "La stessa prova esercita trace_usb_call nel proprietario mirror_validated_usb_image_on_linux_volume e verifica la span del wrapper nel caso di errore sintetico. La macro non ha span autonoma; non sono coperti i rami di successo, validazione USB-image, preflight/postflight o hardware.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/config/parse/mod.rs#386e65edf9fe4a3a890fe0d8596ddeb325ea649044e79c9b56a2bfc0a034c85e:0",
@@ -4923,7 +4923,7 @@
       "status": "covered",
       "evidence": "usb_copy::tests::reject_symlink_image_root_traces_real_directory_and_symlink verifica directory reale ammessa e symlink rifiutato con input path, esito (), ErrorCode::Usb e messaggio sintetico; controlla parent root null, call_id distinti/correlati e durata. missing_linux_usb_image_source_traces_wrapper_and_correlated_failure aggiunge il ramo sorgente assente e la catena filesystem_error/usb_error nel wrapper Linux. Non copre file regolare come root né altri errori filesystem.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:40",
@@ -4931,7 +4931,7 @@
       "status": "covered",
       "evidence": "reject_symlink_image_root_traces_real_directory_and_symlink osserva la trace_usb_call nel proprietario: verifica source esatto, parent root null, call_id distinti e uscite correlate con durata per Ok e symlink Err. La macro non ha span autonoma. Il caso missing Linux documenta anche il ramo metadata error; non sono coperti file regolare come root né altri errori filesystem.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/config/parse/load.rs#018216fed4e51e395de0936b10e15f3c29306e69b815351b36faa177fb67d828:1",
@@ -4945,17 +4945,17 @@
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:64",
       "source_sha256": "9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310",
       "status": "covered",
-      "evidence": "usb_copy::tests::absolute_path_trace_records_absolute_input_and_normalized_result verifica input sintetico assoluto con componente `synthetic/..`, risultato PathBuf normalizzato, argomento path esatto, risultato path/debug, parent root null, call_id correlato e durata. La gate usa TMPDIR assoluto; se TMPDIR fosse relativo, il test potrebbe percorrere il ramo relativo. Copre solo successo del ramo assoluto e normalizzazione in absolute_path; non asserisce una span normalize autonoma e non copre errori o path non UTF-8.",
+      "evidence": "usb_copy::tests::absolute_path_trace_records_absolute_input_and_normalized_result verifica input assoluto sintetico con componente `synthetic/..`, output PathBuf normalizzato, argomento path e risultato path/debug, parent root null, call_id correlato e durata. La fixture canonicalizza std::env::temp_dir() prima di creare la directory; il test mirato passa anche con TMPDIR relativa. Copre solo successo del ramo assoluto; non copre il ramo relativo, errori, path non UTF-8 né una span normalize autonoma.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:65",
       "source_sha256": "9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310",
       "status": "covered",
-      "evidence": "La stessa prova osserva trace_usb_call nel proprietario absolute_path: input path assoluto sintetico non normalizzato con `..`, output normalizzato, root parent null, call_id correlato e durata. La macro non ha span autonoma. La fixture dipende da TMPDIR assoluto nel gate; non copre il ramo relativo, errori, path non UTF-8 o span normalize autonoma.",
+      "evidence": "La stessa prova verifica trace_usb_call nel proprietario absolute_path: input assoluto con `..`, risultato normalizzato, parent root null, call_id correlato e durata. La macro non ha span autonoma. La fixture canonicalizza std::env::temp_dir() prima della creazione; il test mirato passa con TMPDIR relativa. Non copre il ramo relativo di absolute_path, errori, path non UTF-8 o una span normalize autonoma.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/config/parse/load.rs#018216fed4e51e395de0936b10e15f3c29306e69b815351b36faa177fb67d828:5",
@@ -4971,7 +4971,7 @@
       "status": "covered",
       "evidence": "usb_copy::tests::source_directory_bytes_trace_records_synthetic_total verifica source, somma esatta di 5 byte e risultato Trace Ok(5), call_id correlato, outcome e durata per il caso sintetico riuscito. Limiti: non verifica parent_call_id né errori/overflow; collect_source_tree viene esercitata ma la sua span ricorsiva non è asserita.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     },
     {
       "id": "crates/sanikey-core/src/usb_copy.rs#9854eb88ca446010fd23cfc30802b465de91583c297f6080aeaabe501bd47310:42",
@@ -4979,7 +4979,7 @@
       "status": "covered",
       "evidence": "La stessa prova osserva il call-site trace_usb_call! di source_directory_bytes tramite la span del proprietario, con argomento source, output Ok(5), call_id correlato e durata. Limiti: parent_call_id non verificato, nessun ramo errore; la span ricorsiva collect_source_tree è esercitata ma non asserita. La macro non ha span autonoma.",
       "evidence_file": "crates/sanikey-core/src/usb_copy/tests.rs",
-      "evidence_sha256": "940bcab84e21c5ad0257d319e60f7c3ff23ad01d253882b371b464a041ecab61"
+      "evidence_sha256": "aaa9f513dae85d8827ceac6f4f76b5304feba41146f23882b1aa084b22da8028"
     }
   ]
 }

@@ -302,7 +302,8 @@ Un test verifica il percorso di configurazione predefinito a partire da una
 root esplicita; non copre root assente o errore della directory corrente.
 Un altro verifica la normalizzazione di un percorso USB assoluto sintetico,
 con temporanei assoluti nel gate; non verifica separatamente la span `normalize`
-né il caso di `TMPDIR` relativa.
+né il ramo relativo della funzione. La fixture è creata sotto una root
+temporanea canonicalizzata; il test mirato passa anche con `TMPDIR` relativa.
 
 ## Root configurazione e dimensioni sorgente USB
 

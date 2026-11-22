@@ -325,6 +325,10 @@ audit Codira sui file supportati sono passati.
 Un ulteriore lotto verifica il rifiuto di una root TOML non tabellare e il
 conteggio di byte di una sorgente USB sintetica. La ricevuta documenta i limiti;
 gate completo e audit Codira sui file supportati sono passati.
+La fixture del percorso USB è stata resa indipendente da una root temporanea
+relativa; test mirato con `TMPDIR` relativa, gate completo e audit Codira sui
+file supportati sono passati. Un primo percorso relativo errato nella fixture
+si è arrestato nel setup ed è stato corretto prima della prova riuscita.
 Un lotto successivo verifica i resolver dei percorsi configurazione e il
 fallimento iniziale del wrapper USB Linux senza dispositivi fisici. Restano
 fuori preflight, copia e postflight USB, come precisato nella ricevuta;

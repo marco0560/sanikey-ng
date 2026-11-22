@@ -956,7 +956,16 @@ fn rejects_symlinks_in_source_and_destination() {
 fn absolute_path_trace_records_absolute_input_and_normalized_result() {
     use crate::logging::{Component, Level, Session};
 
-    let temp = TestDirectory::new();
+    let temp_root = fs::canonicalize(std::env::temp_dir())
+        .expect("radice temporanea assoluta prima della fixture");
+    let id = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+    let temp =
+        TestDirectory(temp_root.join(format!("sanikey-usb-copy-test-{}-{id}", std::process::id())));
+    fs::create_dir_all(&temp.0).expect("fixture temporanea sintetica");
+    assert!(
+        temp.0.is_absolute(),
+        "radice fixture assoluta anche con TMPDIR relativa"
+    );
     let input = temp.0.join("synthetic/../usb-target");
     let expected = temp.0.join("usb-target");
     let (session, log_path) = Session::create_in_directory_with_level(
