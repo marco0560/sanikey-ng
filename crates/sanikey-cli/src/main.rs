@@ -1239,6 +1239,197 @@ mod tests {
     }
 
     #[test]
+    fn trace_build_dispatch_wrappers_record_structured_spans() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(
+            &temp.0,
+            &[("synthetic-patient", true), ("synthetic-all", true)],
+        );
+        let config_path_text = config_path.to_str().expect("config UTF-8");
+        let patient_success_args = args(&[
+            "synthetic-patient",
+            "--config",
+            config_path_text,
+            "--mode",
+            "full",
+            "--no-progress",
+        ]);
+        let patient_parse_error_args = args(&["synthetic-patient", "--mode"]);
+        let all_success_args = args(&[config_path_text, "--mode=full", "--no-progress"]);
+        let all_parse_error_args = args(&["--mode=unknown-synthetic-mode"]);
+
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let patient_success =
+            session.scoped(|| super::execute_build_patient(&patient_success_args, &mut |_| {}));
+        assert_eq!(patient_success.status, 0);
+        assert!(
+            patient_success
+                .stdout
+                .contains("paziente=synthetic-patient stato=ok")
+        );
+
+        let patient_parse_error =
+            session.scoped(|| super::execute_build_patient(&patient_parse_error_args, &mut |_| {}));
+        assert_eq!(patient_parse_error.status, 2);
+        assert!(
+            patient_parse_error
+                .stderr
+                .contains("--mode: atteso un argomento")
+        );
+
+        let all_success =
+            session.scoped(|| super::execute_build_all(&all_success_args, &mut |_| {}));
+        assert_eq!(all_success.status, 0);
+        assert!(
+            all_success
+                .stdout
+                .contains("paziente=synthetic-patient stato=ok")
+        );
+        assert!(
+            all_success
+                .stdout
+                .contains("paziente=synthetic-all stato=ok")
+        );
+
+        let all_parse_error =
+            session.scoped(|| super::execute_build_all(&all_parse_error_args, &mut |_| {}));
+        assert_eq!(all_parse_error.status, 2);
+        assert!(all_parse_error.stderr.contains("modalità non valida"));
+
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+        let records: Vec<Value> = fs::read_to_string(log_path)
+            .expect("log Trace leggibile")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+            .collect();
+
+        let assert_span = |function: &str,
+                           expected_arguments: Value,
+                           expected_result: Option<Value>,
+                           parent: Option<u64>| {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["arguments"] == expected_arguments
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "entry univoca {function}");
+            let entry = entries[0];
+            match parent {
+                Some(parent_id) => assert_eq!(
+                    entry["parent_call_id"].as_u64(),
+                    Some(parent_id),
+                    "parent di {function}"
+                ),
+                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+            }
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+            assert_eq!(exits[0]["outcome"], "returned");
+            assert!(exits[0]["duration_ms"].as_u64().is_some());
+            if let Some(expected_result) = expected_result {
+                assert_eq!(exits[0]["result"], expected_result);
+            }
+            call_id
+        };
+        let wrapper_arguments = |count| {
+            json!([
+                {"name":"argument_count", "content":{"kind":"data", "value":count}},
+                {"name":"progress_callback", "content":{"kind":"omitted", "reason":"unsupported_type"}},
+            ])
+        };
+        let parser_arguments = |input: &[String]| {
+            json!([
+                {"name":"argument_count", "content":{"kind":"data", "value":input.len()}},
+                {"name":"args", "content":{"kind":"data", "value":input}},
+            ])
+        };
+        let patient_success_id = assert_span(
+            "cli::execute_build_patient",
+            wrapper_arguments(patient_success_args.len()),
+            Some(json!({"kind":"data", "value":0})),
+            None,
+        );
+        let patient_parser_success_id = assert_span(
+            "cli::parse_build_patient_args",
+            parser_arguments(&patient_success_args),
+            None,
+            Some(patient_success_id),
+        );
+        let patient_error_id = assert_span(
+            "cli::execute_build_patient",
+            wrapper_arguments(patient_parse_error_args.len()),
+            Some(json!({"kind":"data", "value":2})),
+            None,
+        );
+        let patient_parser_error_id = assert_span(
+            "cli::parse_build_patient_args",
+            parser_arguments(&patient_parse_error_args),
+            None,
+            Some(patient_error_id),
+        );
+        let all_success_id = assert_span(
+            "cli::execute_build_all",
+            wrapper_arguments(all_success_args.len()),
+            Some(json!({"kind":"data", "value":0})),
+            None,
+        );
+        let all_parser_success_id = assert_span(
+            "cli::parse_build_all_args",
+            parser_arguments(&all_success_args),
+            None,
+            Some(all_success_id),
+        );
+        let all_error_id = assert_span(
+            "cli::execute_build_all",
+            wrapper_arguments(all_parse_error_args.len()),
+            Some(json!({"kind":"data", "value":2})),
+            None,
+        );
+        let all_parser_error_id = assert_span(
+            "cli::parse_build_all_args",
+            parser_arguments(&all_parse_error_args),
+            None,
+            Some(all_error_id),
+        );
+
+        let call_ids = [
+            patient_success_id,
+            patient_parser_success_id,
+            patient_error_id,
+            patient_parser_error_id,
+            all_success_id,
+            all_parser_success_id,
+            all_error_id,
+            all_parser_error_id,
+        ];
+        assert_eq!(
+            call_ids
+                .iter()
+                .copied()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            call_ids.len(),
+            "call_id distinti per wrapper e parser"
+        );
+    }
+
+    #[test]
     fn trace_cli_dispatch_and_command_result_factories_record_structured_spans() {
         let temp = TestDirectory::new();
         let (session, log_path) =

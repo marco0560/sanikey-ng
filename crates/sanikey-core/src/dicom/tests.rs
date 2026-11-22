@@ -1974,6 +1974,71 @@ fn is_dicom_instance_path_traces_success_missing_and_invalid_markers() {
 }
 
 #[test]
+fn short_digest_and_preview_html_trace_inputs_outputs_and_correlation() {
+    let temp = TempDir::new();
+    let utf8_bytes = b"synthetic DICOM digest payload";
+    let binary_bytes = [0, 0xff, 0xfe];
+
+    for (bytes, expected_input, expected_digest) in [
+        (
+            utf8_bytes.as_slice(),
+            crate::logging::trace_sensitive_text("synthetic DICOM digest payload").to_json(),
+            "afeaf1f5df9181ac",
+        ),
+        (
+            binary_bytes.as_slice(),
+            TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType).to_json(),
+            "d590f90f7944340f",
+        ),
+    ] {
+        let (digest, _, records) = traced(&temp, || super::short_digest(bytes));
+        assert_eq!(digest, expected_digest);
+        let (entry, exit) = function_span(&records, "dicom::short_digest");
+        let call_id = entry["call_id"]
+            .as_u64()
+            .expect("call_id short_digest numerico");
+        assert_eq!(entry["parent_call_id"], Value::Null);
+        assert_eq!(
+            entry["arguments"],
+            serde_json::json!([
+                {"name":"bytes", "content":expected_input},
+            ])
+        );
+        assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+        assert_eq!(
+            exit["result"]["value"]["output"],
+            TraceValue::data(expected_digest).to_json()
+        );
+    }
+
+    let image_data_uri = "data:image/jpeg;base64,c3ludGhldGlj";
+    let (html, _, records) = traced(&temp, || super::preview_html(&[image_data_uri.to_owned()]));
+    let (entry, exit) = function_span(&records, "dicom::preview_html");
+    let call_id = entry["call_id"]
+        .as_u64()
+        .expect("call_id preview_html numerico");
+    assert_eq!(entry["parent_call_id"], Value::Null);
+    assert_eq!(
+        entry["arguments"],
+        serde_json::json!([
+            {
+                "name":"images",
+                "content":crate::logging::trace_json_value(
+                    &serde_json::json!([image_data_uri])
+                ).to_json(),
+            },
+        ])
+    );
+    assert!(html.contains("Anteprima DICOM non diagnostica"));
+    assert!(html.contains("const images=[\"data:image/jpeg;base64,c3ludGhldGlj\"]"));
+    assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        crate::logging::trace_sensitive_text(&html).to_json()
+    );
+}
+
+#[test]
 fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
     use crate::logging::{Component, Level, Session};
 

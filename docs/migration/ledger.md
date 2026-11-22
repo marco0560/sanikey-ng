@@ -301,6 +301,10 @@ Un successivo lotto verifica la cache FI/RCP e il riconoscimento di file DICOM
 con fixture sintetiche, registrando nel censimento 13 elementi nel rispettivo
 contesto; la ricevuta precisa i rami non esercitati. `cargo xtask check` e
 l'audit Codira sui file supportati sono passati; 12 asset non sono indicizzati.
+Un ulteriore lotto verifica parser AIFA, digest e anteprima DICOM e span CLI
+di generazione con fixture sintetiche. La ricevuta documenta i limiti degli
+oracoli e dei rami osservati; il gate completo e l'audit Codira sui file
+supportati sono passati anche per questo lotto.
 Il gate `cargo xtask check` è passato con 374 test core e due ignorati;
 l'audit Codira non rileva documentazione mancante nei file supportati.
 Il lotto successivo aggiunge prove di span per ricerca/dizionario, catalogo

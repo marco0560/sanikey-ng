@@ -3911,3 +3911,98 @@ fn aifa_parser_and_matching_helpers_omit_results_derived_from_identified_secrets
     assert!(!log.contains("synthetic-aifa-helper-secret"));
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
 }
+
+#[test]
+fn safe_aifa_string_parser_helpers_trace_exact_inputs_and_results() {
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("parser-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let string_input = json!("Farmaco sintetico");
+    let optional_input = json!("  capsula  ");
+    let array_input = json!([" FI ", "", 7, " RCP "]);
+
+    let (string_result, optional_result, array_result) = session.scoped(|| {
+        (
+            super::json_string(&string_input, false),
+            super::optional_string(Some(&optional_input), false),
+            super::string_array(Some(&array_input), false),
+        )
+    });
+    assert_eq!(string_result.as_deref(), Some("Farmaco sintetico"));
+    assert_eq!(optional_result.as_deref(), Some("capsula"));
+    assert_eq!(array_result, ["FI", "RCP"]);
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let expected = [
+        (
+            "aifa::json_string",
+            &string_input,
+            super::trace_sensitive_text("Farmaco sintetico").to_json(),
+        ),
+        (
+            "aifa::optional_string",
+            &optional_input,
+            super::trace_sensitive_text("capsula").to_json(),
+        ),
+        (
+            "aifa::string_array",
+            &array_input,
+            TraceValue::Data(json!(["FI", "RCP"])).to_json(),
+        ),
+    ];
+    let mut call_ids = Vec::new();
+    for (function, input, result) in expected {
+        let (entry, exit) = assert_trace_span(&records, function);
+        let call_id = entry["call_id"].as_u64().expect("call_id parser numerico");
+        assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+        assert_eq!(
+            records
+                .iter()
+                .filter(
+                    |record| record["type"] == "function_enter" && record["function"] == function
+                )
+                .count(),
+            1,
+            "unico ingresso {function}"
+        );
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .count(),
+            1,
+            "unica uscita correlata {function}"
+        );
+        assert_eq!(
+            entry["arguments"],
+            json!([{
+                "name":"value",
+                "content":super::trace_aifa_json_value(input).to_json(),
+            }]),
+            "input tracciato {function}"
+        );
+        assert_eq!(
+            exit["result"]["value"]["result"], result,
+            "risultato tracciato {function}"
+        );
+        call_ids.push(call_id);
+    }
+    call_ids.sort_unstable();
+    call_ids.dedup();
+    assert_eq!(call_ids.len(), 3, "call_id distinti per i tre helper");
+    fs::remove_dir_all(directory).expect("pulizia log sintetico");
+}

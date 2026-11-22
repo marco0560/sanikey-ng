@@ -178,3 +178,15 @@ troppo corto e con marker errato, insieme a input e risultato registrati.
 Non esercita errori di seek o di permesso; il controllo del parent accetta
 anche una chiave assente. I record delle closure e macro sono verificati nel
 contesto della funzione proprietaria, non come span autonome.
+
+## Parser AIFA, anteprima DICOM e comandi CLI
+
+Fixture sintetiche verificano a Trace tre parser di stringhe AIFA, il digest
+DICOM con byte UTF-8 e non UTF-8 e la generazione di HTML di anteprima. Alcune
+aspettative riusano i proiettori di produzione e non li verificano quindi in
+modo indipendente. Restano fuori i rami numerici e nulli di `json_string`,
+`optional_string` vuoto o assente e il rendering dell'anteprima nel browser.
+
+Le span CLI di `build-patient` e `build-all` sono verificate per successi
+sintetici ed errori di parsing, con input, status e correlazione dei parser.
+Non sono dimostrati gli errori operativi né tutte le varianti di configurazione.
