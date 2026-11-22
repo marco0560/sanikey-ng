@@ -2381,6 +2381,214 @@ mod tests {
     }
 
     #[test]
+    fn trace_build_patient_records_missing_disabled_and_progress_notice() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(
+            &temp.0,
+            &[("synthetic-enabled", true), ("synthetic-disabled", false)],
+        );
+        let config_text = config_path.to_str().expect("config UTF-8");
+        let manifest = temp
+            .0
+            .join("generated/synthetic-enabled/manifests/manifest.json");
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let missing_args = args(&["synthetic-missing", "--config", config_text]);
+        let mut missing_notices = Vec::new();
+        let missing = session.scoped(|| {
+            super::execute_build_patient(&missing_args, &mut |notice| {
+                missing_notices.push(notice.to_owned());
+            })
+        });
+        assert_eq!(missing.status, 1);
+        assert_eq!(
+            missing.stdout,
+            "ERRORE: paziente non trovato o disabilitato: synthetic-missing\n"
+        );
+        assert!(missing.stderr.is_empty());
+        assert!(missing_notices.is_empty());
+
+        let disabled_args = args(&["synthetic-disabled", "--config", config_text]);
+        let mut disabled_notices = Vec::new();
+        let disabled = session.scoped(|| {
+            super::execute_build_patient(&disabled_args, &mut |notice| {
+                disabled_notices.push(notice.to_owned());
+            })
+        });
+        assert_eq!(disabled.status, 1);
+        assert_eq!(
+            disabled.stdout,
+            "ERRORE: paziente non trovato o disabilitato: synthetic-disabled\n"
+        );
+        assert!(disabled.stderr.is_empty());
+        assert!(disabled_notices.is_empty());
+
+        let enabled_args = args(&["synthetic-enabled", "--config", config_text]);
+        let mut notices = Vec::new();
+        let successful = session.scoped(|| {
+            super::execute_build_patient(&enabled_args, &mut |notice| {
+                assert!(
+                    !manifest.exists(),
+                    "la nota precede la scrittura degli output"
+                );
+                notices.push(notice.to_owned());
+            })
+        });
+        assert_eq!(successful.status, 0);
+        assert!(
+            successful
+                .stdout
+                .contains("paziente=synthetic-enabled stato=ok")
+        );
+        assert!(successful.stderr.is_empty());
+        assert_eq!(
+            notices,
+            [
+                "sanikey: build-patient synthetic-enabled: avanzamento dettagliato non disponibile in questa versione\n"
+            ]
+        );
+        assert!(manifest.is_file(), "la build produce il manifest atteso");
+
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+        let log = fs::read_to_string(log_path).expect("log Trace leggibile");
+        let records: Vec<Value> = log
+            .lines()
+            .map(|record| serde_json::from_str(record).expect("record JSON valido"))
+            .collect();
+        let assert_span = |function: &str,
+                           expected_arguments: Value,
+                           expected_result: Value,
+                           parent: Option<u64>| {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["arguments"] == expected_arguments
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "entry univoca {function}");
+            let entry = entries[0];
+            match parent {
+                Some(parent_id) => {
+                    assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id))
+                }
+                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+            }
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+            assert_eq!(exits[0]["outcome"], "returned");
+            assert!(exits[0]["duration_ms"].as_u64().is_some());
+            assert_eq!(exits[0]["result"], expected_result);
+            call_id
+        };
+        let build_arguments = |count| {
+            json!([
+                {"name":"argument_count", "content":{"kind":"data", "value":count}},
+                {"name":"progress_callback", "content":{"kind":"omitted", "reason":"unsupported_type"}},
+            ])
+        };
+        let build_result = |status| json!({"kind":"data", "value":status});
+        let build_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "cli::execute_build_patient"
+                    && record["arguments"] == build_arguments(3)
+            })
+            .collect();
+        assert_eq!(build_entries.len(), 3, "le tre chiamate build-patient");
+        let build_ids: Vec<_> = build_entries
+            .iter()
+            .zip([1, 1, 0])
+            .map(|(entry, status)| {
+                assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+                let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+                let exits: Vec<_> = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == "cli::execute_build_patient"
+                            && record["call_id"].as_u64() == Some(call_id)
+                    })
+                    .collect();
+                assert_eq!(exits.len(), 1, "exit correlata execute_build_patient");
+                assert_eq!(exits[0]["outcome"], "returned");
+                assert!(exits[0]["duration_ms"].as_u64().is_some());
+                assert_eq!(exits[0]["result"], build_result(status));
+                call_id
+            })
+            .collect();
+
+        let config_path_content = json!({
+            "encoding":"utf8",
+            "value":config_text,
+        });
+        for (person_id, parent_id) in [
+            ("synthetic-missing", build_ids[0]),
+            ("synthetic-disabled", build_ids[1]),
+            ("synthetic-enabled", build_ids[2]),
+        ] {
+            assert_span(
+                "cli::parse_build_patient_args",
+                json!([
+                    {"name":"argument_count", "content":{"kind":"data", "value":3}},
+                    {"name":"args", "content":{"kind":"data", "value":[person_id, "--config", config_text]}},
+                ]),
+                json!({
+                    "kind":"data",
+                    "value":[
+                        {"name":"state", "content":{"kind":"data", "value":"success"}},
+                        {"name":"person_id", "content":{"kind":"data", "value":person_id}},
+                        {"name":"mode", "content":{"kind":"data", "value":"Incremental"}},
+                        {"name":"force_pdf_ocr", "content":{"kind":"data", "value":false}},
+                        {"name":"no_progress", "content":{"kind":"data", "value":false}},
+                        {"name":"config_path", "content":{"kind":"data", "value":config_path_content}},
+                    ]
+                }),
+                Some(parent_id),
+            );
+        }
+        for (person_id, parent_id) in [
+            ("synthetic-missing", build_ids[0]),
+            ("synthetic-disabled", build_ids[1]),
+        ] {
+            assert_span(
+                "cli::CommandResult::operation_error",
+                json!([{
+                    "name":"message",
+                    "content":{"kind":"data", "value":format!("paziente non trovato o disabilitato: {person_id}")},
+                }]),
+                build_result(1),
+                Some(parent_id),
+            );
+        }
+        let notice = "sanikey: build-patient synthetic-enabled: avanzamento dettagliato non disponibile in questa versione\n";
+        assert_span(
+            "cli::progress_limit_notice",
+            json!([
+                {"name":"command", "content":{"kind":"data", "value":"build-patient synthetic-enabled"}},
+                {"name":"no_progress", "content":{"kind":"data", "value":false}},
+            ]),
+            json!({"kind":"data", "value":notice}),
+            Some(build_ids[2]),
+        );
+    }
+
+    #[test]
     fn force_pdf_ocr_disables_extraction_cache_and_progress_limit_is_explicit() {
         let temp = TestDirectory::new();
         let config_path = write_config(&temp.0, &[("patient-a", true)]);

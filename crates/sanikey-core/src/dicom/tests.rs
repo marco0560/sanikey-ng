@@ -1431,6 +1431,31 @@ fn synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters() {
         );
         assert_eq!(exit["result"]["value"]["return"], compatible);
     }
+
+    let missing_viewer = temp.path().join("missing-viewer.html");
+    assert!(!missing_viewer.exists());
+    let (compatible, _, missing_records) = traced(&temp, || {
+        super::viewer_is_offline_compatible(&missing_viewer)
+    });
+    assert!(!compatible);
+    let (missing_entry, missing_exit) =
+        function_span(&missing_records, "dicom::viewer_is_offline_compatible");
+    let call_id = missing_entry["call_id"]
+        .as_u64()
+        .expect("call_id viewer_is_offline_compatible numerico");
+    assert_eq!(missing_entry["parent_call_id"], Value::Null);
+    assert_eq!(missing_entry["arguments"].as_array().unwrap().len(), 1);
+    assert_eq!(missing_entry["arguments"][0]["name"], "path");
+    assert_path_content(&missing_entry["arguments"][0]["content"], &missing_viewer);
+    assert_eq!(missing_exit["call_id"].as_u64(), Some(call_id));
+    assert_eq!(
+        missing_exit["result"]["value"]["output"],
+        serde_json::json!({
+            "compatible": false,
+            "source_contents": TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json(),
+        })
+    );
+    assert_eq!(missing_exit["result"]["value"]["return"], false);
 }
 
 #[test]

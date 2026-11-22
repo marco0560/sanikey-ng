@@ -305,6 +305,10 @@ Un ulteriore lotto verifica parser AIFA, digest e anteprima DICOM e span CLI
 di generazione con fixture sintetiche. La ricevuta documenta i limiti degli
 oracoli e dei rami osservati; il gate completo e l'audit Codira sui file
 supportati sono passati anche per questo lotto.
+Un lotto successivo integra l'input della fingerprint AIFA, il viewer DICOM
+assente e i messaggi CLI di paziente assente o disabilitato e avanzamento;
+la ricevuta distingue i casi ancora non provati. `cargo xtask check` e audit
+Codira sui file supportati sono passati anche per queste fixture sintetiche.
 Il gate `cargo xtask check` è passato con 374 test core e due ignorati;
 l'audit Codira non rileva documentazione mancante nei file supportati.
 Il lotto successivo aggiunge prove di span per ricerca/dizionario, catalogo

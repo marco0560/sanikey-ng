@@ -190,3 +190,14 @@ modo indipendente. Restano fuori i rami numerici e nulli di `json_string`,
 Le span CLI di `build-patient` e `build-all` sono verificate per successi
 sintetici ed errori di parsing, con input, status e correlazione dei parser.
 Non sono dimostrati gli errori operativi né tutte le varianti di configurazione.
+
+## Fingerprint, viewer assente e messaggi CLI
+
+La prova AIFA confronta anche l'input della fingerprint con JSON esplicito e
+indipendente dal proiettore; riguarda un solo farmaco sintetico. La verifica
+del viewer DICOM include un file assente e la relativa omissione nel trace,
+ma non altre cause di errore I/O né tutti i marker di sorgenti esterne.
+
+Per `build-patient` fixture sintetiche verificano i messaggi per paziente
+assente e disabilitato e l'avviso di avanzamento effettivamente emesso, oltre
+alle span correlate. Non coprono tutti gli errori operativi della build.

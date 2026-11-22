@@ -2976,7 +2976,7 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
     let fingerprint_id = fingerprint_entry["call_id"]
         .as_u64()
         .expect("call_id fingerprint annidato");
-    let (_, fingerprint_impl_exit) = child_trace_span(
+    let (fingerprint_impl_entry, fingerprint_impl_exit) = child_trace_span(
         &records,
         "aifa::medication_fingerprint_impl",
         fingerprint_id,
@@ -3038,6 +3038,10 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
     }
     assert_eq!(
         fingerprint_entry["arguments"],
+        json!([{"name":"medication", "content":medication_value}])
+    );
+    assert_eq!(
+        fingerprint_impl_entry["arguments"],
         json!([{"name":"medication", "content":medication_value}])
     );
     assert_eq!(
