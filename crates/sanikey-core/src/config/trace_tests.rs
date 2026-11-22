@@ -67,6 +67,106 @@ usb_uuid = "UUID-SYNTHETIC-1234"
 }
 
 #[test]
+fn root_section_trace_records_present_and_missing_values() {
+    let global: toml::Table =
+        toml::from_str("ui = \"synthetic-ui-section\"").expect("tabella TOML sintetica");
+    let directory = trace_directory();
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+
+    let present = session
+        .scoped(|| super::parse::root_section(&global, "ui"))
+        .expect("sezione ui presente");
+    assert_eq!(
+        present,
+        &toml::Value::String("synthetic-ui-section".to_owned())
+    );
+    let absent = session
+        .scoped(|| super::parse::root_section(&global, "search"))
+        .expect("sezione assente sostituita da tabella vuota");
+    assert_eq!(absent, &toml::Value::Table(toml::Table::new()));
+
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let expected_global = json!({
+        "kind":"data",
+        "value":{"ui":{"type":"string", "value":"synthetic-ui-section"}},
+    });
+    let cases = [
+        (
+            "ui",
+            json!({"type":"string", "value":"synthetic-ui-section"}),
+        ),
+        ("search", json!({})),
+    ];
+    let mut call_ids = std::collections::BTreeSet::new();
+
+    for (key, expected_value) in cases {
+        let expected_arguments = json!([
+            {"name":"global", "content":expected_global.clone()},
+            {
+                "name":"key",
+                "content":{
+                    "kind":"data",
+                    "value":{"format":"rust_debug", "value":format!("{key:?}")},
+                },
+            },
+        ]);
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "config::root_section"
+                    && record["arguments"] == expected_arguments
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "entry root_section univoca per {key}");
+        let entry = entries[0];
+        assert_eq!(
+            entry.get("parent_call_id"),
+            Some(&Value::Null),
+            "root_section deve essere uno span radice"
+        );
+        let call_id = entry["call_id"]
+            .as_u64()
+            .expect("call_id root_section numerico");
+        assert!(call_ids.insert(call_id), "call_id root_section univoco");
+
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "config::root_section"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata root_section#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        assert_eq!(
+            exits[0]["result"],
+            json!({
+                "kind":"data",
+                "value":{"kind":"data", "value":expected_value},
+            }),
+            "risultato TOML registrato per {key}"
+        );
+    }
+
+    fs::remove_file(log_path).expect("rimozione log Trace");
+    fs::remove_dir(directory).expect("rimozione directory Trace");
+}
+
+#[test]
 fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
     let directory = trace_directory();
     let config_directory = directory.join("config");

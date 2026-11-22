@@ -285,3 +285,13 @@ non sono coperti.
 Il wrapper Linux per copia immagine USB è verificato con sorgente mancante e
 span di errore correlate. Il test non raggiunge validazione immagine, volume,
 preflight, copia o postflight; l'assert del parent root accetta chiave assente.
+
+## Sezioni TOML e radice immagine
+
+Un test sintetico verifica la span di selezione di una sezione TOML presente e
+assente, con risultato e correlazione. Non prova altri tipi di sezione né una
+chiamata annidata.
+
+Su Unix, directory temporanea e link simbolico verificano il controllo della
+radice immagine USB e le rispettive span. Non sono provati file radice o un
+volume fisico; il testo completo dell'errore non è confrontato.

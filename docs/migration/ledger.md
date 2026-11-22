@@ -316,6 +316,9 @@ Il lotto successivo conserva nel Trace status e dettaglio di lettura del body
 AIFA fallita e verifica percorso opzionale e wrapper immagine USB Linux con
 fixture sintetiche. La ricevuta riporta i limiti; `cargo xtask check` e audit
 Codira sui file supportati sono passati.
+Un ulteriore lotto verifica selezione delle sezioni TOML e controllo della
+radice immagine USB con directory e symlink temporanei. La ricevuta riporta i
+limiti; `cargo xtask check` e audit Codira sui file supportati sono passati.
 Un lotto successivo verifica i resolver dei percorsi configurazione e il
 fallimento iniziale del wrapper USB Linux senza dispositivi fisici. Restano
 fuori preflight, copia e postflight USB, come precisato nella ricevuta;

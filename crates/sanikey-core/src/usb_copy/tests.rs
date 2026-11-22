@@ -4,8 +4,8 @@
 use super::mirror_validated_txt_image_on_linux_volume;
 
 use super::{
-    empty_result, mirror_directory, mirror_validated_txt_image, normalize, resolve_path,
-    trace_error, usb_error,
+    empty_result, mirror_directory, mirror_validated_txt_image, normalize,
+    reject_symlink_image_root, resolve_path, trace_error, usb_error,
 };
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
@@ -827,6 +827,102 @@ fn reports_progress_and_honors_cancellation_before_copying() {
     let cancelled = mirror_directory(&source, &cancelled_target, &cancellation);
     assert_eq!(cancelled.outcome, OperationOutcome::Cancelled);
     assert!(!cancelled_target.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn reject_symlink_image_root_traces_real_directory_and_symlink() {
+    use crate::logging::{Component, Level, Session};
+    use std::os::unix::fs::symlink;
+
+    let temp = TestDirectory::new();
+    let real_source = temp.0.join("real-image");
+    fs::create_dir(&real_source).expect("directory immagine sintetica");
+    let linked_source = temp.0.join("linked-image");
+    symlink(&real_source, &linked_source).expect("symlink sintetico alla directory");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let real_result = session.scoped(|| reject_symlink_image_root(&real_source));
+    assert!(
+        real_result.is_ok(),
+        "directory reale ammessa: {real_result:?}"
+    );
+    let linked_result = session.scoped(|| reject_symlink_image_root(&linked_source));
+    let error = linked_result.expect_err("symlink rifiutato");
+    assert_eq!(error.code(), ErrorCode::Usb);
+    assert!(error.message().contains("directory reale"));
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "usb_copy::reject_symlink_image_root"
+        })
+        .collect();
+    assert_eq!(entries.len(), 2, "entry per directory reale e symlink");
+
+    let mut call_ids = Vec::new();
+    for (entry, source, expected) in [
+        (entries[0], &real_source, "()"),
+        (
+            entries[1],
+            &linked_source,
+            "OperationError { code: Usb, message: \"la radice dell'immagine sorgente deve essere una directory reale\" }",
+        ),
+    ] {
+        assert_eq!(
+            entry["arguments"],
+            json!([trace_argument("source", trace_path(source))])
+        );
+        assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        call_ids.push(call_id);
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "usb_copy::reject_symlink_image_root"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata #{call_id}");
+        let exit = exits[0];
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].as_u64().is_some());
+        let result = &exit["result"]["value"]["output"]["value"];
+        if expected == "()" {
+            assert_eq!(
+                result,
+                &json!({
+                    "format": "text_redacted_known_secret_assignments",
+                    "value": expected,
+                })
+            );
+        } else {
+            assert_eq!(result["state"], "error");
+            assert_eq!(result["code"], "usb");
+            assert!(
+                result["message"]["value"]["value"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("directory reale"))
+            );
+        }
+    }
+    assert_ne!(call_ids[0], call_ids[1]);
 }
 
 #[cfg(unix)]
