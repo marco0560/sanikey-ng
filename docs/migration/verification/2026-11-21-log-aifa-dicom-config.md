@@ -215,3 +215,20 @@ Il formatter CLI registra a Trace tutti i campi rappresentabili del risultato
 di build; il testo visibile resta invariato. Il test controlla output, input e
 span figlie; alcuni valori attesi riusano il redattore di produzione. Non sono
 coperti i path non UTF-8 né il ramo di avviso sui duplicati.
+
+## Ritorno anticipato AIFA e validatori persona
+
+Un payload AIFA senza `content` verifica il ritorno anticipato e la chiusura
+delle span annidate; non attesta ogni ramo della macro. Fixture di configurazione
+verificano ID validi e invalidi, duplicati e conflitto con UUID globale; i
+payload dei validatori sono controllati solo parzialmente e restano fuori i
+conflitti senza UUID globale e il filtro delle persone disabilitate.
+
+La proiezione Trace degli errori di raccolta DICOM usa ora la classificazione
+delle stringhe, senza cambiare la raccolta dei file. Il test copre l'errore
+`read_dir`, non il ramo concorrente di errore `file_type` né direttamente un
+percorso con valore sensibile; l'atteso riusa il proiettore di produzione.
+
+Un primo `cargo xtask check` è fallito sul test di configurazione in modifica:
+un'asserzione USB era stata collocata nel blocco del validatore duplicati.
+Corretta l'asserzione, la suite core e il gate completo sono passati.

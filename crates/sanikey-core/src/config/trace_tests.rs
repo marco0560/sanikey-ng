@@ -402,6 +402,302 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
 }
 
 #[test]
+fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
+    let directory = trace_directory();
+    fs::create_dir_all(&directory).expect("fixture config sintetica");
+    let config_path = Path::new("/synthetic/config/accounts.toml");
+    let config = |people: &[(&str, bool, &str)]| {
+        let mut source =
+            String::from("[global]\nconfig_version = 1\n\n[global.usb]\nusb_uuid = \"UUID-A\"\n\n");
+        for (index, (id, enabled, uuid)) in people.iter().enumerate() {
+            source.push_str(&format!(
+                "[[person]]\nid = {id:?}\ndisplay_name = {name:?}\nenabled = {enabled}\nsource_documents = {documents:?}\nmetadata_directory = {metadata:?}\nlocal_build = {build:?}\nusb_uuid = {uuid:?}\n\n",
+                name = format!("Persona sintetica {index}"),
+                documents = format!("/synthetic/documents/{index}"),
+                metadata = format!("/synthetic/metadata/{index}"),
+                build = format!("/synthetic/build/{index}"),
+            ));
+        }
+        toml::from_str::<toml::Value>(&source).expect("TOML config sintetico valido")
+    };
+    let cases = [
+        (
+            "valid",
+            config(&[("patient-one", true, "UUID-A")]),
+            true,
+            vec![("patient-one", true)],
+            true,
+            true,
+        ),
+        (
+            "invalid_id",
+            config(&[("patient_bad", true, "UUID-A")]),
+            false,
+            vec![("patient_bad", false)],
+            false,
+            false,
+        ),
+        (
+            "duplicate_ids",
+            config(&[
+                ("patient-duplicate", true, "UUID-A"),
+                ("patient-duplicate", true, "UUID-A"),
+            ]),
+            false,
+            vec![("patient-duplicate", true), ("patient-duplicate", true)],
+            true,
+            false,
+        ),
+        (
+            "uuid_conflict",
+            config(&[
+                ("patient-one", true, "UUID-A"),
+                ("patient-two", true, "UUID-B"),
+            ]),
+            false,
+            vec![("patient-one", true), ("patient-two", true)],
+            true,
+            true,
+        ),
+    ];
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    for (_, data, expected_success, _, _, _) in &cases {
+        let result = session.scoped(|| super::parse_accounts_data(data, config_path));
+        assert_eq!(result.is_ok(), *expected_success);
+    }
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let assert_span = |function: &str, arguments: Value, parent: Option<u64>| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == arguments
+                    && match parent {
+                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
+                        None => record.get("parent_call_id") == Some(&Value::Null),
+                    }
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "entry univoca {function}");
+        let entry = entries[0];
+        match parent {
+            Some(parent_id) => {
+                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id))
+            }
+            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        (call_id, exits[0]["result"].clone())
+    };
+    let toml_argument = |data: &toml::Value| {
+        json!([
+            {"name":"path", "content":crate::logging::TraceValue::path(config_path).to_json()},
+            {"name":"data", "content":crate::logging::trace_toml_value(data).to_json()},
+        ])
+    };
+    let debug_argument = |name: &str, value: &str| {
+        json!([{
+            "name":name,
+            "content":super::trace::trace_debug(&value).to_json(),
+        }])
+    };
+    let get_call_result = |function: &str, call_id: u64| {
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        exits[0]["result"].clone()
+    };
+    let child_entries = |function: &str, parent_id: u64| {
+        records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["parent_call_id"].as_u64() == Some(parent_id)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (case, data, expected_success, people, has_unique_validator, has_usb_validator) in &cases {
+        let (parse_id, parse_result) =
+            assert_span("config::parse_accounts_data", toml_argument(data), None);
+        let parse_debug = parse_result["value"]["value"]
+            .as_str()
+            .expect("risultato parse_accounts_data rust_debug");
+        assert_eq!(
+            parse_debug.starts_with("Ok("),
+            *expected_success,
+            "caso {case}"
+        );
+
+        let person_entries = child_entries("config::parse_person", parse_id);
+        assert_eq!(person_entries.len(), people.len(), "parse_person {case}");
+        let mut person_ids = Vec::new();
+        for (entry, (person_id, valid_id)) in person_entries.iter().zip(people) {
+            let person_call_id = entry["call_id"]
+                .as_u64()
+                .expect("call_id parse_person numerico");
+            let entry_args = entry["arguments"].as_array().expect("argomenti persona");
+            assert!(entry_args.iter().any(|argument| {
+                argument["name"] == "value"
+                    && argument["content"]["value"]["id"]["value"] == *person_id
+            }));
+            let person_exit = get_call_result("config::parse_person", person_call_id);
+            let person_debug = person_exit["value"]["value"]
+                .as_str()
+                .expect("risultato parse_person rust_debug");
+            assert_eq!(
+                person_debug.starts_with("Ok("),
+                *valid_id,
+                "persona {person_id}"
+            );
+
+            let (valid_id_call_id, valid_id_result) = assert_span(
+                "config::valid_person_id",
+                debug_argument("value", person_id),
+                Some(person_call_id),
+            );
+            assert_eq!(
+                valid_id_result["value"]["value"],
+                if *valid_id { "true" } else { "false" },
+                "valid_person_id per {person_id}"
+            );
+            assert_eq!(valid_id_result["value"]["format"], "rust_debug");
+
+            let character_entries =
+                child_entries("config::is_id_letter_or_digit", valid_id_call_id);
+            assert!(
+                !character_entries.is_empty(),
+                "caratteri validati in {person_id}"
+            );
+            let mut saw_false_character = false;
+            for character_entry in character_entries {
+                let character_call_id = character_entry["call_id"]
+                    .as_u64()
+                    .expect("call_id is_id_letter_or_digit numerico");
+                let value = character_entry["arguments"][0]["content"]["value"]["value"]
+                    .as_str()
+                    .expect("input byte rust_debug")
+                    .parse::<u8>()
+                    .expect("input byte numerico");
+                let expected = value.is_ascii_lowercase() || value.is_ascii_digit();
+                let result = get_call_result("config::is_id_letter_or_digit", character_call_id);
+                assert_eq!(
+                    result["value"]["value"],
+                    if expected { "true" } else { "false" },
+                    "esito per byte {value}"
+                );
+                assert_eq!(result["value"]["format"], "rust_debug");
+                saw_false_character |= !expected;
+            }
+            if *person_id == "patient_bad" {
+                assert!(saw_false_character, "il carattere _ produce false");
+            }
+            person_ids.push(person_call_id);
+        }
+
+        let unique_entries = child_entries("config::validate_unique_ids", parse_id);
+        assert_eq!(unique_entries.len(), usize::from(*has_unique_validator));
+        if *has_unique_validator {
+            let entry = unique_entries[0];
+            assert_eq!(entry["arguments"].as_array().unwrap().len(), 2);
+            let people_debug = entry["arguments"][0]["content"]["value"]["value"]
+                .as_str()
+                .expect("people input rust_debug");
+            for (person_id, _) in people {
+                assert!(people_debug.contains(person_id));
+            }
+            assert_eq!(entry["arguments"][0]["name"], "people");
+            assert_eq!(entry["arguments"][1]["name"], "people_native_paths");
+            let call_id = entry["call_id"]
+                .as_u64()
+                .expect("call_id validate_unique_ids");
+            let result = get_call_result("config::validate_unique_ids", call_id);
+            let result_debug = result["value"]["value"]
+                .as_str()
+                .expect("risultato validate_unique_ids rust_debug");
+            assert_eq!(result_debug.starts_with("Ok("), *case != "duplicate_ids");
+            if *case == "duplicate_ids" {
+                assert!(result_debug.contains("id paziente duplicato: patient-duplicate"));
+            }
+        }
+
+        let usb_entries = child_entries("config::validate_enabled_usb_uuid", parse_id);
+        assert_eq!(usb_entries.len(), usize::from(*has_usb_validator));
+        if *has_usb_validator {
+            let entry = usb_entries[0];
+            assert_eq!(entry["arguments"].as_array().unwrap().len(), 3);
+            let people_debug = entry["arguments"][0]["content"]["value"]["value"]
+                .as_str()
+                .expect("people USB input rust_debug");
+            for (person_id, _) in people {
+                assert!(people_debug.contains(person_id));
+            }
+            assert!(people_debug.contains("UUID-A"));
+            if *case == "uuid_conflict" {
+                assert!(people_debug.contains("UUID-B"));
+            }
+            let usb_debug = entry["arguments"][1]["content"]["value"]["value"]
+                .as_str()
+                .expect("configurazione USB input rust_debug");
+            assert!(usb_debug.contains("UUID-A"));
+            assert_eq!(entry["arguments"][0]["name"], "people");
+            assert_eq!(entry["arguments"][1]["name"], "usb");
+            assert_eq!(entry["arguments"][2]["name"], "people_native_paths");
+            let call_id = entry["call_id"]
+                .as_u64()
+                .expect("call_id validate_enabled_usb_uuid");
+            let result = get_call_result("config::validate_enabled_usb_uuid", call_id);
+            let result_debug = result["value"]["value"]
+                .as_str()
+                .expect("risultato validate_enabled_usb_uuid rust_debug");
+            assert_eq!(result_debug.starts_with("Ok("), *case != "uuid_conflict");
+            if *case == "uuid_conflict" {
+                assert!(result_debug.contains("in conflitto"));
+            }
+        }
+        assert_eq!(person_ids.len(), people.len());
+    }
+
+    fs::remove_dir_all(directory).expect("rimozione fixture Trace");
+}
+
+#[test]
 fn ingestion_and_usb_parsers_trace_representable_arguments_results_ids_and_durations() {
     let directory = trace_directory();
     let (session, path) =

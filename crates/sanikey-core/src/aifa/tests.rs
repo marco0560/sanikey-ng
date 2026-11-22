@@ -4040,3 +4040,85 @@ fn safe_aifa_string_parser_helpers_trace_exact_inputs_and_results() {
     assert_eq!(call_ids.len(), 3, "call_id distinti per i tre helper");
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
 }
+
+#[test]
+fn trace_aifa_call_closes_nested_spans_on_payload_early_return() {
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("early-return-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let payload = json!({"data": {}});
+
+    let candidates = session.scoped(|| super::candidates_from_payload(&payload));
+    assert!(candidates.is_empty());
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    let (wrapper_entry, wrapper_exit) =
+        assert_trace_span(&records, "aifa::candidates_from_payload");
+    let wrapper_id = wrapper_entry["call_id"]
+        .as_u64()
+        .expect("call_id wrapper numerico");
+    assert_eq!(wrapper_entry.get("parent_call_id"), Some(&Value::Null));
+    assert_eq!(
+        wrapper_entry["arguments"],
+        json!([{
+            "name":"aifa_json_payload",
+            "content":TraceValue::Data(payload.clone()).to_json(),
+        }])
+    );
+    assert_eq!(wrapper_exit["call_id"].as_u64(), Some(wrapper_id));
+    assert_eq!(
+        wrapper_exit["result"]["value"]["result"],
+        TraceValue::Data(json!([])).to_json()
+    );
+
+    let (impl_entry, impl_exit) =
+        child_trace_span(&records, "aifa::candidates_from_payload_impl", wrapper_id);
+    let impl_id = impl_entry["call_id"]
+        .as_u64()
+        .expect("call_id impl numerico");
+    assert_ne!(wrapper_id, impl_id);
+    assert_eq!(impl_entry["arguments"], wrapper_entry["arguments"]);
+    assert_eq!(impl_exit["call_id"].as_u64(), Some(impl_id));
+    assert_eq!(
+        impl_exit["result"]["value"]["result"],
+        TraceValue::Data(json!([])).to_json()
+    );
+    for (function, call_id) in [
+        ("aifa::candidates_from_payload", wrapper_id),
+        ("aifa::candidates_from_payload_impl", impl_id),
+    ] {
+        assert_eq!(
+            records
+                .iter()
+                .filter(
+                    |record| record["type"] == "function_enter" && record["function"] == function
+                )
+                .count(),
+            1,
+            "ingresso unico {function}"
+        );
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .count(),
+            1,
+            "uscita correlata unica {function}"
+        );
+    }
+    fs::remove_dir_all(directory).expect("pulizia log sintetico");
+}

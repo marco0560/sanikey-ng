@@ -1077,7 +1077,10 @@ fn collect_files_recursive(root: &Path, directory: &Path, files: &mut Vec<PathBu
             "output": {
                 "paths_added": paths_added,
                 "files_length_after": files.len(),
-                "errors": errors,
+                "errors": errors
+                    .iter()
+                    .map(|error| trace_sensitive_text(error).to_json())
+                    .collect::<Vec<_>>(),
             },
         })));
     }

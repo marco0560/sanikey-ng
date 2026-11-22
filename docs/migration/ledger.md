@@ -305,6 +305,10 @@ Un ulteriore lotto verifica parser AIFA, digest e anteprima DICOM e span CLI
 di generazione con fixture sintetiche. La ricevuta documenta i limiti degli
 oracoli e dei rami osservati; il gate completo e l'audit Codira sui file
 supportati sono passati anche per questo lotto.
+Il lotto successivo verifica il ritorno anticipato AIFA e i validatori persona,
+e classifica le stringhe d'errore DICOM nella proiezione Trace. La ricevuta
+riporta i rami non provati e il primo gate fallito durante la modifica del test;
+dopo la correzione `cargo xtask check` e l'audit Codira sono passati.
 Un lotto successivo integra l'input della fingerprint AIFA, il viewer DICOM
 assente e i messaggi CLI di paziente assente o disabilitato e avanzamento;
 la ricevuta distingue i casi ancora non provati. `cargo xtask check` e audit

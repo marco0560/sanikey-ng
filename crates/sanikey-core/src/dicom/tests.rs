@@ -981,7 +981,7 @@ fn collect_files_trace_records_file_as_directory_read_error() {
     );
     assert_eq!(
         recursive_exit["result"]["value"]["output"]["errors"],
-        serde_json::json!([expected_error])
+        serde_json::json!([crate::logging::trace_sensitive_text(&expected_error).to_json()])
     );
 }
 
