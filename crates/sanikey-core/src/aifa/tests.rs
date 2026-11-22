@@ -1326,6 +1326,158 @@ fn finds_cached_leaflet_files_for_offline_use() {
 }
 
 #[test]
+fn leaflet_dates_and_cached_documents_trace_inputs_results_and_children() {
+    let directory = temporary_directory();
+    let build_root = directory.join("build");
+    let manifest_path = build_root
+        .join("manifests")
+        .join("medication-leaflets.json");
+    let manifest = json!({
+        "downloaded_at": {
+            "drug-trace": "2026-02-03",
+            "invalid-date": 42,
+        }
+    });
+    let manifest_content = serde_json::to_vec_pretty(&manifest).expect("manifest valido");
+    fs::create_dir_all(manifest_path.parent().unwrap()).expect("directory manifest sintetico");
+    fs::write(&manifest_path, &manifest_content).expect("manifest scritto");
+
+    let medication_id = "drug-trace";
+    let cache_directory = build_root.join("medication-leaflets").join(medication_id);
+    fs::create_dir_all(&cache_directory).expect("directory cache sintetica");
+    let leaflet_path = cache_directory.join("foglio-illustrativo.pdf");
+    let rcp_path = cache_directory.join("rcp.pdf");
+    fs::write(&leaflet_path, b"%PDF-synthetic-fi").expect("FI sintetico");
+    fs::write(&rcp_path, b"%PDF-synthetic-rcp").expect("RCP sintetico");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let (dates, documents) = session.scoped(|| {
+        (
+            leaflet_download_dates(&build_root),
+            local_leaflet_documents(&build_root, medication_id),
+        )
+    });
+    assert_eq!(
+        dates,
+        [(medication_id.to_owned(), "2026-02-03".to_owned())].into()
+    );
+    assert_eq!(
+        documents.leaflet_pdf.as_deref(),
+        Some(leaflet_path.as_path())
+    );
+    assert_eq!(documents.rcp_pdf.as_deref(), Some(rcp_path.as_path()));
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let (dates_entry, dates_exit) = assert_trace_span(&records, "aifa::leaflet_download_dates");
+    assert_eq!(
+        dates_entry.get("parent_call_id"),
+        Some(&Value::Null),
+        "il wrapper date è una radice Trace"
+    );
+    assert_eq!(
+        dates_entry["arguments"],
+        json!([
+            {"name":"build_root", "content":TraceValue::path(&build_root).to_json()},
+            {"name":"manifest_path", "content":TraceValue::path(&manifest_path).to_json()},
+        ])
+    );
+    let dates_projection = super::trace_json_value(&json!({medication_id:"2026-02-03"})).to_json();
+    assert_eq!(dates_exit["result"]["value"]["result"], dates_projection);
+    let dates_id = dates_entry["call_id"]
+        .as_u64()
+        .expect("call_id wrapper date");
+    let date_impl_entries = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::leaflet_download_dates_impl"
+                && record["parent_call_id"].as_u64() == Some(dates_id)
+        })
+        .count();
+    assert_eq!(date_impl_entries, 1, "unica impl date figlia del wrapper");
+    let (date_impl_entry, date_impl_exit) =
+        child_trace_span(&records, "aifa::leaflet_download_dates_impl", dates_id);
+    assert_eq!(
+        date_impl_entry["arguments"],
+        json!([
+            {"name":"manifest_path", "content":TraceValue::path(&manifest_path).to_json()},
+            {"name":"manifest_content", "content":trace_sensitive_text(std::str::from_utf8(&manifest_content).unwrap()).to_json()},
+        ])
+    );
+    assert_eq!(
+        date_impl_exit["result"]["value"]["result"],
+        dates_projection
+    );
+    assert_ne!(dates_id, date_impl_entry["call_id"].as_u64().unwrap());
+
+    let (documents_entry, documents_exit) =
+        assert_trace_span(&records, "aifa::local_leaflet_documents");
+    assert_eq!(
+        documents_entry.get("parent_call_id"),
+        Some(&Value::Null),
+        "il wrapper cache è una radice Trace"
+    );
+    assert_eq!(
+        documents_entry["arguments"],
+        json!([
+            {"name":"build_root", "content":TraceValue::path(&build_root).to_json()},
+            {"name":"medication_id", "content":trace_sensitive_text(medication_id).to_json()},
+        ])
+    );
+    let documents_projection = TraceValue::Data(json!({
+        "leaflet_pdf": TraceValue::path(&leaflet_path).to_json(),
+        "rcp_pdf": TraceValue::path(&rcp_path).to_json(),
+    }))
+    .to_json();
+    assert_eq!(
+        documents_exit["result"]["value"]["result"],
+        documents_projection
+    );
+    let documents_id = documents_entry["call_id"]
+        .as_u64()
+        .expect("call_id wrapper cache");
+    let document_impl_entries = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::local_leaflet_documents_impl"
+                && record["parent_call_id"].as_u64() == Some(documents_id)
+        })
+        .count();
+    assert_eq!(
+        document_impl_entries, 1,
+        "unica impl cache figlia del wrapper"
+    );
+    let (document_impl_entry, document_impl_exit) =
+        child_trace_span(&records, "aifa::local_leaflet_documents_impl", documents_id);
+    assert_eq!(
+        document_impl_entry["arguments"],
+        documents_entry["arguments"]
+    );
+    assert_eq!(
+        document_impl_exit["result"]["value"]["result"],
+        documents_projection
+    );
+    assert_ne!(
+        documents_id,
+        document_impl_entry["call_id"].as_u64().unwrap()
+    );
+
+    fs::remove_dir_all(directory).expect("pulizia fixture sintetica");
+}
+
+#[test]
 fn distinguishes_unavailable_service_from_empty_catalog_response() {
     let medication = Medication {
         id: "drug-a".into(),

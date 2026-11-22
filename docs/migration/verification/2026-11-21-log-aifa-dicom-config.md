@@ -165,3 +165,16 @@ e la lista invariata. Restano fuori gli errori di iterazione e di `file_type`.
 Gli helper CLI di parsing registrano stato precedente, argomenti rappresentabili
 e messaggi di errore nei casi verificati; le funzioni mantengono gli stessi
 risultati operativi.
+
+## Cache AIFA e riconoscimento DICOM
+
+Un test offline verifica a Trace date del manifest e percorsi FI/RCP nella
+cache, con input, risultati e span correlate dei wrapper e delle rispettive
+implementazioni. Non verifica a Trace manifest assente o illeggibile né PDF
+mancanti o non validi.
+
+Un test sintetico del riconoscimento DICOM verifica file valido, assente,
+troppo corto e con marker errato, insieme a input e risultato registrati.
+Non esercita errori di seek o di permesso; il controllo del parent accetta
+anche una chiave assente. I record delle closure e macro sono verificati nel
+contesto della funzione proprietaria, non come span autonome.

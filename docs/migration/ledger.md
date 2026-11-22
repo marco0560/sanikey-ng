@@ -297,6 +297,10 @@ distingue le span del wrapper e della seam JSON AIFA. La
 [ricevuta AIFA, DICOM e configurazione](verification/2026-11-21-log-aifa-dicom-config.md)
 documenta le fixture e i limiti: niente servizio AIFA, dati clinici o dispositivi
 reali; il successo del wrapper AIFA tramite trasporto reale non è dimostrato.
+Un successivo lotto verifica la cache FI/RCP e il riconoscimento di file DICOM
+con fixture sintetiche, registrando nel censimento 13 elementi nel rispettivo
+contesto; la ricevuta precisa i rami non esercitati. `cargo xtask check` e
+l'audit Codira sui file supportati sono passati; 12 asset non sono indicizzati.
 Il gate `cargo xtask check` è passato con 374 test core e due ignorati;
 l'audit Codira non rileva documentazione mancante nei file supportati.
 Il lotto successivo aggiunge prove di span per ricerca/dizionario, catalogo

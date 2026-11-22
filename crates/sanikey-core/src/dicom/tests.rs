@@ -1925,6 +1925,55 @@ fn synthetic_trace_records_complete_dicom_helper_calls() {
 }
 
 #[test]
+fn is_dicom_instance_path_traces_success_missing_and_invalid_markers() {
+    let temp = TempDir::new();
+    let valid_path = temp.path().join("valid.dcm");
+    let mut valid_bytes = vec![0; 128];
+    valid_bytes.extend_from_slice(b"DICM");
+    fs::write(&valid_path, valid_bytes).expect("preambolo DICOM sintetico");
+
+    let missing_path = temp.path().join("missing.dcm");
+    let short_path = temp.path().join("short.dcm");
+    fs::write(&short_path, vec![0; 131]).expect("file DICOM corto sintetico");
+    let invalid_marker_path = temp.path().join("invalid-marker.dcm");
+    let mut invalid_marker_bytes = vec![0; 128];
+    invalid_marker_bytes.extend_from_slice(b"NOPE");
+    fs::write(&invalid_marker_path, invalid_marker_bytes).expect("marker DICOM errato sintetico");
+
+    for (path, expected_return, expected_marker) in [
+        (&valid_path, true, Some(vec![68, 73, 67, 77])),
+        (&missing_path, false, None),
+        (&short_path, false, None),
+        (&invalid_marker_path, false, Some(vec![78, 79, 80, 69])),
+    ] {
+        let (result, _, records) = traced(&temp, || super::is_dicom_instance_path(path));
+        assert_eq!(result, expected_return, "risultato per {}", path.display());
+
+        let (enter, exit) = function_span(&records, "dicom::is_dicom_instance_path");
+        let call_id = enter["call_id"]
+            .as_u64()
+            .expect("call_id is_dicom_instance_path numerico");
+        assert_eq!(enter["parent_call_id"], Value::Null);
+        assert_eq!(enter["arguments"].as_array().unwrap().len(), 1);
+        assert_eq!(enter["arguments"][0]["name"], "path");
+        assert_path_content(&enter["arguments"][0]["content"], path);
+        assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+        assert_eq!(
+            exit["result"]["value"],
+            serde_json::json!({
+                "return": expected_return,
+                "output": {
+                    "preamble_marker": expected_marker,
+                    "is_dicom": expected_return,
+                }
+            }),
+            "risultato Trace per {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
     use crate::logging::{Component, Level, Session};
 
