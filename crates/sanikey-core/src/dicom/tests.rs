@@ -1533,13 +1533,61 @@ fn trace_redacts_secret_in_preview_warning_without_changing_the_warning() {
     let warning = &previews[0].warnings[0];
     assert!(warning.contains(secret));
 
-    let (_, exit) = function_span(&records, "dicom::generate_dicom_previews");
+    let (preview_entry, exit) = function_span(&records, "dicom::generate_dicom_previews");
+    let preview_call_id = preview_entry["call_id"]
+        .as_u64()
+        .expect("call_id generate_dicom_previews numerico");
     let trace_warning = exit["result"]["value"]["output"]["value"][0]["warnings"][0]
         .as_str()
         .expect("warning proiettato in Trace");
     assert!(trace_warning.contains("[secret_omitted]"));
     assert!(!trace_warning.contains(secret));
     assert!(!log.contains(secret));
+
+    let (decoder_entry, decoder_exit) = function_span(&records, "dicom::pixel_decoder_boundary");
+    let decoder_call_id = decoder_entry["call_id"]
+        .as_u64()
+        .expect("call_id pixel_decoder_boundary numerico");
+    assert_eq!(
+        decoder_entry["parent_call_id"].as_u64(),
+        Some(preview_call_id)
+    );
+    assert_eq!(decoder_exit["call_id"].as_u64(), Some(decoder_call_id));
+    assert_eq!(
+        decoder_entry["arguments"],
+        serde_json::json!([
+            {
+                "name":"source_path",
+                "content":TraceValue::Secret.to_json(),
+            },
+            {
+                "name":"study_id",
+                "content":TraceValue::data(studies[0].study_id.as_str()).to_json(),
+            },
+            {
+                "name":"pixel_data",
+                "content":TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json(),
+            },
+            {
+                "name":"decoded_image_bytes",
+                "content":TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json(),
+            },
+            {"name":"jpeg_quality", "content":TraceValue::data(95).to_json()},
+        ])
+    );
+    let decoder_result = &decoder_exit["result"]["value"];
+    assert_eq!(decoder_result["return"]["kind"], "data");
+    assert!(
+        decoder_result["return"]["value"]["value"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty())
+    );
+    assert_eq!(decoder_result["output"]["preview_path"], Value::Null);
+    assert_eq!(decoder_result["output"]["dimensions"], Value::Null);
+    assert_eq!(
+        decoder_result["output"]["jpeg_bytes"],
+        TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json()
+    );
 }
 
 #[test]
@@ -2202,6 +2250,91 @@ fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
                     .iter()
                     .any(|preview| preview["instance_count"] == 1)
             );
+
+            let decoder_entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "dicom::pixel_decoder_boundary"
+                })
+                .collect();
+            assert_eq!(
+                decoder_entries.len(),
+                previews
+                    .iter()
+                    .map(|preview| preview.instance_count)
+                    .sum::<usize>()
+            );
+            for decoder_entry in decoder_entries {
+                let decoder_call_id = decoder_entry["call_id"]
+                    .as_u64()
+                    .expect("call_id pixel_decoder_boundary numerico");
+                assert_eq!(
+                    decoder_entry["parent_call_id"].as_u64(),
+                    Some(previews_call_id)
+                );
+                let decoder_exits: Vec<_> = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == "dicom::pixel_decoder_boundary"
+                            && record["call_id"].as_u64() == Some(decoder_call_id)
+                    })
+                    .collect();
+                assert_eq!(decoder_exits.len(), 1);
+                let decoder_exit = decoder_exits[0];
+                assert_eq!(decoder_exit["outcome"], "returned");
+                assert!(decoder_exit["duration_ms"].as_u64().is_some());
+                assert_eq!(decoder_exit["call_id"].as_u64(), Some(decoder_call_id));
+
+                let decoder_args = decoder_entry["arguments"].as_array().unwrap();
+                assert_eq!(decoder_args.len(), 5);
+                assert_eq!(decoder_args[0]["name"], "source_path");
+                assert_eq!(
+                    decoder_args[0]["content"],
+                    TraceValue::path(&instance.path).to_json()
+                );
+                assert_eq!(decoder_args[1]["name"], "study_id");
+                let study_id = decoder_args[1]["content"]["value"].as_str().unwrap();
+                assert!(studies.iter().any(|study| study.study_id == study_id));
+                assert_eq!(
+                    decoder_args[1]["content"],
+                    TraceValue::data(study_id).to_json()
+                );
+                assert_eq!(decoder_args[2]["name"], "pixel_data");
+                assert_eq!(
+                    decoder_args[2]["content"],
+                    TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json()
+                );
+                assert_eq!(decoder_args[3]["name"], "decoded_image_bytes");
+                assert_eq!(
+                    decoder_args[3]["content"],
+                    TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json()
+                );
+                assert_eq!(decoder_args[4]["name"], "jpeg_quality");
+                assert_eq!(decoder_args[4]["content"], TraceValue::data(95).to_json());
+
+                let decoder_result = &decoder_exit["result"]["value"];
+                assert_eq!(decoder_result["return"], "ok");
+                let preview_path = config
+                    .local_build
+                    .join("dicom-previews")
+                    .join(study_id)
+                    .join("00001.jpg");
+                assert_eq!(
+                    decoder_result["output"]["preview_path"],
+                    TraceValue::path(&preview_path).to_json()
+                );
+                assert!(preview_path.is_file());
+                assert_eq!(
+                    decoder_result["output"]["dimensions"],
+                    serde_json::json!([2, 2])
+                );
+                assert_eq!(
+                    decoder_result["output"]["jpeg_bytes"],
+                    TraceValue::Omitted(crate::logging::TraceOmission::ExternalComponent).to_json()
+                );
+            }
 
             assert!(log.contains("dicom::catalog_dicom_studies"));
             assert!(log.contains("dicom::studies_from_dicomdir"));

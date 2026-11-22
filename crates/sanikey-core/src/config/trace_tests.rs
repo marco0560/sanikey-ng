@@ -402,6 +402,162 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
 }
 
 #[test]
+fn ui_parser_trace_records_overrides_inheritance_and_validation_error() {
+    use crate::operation::OperationError;
+
+    let directory = trace_directory();
+    let base_dir = directory.join("config");
+    fs::create_dir_all(&base_dir).expect("directory UI sintetica");
+    let inherited_image = base_dir.join("inherited.png");
+    let overridden_image = base_dir.join("override.png");
+    fs::write(&inherited_image, b"synthetic inherited image").expect("immagine ereditata");
+    fs::write(&overridden_image, b"synthetic override image").expect("immagine override");
+
+    let base = UiConfig {
+        accent_color: "#112233".to_owned(),
+        density: "compact".to_owned(),
+        default_tab: "timeline".to_owned(),
+        timeline_order: "asc".to_owned(),
+        document_link_mode: "usb-relative".to_owned(),
+        subtitle: "Sottotitolo base sintetico".to_owned(),
+        background_image: Some(inherited_image),
+        background_opacity: 0.4,
+    };
+    let context = "[trace.ui.override]";
+    let valid_value: toml::Value = toml::from_str(
+        r##"accent_color = "#AABBCC"
+background_image = "override.png"
+background_opacity = 0.75
+density = "comfortable"
+subtitle = "Sottotitolo override sintetico""##,
+    )
+    .expect("sezione UI valida sintetica");
+    let invalid_context = "[trace.ui.invalid]";
+    let invalid_value: toml::Value = toml::from_str("background_opacity = 1.5")
+        .expect("sezione UI invalida sintatticamente valida");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let valid_result =
+        session.scoped(|| super::sections::parse_ui(&valid_value, context, &base_dir, Some(&base)));
+    let expected = UiConfig {
+        accent_color: "#aabbcc".to_owned(),
+        density: "comfortable".to_owned(),
+        default_tab: "timeline".to_owned(),
+        timeline_order: "asc".to_owned(),
+        document_link_mode: "usb-relative".to_owned(),
+        subtitle: "Sottotitolo override sintetico".to_owned(),
+        background_image: Some(overridden_image.clone()),
+        background_opacity: 0.75,
+    };
+    assert_eq!(valid_result.as_ref().expect("UI valida"), &expected);
+
+    let invalid_result = session.scoped(|| {
+        super::sections::parse_ui(&invalid_value, invalid_context, &base_dir, Some(&base))
+    });
+    assert!(invalid_result.is_err());
+    assert!(
+        invalid_result
+            .as_ref()
+            .expect_err("opacità oltre il limite")
+            .message()
+            .contains("deve essere tra 0 e 1")
+    );
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let path_value = |path: &Path| crate::logging::TraceValue::path(path).to_json();
+    let arguments = |value: &toml::Value, call_context: &str| {
+        json!([
+            {"name":"context", "content":super::trace::trace_debug(&call_context).to_json()},
+            {"name":"base", "content":super::trace::trace_debug(&Some(&base)).to_json()},
+            {"name":"base_dir", "content":path_value(&base_dir)},
+            {"name":"value", "content":crate::logging::trace_toml_value(value).to_json()},
+            {"name":"base_ui_native_paths", "content":super::trace::trace_optional_ui_paths(Some(&base)).to_json()},
+        ])
+    };
+    let assert_span = |expected_arguments: Value, parent: Option<u64>| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "config::parse_ui"
+                    && record["arguments"] == expected_arguments
+                    && match parent {
+                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
+                        None => record.get("parent_call_id") == Some(&Value::Null),
+                    }
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "entry parse_ui univoca");
+        let call_id = entries[0]["call_id"]
+            .as_u64()
+            .expect("call_id parse_ui numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "config::parse_ui"
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit parse_ui correlata");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        (call_id, exits[0]["result"].clone())
+    };
+
+    let (valid_id, valid_trace_result) = assert_span(arguments(&valid_value, context), None);
+    assert_eq!(
+        valid_trace_result["value"]["format"], "rust_debug",
+        "success trace result format"
+    );
+    assert_eq!(
+        valid_trace_result["value"]["value"],
+        format!("{:#?}", Ok::<_, OperationError>(expected.clone()))
+    );
+    assert_eq!(
+        valid_trace_result["value"]["native_paths"],
+        json!({
+            "kind":"data",
+            "value":{
+                "kind":"data",
+                "value":[{"name":"background_image", "path":path_value(&overridden_image)}],
+            },
+        })
+    );
+
+    let (invalid_id, invalid_trace_result) =
+        assert_span(arguments(&invalid_value, invalid_context), None);
+    assert_ne!(valid_id, invalid_id, "call_id distinti");
+    assert_eq!(invalid_trace_result["value"]["format"], "rust_debug");
+    assert!(
+        invalid_trace_result["value"]["value"]
+            .as_str()
+            .is_some_and(
+                |debug| debug.starts_with("Err(") && debug.contains("deve essere tra 0 e 1")
+            )
+    );
+    assert_eq!(
+        invalid_trace_result["value"]["native_paths"],
+        json!({"kind":"data", "value":{"state":"error", "paths":[]}})
+    );
+
+    fs::remove_dir_all(directory).expect("rimozione fixture UI sintetica");
+}
+
+#[test]
 fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
     let directory = trace_directory();
     fs::create_dir_all(&directory).expect("fixture config sintetica");

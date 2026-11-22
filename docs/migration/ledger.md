@@ -309,6 +309,9 @@ Il lotto successivo verifica il ritorno anticipato AIFA e i validatori persona,
 e classifica le stringhe d'errore DICOM nella proiezione Trace. La ricevuta
 riporta i rami non provati e il primo gate fallito durante la modifica del test;
 dopo la correzione `cargo xtask check` e l'audit Codira sono passati.
+Il lotto successivo verifica la proiezione candidati AIFA, il parser UI e la
+span del decoder DICOM con fixture sintetiche; la ricevuta descrive i limiti.
+`cargo xtask check` e audit Codira sui file supportati sono passati.
 Un lotto successivo integra l'input della fingerprint AIFA, il viewer DICOM
 assente e i messaggi CLI di paziente assente o disabilitato e avanzamento;
 la ricevuta distingue i casi ancora non provati. `cargo xtask check` e audit

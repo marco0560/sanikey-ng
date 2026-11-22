@@ -4122,3 +4122,104 @@ fn trace_aifa_call_closes_nested_spans_on_payload_early_return() {
     }
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
 }
+
+#[test]
+fn aifa_candidate_trace_projections_preserve_fields_and_search_buckets() {
+    let exact = AifaCandidate {
+        title: "Farmaco esatto sintetico".into(),
+        codice_sis: "123".into(),
+        aic6: "1123".into(),
+        active_ingredients: vec!["Principio attivo A".into(), "Principio attivo B".into()],
+        form: Some("capsule".into()),
+        strength: Some("10 mg".into()),
+        company: Some("Azienda Alfa".into()),
+        atc: vec!["A01AA".into()],
+        routes: vec!["orale".into()],
+        packages: vec!["confezione da 20".into()],
+        mismatches: Vec::new(),
+    };
+    let review = AifaCandidate {
+        title: "Farmaco da rivedere sintetico".into(),
+        codice_sis: "456".into(),
+        aic6: "1456".into(),
+        active_ingredients: vec!["Principio attivo diverso".into()],
+        form: Some("compresse".into()),
+        strength: Some("25 mg".into()),
+        company: Some("Azienda Beta".into()),
+        atc: vec!["B02BC".into()],
+        routes: vec!["orale".into(), "topica".into()],
+        packages: vec!["scatola da 10".into(), "scatola da 30".into()],
+        mismatches: vec!["principio attivo".into(), "forma".into()],
+    };
+    let search = AifaCandidateSearch {
+        exact: vec![exact.clone()],
+        review: vec![review.clone()],
+        all_candidates: vec![review.clone(), exact.clone()],
+    };
+
+    let exact_projection = json!({
+        "kind":"data",
+        "value":{
+            "title":"Farmaco esatto sintetico",
+            "codice_sis":"123",
+            "aic6":"1123",
+            "active_ingredients":["Principio attivo A", "Principio attivo B"],
+            "form":"capsule",
+            "strength":"10 mg",
+            "company":"Azienda Alfa",
+            "atc":["A01AA"],
+            "routes":["orale"],
+            "packages":["confezione da 20"],
+            "mismatches":[],
+        }
+    });
+    let review_projection = json!({
+        "kind":"data",
+        "value":{
+            "title":"Farmaco da rivedere sintetico",
+            "codice_sis":"456",
+            "aic6":"1456",
+            "active_ingredients":["Principio attivo diverso"],
+            "form":"compresse",
+            "strength":"25 mg",
+            "company":"Azienda Beta",
+            "atc":["B02BC"],
+            "routes":["orale", "topica"],
+            "packages":["scatola da 10", "scatola da 30"],
+            "mismatches":["principio attivo", "forma"],
+        }
+    });
+    let exact_bucket = json!({
+        "kind":"data",
+        "value":[exact_projection.clone()],
+    });
+    let review_bucket = json!({
+        "kind":"data",
+        "value":[review_projection.clone()],
+    });
+    let all_candidates_bucket = json!({
+        "kind":"data",
+        "value":[review_projection.clone(), exact_projection.clone()],
+    });
+
+    assert_eq!(super::trace_candidate(&exact).to_json(), exact_projection);
+    assert_eq!(super::trace_candidate(&review).to_json(), review_projection);
+    assert_eq!(
+        super::trace_candidates(&[exact.clone(), review.clone()]).to_json(),
+        json!({
+            "kind":"data",
+            "value":[exact_projection, review_projection],
+        })
+    );
+    assert_eq!(
+        super::trace_search_result(&Some(search)).to_json(),
+        json!({
+            "kind":"data",
+            "value":{
+                "exact":exact_bucket,
+                "review":review_bucket,
+                "all_candidates":all_candidates_bucket,
+            }
+        })
+    );
+}

@@ -232,3 +232,17 @@ percorso con valore sensibile; l'atteso riusa il proiettore di produzione.
 Un primo `cargo xtask check` è fallito sul test di configurazione in modifica:
 un'asserzione USB era stata collocata nel blocco del validatore duplicati.
 Corretta l'asserzione, la suite core e il gate completo sono passati.
+
+## Proiezione candidati, UI e decoder
+
+Un test offline confronta con JSON scritto a mano la proiezione dei candidati
+AIFA e dei gruppi exact, review e all_candidates. I proiettori non hanno span
+autonome; la prova verifica forma e valori, non parent o durata.
+
+La configurazione UI è verificata a Trace per override, ereditarietà ed errore
+di opacità. Alcuni valori attesi riusano i serializer di produzione; restano
+fuori path non UTF-8, errori di path e altri validator.
+
+La span manuale del decoder DICOM è verificata per successo e file sintetico
+senza pixel. Non sono qualificati altri codec o dati clinici; il test errore
+controlla un messaggio non vuoto, non il suo contenuto esatto.
