@@ -201,3 +201,17 @@ ma non altre cause di errore I/O né tutti i marker di sorgenti esterne.
 Per `build-patient` fixture sintetiche verificano i messaggi per paziente
 assente e disabilitato e l'avviso di avanzamento effettivamente emesso, oltre
 alle span correlate. Non coprono tutti gli errori operativi della build.
+
+## Query AIFA, media DICOM e risultato CLI
+
+Una ricerca AIFA simulata verifica la codifica della query con spazi,
+punteggiatura e UTF-8, e la span correlata; non interroga il servizio remoto.
+La preparazione media e le anteprime DICOM sono verificate anche nel percorso
+di successo con una fixture sintetica, senza qualificare altri codec o dati
+clinici reali. L'output Trace atteso riusa i proiettori di produzione, mentre
+conteggi e presenza di istanze sono controllati separatamente.
+
+Il formatter CLI registra a Trace tutti i campi rappresentabili del risultato
+di build; il testo visibile resta invariato. Il test controlla output, input e
+span figlie; alcuni valori attesi riusano il redattore di produzione. Non sono
+coperti i path non UTF-8 né il ramo di avviso sui duplicati.

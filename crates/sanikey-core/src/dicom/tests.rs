@@ -2142,6 +2142,67 @@ fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
 
         let log = fs::read_to_string(log_path).expect("log sintetico");
         if level == Level::Trace {
+            let records: Vec<Value> = log
+                .lines()
+                .map(|record| serde_json::from_str(record).expect("record JSON valido"))
+                .collect();
+            let person_trace =
+                crate::logging::trace_sensitive_text(&format!("{config:#?}")).to_json();
+            let person_paths_trace = super::trace_person_paths(&config).to_json();
+            let studies_trace = super::trace_studies(&studies).to_json();
+
+            let (media_entry, media_exit) = function_span(&records, "dicom::prepare_dicom_media");
+            let media_call_id = media_entry["call_id"]
+                .as_u64()
+                .expect("call_id prepare_dicom_media numerico");
+            assert_eq!(media_entry["parent_call_id"], Value::Null);
+            assert_eq!(
+                media_entry["arguments"],
+                serde_json::json!([
+                    {"name":"person", "content":person_trace},
+                    {"name":"person_paths", "content":person_paths_trace},
+                    {"name":"studies", "content":studies_trace},
+                ])
+            );
+            assert_eq!(media_exit["call_id"].as_u64(), Some(media_call_id));
+            assert_eq!(
+                media_exit["result"]["value"]["output"],
+                super::trace_media(&media).to_json()
+            );
+            let media_output = &media_exit["result"]["value"]["output"]["value"];
+            assert_eq!(media_output.as_array().unwrap().len(), 1);
+            assert_eq!(media_output[0]["value"]["instance_count"], 1);
+
+            let (previews_entry, previews_exit) =
+                function_span(&records, "dicom::generate_dicom_previews");
+            let previews_call_id = previews_entry["call_id"]
+                .as_u64()
+                .expect("call_id generate_dicom_previews numerico");
+            assert_ne!(media_call_id, previews_call_id);
+            assert_eq!(previews_entry["parent_call_id"], Value::Null);
+            assert_eq!(
+                previews_entry["arguments"],
+                serde_json::json!([
+                    {"name":"person", "content":person_trace},
+                    {"name":"person_paths", "content":person_paths_trace},
+                    {"name":"studies", "content":studies_trace},
+                ])
+            );
+            assert_eq!(previews_exit["call_id"].as_u64(), Some(previews_call_id));
+            assert_eq!(
+                previews_exit["result"]["value"]["output"],
+                super::trace_previews(&previews).to_json()
+            );
+            let previews_output = &previews_exit["result"]["value"]["output"]["value"];
+            assert_eq!(previews_output.as_array().unwrap().len(), previews.len());
+            assert!(
+                previews_output
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|preview| preview["instance_count"] == 1)
+            );
+
             assert!(log.contains("dicom::catalog_dicom_studies"));
             assert!(log.contains("dicom::studies_from_dicomdir"));
             assert!(log.contains("directory_record_sequence"));

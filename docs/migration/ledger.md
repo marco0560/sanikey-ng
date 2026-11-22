@@ -309,6 +309,10 @@ Un lotto successivo integra l'input della fingerprint AIFA, il viewer DICOM
 assente e i messaggi CLI di paziente assente o disabilitato e avanzamento;
 la ricevuta distingue i casi ancora non provati. `cargo xtask check` e audit
 Codira sui file supportati sono passati anche per queste fixture sintetiche.
+Un ulteriore lotto completa la proiezione Trace del risultato di build CLI e
+verifica query AIFA codificate e successo dei wrapper media DICOM sintetici;
+la ricevuta riporta i limiti. `cargo xtask check` e audit Codira sui file
+supportati sono passati anche per questo lotto.
 Il gate `cargo xtask check` è passato con 374 test core e due ignorati;
 l'audit Codira non rileva documentazione mancante nei file supportati.
 Il lotto successivo aggiunge prove di span per ricerca/dizionario, catalogo

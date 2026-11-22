@@ -907,7 +907,52 @@ fn format_build_result(result: &PatientBuildResult) -> String {
         || {
             vec![
                 TraceField::new("person_id", trace_text(&result.patient_id)),
+                TraceField::new("build_root", TraceValue::path(&result.build_root)),
+                TraceField::new(
+                    "counts",
+                    TraceValue::record(&[
+                        TraceField::new(
+                            "documents",
+                            TraceValue::data(result.counts.documents as u64),
+                        ),
+                        TraceField::new(
+                            "derived_documents",
+                            TraceValue::data(result.counts.derived_documents as u64),
+                        ),
+                        TraceField::new(
+                            "dicom_instances",
+                            TraceValue::data(result.counts.dicom_instances as u64),
+                        ),
+                        TraceField::new(
+                            "total_records",
+                            TraceValue::data(result.counts.total_records as u64),
+                        ),
+                        TraceField::new(
+                            "extracted_documents",
+                            TraceValue::data(result.counts.extracted_documents as u64),
+                        ),
+                        TraceField::new(
+                            "cached_documents",
+                            TraceValue::data(result.counts.cached_documents as u64),
+                        ),
+                    ]),
+                ),
+                TraceField::new("duplicates", TraceValue::data(result.duplicates as u64)),
                 TraceField::new("warning_count", TraceValue::data(result.warnings as u64)),
+                TraceField::new(
+                    "warning_messages",
+                    TraceValue::record(
+                        &result
+                            .warning_messages
+                            .iter()
+                            .map(|warning| TraceField::new("warning", trace_text(warning)))
+                            .collect::<Vec<_>>(),
+                    ),
+                ),
+                TraceField::new("database", TraceValue::path(&result.database)),
+                TraceField::new("manifest", TraceValue::path(&result.manifest)),
+                TraceField::new("checksums", TraceValue::path(&result.checksums)),
+                TraceField::new("report", TraceValue::path(&result.report)),
             ]
         },
         || {
@@ -2173,6 +2218,178 @@ mod tests {
         assert!(!log.contains(secret));
         assert!(log.contains("secret_omitted"));
         assert!(log.contains("cli::format_build_result"));
+    }
+
+    #[test]
+    fn trace_format_build_result_records_complete_input_and_helper_results() {
+        let temp = TestDirectory::new();
+        let secret = "SECRET-SYNTHETIC-FORMAT-WARNING";
+        let warning = format!("PDF sintetico api_key={secret}");
+        let result = PatientBuildResult {
+            patient_id: "synthetic-person".to_owned(),
+            build_root: temp.0.join("synthetic-build"),
+            counts: sanikey_core::build::BuildCounts {
+                documents: 7,
+                derived_documents: 2,
+                dicom_instances: 3,
+                total_records: 12,
+                extracted_documents: 5,
+                cached_documents: 4,
+            },
+            duplicates: 1,
+            warnings: 2,
+            warning_messages: vec![warning.clone(), "avviso sintetico non mostrato".to_owned()],
+            database: temp.0.join("synthetic-build/database.sqlite"),
+            manifest: temp.0.join("synthetic-build/manifest.json"),
+            checksums: temp.0.join("synthetic-build/checksums.json"),
+            report: temp.0.join("synthetic-build/report.json"),
+        };
+        let expected_output = format!(
+            "paziente=synthetic-person stato=ok\n\
+             documenti=7 duplicati=1 avvisi=2\n\
+             documenti_derivati=2 istanze_dicom=3 record_totali=12\n\
+             documenti_estratti=5 documenti_cached=4\n\
+             build_root={}\n\
+             database={}\n\
+             manifest={}\n\
+             checksums={}\n\
+             report={}\n\
+             AVVISO: {warning}\n\
+             Avvisi=vedi report\n",
+            result.build_root.display(),
+            result.database.display(),
+            result.manifest.display(),
+            result.checksums.display(),
+            result.report.display(),
+        );
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+
+        let output = session.scoped(|| format_build_result(&result));
+        assert_eq!(output, expected_output);
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+
+        let log = fs::read_to_string(log_path).expect("log Trace leggibile");
+        assert!(!log.contains(secret), "il segreto non deve entrare nel log");
+        let records: Vec<Value> = log
+            .lines()
+            .map(|record| serde_json::from_str(record).expect("record JSON valido"))
+            .collect();
+        let assert_span = |function: &str,
+                           expected_arguments: Value,
+                           expected_result: Value,
+                           parent: Option<u64>| {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == function
+                        && record["arguments"] == expected_arguments
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "entry univoca {function}");
+            let entry = entries[0];
+            match parent {
+                Some(parent_id) => {
+                    assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id))
+                }
+                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+            }
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "exit correlata {function}#{call_id}");
+            assert_eq!(exits[0]["outcome"], "returned");
+            assert!(exits[0]["duration_ms"].as_u64().is_some());
+            assert_eq!(exits[0]["result"], expected_result);
+            call_id
+        };
+        let path_value = |path: &Path| {
+            json!({
+                "kind":"data",
+                "value":{"encoding":"utf8", "value":path.display().to_string()},
+            })
+        };
+        let counts_value = json!({
+            "kind":"data",
+            "value":[
+                {"name":"documents", "content":{"kind":"data", "value":7}},
+                {"name":"derived_documents", "content":{"kind":"data", "value":2}},
+                {"name":"dicom_instances", "content":{"kind":"data", "value":3}},
+                {"name":"total_records", "content":{"kind":"data", "value":12}},
+                {"name":"extracted_documents", "content":{"kind":"data", "value":5}},
+                {"name":"cached_documents", "content":{"kind":"data", "value":4}},
+            ],
+        });
+        let format_id = assert_span(
+            "cli::format_build_result",
+            json!([
+                {"name":"person_id", "content":{"kind":"data", "value":"synthetic-person"}},
+                {"name":"build_root", "content":path_value(&result.build_root)},
+                {"name":"counts", "content":counts_value},
+                {"name":"duplicates", "content":{"kind":"data", "value":1}},
+                {"name":"warning_count", "content":{"kind":"data", "value":2}},
+                {"name":"warning_messages", "content":{"kind":"data", "value":[
+                    {"name":"warning", "content":{"kind":"data", "value":"PDF sintetico api_key=[secret_omitted]"}},
+                    {"name":"warning", "content":{"kind":"data", "value":"avviso sintetico non mostrato"}},
+                ]}},
+                {"name":"database", "content":path_value(&result.database)},
+                {"name":"manifest", "content":path_value(&result.manifest)},
+                {"name":"checksums", "content":path_value(&result.checksums)},
+                {"name":"report", "content":path_value(&result.report)},
+            ]),
+            json!({
+                "kind":"data",
+                "value":super::redact_secret_assignments(&expected_output),
+            }),
+            None,
+        );
+
+        for path in [
+            &result.build_root,
+            &result.database,
+            &result.manifest,
+            &result.checksums,
+            &result.report,
+        ] {
+            assert_span(
+                "cli::display_path",
+                json!([{"name":"path", "content":path_value(path)}]),
+                json!({"kind":"data", "value":path.display().to_string()}),
+                Some(format_id),
+            );
+        }
+        let hidden_warning = "avviso sintetico non mostrato";
+        for (message, expected_print) in [(warning.as_str(), true), (hidden_warning, false)] {
+            assert_span(
+                "cli::should_print_build_warning",
+                json!([{
+                    "name":"warning",
+                    "content":{"kind":"data", "value":super::redact_secret_assignments(message)},
+                }]),
+                json!({"kind":"data", "value":expected_print}),
+                Some(format_id),
+            );
+        }
+        assert_span(
+            "cli::relative_text",
+            json!([{
+                "name":"text",
+                "content":{"kind":"data", "value":"PDF sintetico api_key=[secret_omitted]"},
+            }]),
+            json!({"kind":"data", "value":"PDF sintetico api_key=[secret_omitted]"}),
+            Some(format_id),
+        );
     }
 
     #[test]

@@ -2705,7 +2705,8 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
         form: Some("capsule".into()),
         strength_per_unit: Some("10 mg".into()),
     };
-    let query = "Farmaco sintetico";
+    let query = "Farmaco sintetico + città/5%";
+    let encoded_query = "Farmaco+sintetico+%2B+citt%C3%A0%2F5%25";
     let payload = response_with_candidates(vec![candidate(
         "Farmaco sintetico",
         &["Principio attivo"],
@@ -2716,7 +2717,10 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
 
     let (search, payload_has_secret) = session.scoped(|| {
         super::lookup_candidate_search_with_classification(&medication, Some(query), |path| {
-            assert_eq!(path, "formadosaggio/ricerca?query=Farmaco+sintetico&page=0");
+            assert_eq!(
+                path,
+                format!("formadosaggio/ricerca?query={encoded_query}&page=0")
+            );
             Some(payload.clone())
         })
     });
@@ -2773,7 +2777,7 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
         "kind":"data",
         "value":{
             "format":"text_redacted_known_secret_assignments",
-            "value":"Farmaco sintetico"
+        "value":query
         }
     });
     assert_eq!(
@@ -2801,6 +2805,32 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
                 "content":{"kind":"omitted", "reason":"unsupported_type"}
             }
         ])
+    );
+    let encode_entries = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::encode_query"
+                && record["parent_call_id"].as_u64() == Some(impl_call_id)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(encode_entries.len(), 1, "una span encode_query nel lookup");
+    let (encode_entry, encode_exit) =
+        child_trace_span(&records, "aifa::encode_query", impl_call_id);
+    let encode_id = encode_entry["call_id"]
+        .as_u64()
+        .expect("call_id encode_query");
+    assert_ne!(encode_id, impl_call_id);
+    assert_eq!(
+        encode_entry["arguments"],
+        json!([{
+            "name":"value",
+            "content":super::trace_sensitive_text(query).to_json(),
+        }])
+    );
+    assert_eq!(
+        encode_exit["result"]["value"]["result"],
+        super::trace_sensitive_text(encoded_query).to_json()
     );
     let payload_value = json!({"kind":"data", "value":payload});
     for entry in [payload_entry, payload_impl_entry] {
