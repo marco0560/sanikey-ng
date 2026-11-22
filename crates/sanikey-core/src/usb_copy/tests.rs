@@ -4,7 +4,7 @@
 use super::mirror_validated_txt_image_on_linux_volume;
 
 use super::{
-    empty_result, mirror_directory, mirror_validated_txt_image, normalize,
+    absolute_path, empty_result, mirror_directory, mirror_validated_txt_image, normalize,
     reject_symlink_image_root, resolve_path, trace_error, usb_error,
 };
 use crate::config::{
@@ -950,6 +950,83 @@ fn rejects_symlinks_in_source_and_destination() {
     let result = mirror_directory(&source, &target_link, &CancellationToken::default());
     assert!(matches!(result.outcome, OperationOutcome::Failed(_)));
     assert!(read_tree(&external_directory).is_empty());
+}
+
+#[test]
+fn absolute_path_trace_records_absolute_input_and_normalized_result() {
+    use crate::logging::{Component, Level, Session};
+
+    let temp = TestDirectory::new();
+    let input = temp.0.join("synthetic/../usb-target");
+    let expected = temp.0.join("usb-target");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let resolved = session
+        .scoped(|| absolute_path(&input))
+        .expect("path assoluto normalizzato");
+    assert_eq!(resolved, expected);
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter" && record["function"] == "usb_copy::absolute_path"
+        })
+        .collect();
+    assert_eq!(entries.len(), 1, "una entry absolute_path");
+    let entry = entries[0];
+    assert_eq!(
+        entry["arguments"],
+        json!([trace_argument("path", trace_path(&input))])
+    );
+    assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+    let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+    let exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_copy::absolute_path"
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "una exit correlata absolute_path");
+    let exit = exits[0];
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    assert_eq!(
+        exit["result"],
+        json!({
+            "kind":"data",
+            "value":{
+                "output":{
+                    "kind":"data",
+                    "value":{
+                        "path":trace_path(&expected),
+                        "result":{
+                            "kind":"data",
+                            "value":{
+                                "format":"text_redacted_known_secret_assignments",
+                                "value":format!("{expected:#?}"),
+                            },
+                        },
+                    },
+                },
+            },
+        })
+    );
 }
 
 #[test]

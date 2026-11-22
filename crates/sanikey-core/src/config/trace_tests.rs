@@ -167,6 +167,105 @@ fn root_section_trace_records_present_and_missing_values() {
 }
 
 #[test]
+fn default_accounts_path_trace_records_explicit_repository_root() {
+    let directory = trace_directory();
+    fs::create_dir_all(&directory).expect("directory temporanea sintetica");
+    let repo_root = directory.join("synthetic-repository");
+    let expected_path = repo_root.join("config/accounts.toml");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let result = session
+        .scoped(|| super::default_accounts_path(Some(&repo_root)))
+        .expect("percorso account predefinito");
+    assert_eq!(result, expected_path);
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::default_accounts_path"
+        })
+        .collect();
+    assert_eq!(entries.len(), 1, "entry default_accounts_path univoca");
+    let entry = entries[0];
+    assert_eq!(entry["component"], "core");
+    assert_eq!(
+        entry.get("parent_call_id"),
+        Some(&Value::Null),
+        "span radice"
+    );
+    let call_id = entry["call_id"]
+        .as_u64()
+        .expect("call_id default_accounts_path numerico");
+    let arguments = entry["arguments"].as_array().expect("argomenti array");
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments[0]["name"], "repo_root");
+    assert_eq!(arguments[0]["content"]["kind"], "data");
+    assert_eq!(arguments[0]["content"]["value"]["format"], "rust_debug");
+    assert!(
+        arguments[0]["content"]["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains(repo_root.to_str().expect("path UTF-8")))
+    );
+    assert_eq!(arguments[1]["name"], "repo_root_native_path");
+    assert_eq!(arguments[1]["content"]["kind"], "data");
+    assert_eq!(arguments[1]["content"]["value"]["kind"], "data");
+    assert_eq!(
+        arguments[1]["content"]["value"]["value"]["encoding"],
+        "utf8"
+    );
+    assert_eq!(
+        arguments[1]["content"]["value"]["value"]["value"],
+        repo_root.to_str().expect("path UTF-8")
+    );
+
+    let exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "config::default_accounts_path"
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "exit correlata default_accounts_path");
+    let exit = exits[0];
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    assert!(
+        exit["result"]["value"]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Ok(") && value.contains("accounts.toml"))
+    );
+    assert_eq!(
+        exit["result"]["value"]["native_paths"]["value"]["state"],
+        "complete"
+    );
+    assert_eq!(
+        exit["result"]["value"]["native_paths"]["value"]["path"],
+        json!({
+            "kind":"data",
+            "value":{"encoding":"utf8", "value":expected_path.to_str().expect("path UTF-8")},
+        })
+    );
+
+    fs::remove_dir_all(directory).expect("rimozione fixture default_accounts_path");
+}
+
+#[test]
 fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
     let directory = trace_directory();
     let config_directory = directory.join("config");

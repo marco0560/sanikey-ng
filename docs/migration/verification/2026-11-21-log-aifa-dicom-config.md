@@ -295,3 +295,11 @@ chiamata annidata.
 Su Unix, directory temporanea e link simbolico verificano il controllo della
 radice immagine USB e le rispettive span. Non sono provati file radice o un
 volume fisico; il testo completo dell'errore non è confrontato.
+
+## Percorsi predefiniti
+
+Un test verifica il percorso di configurazione predefinito a partire da una
+root esplicita; non copre root assente o errore della directory corrente.
+Un altro verifica la normalizzazione di un percorso USB assoluto sintetico,
+con temporanei assoluti nel gate; non verifica separatamente la span `normalize`
+né il caso di `TMPDIR` relativa.
