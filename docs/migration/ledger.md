@@ -322,6 +322,9 @@ limiti; `cargo xtask check` e audit Codira sui file supportati sono passati.
 Un ulteriore lotto verifica i percorsi predefiniti di configurazione e USB con
 fixture sintetiche; la ricevuta precisa i casi non coperti. Gate completo e
 audit Codira sui file supportati sono passati.
+Un ulteriore lotto verifica il rifiuto di una root TOML non tabellare e il
+conteggio di byte di una sorgente USB sintetica. La ricevuta documenta i limiti;
+gate completo e audit Codira sui file supportati sono passati.
 Un lotto successivo verifica i resolver dei percorsi configurazione e il
 fallimento iniziale del wrapper USB Linux senza dispositivi fisici. Restano
 fuori preflight, copia e postflight USB, come precisato nella ricevuta;

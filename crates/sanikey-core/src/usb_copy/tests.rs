@@ -1,7 +1,7 @@
 //! Fixture sintetiche per la copia verificata delle immagini USB.
 
 #[cfg(target_os = "linux")]
-use super::mirror_validated_txt_image_on_linux_volume;
+use super::{mirror_validated_txt_image_on_linux_volume, source_directory_bytes};
 
 use super::{
     absolute_path, empty_result, mirror_directory, mirror_validated_txt_image, normalize,
@@ -1026,6 +1026,56 @@ fn absolute_path_trace_records_absolute_input_and_normalized_result() {
                 },
             },
         })
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn source_directory_bytes_trace_records_synthetic_total() {
+    use crate::logging::{Component, Level, Session};
+
+    let temp = TestDirectory::new();
+    let source = temp.0.join("image");
+    fs::create_dir_all(source.join("nested")).expect("directory immagine sintetica");
+    fs::write(source.join("root.bin"), b"abc").expect("file sintetico radice");
+    fs::write(source.join("nested/child.bin"), b"de").expect("file sintetico annidato");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let bytes = session
+        .scoped(|| source_directory_bytes(&source))
+        .expect("dimensione sintetica calcolata");
+    assert_eq!(bytes, 5);
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    assert_usb_trace(
+        &records,
+        "usb_copy::source_directory_bytes",
+        json!([trace_argument("source", trace_path(&source))]),
+        json!({
+            "kind":"data",
+            "value":{
+                "output":{
+                    "kind":"data",
+                    "value":{
+                        "format":"text_redacted_known_secret_assignments",
+                        "value":"5",
+                    },
+                },
+            },
+        }),
     );
 }
 

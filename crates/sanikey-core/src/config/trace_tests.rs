@@ -266,6 +266,94 @@ fn default_accounts_path_trace_records_explicit_repository_root() {
 }
 
 #[test]
+fn parse_accounts_data_trace_records_non_table_root_error() {
+    let directory = trace_directory();
+    fs::create_dir_all(&directory).expect("directory temporanea sintetica");
+    let config_path = directory.join("accounts.toml");
+    let value = toml::Value::String("synthetic-root".to_owned());
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let error = session
+        .scoped(|| super::parse_accounts_data(&value, &config_path))
+        .expect_err("root non tabellare rifiutata");
+    assert_eq!(error.code(), crate::operation::ErrorCode::Configuration);
+    assert_eq!(error.message(), "configurazione deve essere una tabella");
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::parse_accounts_data"
+        })
+        .collect();
+    assert_eq!(entries.len(), 1, "entry parse_accounts_data univoca");
+    let entry = entries[0];
+    assert_eq!(entry["component"], "core");
+    assert_eq!(
+        entry.get("parent_call_id"),
+        Some(&Value::Null),
+        "span radice"
+    );
+    assert_eq!(
+        entry["arguments"],
+        json!([
+            {
+                "name":"path",
+                "content":{
+                    "kind":"data",
+                    "value":{"encoding":"utf8", "value":config_path.to_str().expect("path UTF-8")},
+                },
+            },
+            {
+                "name":"data",
+                "content":{"kind":"data", "value":{"type":"string", "value":"synthetic-root"}},
+            },
+        ])
+    );
+    let call_id = entry["call_id"]
+        .as_u64()
+        .expect("call_id parse_accounts_data numerico");
+    let exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "config::parse_accounts_data"
+                && record["call_id"].as_u64() == Some(call_id)
+        })
+        .collect();
+    assert_eq!(exits.len(), 1, "exit correlata parse_accounts_data");
+    let exit = exits[0];
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    assert!(
+        exit["result"]["value"]["value"]
+            .as_str()
+            .is_some_and(|debug| debug.starts_with("Err(")
+                && debug.contains("configurazione deve essere una tabella"))
+    );
+    assert_eq!(
+        exit["result"]["value"]["native_paths"]["value"]["state"],
+        "error"
+    );
+
+    fs::remove_dir_all(directory).expect("rimozione fixture parse_accounts_data");
+}
+
+#[test]
 fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
     let directory = trace_directory();
     let config_directory = directory.join("config");

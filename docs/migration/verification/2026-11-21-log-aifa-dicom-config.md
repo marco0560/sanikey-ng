@@ -303,3 +303,13 @@ root esplicita; non copre root assente o errore della directory corrente.
 Un altro verifica la normalizzazione di un percorso USB assoluto sintetico,
 con temporanei assoluti nel gate; non verifica separatamente la span `normalize`
 né il caso di `TMPDIR` relativa.
+
+## Root configurazione e dimensioni sorgente USB
+
+Una root TOML non tabellare verifica errore funzionale di configurazione e
+span del parser; il codice è controllato sul risultato funzionale, non nel
+Debug tracciato. Non sono provati parsing da file o altri errori.
+
+Una directory sintetica con due file verifica il totale dei byte e la span
+di `source_directory_bytes`; non sono verificati il parent, la span ricorsiva
+interna, errori, overflow o dispositivi fisici.
