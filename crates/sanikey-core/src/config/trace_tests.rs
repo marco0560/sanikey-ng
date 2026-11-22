@@ -2661,3 +2661,159 @@ fn table_validation_helpers_trace_arguments_results_and_error_parents() {
     );
     fs::remove_dir_all(directory).expect("rimozione fixture di validazione");
 }
+
+#[test]
+fn validation_path_helpers_trace_synthetic_inputs_results_and_parent_calls() {
+    let directory = trace_directory();
+    let base_dir = directory.join("config");
+    let relative_value = "synthetic/relative.txt";
+    let absolute_path = directory.join("synthetic-absolute.txt");
+    let absolute_value = absolute_path
+        .to_str()
+        .expect("percorso fixture sintetica UTF-8");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let expanded_path = session.scoped(|| super::validation::expand_user_path(relative_value));
+    assert_eq!(expanded_path, PathBuf::from(relative_value));
+    let resolved_relative =
+        session.scoped(|| super::validation::resolve_path(relative_value, &base_dir));
+    assert_eq!(resolved_relative, base_dir.join(relative_value));
+    let resolved_absolute =
+        session.scoped(|| super::validation::resolve_path(absolute_value, &base_dir));
+    assert_eq!(resolved_absolute, absolute_path);
+
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let path_argument = |name: &str, path: &Path| json!({"name":name, "content":crate::logging::TraceValue::path(path).to_json()});
+    let input_arguments = |value: &str| {
+        json!([
+            {
+                "name":"value",
+                "content":super::trace::trace_debug(&value).to_json(),
+            },
+            path_argument("input_path_text", Path::new(value)),
+        ])
+    };
+    let assert_span = |function: &str, arguments: Value, parent: Option<u64>| {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == function
+                    && record["arguments"] == arguments
+                    && match parent {
+                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
+                        None => record.get("parent_call_id") == Some(&Value::Null),
+                    }
+            })
+            .collect();
+        assert_eq!(entries.len(), 1, "entry univoca {function}");
+        let entry = entries[0];
+        match parent {
+            Some(parent_id) => {
+                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
+            }
+            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+        }
+        let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .collect();
+        assert_eq!(exits.len(), 1, "exit correlata {function}");
+        assert_eq!(exits[0]["outcome"], "returned");
+        assert!(exits[0]["duration_ms"].as_u64().is_some());
+        (call_id, exits[0]["result"].clone())
+    };
+    let assert_path_result = |result: &Value, expected: &Path| {
+        assert_eq!(
+            result["value"]["native_paths"],
+            crate::logging::TraceValue::path(expected).to_json()
+        );
+        assert_eq!(
+            result["value"]["value"],
+            format!("{:#?}", expected.to_path_buf())
+        );
+    };
+
+    let (expanded_id, expanded_result) = assert_span(
+        "config::validation::expand_user_path",
+        input_arguments(relative_value),
+        None,
+    );
+    assert_path_result(&expanded_result, Path::new(relative_value));
+
+    let (relative_id, relative_result) = assert_span(
+        "config::validation::resolve_path",
+        json!([
+            {
+                "name":"value",
+                "content":super::trace::trace_debug(&relative_value).to_json(),
+            },
+            {"name":"base_dir", "content":crate::logging::TraceValue::path(&base_dir).to_json()},
+            path_argument("input_path_text", Path::new(relative_value)),
+        ]),
+        None,
+    );
+    assert_path_result(&relative_result, &base_dir.join(relative_value));
+    let (relative_child_id, relative_child_result) = assert_span(
+        "config::validation::expand_user_path",
+        input_arguments(relative_value),
+        Some(relative_id),
+    );
+    assert_path_result(&relative_child_result, Path::new(relative_value));
+
+    let (absolute_id, absolute_result) = assert_span(
+        "config::validation::resolve_path",
+        json!([
+            {
+                "name":"value",
+                "content":super::trace::trace_debug(&absolute_value).to_json(),
+            },
+            {"name":"base_dir", "content":crate::logging::TraceValue::path(&base_dir).to_json()},
+            path_argument("input_path_text", Path::new(absolute_value)),
+        ]),
+        None,
+    );
+    assert_path_result(&absolute_result, &absolute_path);
+    let (absolute_child_id, absolute_child_result) = assert_span(
+        "config::validation::expand_user_path",
+        input_arguments(absolute_value),
+        Some(absolute_id),
+    );
+    assert_path_result(&absolute_child_result, &absolute_path);
+
+    let call_ids = [
+        expanded_id,
+        relative_id,
+        relative_child_id,
+        absolute_id,
+        absolute_child_id,
+    ];
+    assert_eq!(
+        call_ids
+            .iter()
+            .copied()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        call_ids.len(),
+        "call_id distinti per le due funzioni e i figli annidati"
+    );
+    fs::remove_dir_all(directory).expect("rimozione fixture sintetica");
+}

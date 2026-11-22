@@ -414,6 +414,206 @@ fn linux_volume_copy_validates_existing_mount_before_and_after_transfer() {
     validate_txt_simulation(&target).expect("manifest e link verificati sul volume");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
+    use crate::logging::{Component, Level, Session, trace_sensitive_text};
+
+    let temp = TestDirectory::new();
+    let configured_person = person(&temp.0);
+    let config = accounts_config(&configured_person);
+    let source = temp.0.join("missing-source");
+    let target = temp.0.join("missing-target");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let result = session.scoped(|| {
+        mirror_validated_txt_image_on_linux_volume(
+            &config,
+            &source,
+            &target,
+            &CancellationToken::default(),
+        )
+    });
+    let error = match &result.outcome {
+        OperationOutcome::Failed(error) => error,
+        outcome => panic!("fallimento sorgente atteso, ottenuto {outcome:?}"),
+    };
+    assert_eq!(error.code(), ErrorCode::Usb);
+    assert!(error.message().contains("immagine sorgente non leggibile"));
+    assert!(!target.exists());
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "usb_copy::mirror_validated_txt_image_on_linux_volume"
+        })
+        .expect("entry wrapper Linux");
+    let wrapper_id = entry["call_id"].as_u64().expect("call_id wrapper numerico");
+    assert_eq!(entry["parent_call_id"], Value::Null);
+    assert_eq!(
+        entry["arguments"],
+        json!([
+            trace_argument(
+                "config",
+                trace_sensitive_text(&format!("{config:#?}")).to_json(),
+            ),
+            trace_argument("config_paths", super::trace_config_paths(&config).to_json()),
+            trace_argument("source", trace_path(&source)),
+            trace_argument("target", trace_path(&target)),
+            trace_argument(
+                "cancellation_requested",
+                json!({"kind":"data", "value":false})
+            ),
+        ])
+    );
+    let wrapper_exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_copy::mirror_validated_txt_image_on_linux_volume"
+                && record["call_id"].as_u64() == Some(wrapper_id)
+        })
+        .collect();
+    assert_eq!(wrapper_exits.len(), 1);
+    let wrapper_exit = wrapper_exits[0];
+    assert_eq!(wrapper_exit["outcome"], "returned");
+    assert!(wrapper_exit["duration_ms"].as_u64().is_some());
+    let wrapper_result = &wrapper_exit["result"]["value"]["output"]["value"];
+    assert_eq!(wrapper_result["outcome"]["state"], "failed");
+    assert_eq!(wrapper_result["outcome"]["error"]["value"]["code"], "usb");
+    assert!(
+        wrapper_result["outcome"]["error"]["value"]["message"]["value"]["value"]
+            .as_str()
+            .is_some_and(|message| message.contains("immagine sorgente non leggibile"))
+    );
+    assert_eq!(wrapper_result["successful_paths"], Value::Null);
+    assert_eq!(
+        wrapper_result["events"].as_array().unwrap().last().unwrap()["state"],
+        "failed"
+    );
+
+    let operation_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "operation::run_operation"
+                && record["arguments"][0]["content"]["value"] == "usb.copy.validate_linux_volume"
+        })
+        .expect("entry operazione USB");
+    let operation_id = operation_entry["call_id"]
+        .as_u64()
+        .expect("call_id operazione numerico");
+    assert_eq!(operation_entry["parent_call_id"].as_u64(), Some(wrapper_id));
+    let operation_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "operation::run_operation"
+                && record["call_id"].as_u64() == Some(operation_id)
+        })
+        .expect("exit operazione correlata");
+    assert_eq!(operation_exit["outcome"], "returned");
+    assert!(operation_exit["duration_ms"].as_u64().is_some());
+    assert_eq!(operation_exit["result"]["value"]["outcome"], "failed");
+    assert_eq!(operation_exit["result"]["value"]["code"], "usb");
+
+    let reject_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "usb_copy::reject_symlink_image_root"
+        })
+        .expect("entry controllo radice sorgente");
+    let reject_id = reject_entry["call_id"]
+        .as_u64()
+        .expect("call_id controllo radice numerico");
+    assert_eq!(reject_entry["parent_call_id"].as_u64(), Some(operation_id));
+    let reject_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_copy::reject_symlink_image_root"
+                && record["call_id"].as_u64() == Some(reject_id)
+        })
+        .expect("exit controllo radice correlata");
+    assert_eq!(reject_exit["outcome"], "returned");
+    assert!(reject_exit["duration_ms"].as_u64().is_some());
+    assert_eq!(
+        reject_exit["result"]["value"]["output"]["value"]["state"],
+        "error"
+    );
+    assert_eq!(
+        reject_exit["result"]["value"]["output"]["value"]["code"],
+        "usb"
+    );
+
+    let filesystem_error = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "usb_copy::filesystem_error"
+        })
+        .expect("entry errore filesystem");
+    let filesystem_error_id = filesystem_error["call_id"]
+        .as_u64()
+        .expect("call_id errore filesystem numerico");
+    assert_eq!(filesystem_error["parent_call_id"].as_u64(), Some(reject_id));
+    let filesystem_error_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_copy::filesystem_error"
+                && record["call_id"].as_u64() == Some(filesystem_error_id)
+        })
+        .expect("exit errore filesystem correlata");
+    assert_eq!(filesystem_error_exit["outcome"], "returned");
+    assert!(filesystem_error_exit["duration_ms"].as_u64().is_some());
+
+    let usb_error = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "usb_copy::usb_error"
+        })
+        .expect("entry errore USB");
+    let usb_error_id = usb_error["call_id"]
+        .as_u64()
+        .expect("call_id errore USB numerico");
+    assert_eq!(
+        usb_error["parent_call_id"].as_u64(),
+        Some(filesystem_error_id)
+    );
+    let usb_error_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_copy::usb_error"
+                && record["call_id"].as_u64() == Some(usb_error_id)
+        })
+        .expect("exit errore USB correlata");
+    assert_eq!(usb_error_exit["outcome"], "returned");
+    assert!(usb_error_exit["duration_ms"].as_u64().is_some());
+
+    assert!(
+        !records
+            .iter()
+            .any(|record| { record["function"] == "linux_volume::inspect_linux_volume" })
+    );
+}
+
 #[test]
 fn rejects_unsafe_targets_before_modifying_them_and_recovers_after_correction() {
     let temp = TestDirectory::new();

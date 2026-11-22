@@ -257,3 +257,15 @@ restano fuori stringhe vuote, chiavi multiple e ordinamento degli errori.
 
 La copia DICOM con sorgente mancante verifica risultato, warning e span; non
 simula errori reali USB né un fallimento di creazione della directory.
+
+## Percorsi configurazione e wrapper USB Linux
+
+Fixture con percorsi relativi e assoluti verificano le span annidate di
+`resolve_path` ed `expand_user_path`, senza leggere la home; l'espansione `~`
+resta fuori dalla prova.
+
+Il wrapper di copia USB Linux è verificato con sorgente sintetica mancante:
+il fallimento avviene in `symlink_metadata`, prima della validazione del
+volume. Le span figlie di errore sono correlate, ma non tutti i loro input e
+risultati sono confrontati. Non sono provati volume fisico, preflight, copia
+né verifica post-copia; l'assert del parent root accetta anche chiave assente.
