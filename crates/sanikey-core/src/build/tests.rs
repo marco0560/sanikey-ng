@@ -416,6 +416,112 @@ fn unsupported_csv_extraction_warning_is_persisted_in_the_cache() {
 }
 
 #[test]
+fn legacy_text_cache_reextracts_changed_formats_then_reuses_current_entries() {
+    let temp = TestDirectory::new();
+    let person = person(&temp.0, "synthetic-cache-extraction-version");
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+
+    let archive_path = person.source_documents.join("records.zip");
+    write_zip(
+        &archive_path,
+        &[("report.txt", b"synthetic archive payload")],
+    );
+    let pdf_path = person.source_documents.join("report.pdf");
+    fs::write(&pdf_path, b"synthetic PDF bytes").expect("PDF sintetico");
+    let text_path = person.source_documents.join("notes.txt");
+    fs::write(&text_path, b"synthetic text bytes").expect("testo sintetico");
+
+    let mut archive = trace_document_record(archive_path, "archive-id");
+    archive.kind = "archive".into();
+    let mut pdf = trace_document_record(pdf_path, "pdf-id");
+    pdf.kind = "pdf".into();
+    let text = trace_document_record(text_path, "text-id");
+    let archived = ExtractedText {
+        document_id: archive.document_id.clone(),
+        text: "legacy archive inventory".into(),
+        warnings: Vec::new(),
+        page_spans: Vec::new(),
+    };
+    let cached_pdf = ExtractedText {
+        document_id: pdf.document_id.clone(),
+        text: "cached OCR text from baseline".into(),
+        warnings: vec!["cached OCR warning".into()],
+        page_spans: vec![TextPageSpan {
+            page_number: 1,
+            character_start: 0,
+            character_end: 30,
+        }],
+    };
+    let cached_text = ExtractedText {
+        document_id: text.document_id.clone(),
+        text: "cached plain text".into(),
+        warnings: Vec::new(),
+        page_spans: Vec::new(),
+    };
+    let legacy_entry = |document: &DocumentRecord, extracted: &ExtractedText| {
+        let mut entry = super::extraction_cache_entry(document, extracted);
+        entry
+            .as_object_mut()
+            .expect("entry cache oggetto")
+            .remove("text_extraction_version");
+        entry
+    };
+    let entries = serde_json::json!({
+        archive.document_id.clone(): legacy_entry(&archive, &archived),
+        pdf.document_id.clone(): legacy_entry(&pdf, &cached_pdf),
+        text.document_id.clone(): legacy_entry(&text, &cached_text),
+    });
+    let cache_path = person.local_build.join("cache/extracted_text.json");
+    fs::create_dir_all(cache_path.parent().unwrap()).expect("directory cache");
+    fs::write(
+        &cache_path,
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": super::CACHE_SCHEMA_VERSION,
+            "documents": entries,
+        }))
+        .unwrap(),
+    )
+    .expect("cache legacy scritta");
+
+    let documents = [archive, pdf, text];
+    let migrated =
+        super::extract_documents(&person, &documents, build_options(BuildMode::Incremental))
+            .expect("migrazione selettiva della cache");
+
+    assert_eq!(migrated.extracted, 1);
+    assert_eq!(migrated.cached, 2);
+    assert_eq!(
+        migrated.items[0].text,
+        "contenuto archivio zip:\nreport.txt"
+    );
+    assert_eq!(migrated.items[1], cached_pdf);
+    assert_eq!(migrated.items[2], cached_text);
+    let migrated_cache: Value = serde_json::from_slice(&fs::read(&cache_path).unwrap()).unwrap();
+    assert_eq!(
+        migrated_cache["documents"]["archive-id"]["text_extraction_version"],
+        super::DIRECT_TEXT_EXTRACTION_VERSION
+    );
+    assert!(
+        migrated_cache["documents"]["pdf-id"]
+            .get("text_extraction_version")
+            .is_none()
+    );
+    assert!(
+        migrated_cache["documents"]["text-id"]
+            .get("text_extraction_version")
+            .is_none()
+    );
+
+    let reused =
+        super::extract_documents(&person, &documents, build_options(BuildMode::Incremental))
+            .expect("riuso cache migrata");
+
+    assert_eq!(reused.extracted, 0);
+    assert_eq!(reused.cached, 3);
+    assert_eq!(reused.items, migrated.items);
+}
+
+#[test]
 fn build_patient_persists_current_rust_imported_observations() {
     let temp = TestDirectory::new();
     let person = person(&temp.0, "synthetic-observations");

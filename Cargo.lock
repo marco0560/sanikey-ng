@@ -4147,6 +4147,7 @@ version = "0.1.0"
 dependencies = [
  "sanikey-core",
  "serde_json",
+ "zip",
 ]
 
 [[package]]

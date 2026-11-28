@@ -71,6 +71,22 @@ componenti sono stati scaricati e verificati separatamente.
   sola suite CLI isolata.
   Dopo la correzione, i due comandi sono stati rieseguiti sulla stessa fixture:
   stdout e stderr coincidono byte per byte con Python e gli exit sono 0.
+- Con un archivio ZIP sintetico contenente un documento, `scan-documents` con
+  staging abilitato produce gli stessi contatori, stdout e stderr della baseline
+  (confronto byte per byte, entrambi exit 0). Il test Rust verifica anche che i
+  contatori di staging siano assenti con `--no-stage-containers`.
+- I sette asset testuali del frontend Python e Rust confrontati direttamente
+  coincidono byte per byte; i 6 test Python `test_frontend.py` sono passati.
+  Questo confronto non qualifica tutte le interazioni nel browser.
+- La revisione AIFA CLI è stata esercitata con uno pseudo-terminale e una
+  ricerca sintetica: selezione del secondo candidato e uscita senza salvare.
+  In assenza di terminale, il report su una fixture sintetica corrisponde a
+  Python; la prova non usa la rete e non replica i tasti freccia della UI Python.
+- I risultati di estrazione delle fixture equivalenti HTML, DOCX, ODT, RTF,
+  XLSX (numeri, data e booleano), ZIP, TAR.XZ e RAR coincidono byte per byte
+  con quelli Python. Sono presenti anche test sintetici dell'inventario 7z
+  nativo. L'inventario RAR richiede `7zz`, `7z` o `unrar`. I risultati non
+  dimostrano la compatibilità di tutti i file di questi formati.
 - Il controllo in sola lettura `lsblk -dno TRAN,RM,TYPE` ha elencato soltanto
   dischi SATA e NVMe, senza dispositivi USB fisici; non è stata quindi eseguita
   una copia su supporto USB reale.
@@ -96,14 +112,16 @@ la compatibilità in entrambe le direzioni e includere i casi di invalidazione
 per fonti modificate. Qualificare separatamente il frontend, il servizio AIFA
 e il trasferimento su un supporto USB fisico prima di dichiarare tali ambiti
 equivalenti; le prove sintetiche non sostituiscono tali qualifiche.
-Resta aperta la decisione di contratto G2 su `background_opacity = NaN`:
-la baseline lo accetta e Rust lo rifiuta; non si può dichiarare completa la
-parità di configurazione senza risolvere la divergenza.
-La CLI implementa i comandi della baseline, ma restano differenze da risolvere:
-estrazione di HTML, Office, fogli e archivi; revisione AIFA interattiva da
-terminale; semantica di interruzione e errore delle strategie USB; contatori
-di staging e percorsi diagnostici di `scan-documents`. I test non qualificano tutte le
+Decisione G2 approvata il 2026-11-28: Rust rifiuta `background_opacity = NaN`,
+che la baseline accetta; la differenza è un'eccezione deliberata alla
+compatibilità stretta con Python.
+La CLI implementa i comandi della baseline, ma restano differenze da risolvere
+o qualificare: il formato Office `.doc` non ancora confrontato direttamente;
+navigazione AIFA da terminale diversa; semantica di interruzione e errore delle
+strategie USB e percorsi diagnostici di `scan-documents`. I test non qualificano tutte le
 opzioni o il trasferimento su dispositivo fisico.
 La strategia Rust `python` copia e verifica prima di rimuovere gli obsoleti;
 la baseline svuota il target prima della copia. Gli esiti parziali in caso di
-errore o annullamento non sono equivalenti e la deviazione non è approvata G2.
+errore o annullamento non sono equivalenti. Il manutentore ha approvato questa
+eccezione G2 il 2026-11-28: la copia non è atomica e una destinazione
+interrotta può contenere file vecchi e nuovi.

@@ -15,7 +15,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const CONVERSION_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const CONVERSION_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 macro_rules! trace_office_call {
@@ -466,7 +466,7 @@ fn find_program_in_path(name: &str, path: &OsStr) -> Option<PathBuf> {
 }
 
 #[derive(Debug)]
-enum ProcessFailure {
+pub(crate) enum ProcessFailure {
     Launch,
     Timeout,
     Wait,
@@ -521,20 +521,24 @@ fn run_process(program: &Path, arguments: &[OsString]) -> Result<ExitStatus, Pro
             ),
         ],
         || {
-            let mut child = Command::new(program)
+            let mut command = Command::new(program);
+            command
                 .args(arguments)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|_| ProcessFailure::Launch)?;
-            wait_for_process(&mut child, CONVERSION_TIMEOUT)
+                .stderr(Stdio::null());
+            let mut child = command.spawn().map_err(|_| ProcessFailure::Launch)?;
+            wait_for_process(&mut child, CONVERSION_TIMEOUT, false)
         },
         |result: &Result<ExitStatus, ProcessFailure>| trace_process_result(result)
     )
 }
 
-fn wait_for_process(child: &mut Child, timeout: Duration) -> Result<ExitStatus, ProcessFailure> {
+pub(crate) fn wait_for_process(
+    child: &mut Child,
+    timeout: Duration,
+    kill_process_group: bool,
+) -> Result<ExitStatus, ProcessFailure> {
     trace_office_call!(
         "office::wait_for_process",
         [
@@ -555,12 +559,36 @@ fn wait_for_process(child: &mut Child, timeout: Duration) -> Result<ExitStatus, 
                     Ok(Some(status)) => return Ok(status),
                     Ok(None) if start.elapsed() < timeout => thread::sleep(POLL_INTERVAL),
                     Ok(None) => {
-                        let _ = child.kill();
+                        if kill_process_group {
+                            #[cfg(unix)]
+                            if let Some(group) = rustix::process::Pid::from_raw(child.id() as _) {
+                                let _ = rustix::process::kill_process_group(
+                                    group,
+                                    rustix::process::Signal::KILL,
+                                );
+                            }
+                            #[cfg(not(unix))]
+                            let _ = child.kill();
+                        } else {
+                            let _ = child.kill();
+                        }
                         let _ = child.wait();
                         return Err(ProcessFailure::Timeout);
                     }
                     Err(_) => {
-                        let _ = child.kill();
+                        if kill_process_group {
+                            #[cfg(unix)]
+                            if let Some(group) = rustix::process::Pid::from_raw(child.id() as _) {
+                                let _ = rustix::process::kill_process_group(
+                                    group,
+                                    rustix::process::Signal::KILL,
+                                );
+                            }
+                            #[cfg(not(unix))]
+                            let _ = child.kill();
+                        } else {
+                            let _ = child.kill();
+                        }
                         let _ = child.wait();
                         return Err(ProcessFailure::Wait);
                     }

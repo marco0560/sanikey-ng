@@ -26,6 +26,172 @@ pub(super) fn automatic_aifa_candidate_choice(
     requested.or_else(|| (exact_candidates == 1).then_some(1))
 }
 
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum AifaReviewDecision {
+    Select(usize),
+    ManualSearch(String),
+    MarkNonAifa,
+    Reject,
+    Exit,
+}
+
+pub(super) fn parse_aifa_review_input(
+    input: &str,
+    candidate_count: usize,
+) -> Option<AifaReviewDecision> {
+    let input = input.trim();
+    match input.to_ascii_lowercase().as_str() {
+        "s" => Some(AifaReviewDecision::ManualSearch(String::new())),
+        "n" => Some(AifaReviewDecision::MarkNonAifa),
+        "r" => Some(AifaReviewDecision::Reject),
+        "q" | "x" | "esc" => Some(AifaReviewDecision::Exit),
+        _ => input
+            .parse::<usize>()
+            .ok()
+            .filter(|index| (1..=candidate_count).contains(index))
+            .map(AifaReviewDecision::Select),
+    }
+}
+
+pub(super) fn has_interactive_terminal() -> bool {
+    use std::io::IsTerminal;
+
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+fn interactive_aifa_review(
+    medication: &sanikey_core::metadata::Medication,
+    therapies: &[sanikey_core::metadata::TherapyEpisode],
+    candidates: &[sanikey_core::aifa::AifaCandidate],
+) -> Result<Option<AifaReviewDecision>, String> {
+    if !has_interactive_terminal() {
+        return Ok(None);
+    }
+    use std::io::{self, Write};
+
+    println!("\nRevisione AIFA: {} ({})", medication.name, medication.id);
+    println!("Farmaco curato:");
+    for (label, value) in [
+        ("Principio attivo", medication.active_ingredient.as_deref()),
+        ("Forma", medication.form.as_deref()),
+        ("Dosaggio", medication.strength_per_unit.as_deref()),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            println!("  {label}: {value}");
+        }
+    }
+    for therapy in therapies {
+        println!("Terapia {}:", therapy.id);
+        if let Some(value) = therapy.dosage.as_deref().filter(|value| !value.is_empty()) {
+            println!("  Dose: {value}");
+        }
+        if !therapy.schedule.is_empty() {
+            println!("  Schema: {}", therapy.schedule.join(", "));
+        }
+        if let Some(value) = therapy
+            .instructions
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            println!("  Istruzioni: {value}");
+        }
+        if let Some((start, end)) = therapy.start_date.as_ref().zip(therapy.end_date.as_ref()) {
+            println!("  Periodo: {start} - {end}");
+        } else if let Some(value) = therapy
+            .start_date
+            .as_deref()
+            .or(therapy.end_date.as_deref())
+        {
+            println!("  Periodo: {value}");
+        }
+        if let Some(value) = therapy.role.as_deref().filter(|value| !value.is_empty()) {
+            println!("  Ruolo: {value}");
+        }
+    }
+    if candidates.is_empty() {
+        println!("Nessun candidato automatico rilevato.");
+    } else {
+        println!("Candidati AIFA:");
+        for (index, candidate) in candidates.iter().enumerate() {
+            let form_strength = [candidate.form.as_deref(), candidate.strength.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" - ");
+            println!(
+                "  {}. {}{}{}",
+                index + 1,
+                candidate.title,
+                if form_strength.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — {form_strength}")
+                },
+                if candidate.mismatches.is_empty() {
+                    String::new()
+                } else {
+                    format!(" — da verificare: {}", candidate.mismatches.join(", "))
+                },
+            );
+            println!(
+                "     Principi attivi: {} | ATC: {} | Via: {} | AIFA={}/{}",
+                candidate.active_ingredients.join(", "),
+                candidate.atc.join(", "),
+                candidate.routes.join(", "),
+                candidate.codice_sis,
+                candidate.aic6
+            );
+            if let Some(company) = &candidate.company {
+                println!("     Titolare: {company}");
+            }
+            if !candidate.packages.is_empty() {
+                println!(
+                    "     Confezioni: {}",
+                    candidate
+                        .packages
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
+            }
+        }
+    }
+    loop {
+        print!("Scelta [numero=approva, s=cerca, n=non AIFA, r=rifiuta, q=esci]: ");
+        io::stdout().flush().map_err(|error| error.to_string())?;
+        let mut input = String::new();
+        if io::stdin()
+            .read_line(&mut input)
+            .map_err(|error| error.to_string())?
+            == 0
+        {
+            return Ok(None);
+        }
+        match parse_aifa_review_input(&input, candidates.len()) {
+            Some(AifaReviewDecision::ManualSearch(_)) => {
+                print!("Ricerca manuale AIFA: ");
+                io::stdout().flush().map_err(|error| error.to_string())?;
+                let mut query = String::new();
+                if io::stdin()
+                    .read_line(&mut query)
+                    .map_err(|error| error.to_string())?
+                    == 0
+                {
+                    return Ok(None);
+                }
+                let query = query.trim();
+                if !query.is_empty() {
+                    return Ok(Some(AifaReviewDecision::ManualSearch(query.to_owned())));
+                }
+            }
+            Some(decision) => return Ok(Some(decision)),
+            None => println!("Scelta non valida; selezionare un candidato mostrato o un'azione."),
+        }
+    }
+}
+
 #[derive(Default)]
 struct SimpleConfigArguments {
     config_option: Option<PathBuf>,
@@ -714,6 +880,7 @@ pub(super) fn execute_scan_documents(args: &[String]) -> CommandResult {
         };
         let mut catalog_documents = source_documents.clone();
         let mut staging_warnings = Vec::new();
+        let mut staging_counts = None;
         let mut preflight_warnings = Vec::new();
         let mut dicom_warnings = Vec::new();
         let mut warning_messages = Vec::new();
@@ -758,6 +925,14 @@ pub(super) fn execute_scan_documents(args: &[String]) -> CommandResult {
         if !no_stage {
             match stage_container_documents(person, &source_documents) {
                 Ok(staging) => {
+                    let archives = staging
+                        .members
+                        .iter()
+                        .map(|member| &member.container_id)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len();
+                    staging_counts =
+                        Some((archives, staging.members.len(), staging.documents.len()));
                     catalog_documents.extend(staging.documents);
                     staging_warnings = staging.warning_messages;
                 }
@@ -790,7 +965,7 @@ pub(super) fn execute_scan_documents(args: &[String]) -> CommandResult {
         warning_messages.extend(staging_warnings.iter().cloned());
         warning_messages.extend(preflight_warnings);
         output.push_str(&format!(
-            "paziente={} files={} documenti={} duplicati={} avvisi={} esclusi={}\n",
+            "paziente={} files={} documenti={} duplicati={} avvisi={} esclusi={}",
             person.id,
             inventory.len(),
             source_documents.len(),
@@ -798,6 +973,12 @@ pub(super) fn execute_scan_documents(args: &[String]) -> CommandResult {
             warning_messages.len(),
             excluded.len()
         ));
+        if let Some((archives, members, documents)) = staging_counts {
+            output.push_str(&format!(
+                " archivi_preparati={archives} membri_in_archivi={members} documenti_derivati={documents}"
+            ));
+        }
+        output.push('\n');
         for warning in &warning_messages {
             output.push_str(&format!("AVVISO: {warning}\n"));
         }
@@ -1215,6 +1396,21 @@ pub(super) fn execute_process_dicom(args: &[String]) -> CommandResult {
 }
 
 pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandResult {
+    execute_resolve_medication_leaflets_with_aifa(
+        args,
+        lookup_aifa_candidate_search,
+        probe_leaflet_documents,
+    )
+}
+
+pub(super) fn execute_resolve_medication_leaflets_with_aifa(
+    args: &[String],
+    lookup: fn(
+        &sanikey_core::metadata::Medication,
+        Option<&str>,
+    ) -> Option<sanikey_core::aifa::AifaCandidateSearch>,
+    probe: fn(&MedicationLeaflet) -> Vec<sanikey_core::aifa::LeafletDownloadFailure>,
+) -> CommandResult {
     if args
         .iter()
         .any(|argument| argument == "--help" || argument == "-h")
@@ -1384,8 +1580,7 @@ pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandRes
             .iter()
             .find(|reference| reference.medication_id == medication.id)
             .cloned();
-        let search =
-            lookup_aifa_candidate_search(medication, query.get(&medication.id).map(String::as_str));
+        let search = lookup(medication, query.get(&medication.id).map(String::as_str));
         changed |= refresh_aifa_reference_after_query(
             &mut references,
             &medication.id,
@@ -1407,10 +1602,10 @@ pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandRes
             }
             continue;
         };
-        let candidates = if search.exact.is_empty() {
-            &search.review
+        let mut candidates = if search.exact.is_empty() {
+            search.review.clone()
         } else {
-            &search.exact
+            search.exact.clone()
         };
         if let Some(current) = current
             .as_ref()
@@ -1419,7 +1614,7 @@ pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandRes
                 candidate.codice_sis == current.codice_sis && candidate.aic6 == current.aic6
             })
         {
-            let failures = probe_leaflet_documents(current);
+            let failures = probe(current);
             if failures.is_empty() {
                 let mut updated = current.clone();
                 updated.source_fingerprint = Some(medication_fingerprint(medication));
@@ -1434,7 +1629,68 @@ pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandRes
             }
         }
         let requested = select.get(&medication.id).copied();
-        let choice = automatic_aifa_candidate_choice(search.exact.len(), requested);
+        let mut choice = automatic_aifa_candidate_choice(search.exact.len(), requested);
+        let mut rejected = false;
+        while choice.is_none() {
+            let therapies = metadata
+                .therapies
+                .iter()
+                .filter(|therapy| therapy.medication_id == medication.id)
+                .cloned()
+                .collect::<Vec<_>>();
+            let decision = match interactive_aifa_review(medication, &therapies, &candidates) {
+                Ok(Some(decision)) => decision,
+                Ok(None) => break,
+                Err(error) => return CommandResult::operation_error(error),
+            };
+            match decision {
+                AifaReviewDecision::Select(index) => choice = Some(index),
+                AifaReviewDecision::ManualSearch(query_text) => {
+                    let Some(manual_search) = lookup(medication, Some(&query_text)) else {
+                        output.push_str(&format!(
+                            "farmaco={} ricerca AIFA non disponibile; nessun riferimento creato\n",
+                            medication.id
+                        ));
+                        unresolved += 1;
+                        rejected = true;
+                        break;
+                    };
+                    candidates = manual_search.all_candidates;
+                }
+                AifaReviewDecision::MarkNonAifa => {
+                    references.retain(|reference| reference.medication_id != medication.id);
+                    if !exclusions
+                        .iter()
+                        .any(|exclusion| exclusion.medication_id == medication.id)
+                    {
+                        exclusions.push(MedicationLeafletExclusion {
+                            medication_id: medication.id.clone(),
+                            reason: "non_aifa".to_owned(),
+                        });
+                    }
+                    output.push_str(&format!(
+                        "farmaco={} stato=non_aifa confermato\n",
+                        medication.id
+                    ));
+                    changed = true;
+                    rejected = true;
+                    break;
+                }
+                AifaReviewDecision::Reject => {
+                    break;
+                }
+                AifaReviewDecision::Exit => {
+                    return CommandResult::success(
+                        "operazione interrotta dall'operatore; nessuna modifica salvata\n"
+                            .to_owned(),
+                        String::new(),
+                    );
+                }
+            }
+        }
+        if rejected {
+            continue;
+        }
         let Some(choice) = choice else {
             output.push_str(&format!(
                 "farmaco={} nome={} candidati={}\n",
@@ -1457,6 +1713,13 @@ pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandRes
                     mismatches
                 ));
             }
+            if !candidates.is_empty() {
+                output.push_str("  usare --select FARMACO=NUMERO per confermare\n");
+            }
+            output.push_str("  usare --query FARMACO=TESTO per una ricerca manuale\n");
+            output.push_str(
+                "  usare --mark-non-aifa FARMACO se il farmaco non ha un FI AIFA applicabile\n",
+            );
             unresolved += 1;
             continue;
         };
@@ -1467,7 +1730,7 @@ pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandRes
             ));
         }
         let reference = confirm_aifa_candidate(medication, &candidates[choice - 1]);
-        let failures = probe_leaflet_documents(&reference);
+        let failures = probe(&reference);
         if !failures.is_empty() {
             output.push_str(&format!(
                 "farmaco={} candidato AIFA senza FI/RCP: {}\n",

@@ -1,5 +1,27 @@
 # Registro di avanzamento
 
+## Ripresa Linux — 2026-11-28
+
+La CLI riporta i contatori di staging della baseline ed espone una revisione
+AIFA interattiva con selezione, ricerca manuale, esclusione e uscita senza
+salvare le modifiche pendenti. Il ciclo di selezione e uscita è stato provato
+su pseudo-terminale con candidati e verifica FI/RCP sintetici; non qualifica
+un'interazione reale con il servizio. L'interfaccia testuale non riproduce la
+navigazione a frecce della schermata Python.
+
+L'estrazione diretta copre HTML, Office, fogli di calcolo e inventari di
+archivi. I confronti sintetici e i formati ancora da qualificare sono
+documentati nella [ricevuta](verification/2026-11-28-linux-parity-comparison.md).
+Python continua a ignorare gli output di osservazioni creati nel layout Rust
+isolato: questo layout preserva le serie e i punti curati, ma non è
+interoperabile nel verso Rust verso Python. La qualifica della GUI nativa,
+della USB fisica e il completamento del trace restano da eseguire.
+
+Con Rust 1.98.1, `cargo xtask check` è passato. L'audit Codira dopo
+indicizzazione non ha rilevato documentazione mancante nei 267 file supportati;
+12 asset non dispongono di analyzer. La cache di estrazione è invalidata
+selettivamente per i formati modificati, preservando le entry PDF/OCR.
+
 ## Lotto Linux del 2026-11-28
 
 La GUI mostra e consente di selezionare contemporaneamente i candidati AIFA
@@ -21,10 +43,15 @@ supportati; questa copertura non include i tipi di file non supportati.
 
 Restano da completare le differenze CLI e di estrazione elencate nella
 ricevuta, le verifiche su frontend e supporto fisico, e il sistema di trace.
-Sono aperte le divergenze di contratto G2 su `background_opacity = NaN` e
-sull'ordine di rimozione dei file durante la copia USB. Il lavoro prosegue in
-lotti sostanziali: al massimo quattro commit per la parità Linux e uno
-successivo per completare il trace.
+Decisioni G2 approvate dal manutentore il 2026-11-28: Rust rifiuta
+`background_opacity = NaN`, pur essendo accettato dalla baseline; nella
+strategia USB `python`, Rust copia e verifica i file prima di eliminare gli
+obsoleti, anziché svuotare prima la destinazione come Python. In caso di
+errore o annullamento la destinazione può contenere file vecchi e nuovi: la
+copia non è atomica. Queste sono eccezioni deliberate alla compatibilità
+stretta, non equivalenze con Python. Il lavoro prosegue in lotti sostanziali:
+al massimo quattro commit per la parità Linux e uno successivo per completare
+il trace.
 
 ## Stato della preparazione
 

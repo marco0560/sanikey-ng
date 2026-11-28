@@ -163,7 +163,7 @@ fn converter_process_timeout_kills_the_child() {
         .expect("shell sintetica disponibile su Unix");
 
     assert!(matches!(
-        wait_for_process(&mut child, Duration::from_millis(10)),
+        wait_for_process(&mut child, Duration::from_millis(10), false),
         Err(ProcessFailure::Timeout)
     ));
     assert!(child.try_wait().expect("processo terminato").is_some());

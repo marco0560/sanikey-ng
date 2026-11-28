@@ -2552,6 +2552,41 @@ mod tests {
     }
 
     #[test]
+    fn scan_reports_staged_archive_counts_only_when_enabled() {
+        use std::io::Write;
+
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let archive = temp.0.join("patients/patient-a/documents/example.zip");
+        let file = fs::File::create(archive).expect("archivio sintetico");
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("report.txt", zip::write::SimpleFileOptions::default())
+            .expect("membro sintetico");
+        writer.write_all(b"Synthetic report").expect("contenuto");
+        writer.finish().expect("archivio completo");
+
+        let staged = execute(&args(&[
+            "scan-documents",
+            config_path.to_str().expect("config UTF-8"),
+        ]));
+        assert_eq!(staged.status, 0, "{}", staged.stdout);
+        assert!(
+            staged
+                .stdout
+                .contains("archivi_preparati=1 membri_in_archivi=1 documenti_derivati=1")
+        );
+
+        let skipped = execute(&args(&[
+            "scan-documents",
+            config_path.to_str().expect("config UTF-8"),
+            "--no-stage-containers",
+        ]));
+        assert_eq!(skipped.status, 0, "{}", skipped.stdout);
+        assert!(!skipped.stdout.contains("archivi_preparati="));
+    }
+
+    #[test]
     fn scan_documents_preflights_broken_synthetic_archive_without_persisted_staging() {
         let temp = TestDirectory::new();
         let config_path = write_config(&temp.0, &[("patient-a", true)]);
@@ -2768,6 +2803,236 @@ mod tests {
             true,
         ));
         assert!(references.is_empty());
+    }
+
+    #[test]
+    fn aifa_interactive_review_input_matches_baseline_actions() {
+        use commands::AifaReviewDecision;
+
+        assert_eq!(
+            commands::parse_aifa_review_input("2\n", 2),
+            Some(AifaReviewDecision::Select(2))
+        );
+        assert_eq!(
+            commands::parse_aifa_review_input("s", 2),
+            Some(AifaReviewDecision::ManualSearch(String::new()))
+        );
+        assert_eq!(
+            commands::parse_aifa_review_input("n", 0),
+            Some(AifaReviewDecision::MarkNonAifa)
+        );
+        assert_eq!(
+            commands::parse_aifa_review_input("r", 0),
+            Some(AifaReviewDecision::Reject)
+        );
+        for command in ["q", "x", "esc"] {
+            assert_eq!(
+                commands::parse_aifa_review_input(command, 2),
+                Some(AifaReviewDecision::Exit)
+            );
+        }
+        assert_eq!(commands::parse_aifa_review_input("3", 2), None);
+        assert_eq!(commands::parse_aifa_review_input("1", 0), None);
+    }
+
+    #[test]
+    fn aifa_interactive_review_uses_pty_for_selection_and_exit_without_saving() {
+        const MODE: &str = "SANIKEY_AIFA_PTY_TEST_MODE";
+        const ROOT: &str = "SANIKEY_AIFA_PTY_TEST_ROOT";
+        fn synthetic_search(
+            _medication: &sanikey_core::metadata::Medication,
+            _query: Option<&str>,
+        ) -> Option<sanikey_core::aifa::AifaCandidateSearch> {
+            let candidates = vec![
+                sanikey_core::aifa::AifaCandidate {
+                    title: "Farmaco sintetico 10 mg".to_owned(),
+                    codice_sis: "123".to_owned(),
+                    aic6: "000001".to_owned(),
+                    active_ingredients: vec!["principio sintetico".to_owned()],
+                    form: Some("compressa".to_owned()),
+                    strength: Some("10 mg".to_owned()),
+                    company: None,
+                    atc: Vec::new(),
+                    routes: Vec::new(),
+                    packages: Vec::new(),
+                    mismatches: vec!["dosaggio".to_owned()],
+                },
+                sanikey_core::aifa::AifaCandidate {
+                    title: "Farmaco sintetico 20 mg".to_owned(),
+                    codice_sis: "123".to_owned(),
+                    aic6: "000002".to_owned(),
+                    active_ingredients: vec!["principio sintetico".to_owned()],
+                    form: Some("compressa".to_owned()),
+                    strength: Some("20 mg".to_owned()),
+                    company: None,
+                    atc: Vec::new(),
+                    routes: Vec::new(),
+                    packages: Vec::new(),
+                    mismatches: vec!["dosaggio".to_owned()],
+                },
+            ];
+            Some(sanikey_core::aifa::AifaCandidateSearch {
+                exact: Vec::new(),
+                review: candidates.clone(),
+                all_candidates: candidates,
+            })
+        }
+
+        if let Ok(mode) = std::env::var(MODE) {
+            assert_eq!(
+                commands::has_interactive_terminal(),
+                mode != "pipe",
+                "rilevamento TTY per modalità {mode}"
+            );
+            let config_path = PathBuf::from(std::env::var_os(ROOT).expect("root test PTY"))
+                .join("config/accounts.toml");
+            let result = commands::execute_resolve_medication_leaflets_with_aifa(
+                &args(&[
+                    "--config",
+                    config_path.to_str().expect("config UTF-8"),
+                    "patient-a",
+                ]),
+                synthetic_search,
+                |_| Vec::new(),
+            );
+            assert_eq!(result.status, 0, "{}{}", result.stdout, result.stderr);
+            if mode == "pipe" {
+                assert!(result.stdout.contains("candidati=2"));
+                assert!(
+                    !config_path
+                        .parent()
+                        .expect("directory config")
+                        .parent()
+                        .expect("directory root")
+                        .join("patients/patient-a/metadata/medication_leaflets.toml")
+                        .exists()
+                );
+            } else if mode == "exit" {
+                assert!(result.stdout.contains("operazione interrotta"));
+                assert!(
+                    !config_path
+                        .parent()
+                        .expect("directory config")
+                        .parent()
+                        .expect("directory root")
+                        .join("patients/patient-a/metadata/medication_leaflets.toml")
+                        .exists()
+                );
+            } else {
+                assert!(result.stdout.contains("riferimenti_confermati=1"));
+                assert!(
+                    config_path
+                        .parent()
+                        .expect("directory config")
+                        .parent()
+                        .expect("directory root")
+                        .join("patients/patient-a/metadata/medication_leaflets.toml")
+                        .is_file()
+                );
+            }
+            print!("{}", result.stdout);
+            return;
+        }
+
+        let non_tty = TestDirectory::new();
+        write_config(&non_tty.0, &[("patient-a", true)]);
+        let non_tty_metadata = non_tty.0.join("patients/patient-a/metadata");
+        fs::create_dir_all(&non_tty_metadata).expect("directory metadati sintetici");
+        fs::write(
+            non_tty_metadata.join("medications.toml"),
+            "[[medication]]\nid = \"drug-a\"\nname = \"Farmaco sintetico\"\n",
+        )
+        .expect("farmaco sintetico");
+        let executable = std::env::current_exe().expect("test executable");
+        let non_tty_command = std::process::Command::new(&executable)
+            .args([
+                "--exact",
+                "tests::aifa_interactive_review_uses_pty_for_selection_and_exit_without_saving",
+                "--nocapture",
+            ])
+            .env(MODE, "pipe")
+            .env(ROOT, &non_tty.0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .expect("avvio del controllo senza TTY");
+        assert!(
+            non_tty_command.status.success(),
+            "stdout={} stderr={}",
+            String::from_utf8_lossy(&non_tty_command.stdout),
+            String::from_utf8_lossy(&non_tty_command.stderr)
+        );
+        let non_tty_output = String::from_utf8_lossy(&non_tty_command.stdout);
+        for expected in [
+            "farmaco=drug-a nome=Farmaco sintetico candidati=2",
+            "1. Farmaco sintetico 10 mg AIFA=123/000001 da verificare: dosaggio",
+            "2. Farmaco sintetico 20 mg AIFA=123/000002 da verificare: dosaggio",
+            "usare --select FARMACO=NUMERO per confermare",
+            "usare --query FARMACO=TESTO per una ricerca manuale",
+            "usare --mark-non-aifa FARMACO se il farmaco non ha un FI AIFA applicabile",
+        ] {
+            assert!(non_tty_output.contains(expected), "manca: {expected}");
+        }
+        assert!(!non_tty_metadata.join("medication_leaflets.toml").exists());
+
+        #[cfg(target_os = "linux")]
+        for (mode, input) in [("select", "2\n"), ("exit", "q\n")] {
+            let temp = TestDirectory::new();
+            write_config(&temp.0, &[("patient-a", true)]);
+            let metadata = temp.0.join("patients/patient-a/metadata");
+            fs::create_dir_all(&metadata).expect("directory metadati sintetici");
+            fs::write(
+                metadata.join("medications.toml"),
+                "[[medication]]\nid = \"drug-a\"\nname = \"Farmaco sintetico\"\nactive_ingredient = \"principio sintetico\"\n",
+            )
+            .expect("farmaco sintetico");
+            let command = format!(
+                "exec '{}' --exact tests::aifa_interactive_review_uses_pty_for_selection_and_exit_without_saving --nocapture",
+                executable.display()
+            );
+            let mut child = match std::process::Command::new("script")
+                .args(["-q", "-e", "-c", &command, "/dev/null"])
+                .env(MODE, mode)
+                .env(ROOT, &temp.0)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("test pseudo-TTY saltato: comando `script` non disponibile");
+                    return;
+                }
+                Err(error) => panic!("avvio terminale pseudo-TTY: {error}"),
+            };
+            use std::io::Write;
+            child
+                .stdin
+                .take()
+                .expect("stdin pseudo-TTY")
+                .write_all(input.as_bytes())
+                .expect("invio scelta interattiva");
+            let output = child.wait_with_output().expect("esito pseudo-TTY");
+            assert!(
+                output.status.success(),
+                "stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let terminal_output = String::from_utf8_lossy(&output.stdout);
+            assert!(terminal_output.contains("Farmaco sintetico 20 mg"));
+            if mode == "select" {
+                assert!(terminal_output.contains("riferimenti_confermati=1"));
+                let saved = fs::read_to_string(metadata.join("medication_leaflets.toml"))
+                    .expect("riferimento selezionato salvato");
+                assert!(saved.contains("aic6 = \"000002\""));
+            } else {
+                assert!(terminal_output.contains("operazione interrotta"));
+                assert!(!metadata.join("medication_leaflets.toml").exists());
+            }
+        }
     }
 
     #[test]

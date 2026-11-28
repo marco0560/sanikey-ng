@@ -38,6 +38,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CACHE_SCHEMA_VERSION: u64 = 1;
+const DIRECT_TEXT_EXTRACTION_VERSION: u64 = 1;
 static NEXT_CLI_TEMP_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 macro_rules! trace_build_call {
@@ -574,16 +575,6 @@ pub fn extract_document_text_for_cli(
     force_pdf_ocr: bool,
 ) -> Result<ExtractedText, OperationError> {
     with_temporary_cli_person(person, |isolated_person| {
-        if document.kind == "archive" {
-            let staging =
-                stage_container_documents(isolated_person, std::slice::from_ref(document))?;
-            return Ok(ExtractedText {
-                document_id: document.document_id.clone(),
-                text: String::new(),
-                warnings: staging.warning_messages,
-                page_spans: Vec::new(),
-            });
-        }
         let mut extracted = extract_document_text(isolated_person, document, force_pdf_ocr)?;
         if document.kind == "binary" && extracted.warnings.is_empty() {
             let suffix = document
@@ -781,6 +772,9 @@ fn extract_document_text(
             page_spans: Vec::new(),
         });
     }
+    if let Some(extracted) = crate::text_extraction::extract(document) {
+        return Ok(extracted);
+    }
     if document.kind == "office" && supports_conversion(document) {
         let directory = person
             .local_build
@@ -890,6 +884,11 @@ fn cached_extracted_text(entry: &Value, document: &DocumentRecord) -> Option<Ext
     {
         return None;
     }
+    if direct_text_extraction_version(document).is_some_and(|version| {
+        entry.get("text_extraction_version").and_then(Value::as_u64) != Some(version)
+    }) {
+        return None;
+    }
     let text = entry.get("text")?.as_str()?.to_owned();
     let warnings = entry
         .get("warnings")?
@@ -936,6 +935,9 @@ fn extraction_cache_entry(document: &DocumentRecord, extracted: &ExtractedText) 
         fields ["document_native_path" => TraceValue::path(&document.path)],
         || {
     let mut entry: Map<String, Value> = cache_identity(document).into_iter().collect();
+    if let Some(version) = direct_text_extraction_version(document) {
+        entry.insert("text_extraction_version".to_owned(), json!(version));
+    }
     entry.insert("text".to_owned(), json!(extracted.text));
     entry.insert("warnings".to_owned(), json!(extracted.warnings));
     entry.insert(
@@ -955,6 +957,22 @@ fn extraction_cache_entry(document: &DocumentRecord, extracted: &ExtractedText) 
     Value::Object(entry)
         }
     )
+}
+
+fn direct_text_extraction_version(document: &DocumentRecord) -> Option<u64> {
+    let filename = document
+        .path
+        .file_name()?
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let changed_format = filename.ends_with(".tar.xz")
+        || [
+            ".doc", ".docx", ".htm", ".html", ".odt", ".rtf", ".ods", ".xls", ".xlsb", ".xlsm",
+            ".xlsx", ".7z", ".rar", ".zip",
+        ]
+        .iter()
+        .any(|suffix| filename.ends_with(suffix));
+    changed_format.then_some(DIRECT_TEXT_EXTRACTION_VERSION)
 }
 
 fn cache_identity(document: &DocumentRecord) -> Vec<(String, Value)> {

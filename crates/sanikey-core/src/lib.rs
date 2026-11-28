@@ -26,6 +26,7 @@ pub mod parameter_slices;
 pub mod pdf;
 pub mod privacy;
 pub mod simulated_export;
+mod text_extraction;
 pub mod txt_pipeline;
 pub mod usb_copy;
 pub mod usb_image;
