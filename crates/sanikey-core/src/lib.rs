@@ -10,6 +10,7 @@ pub mod database;
 pub mod dicom;
 pub mod exports;
 pub mod frontend;
+pub mod integrity;
 pub mod inventory;
 #[cfg(target_os = "linux")]
 pub mod linux_volume;

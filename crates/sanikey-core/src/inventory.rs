@@ -182,6 +182,35 @@ pub fn scan_document_inventory(
     )
 }
 
+/// Restituisce i file regolari esclusi dalle regole d'ingestione.
+///
+/// I percorsi sono ordinati lessicograficamente e le regole `include` hanno
+/// la stessa precedenza applicata da [`scan_document_inventory`].
+///
+/// # Errors
+///
+/// Restituisce gli errori del filesystem incontrati durante l'attraversamento.
+pub fn excluded_source_files(person: &PersonConfig) -> Result<Vec<PathBuf>, OperationError> {
+    let root = &person.source_documents;
+    match fs::metadata(root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(filesystem_error(
+                "impossibile leggere la directory",
+                root,
+                error,
+            ));
+        }
+    }
+    let filters = IngestionMatcher::new(&person.ingestion);
+    let mut paths = Vec::new();
+    collect_all_file_paths(root, root, &filters, &mut paths)?;
+    paths.sort();
+    Ok(paths)
+}
+
 /// Scansiona i documenti e mantiene la prima occorrenza di ciascun digest.
 ///
 /// La prima occorrenza segue l'ordinamento deterministico di
@@ -343,6 +372,62 @@ fn collect_files(
         })));
     }
     result
+}
+
+fn collect_all_file_paths(
+    root: &Path,
+    directory: &Path,
+    filters: &IngestionMatcher,
+    paths: &mut Vec<PathBuf>,
+) -> Result<(), OperationError> {
+    for entry in fs::read_dir(directory)
+        .map_err(|error| filesystem_error("impossibile scandire la directory", directory, error))?
+    {
+        let entry = entry.map_err(|error| {
+            filesystem_error(
+                "impossibile leggere un elemento della directory",
+                directory,
+                error,
+            )
+        })?;
+        let path = entry.path();
+        let file_type = entry.file_type().map_err(|error| {
+            filesystem_error("impossibile determinare il tipo del percorso", &path, error)
+        })?;
+        if file_type.is_dir() {
+            collect_all_file_paths(root, &path, filters, paths)?;
+        } else if file_type.is_file() || file_type.is_symlink() {
+            let metadata = match fs::metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(filesystem_error(
+                        "impossibile leggere il percorso",
+                        &path,
+                        error,
+                    ));
+                }
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let relative = path.strip_prefix(root).map_err(|error| {
+                OperationError::new(
+                    ErrorCode::Configuration,
+                    format!("percorso sorgente fuori dalla directory configurata: {error}"),
+                )
+            })?;
+            let relative = relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if filters.is_excluded(&relative) {
+                paths.push(path);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn document_record(

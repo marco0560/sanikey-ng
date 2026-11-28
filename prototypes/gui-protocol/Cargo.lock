@@ -244,6 +244,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86e055fa6e3e40ad6187ba25b6855eeb635d5271f8e0f0e1e9a5826b8d75bea0"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -378,6 +380,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -403,6 +430,140 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcmnorm"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41e4768c39d8ee9478691f7e844008e52ee2f4feefe2a483eeed253dff43e3a4"
+dependencies = [
+ "base64",
+ "cc",
+ "dcmnorm-core",
+ "dcmnorm-dictionary",
+ "dcmnorm-dimse",
+ "dcmnorm-encoding",
+ "dcmnorm-jpeg2000",
+ "dcmnorm-object",
+ "dcmnorm-transcode",
+ "flate2",
+ "image",
+ "lcms2",
+ "rayon",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "dcmnorm-core"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b635673a32fe77685274d48c2178b698b0f4322ca6128af43f2604e41b2682c"
+dependencies = [
+ "chrono",
+ "either",
+ "itertools 0.14.0",
+ "num-traits",
+ "safe-transmute",
+ "smallvec",
+ "snafu 0.8.9",
+]
+
+[[package]]
+name = "dcmnorm-dictionary"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "581301afd0fbffbf97d0b15c074b1284de146c1ca945d53c329c637b1fddf19c"
+dependencies = [
+ "dcmnorm-core",
+ "once_cell",
+]
+
+[[package]]
+name = "dcmnorm-dimse"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4b99dc0e5506e0ea9c07b7f57ae405ebee9b83a4bd936e93d7e294508d91465"
+dependencies = [
+ "dcmnorm-encoding",
+ "dcmnorm-transcode",
+]
+
+[[package]]
+name = "dcmnorm-encoding"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d59f243bf87c6ec735ace515034fd15c4601b65a05e6e5416cfbdb80b6f5d29"
+dependencies = [
+ "byteordered",
+ "dcmnorm-core",
+ "dcmnorm-dictionary",
+ "encoding",
+ "snafu 0.8.9",
+]
+
+[[package]]
+name = "dcmnorm-jpeg"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "421c82a9f274546d2d28b92446e164b096dbeb4c50753f63e800367784d9af60"
+
+[[package]]
+name = "dcmnorm-jpeg2000"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8310855f56179ccd090dcdbc39e336a556b8db64adb2aeffc5845e7c42d64f67"
+dependencies = [
+ "cc",
+ "openjpeg-sys",
+ "rayon",
+]
+
+[[package]]
+name = "dcmnorm-object"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cd017925f285ac4ae305da62c5a895dbb3985e6ba9269dd040c6e7dc77591a8"
+dependencies = [
+ "dcmnorm-core",
+ "dcmnorm-dictionary",
+ "dcmnorm-encoding",
+ "dcmnorm-parser",
+ "dcmnorm-transcode",
+ "smallvec",
+ "snafu 0.8.9",
+]
+
+[[package]]
+name = "dcmnorm-parser"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04c085ee3d64271dfbc73fae2420c8522058560eff182b6a4e6ba206ea3a34fb"
+dependencies = [
+ "dcmnorm-core",
+ "dcmnorm-dictionary",
+ "dcmnorm-encoding",
+ "smallvec",
+ "snafu 0.8.9",
+ "tracing",
+]
+
+[[package]]
+name = "dcmnorm-transcode"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d50278ab22c44a1720cd3c9d031e5576a040c9ab50af7e5f99e720cf9117c1cd"
+dependencies = [
+ "byteordered",
+ "dcmnorm-core",
+ "dcmnorm-encoding",
+ "dcmnorm-jpeg",
+ "dcmnorm-jpeg2000",
+ "flate2",
+ "jpeg-encoder 0.6.1",
+ "lazy_static",
+ "tracing",
+]
+
+[[package]]
 name = "debug_unsafe"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -420,7 +581,7 @@ dependencies = [
  "num-traits",
  "safe-transmute",
  "smallvec",
- "snafu",
+ "snafu 0.9.2",
 ]
 
 [[package]]
@@ -443,7 +604,7 @@ dependencies = [
  "dicom-core",
  "dicom-dictionary-std",
  "encoding",
- "snafu",
+ "snafu 0.9.2",
 ]
 
 [[package]]
@@ -460,7 +621,7 @@ dependencies = [
  "dicom-transfer-syntax-registry",
  "itertools 0.14.0",
  "smallvec",
- "snafu",
+ "snafu 0.9.2",
  "tracing",
 ]
 
@@ -474,7 +635,7 @@ dependencies = [
  "dicom-dictionary-std",
  "dicom-encoding",
  "smallvec",
- "snafu",
+ "snafu 0.9.2",
  "tracing",
 ]
 
@@ -492,7 +653,7 @@ dependencies = [
  "dicom-transfer-syntax-registry",
  "image",
  "num-traits",
- "snafu",
+ "snafu 0.9.2",
  "tracing",
 ]
 
@@ -507,7 +668,7 @@ dependencies = [
  "dicom-encoding",
  "flate2",
  "jpeg-decoder",
- "jpeg-encoder",
+ "jpeg-encoder 0.7.1",
  "lazy_static",
  "tracing",
 ]
@@ -543,6 +704,12 @@ dependencies = [
  "quote",
  "syn 3.0.9",
 ]
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "ecb"
@@ -645,7 +812,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -729,6 +896,33 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "foreign-types"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965"
+dependencies = [
+ "foreign-types-macros",
+ "foreign-types-shared",
+]
+
+[[package]]
+name = "foreign-types-macros"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea5190182e6915eb873ddbc16e23b711b6eb1f9c00a0d0a3a91b5f6228475225"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
+name = "foreign-types-shared"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "form_urlencoded"
@@ -1069,10 +1263,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "jobserver"
+version = "0.1.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+]
+
+[[package]]
 name = "jpeg-decoder"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
 
 [[package]]
 name = "jpeg-encoder"
@@ -1096,6 +1306,29 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lcms2"
+version = "6.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "678106a51fa289d2c059f8594a7b980b4f3ac396c22d60094587dad7ab952f41"
+dependencies = [
+ "bytemuck",
+ "foreign-types",
+ "lcms2-sys",
+]
+
+[[package]]
+name = "lcms2-sys"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a0fc4c537f27eb6fd5497862c47072f731c96fc914eba9f63f385240d5978b3"
+dependencies = [
+ "cc",
+ "dunce",
+ "libc",
+ "pkg-config",
+]
 
 [[package]]
 name = "lebe"
@@ -1310,6 +1543,16 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "openjpeg-sys"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92682cb92e7b01e2c020cf8ec12f3374558924bb24621df1112d8a7c93d419ef"
+dependencies = [
+ "cc",
+ "libc",
+]
 
 [[package]]
 name = "paste"
@@ -1597,6 +1840,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rayon"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+dependencies = [
+ "either",
+ "rayon-core",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "reborrow"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1697,7 +1960,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1753,6 +2016,7 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "chrono",
+ "dcmnorm",
  "dicom-core",
  "dicom-object",
  "dicom-pixeldata",
@@ -1917,11 +2181,32 @@ checksum = "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
 
 [[package]]
 name = "snafu"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e84b3f4eacbf3a1ce05eac6763b4d629d60cbc94d632e4092c54ade71f1e1a2"
+dependencies = [
+ "snafu-derive 0.8.9",
+]
+
+[[package]]
+name = "snafu"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e45cb604038abb7b926b679887b3226d8d0f23874b66623625a0454be425a4b7"
 dependencies = [
- "snafu-derive",
+ "snafu-derive 0.9.2",
+]
+
+[[package]]
+name = "snafu-derive"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1c97747dbf44bb1ca44a561ece23508e99cb592e862f22222dcf42f51d1e451"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2253,6 +2538,17 @@ name = "utf8_iter"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
+
+[[package]]
+name = "uuid"
+version = "1.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+dependencies = [
+ "getrandom 0.4.3",
+ "js-sys",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "vcpkg"

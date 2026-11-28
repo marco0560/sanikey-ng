@@ -18,6 +18,12 @@ use toml::{Table, Value};
 const MANIFEST_FILE: &str = "observation_imports.toml";
 const OUTPUT_DIR: &str = "observations/imported";
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ObservationImportLayout {
+    PythonBaseline,
+    RustIsolated,
+}
+
 fn trace_observation_call<T>(
     function: &'static str,
     arguments: impl FnOnce() -> Vec<TraceField>,
@@ -268,9 +274,98 @@ pub fn ensure_observation_imports_current(
     metadata_dir: impl AsRef<Path>,
     source_documents_dir: impl AsRef<Path>,
 ) -> Result<(), OperationError> {
+    current_observation_import_layout(metadata_dir, source_documents_dir).map(|_| ())
+}
+
+/// Rifiuta layout Python e Rust coesistenti quando i loro output generati divergono.
+///
+/// Non verifica la freschezza rispetto ai documenti sorgente: serve al loader
+/// legacy usato dal preflight di configurazione, che non richiede tale controllo.
+pub(crate) fn validate_coexisting_observation_layouts(
+    metadata_dir: impl AsRef<Path>,
+) -> Result<(), OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    let observations_dir = metadata_dir.join("observations");
+    let python_state = observations_dir.join("import_state.toml");
+    let rust_state = metadata_dir.join(OUTPUT_DIR).join("import_state.toml");
+    if !python_state.is_file() || !rust_state.is_file() {
+        return Ok(());
+    }
+
+    let manifest_path = metadata_dir.join(MANIFEST_FILE);
+    if !manifest_path.is_file() {
+        return Err(config_error(format!(
+            "layout Python e Rust coesistono senza manifest in {}; impossibile verificarne la coerenza",
+            observations_dir.display()
+        )));
+    }
+    let manifest_text = read_text(&manifest_path)?;
+    let manifest = parse_manifest(&manifest_text, &manifest_path)?;
+    let root = manifest
+        .as_table()
+        .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+    let expected_series = parse_series(root, &manifest_path)?
+        .into_iter()
+        .map(|series| series.series)
+        .collect::<Vec<_>>();
+    let source_references = manifest_source_references(root, &manifest_path)?;
+    match crate::metadata::observation_import_layouts_match(
+        metadata_dir,
+        &expected_series,
+        &source_references,
+    ) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(config_error(format!(
+            "output osservazioni Python e Rust divergenti in {}; riconciliare gli artefatti prima di caricare i metadati",
+            observations_dir.display()
+        ))),
+        Err(error) => Err(config_error(format!(
+            "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}",
+            observations_dir.display(),
+            error.message()
+        ))),
+    }
+}
+
+fn manifest_source_references(
+    root: &Table,
+    manifest_path: &Path,
+) -> Result<Vec<String>, OperationError> {
+    let mut references = Vec::new();
+    for (index, source_value) in array(root, "source", manifest_path)?.iter().enumerate() {
+        let source = table(source_value, manifest_path, "source", index)?;
+        let source_path = required_string(source, "path", manifest_path, index)?;
+        let default_reference =
+            optional_string(source, "source_reference", manifest_path)?.unwrap_or(source_path);
+        match source.get("extract") {
+            None => references.push(default_reference),
+            Some(Value::Array(extracts)) => {
+                for extract in extracts {
+                    let extract = table(extract, manifest_path, "source.extract", index)?;
+                    references.push(
+                        optional_string(extract, "source_reference", manifest_path)?
+                            .unwrap_or_else(|| default_reference.clone()),
+                    );
+                }
+            }
+            Some(_) => {
+                return Err(config_error(format!(
+                    "{}: source {index} campo extract deve essere un array",
+                    manifest_path.display()
+                )));
+            }
+        }
+    }
+    Ok(references)
+}
+
+pub(crate) fn current_observation_import_layout(
+    metadata_dir: impl AsRef<Path>,
+    source_documents_dir: impl AsRef<Path>,
+) -> Result<Option<ObservationImportLayout>, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
     trace_observation_call(
-        "observation_imports::ensure_observation_imports_current",
+        "observation_imports::current_observation_import_layout",
         || {
             vec![TraceField::new(
                 "metadata_dir",
@@ -280,7 +375,19 @@ pub fn ensure_observation_imports_current(
         || {
             let manifest_path = metadata_dir.join(MANIFEST_FILE);
             if !manifest_path.exists() {
-                return Ok(());
+                let observations_dir = metadata_dir.join("observations");
+                if observations_dir.join("import_state.toml").is_file()
+                    || metadata_dir
+                        .join(OUTPUT_DIR)
+                        .join("import_state.toml")
+                        .is_file()
+                {
+                    return Err(config_error(format!(
+                        "artefatti di importazione osservazioni presenti ma manifest assente: {}; ripristinare il manifest o riconciliare gli output prima della build",
+                        manifest_path.display()
+                    )));
+                }
+                return Ok(None);
             }
             let manifest_text = read_text(&manifest_path)?;
             let manifest = parse_manifest(&manifest_text, &manifest_path)?;
@@ -289,42 +396,130 @@ pub fn ensure_observation_imports_current(
                 .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
             let sources = parse_sources(root, &manifest_path, source_documents_dir.as_ref())?;
             let expected_sources = hash_sources(&sources)?;
-            let output = metadata_dir.join(OUTPUT_DIR);
-            let state_path = output.join("import_state.toml");
+            let observations_dir = metadata_dir.join("observations");
             let stale = || {
                 config_error(format!(
                     "osservazioni importate non aggiornate: eseguire nuovamente l'importazione (`{}`)",
                     manifest_path.display()
                 ))
             };
-            if !output.is_dir()
-                || !state_path.is_file()
-                || !output.join("series.toml").is_file()
-                || !output.join("points.toml").is_file()
-            {
-                return Err(stale());
+            let manifest_hash = sha256(manifest_text.as_bytes());
+            let expected_series = parse_series(root, &manifest_path)?;
+            let python_output = &observations_dir;
+            let rust_output = metadata_dir.join(OUTPUT_DIR);
+            let python_current = observation_output_is_current(
+                python_output,
+                ObservationImportLayout::PythonBaseline,
+                &expected_series,
+                &manifest_hash,
+                &expected_sources,
+            )?;
+            let rust_current = observation_output_is_current(
+                &rust_output,
+                ObservationImportLayout::RustIsolated,
+                &expected_series,
+                &manifest_hash,
+                &expected_sources,
+            )?;
+            if python_current && rust_current {
+                let source_references = sources
+                    .iter()
+                    .flat_map(|source| {
+                        source
+                            .extracts
+                            .iter()
+                            .map(|extract| extract.source_reference.clone())
+                    })
+                    .collect::<Vec<_>>();
+                match crate::metadata::observation_import_layouts_match(
+                    metadata_dir,
+                    &expected_series
+                        .iter()
+                        .map(|series| series.series.clone())
+                        .collect::<Vec<_>>(),
+                    &source_references,
+                ) {
+                    Ok(true) => Ok(Some(ObservationImportLayout::PythonBaseline)),
+                    Ok(false) => Err(config_error(format!(
+                        "output osservazioni Python e Rust aggiornati ma divergenti in {}; riconciliare gli artefatti prima della build per preservare i dati",
+                        observations_dir.display()
+                    ))),
+                    Err(error) => Err(config_error(format!(
+                        "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}",
+                        observations_dir.display(),
+                        error.message()
+                    ))),
+                }
+            } else if python_current {
+                Ok(Some(ObservationImportLayout::PythonBaseline))
+            } else if rust_current && python_output.join("import_state.toml").is_file() {
+                Err(config_error(format!(
+                    "output osservazioni Python obsoleto e output Rust aggiornato coesistono in {}; riconciliare gli artefatti legacy prima della build per preservare i metadati curati",
+                    observations_dir.display()
+                )))
+            } else if rust_current {
+                Ok(Some(ObservationImportLayout::RustIsolated))
+            } else {
+                Err(stale())
+            }
+        },
+        trace_operation_result,
+    )
+}
+
+fn observation_output_is_current(
+    directory: &Path,
+    layout: ObservationImportLayout,
+    expected_series: &[SeriesSpec],
+    manifest_hash: &str,
+    expected_sources: &BTreeMap<String, String>,
+) -> Result<bool, OperationError> {
+    trace_observation_call(
+        "observation_imports::observation_output_is_current",
+        || {
+            vec![
+                TraceField::new("directory", TraceValue::path(directory)),
+                TraceField::new("layout", trace_sensitive_text(&format!("{layout:?}"))),
+            ]
+        },
+        || {
+            let state_path = directory.join("import_state.toml");
+            let outputs_present = match layout {
+                ObservationImportLayout::PythonBaseline => {
+                    directory.join("series.toml").is_file()
+                        && expected_series.iter().all(|item| {
+                            directory
+                                .join(format!("{}.toml", slug(&item.series.id)))
+                                .is_file()
+                        })
+                }
+                ObservationImportLayout::RustIsolated => {
+                    directory.join("series.toml").is_file()
+                        && directory.join("points.toml").is_file()
+                }
+            };
+            if !directory.is_dir() || !state_path.is_file() || !outputs_present {
+                return Ok(false);
             }
             let state_text = read_text(&state_path)?;
-            let state: Value = toml::from_str(&state_text).map_err(|_| stale())?;
-            let state = state.as_table().ok_or_else(stale)?;
-            let manifest_hash = sha256(manifest_text.as_bytes());
-            if state.get("manifest_hash").and_then(Value::as_str) != Some(manifest_hash.as_str()) {
-                return Err(stale());
+            let state: Value = match toml::from_str(&state_text) {
+                Ok(state) => state,
+                Err(_) => return Ok(false),
+            };
+            let Some(state) = state.as_table() else {
+                return Ok(false);
+            };
+            if state.get("manifest_hash").and_then(Value::as_str) != Some(manifest_hash) {
+                return Ok(false);
             }
-            let actual_sources = state
-                .get("source_hashes")
-                .and_then(Value::as_table)
-                .ok_or_else(stale)?;
-            let actual: BTreeMap<_, _> = actual_sources
+            let Some(actual_sources) = state.get("source_hashes").and_then(Value::as_table) else {
+                return Ok(false);
+            };
+            let actual_sources = actual_sources
                 .iter()
-                .filter_map(|(key, value)| {
-                    value.as_str().map(|hash| (key.clone(), hash.to_owned()))
-                })
-                .collect();
-            if actual != expected_sources {
-                return Err(stale());
-            }
-            Ok(())
+                .map(|(key, value)| value.as_str().map(|hash| (key.clone(), hash.to_owned())))
+                .collect::<Option<BTreeMap<_, _>>>();
+            Ok(actual_sources.as_ref() == Some(expected_sources))
         },
         trace_operation_result,
     )
@@ -677,10 +872,13 @@ fn read_source(source: &SourceSpec) -> Result<Vec<Row>, OperationError> {
                         source.path.display()
                     ))
                 })?;
-                range
+                let start = range.start();
+                let end = range.end();
+                let rows = range
                     .rows()
                     .map(|row| row.iter().map(cell_from_calamine).collect())
-                    .collect()
+                    .collect();
+                worksheet_rows_with_absolute_coordinates(start, end, rows)?
             } else {
                 return Err(config_error(format!(
                     "formato osservazioni non supportato: {}",
@@ -739,6 +937,79 @@ fn read_source(source: &SourceSpec) -> Result<Vec<Row>, OperationError> {
             ])
         },
     )
+}
+
+/// Ricostruisce gli indici assoluti del foglio, come `to_python(skip_empty_area=False)`.
+///
+/// Le coordinate vengono validate con aritmetica controllata e le allocazioni
+/// aggiuntive sono fallibili, senza introdurre una soglia dimensionale arbitraria.
+fn worksheet_rows_with_absolute_coordinates(
+    start: Option<(u32, u32)>,
+    end: Option<(u32, u32)>,
+    rows: Vec<Vec<Cell>>,
+) -> Result<Vec<Vec<Cell>>, OperationError> {
+    let (Some((start_row, start_column)), Some((end_row, end_column))) = (start, end) else {
+        if start.is_none() && end.is_none() && rows.is_empty() {
+            return Ok(rows);
+        }
+        return Err(config_error("coordinate worksheet incoerenti"));
+    };
+    if start_row > end_row || start_column > end_column {
+        return Err(config_error("coordinate worksheet incoerenti"));
+    }
+
+    let row_extent = end_row
+        .checked_sub(start_row)
+        .and_then(|extent| extent.checked_add(1))
+        .ok_or_else(|| config_error("altezza worksheet non rappresentabile"))?;
+    let column_extent = end_column
+        .checked_sub(start_column)
+        .and_then(|extent| extent.checked_add(1))
+        .ok_or_else(|| config_error("larghezza worksheet non rappresentabile"))?;
+    let row_count = usize::try_from(row_extent)
+        .map_err(|_| config_error("altezza worksheet non rappresentabile"))?;
+    let column_count = usize::try_from(column_extent)
+        .map_err(|_| config_error("larghezza worksheet non rappresentabile"))?;
+    let total_rows = usize::try_from(
+        end_row
+            .checked_add(1)
+            .ok_or_else(|| config_error("indice riga worksheet non rappresentabile"))?,
+    )
+    .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
+    let total_columns = usize::try_from(
+        end_column
+            .checked_add(1)
+            .ok_or_else(|| config_error("indice colonna worksheet non rappresentabile"))?,
+    )
+    .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
+    total_rows
+        .checked_mul(total_columns)
+        .ok_or_else(|| config_error("dimensione worksheet non rappresentabile"))?;
+    if rows.len() != row_count || rows.iter().any(|row| row.len() != column_count) {
+        return Err(config_error(
+            "dimensioni worksheet incoerenti con le coordinate",
+        ));
+    }
+
+    let start_row = usize::try_from(start_row)
+        .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
+    let start_column = usize::try_from(start_column)
+        .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
+    let mut expanded = Vec::new();
+    expanded
+        .try_reserve_exact(total_rows)
+        .map_err(|_| config_error("memoria insufficiente per ricostruire le righe worksheet"))?;
+    expanded.extend(std::iter::repeat_with(Vec::new).take(start_row));
+    for mut row in rows {
+        let mut absolute_row = Vec::new();
+        absolute_row.try_reserve_exact(start_column).map_err(|_| {
+            config_error("memoria insufficiente per ricostruire le colonne worksheet")
+        })?;
+        absolute_row.resize(start_column, Cell::Empty);
+        absolute_row.append(&mut row);
+        expanded.push(absolute_row);
+    }
+    Ok(expanded)
 }
 
 fn cell_from_calamine(value: &Data) -> Cell {
@@ -1964,17 +2235,23 @@ fn slug(value: &str) -> String {
         "observation_imports::slug",
         || vec![TraceField::new("value", trace_sensitive_text(value))],
         || {
-            let slug: String = value
-                .chars()
-                .map(|ch| {
-                    if ch.is_ascii_alphanumeric() || "_.-".contains(ch) {
-                        ch
-                    } else {
-                        '-'
-                    }
-                })
-                .collect();
-            slug.trim_matches('-').to_owned()
+            let mut slug = String::new();
+            let mut in_invalid_run = false;
+            for ch in value.chars() {
+                if ch.is_ascii_alphanumeric() || "_.-".contains(ch) {
+                    slug.push(ch);
+                    in_invalid_run = false;
+                } else if !in_invalid_run {
+                    slug.push('-');
+                    in_invalid_run = true;
+                }
+            }
+            let slug = slug.trim_matches('-').to_owned();
+            if slug.is_empty() {
+                "osservazione".to_owned()
+            } else {
+                slug
+            }
         },
         |result| trace_sensitive_text(result),
     )

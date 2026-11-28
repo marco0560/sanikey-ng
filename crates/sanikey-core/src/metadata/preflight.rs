@@ -1,6 +1,6 @@
 //! Preparazione completa dei metadati prima del lavoro sui documenti.
 
-use super::load::load_curated_metadata;
+use super::load::{load_curated_metadata, load_curated_metadata_with_current_imports};
 use super::models::CuratedMetadata;
 use super::{trace_metadata_call, trace_metadata_result};
 use crate::config::AccountsConfig;
@@ -32,9 +32,27 @@ pub fn prepare_people_metadata(
     config: &AccountsConfig,
     repo_root: impl AsRef<Path>,
 ) -> Result<Vec<PersonMetadata>, OperationError> {
-    let repo_root = repo_root.as_ref();
+    prepare_people_metadata_inner(config, repo_root.as_ref(), false)
+}
+
+pub(crate) fn prepare_people_metadata_for_build(
+    config: &AccountsConfig,
+    repo_root: impl AsRef<Path>,
+) -> Result<Vec<PersonMetadata>, OperationError> {
+    prepare_people_metadata_inner(config, repo_root.as_ref(), true)
+}
+
+fn prepare_people_metadata_inner(
+    config: &AccountsConfig,
+    repo_root: &Path,
+    require_current_imports: bool,
+) -> Result<Vec<PersonMetadata>, OperationError> {
     trace_metadata_call(
-        "metadata::prepare_people_metadata",
+        if require_current_imports {
+            "metadata::prepare_people_metadata_for_build"
+        } else {
+            "metadata::prepare_people_metadata"
+        },
         || {
             let mut fields = vec![
                 TraceField::new("repo_root", TraceValue::path(repo_root)),
@@ -57,9 +75,17 @@ pub fn prepare_people_metadata(
             config
                 .enabled_people()
                 .map(|person| {
+                    let metadata = if require_current_imports {
+                        load_curated_metadata_with_current_imports(
+                            &person.metadata_directory,
+                            &person.source_documents,
+                        )?
+                    } else {
+                        load_curated_metadata(&person.metadata_directory)?
+                    };
                     Ok(PersonMetadata {
                         person_id: person.id.clone(),
-                        metadata: load_curated_metadata(&person.metadata_directory)?,
+                        metadata,
                     })
                 })
                 .collect()

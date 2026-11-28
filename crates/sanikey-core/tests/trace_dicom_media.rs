@@ -189,7 +189,7 @@ fn dicom_media_copy_traces_paths_result_call_ids_duration_and_binary_omission() 
         "study_ids":["study-a"],
         "directory":path_value(&media_directory),
         "instance_count":1,
-        "warnings":[format!("{}: DICOMDIR assente; istanze originali conservate senza indice standard", source_root.display())],
+        "warnings":[format!("{}: DICOMDIR non rigenerato (un'istanza non è leggibile come file DICOM standard); istanze originali conservate", source_root.display())],
     }}]}}});
     result(
         &records,

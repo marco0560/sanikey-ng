@@ -1,0 +1,109 @@
+# Confronto Linux con la baseline Python — 2026-11-28
+
+La baseline è il commit fissato in `../baseline.toml`, estratto in un'area
+temporanea isolata con i metadati Git necessari ai test. Non sono state
+apportate modifiche al repository Python. È stato usato l'ambiente Python
+locale disponibile; questa prova non qualifica un'installazione pulita.
+La toolchain Rust fissata dal progetto, 1.98.1, è stata installata in un'area
+temporanea distinta dal sistema; gli archivi ufficiali sono stati confrontati
+con gli SHA-256 del manifest di distribuzione e `cargo xtask verify-toolchain`
+è passato. La prima installazione automatica ha incontrato errori DNS; i
+componenti sono stati scaricati e verificati separatamente.
+
+## Risultati osservati
+
+- `python -m pytest tests/test_cli.py tests/test_dicom.py tests/test_leaflets.py -q`
+  sulla baseline: 97 test passati. Prima della riesecuzione è stato necessario
+  inizializzare la copia estratta come checkout dello stesso commit: l'archivio
+  senza metadati Git non soddisfaceva i test che invocano Git.
+- `python -m pytest tests/test_integrity.py -q` sulla stessa baseline: 5 test
+  passati, indipendentemente dalla prova di confronto degli snapshot qui sotto.
+- `python -m pytest tests/test_observation_imports.py -q`: 7 test passati sulla
+  baseline; non dimostrano da soli la compatibilità degli output Rust.
+- `python -m pytest tests/test_config.py -q`: 36 test passati sulla baseline;
+  la differenza su `NaN` riportata sotto non è risolta da questa suite.
+- `python -m pytest tests/test_usb.py -q`: 20 test passati e uno ignorato;
+  non è una qualifica di trasferimento su supporto fisico.
+- Il corpus minimo è stato copiato in directory temporanee separate. Dopo
+  l'importazione delle osservazioni con la CLI Python della baseline, la build
+  Rust ha restituito errore di importazione non aggiornata: Python e Rust
+  cercavano lo stato persistente in layout differenti. La riproduzione usa
+  solo dati sintetici; non dimostra incompatibilità con ogni importazione.
+  Dopo la modifica al loader Rust, la build sulla stessa fixture importata da
+  Python è riuscita: le righe `observation_series` e `observation_points` nel
+  database coincidono con la build Python per la serie sintetica `peso`.
+  Quando coesistono uno stato Python obsoleto e uno Rust aggiornato, il loader
+  segnala un conflitto invece di escludere silenziosamente dati curati.
+- Nel verso opposto un'importazione Rust sintetica ha prodotto una serie e un
+  punto sotto `observations/imported/`, mentre il loader della baseline Python
+  ha letto zero serie e punti. Questo esperimento caratterizza la compatibilità
+  dei file persistenti, distinta dal solo successo della build Rust.
+- Su una variante del corpus minimo senza manifesto di importazione
+  osservazioni, entrambe le build sono riuscite con due documenti, un
+  duplicato e due avvisi. Usando gli stessi documenti sorgente per entrambe,
+  `cargo xtask compare sqlite <python-db> <rust-db> --query sintetico` ha
+  restituito exit 0. Questa è una sola fixture, non la parità complessiva.
+- Il confronto esatto della cache di estrazione della stessa fixture è fallito:
+  per il CSV Python registra l'avviso `estrazione testo non supportata per
+  .csv`, mentre nella cache Rust l'elenco era vuoto. Il documento TXT coincide.
+  Dopo la correzione e una nuova build Rust completa sulla stessa fonte,
+  `cargo xtask compare json` sulle due cache è passato (exit 0); il report
+  contiene una sola occorrenza dell'avviso CSV.
+- Il confronto esatto del frontend sulla stessa fixture è fallito: Rust ha
+  prodotto in più `assets/LICENSE.md` e `usb-info.js` differisce per versione
+  e formattazione JSON. La versione Python deriva dall'ambiente installato;
+  la prova non stabilisce che la differenza di versione sia un difetto.
+- `document-integrity before` di Python e Rust, eseguito sugli stessi file
+  sorgente sintetici con directory snapshot distinte, ha prodotto file
+  `.sha256` e `-mtime.tsv` byte per byte identici (`cmp`/`diff` exit 0). La
+  prova non qualifica ogni filesystem o i percorsi non UTF-8.
+- `list-patients` di Python e Rust, con la stessa configurazione sintetica,
+  hanno restituito lo stesso elenco per una persona abilitata; con `--all`
+  hanno prodotto lo stesso ordine e testo per due abilitate e una disabilitata.
+  La prova non copre ogni possibile identificativo o errore.
+- `validate-config` ha prodotto lo stesso testo e exit 0 per una configurazione
+  sintetica valida; non sono confrontati tutti gli errori del validatore.
+- Il confronto diretto delle prime implementazioni CLI su corpus sintetico ha
+  rilevato due differenze: `scan-documents --no-stage-containers` non riporta
+  contatore `esclusi` e warning di duplicato/formato non supportato;
+  `extract-text` elabora anche il duplicato, che la baseline esclude. Entrambi
+  i comandi restituivano exit 0. Quelle differenze non erano rilevate dalla
+  sola suite CLI isolata.
+  Dopo la correzione, i due comandi sono stati rieseguiti sulla stessa fixture:
+  stdout e stderr coincidono byte per byte con Python e gli exit sono 0.
+- Il controllo in sola lettura `lsblk -dno TRAN,RM,TYPE` ha elencato soltanto
+  dischi SATA e NVMe, senza dispositivi USB fisici; non è stata quindi eseguita
+  una copia su supporto USB reale.
+- Un test con l'eseguibile `rsync` realmente installato ha copiato un albero
+  sintetico tra directory temporanee e verificato contenuti e rimozione di un
+  file obsoleto. Non prova UUID, filesystem o rimozione di una USB fisica.
+- Una richiesta HTTP pubblica AIFA con query sintetica `paracetamolo` ha
+  restituito HTTP 200. Un eseguibile temporaneo che usa `AifaClient` Rust ha
+  cercato `TACHIPIRINA` sulla rete host e ottenuto 10 candidati esatti; la
+  verifica FI/RCP sul primo candidato non ha prodotto errori. Nel sandbox la
+  prova falliva per risoluzione DNS. Si tratta di un solo campione; non prova
+  la persistenza, l'interazione GUI né la classificazione di tutti i farmaci.
+- La generazione DICOMDIR per istanze sintetiche senza indice è stata verificata
+  con il lettore indipendente `pydicom` 3.0.2 fissato dalla baseline, inclusi
+  indice assente o invalido, duplicati e controllo dei riferimenti ai file.
+  I test includono un documento incapsulato privo del tipo MIME obbligatorio
+  e un warning non bloccante; non qualificano supporti clinici reali.
+
+## Prossime verifiche
+
+Ripetere i confronti dopo la correzione del layout di importazione, verificare
+la compatibilità in entrambe le direzioni e includere i casi di invalidazione
+per fonti modificate. Qualificare separatamente il frontend, il servizio AIFA
+e il trasferimento su un supporto USB fisico prima di dichiarare tali ambiti
+equivalenti; le prove sintetiche non sostituiscono tali qualifiche.
+Resta aperta la decisione di contratto G2 su `background_opacity = NaN`:
+la baseline lo accetta e Rust lo rifiuta; non si può dichiarare completa la
+parità di configurazione senza risolvere la divergenza.
+La CLI implementa i comandi della baseline, ma restano differenze da risolvere:
+estrazione di HTML, Office, fogli e archivi; revisione AIFA interattiva da
+terminale; semantica di interruzione e errore delle strategie USB; contatori
+di staging e percorsi diagnostici di `scan-documents`. I test non qualificano tutte le
+opzioni o il trasferimento su dispositivo fisico.
+La strategia Rust `python` copia e verifica prima di rimuovere gli obsoleti;
+la baseline svuota il target prima della copia. Gli esiti parziali in caso di
+errore o annullamento non sono equivalenti e la deviazione non è approvata G2.

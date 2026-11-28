@@ -42,9 +42,12 @@ pub(super) fn trace_metadata_result<T: std::fmt::Debug>(
 mod tests;
 
 pub use load::load_curated_metadata;
+pub use load::load_curated_metadata_with_current_imports;
+pub(crate) use load::observation_import_layouts_match;
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,
     MedicationLeafletExclusion, Observation, ObservationPoint, ObservationSeries, Procedure,
     Provenance, TherapyEpisode, TimelineEvent,
 };
+pub(crate) use preflight::prepare_people_metadata_for_build;
 pub use preflight::{PersonMetadata, prepare_people_metadata};

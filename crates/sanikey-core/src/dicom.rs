@@ -10,11 +10,12 @@ use crate::logging::{
 };
 use crate::metadata::DocumentRecord;
 use crate::operation::{ErrorCode, OperationError};
+use dcmnorm::dicom_io::{DicomdirEntry, DicomdirOptions, build_dicomdir};
 use dicom_core::Tag;
 use dicom_object::{DicomAttribute, DicomObject, file::OpenFileOptions};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -367,10 +368,12 @@ pub fn catalog_dicom_studies(
     )
 }
 
-/// Copia istanze e DICOMDIR validabili e conserva i viewer HTML relativi.
+/// Prepara il File-set DICOM e conserva i viewer HTML relativi.
 ///
-/// Gli originali non vengono spostati o modificati. Un DICOMDIR assente o non
-/// valido produce un avviso e non interrompe la copia delle istanze.
+/// Gli originali non vengono spostati o modificati. Un DICOMDIR sorgente
+/// assente o non valido viene rigenerato quando le istanze hanno i metadati
+/// richiesti dal File-set; in caso contrario le istanze restano disponibili
+/// senza indice standard e viene aggiunto un avviso.
 ///
 /// # Errors
 ///
@@ -413,45 +416,115 @@ pub fn prepare_dicom_media(
                     .filter_map(|study| study.html_viewer_path.as_deref())
                     .map(|path| viewer_root(&source, path))
                     .collect::<Vec<_>>();
+                let instance_paths = files
+                    .iter()
+                    .filter(|path| {
+                        !path
+                            .file_name()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("DICOMDIR"))
+                            && is_dicom_instance_path(path)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let viewer_paths = files
+                    .iter()
+                    .filter(|path| {
+                        viewer_roots.iter().any(|root| path.starts_with(root))
+                            && !is_executable_or_installer(path)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let source_dicomdirs = files
+                    .iter()
+                    .filter(|path| {
+                        path.file_name()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("DICOMDIR"))
+                    })
+                    .collect::<Vec<_>>();
+                let has_valid_dicomdir = source_dicomdirs
+                    .iter()
+                    .any(|path| validate_dicomdir(path, &source));
                 let mut copied = 0;
-                let mut dicomdir_copied = false;
                 let mut warnings = Vec::new();
 
-                for path in files {
-                    let relative = match path.strip_prefix(&source) {
-                        Ok(relative) => relative,
-                        Err(_) => continue,
-                    };
-                    let is_dicomdir = path
-                        .file_name()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("DICOMDIR"));
-                    let is_instance = is_dicom_instance_path(&path);
-                    let is_viewer_asset = viewer_roots.iter().any(|root| path.starts_with(root))
-                        && !is_executable_or_installer(&path);
-                    if is_dicomdir {
-                        if validate_dicomdir(&path, &source) {
-                            let target = destination.join(relative);
-                            dicomdir_copied = copy_file(&path, &target, &mut warnings);
-                        } else {
-                            warnings.push(format!(
-                                "{}: DICOMDIR illeggibile o con riferimenti immagine non risolti",
-                                path.display()
-                            ));
+                if has_valid_dicomdir {
+                    let mut dicomdir_copied = false;
+                    for path in &files {
+                        let Ok(relative) = path.strip_prefix(&source) else {
+                            continue;
+                        };
+                        if source_dicomdirs.contains(&path) {
+                            if validate_dicomdir(path, &source) {
+                                dicomdir_copied |=
+                                    copy_file(path, &destination.join(relative), &mut warnings);
+                            }
+                        } else if instance_paths.contains(path) || viewer_paths.contains(path) {
+                            let copied_ok =
+                                copy_file(path, &destination.join(relative), &mut warnings);
+                            if instance_paths.contains(path) && copied_ok {
+                                copied += 1;
+                            }
                         }
-                    } else if is_instance || is_viewer_asset {
-                        let target = destination.join(relative);
-                        let copied_ok = copy_file(&path, &target, &mut warnings);
-                        if is_instance && copied_ok {
-                            copied += 1;
+                    }
+                    if copied > 0 && !dicomdir_copied {
+                        warnings.push(format!(
+                            "{}: DICOMDIR sorgente non copiato; istanze originali conservate senza indice standard",
+                            source.display()
+                        ));
+                    }
+                } else if !instance_paths.is_empty() {
+                    let generated_file_ids = match generate_dicom_media_index(
+                        &instance_paths,
+                        &source,
+                        &destination,
+                        &media_id,
+                        &mut warnings,
+                    ) {
+                        Ok(file_ids) => Some(file_ids),
+                        Err(reason) => {
+                            reset_directory(&destination)?;
+                            warnings.push(format!(
+                                "{}: DICOMDIR non rigenerato ({reason}); istanze originali conservate",
+                                source.display()
+                            ));
+                            for path in &instance_paths {
+                                let Ok(relative) = path.strip_prefix(&source) else {
+                                    continue;
+                                };
+                                if copy_file(path, &destination.join(relative), &mut warnings) {
+                                    copied += 1;
+                                }
+                            }
+                            None
+                        }
+                    };
+                    if generated_file_ids.is_some() {
+                        // FileSet drops duplicate SOP Instance UIDs, but reports the source count.
+                        copied = instance_paths.len();
+                    }
+                    for path in &viewer_paths {
+                        if let Ok(relative) = path.strip_prefix(&source) {
+                            let target = destination.join(relative);
+                            if copy_file(path, &target, &mut warnings)
+                                && let Some(file_ids) = generated_file_ids.as_ref()
+                            {
+                                rewrite_viewer_dicom_links(
+                                    &target,
+                                    relative,
+                                    file_ids,
+                                    &mut warnings,
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    for path in &viewer_paths {
+                        if let Ok(relative) = path.strip_prefix(&source) {
+                            copy_file(path, &destination.join(relative), &mut warnings);
                         }
                     }
                 }
-                if copied > 0 && !dicomdir_copied {
-                    warnings.push(format!(
-                        "{}: DICOMDIR assente; istanze originali conservate senza indice standard",
-                        source.display()
-                    ));
-                } else if copied == 0 {
+                if copied == 0 {
                     warnings.push(format!(
                         "{}: supporto senza istanze DICOM leggibili",
                         source.display()
@@ -499,6 +572,338 @@ pub fn prepare_dicom_media(
             })),
         }
     )
+}
+
+fn generate_dicom_media_index(
+    instance_paths: &[PathBuf],
+    source_root: &Path,
+    destination: &Path,
+    media_id: &str,
+    warnings: &mut Vec<String>,
+) -> Result<HashMap<PathBuf, PathBuf>, &'static str> {
+    if instance_paths.is_empty() {
+        return Err("nessuna istanza DICOM disponibile");
+    }
+
+    let mut entries = Vec::new();
+    let mut selected_paths = Vec::new();
+    let mut sop_instance_uids = HashSet::new();
+    let mut sop_file_ids = HashMap::new();
+    let mut source_file_ids = HashMap::new();
+    for (index, path) in instance_paths.iter().enumerate() {
+        let sequence = index + 1;
+        if sequence > 999_999 {
+            return Err("il supporto supera il limite di nomi del File-set");
+        }
+        let file_id = vec![
+            format!("PT{sequence:06}"),
+            format!("ST{sequence:06}"),
+            format!("SE{sequence:06}"),
+            format!("IM{sequence:06}"),
+        ];
+        let entry = DicomdirEntry::from_file(file_id, path)
+            .map_err(|_| "un'istanza non è leggibile come file DICOM standard")?;
+        let sop_instance_uid = entry
+            .sop_instance_uid
+            .as_deref()
+            .filter(|uid| !uid.trim().is_empty())
+            .ok_or("un'istanza non contiene un SOP Instance UID")?;
+        let source_relative = path
+            .strip_prefix(source_root)
+            .map_err(|_| "un'istanza è fuori dalla radice del supporto")?
+            .to_path_buf();
+        if !sop_instance_uids.insert(sop_instance_uid.to_owned()) {
+            if let Some(file_id) = sop_file_ids.get(sop_instance_uid).cloned() {
+                source_file_ids.insert(source_relative, file_id);
+            }
+            continue;
+        }
+        let file_id_path = entry
+            .file_id
+            .iter()
+            .fold(PathBuf::new(), |mut path, component| {
+                path.push(component);
+                path
+            });
+        sop_file_ids.insert(sop_instance_uid.to_owned(), file_id_path.clone());
+        source_file_ids.insert(source_relative, file_id_path);
+        selected_paths.push(path);
+        entries.push(entry);
+    }
+
+    let mut sop_uid_seed = String::with_capacity(media_id.len() + 19);
+    sop_uid_seed.push_str("sanikey-dicomdir:");
+    sop_uid_seed.push_str(media_id);
+    let digest = Sha256::digest(sop_uid_seed.as_bytes());
+    let mut uid_bytes = [0_u8; 16];
+    uid_bytes.copy_from_slice(&digest[..16]);
+    let options = DicomdirOptions {
+        file_set_id: format!("SANIKEY_{}", media_id[..8].to_ascii_uppercase()),
+        sop_instance_uid: Some(format!("2.25.{}", u128::from_be_bytes(uid_bytes))),
+    };
+    let (dicomdir, report) =
+        build_dicomdir(&entries, &options).map_err(|_| "non è possibile costruire il DICOMDIR")?;
+
+    // Match the required keys checked by pydicom's default record creators.
+    // Other values (for example StudyInstanceUID in a STUDY record) may be
+    // synthesized without preventing pydicom from creating the FileSet.
+    if report
+        .synthesized
+        .iter()
+        .any(|field| pydicom_rejects_missing_key(&field.record_type, &field.attribute))
+        || report
+            .warnings
+            .iter()
+            .any(|warning| dcmnorm_warning_requires_pydicom_fallback(warning) == Some(true))
+    {
+        return Err("mancano chiavi obbligatorie per i record del File-set");
+    }
+    if !report.warnings.is_empty() {
+        warnings.push(
+            "DICOMDIR generato con metadati non completi; verificare le istanze originali"
+                .to_owned(),
+        );
+    }
+
+    let canonical_paths = entries
+        .iter()
+        .map(|entry| {
+            entry
+                .file_id
+                .iter()
+                .fold(PathBuf::new(), |mut path, component| {
+                    path.push(component);
+                    path
+                })
+        })
+        .collect::<HashSet<_>>();
+    for (entry, source) in entries.iter().zip(selected_paths) {
+        let mut target = destination.to_path_buf();
+        for component in &entry.file_id {
+            target.push(component);
+        }
+        if !copy_file(source, &target, warnings) {
+            return Err("impossibile copiare un'istanza nel File-set");
+        }
+    }
+    // Keep source-relative instance paths too: existing offline viewers can
+    // address them directly, including links assembled by JavaScript.
+    for source_relative in source_file_ids.keys() {
+        if canonical_paths.contains(source_relative) {
+            continue;
+        }
+        let Some(source) = source_root_join(source_root, source_relative) else {
+            continue;
+        };
+        if !copy_file(&source, &destination.join(source_relative), warnings) {
+            return Err("impossibile conservare il percorso originale di un'istanza");
+        }
+    }
+    fs::write(destination.join("DICOMDIR"), dicomdir)
+        .map_err(|_| "impossibile scrivere il DICOMDIR")?;
+    Ok(source_file_ids)
+}
+
+fn pydicom_rejects_missing_key(record_type: &str, attribute: &str) -> bool {
+    let required = match record_type {
+        "PATIENT" => &["PatientID"][..],
+        "STUDY" => &["StudyDate", "StudyTime", "StudyID"],
+        "SERIES" => &["Modality", "SeriesInstanceUID", "SeriesNumber"],
+        "IMAGE" => &["InstanceNumber"],
+        "RT DOSE" => &["InstanceNumber", "DoseSummationType"],
+        "RT STRUCTURE SET" => &["InstanceNumber", "StructureSetLabel"],
+        "RT PLAN" => &["InstanceNumber", "RTPlanLabel"],
+        "RT TREAT RECORD" => &["InstanceNumber"],
+        "PRESENTATION" => &[
+            "PresentationCreationDate",
+            "PresentationCreationTime",
+            "InstanceNumber",
+            "ContentLabel",
+        ],
+        "SR DOCUMENT" => &[
+            "InstanceNumber",
+            "CompletionFlag",
+            "VerificationFlag",
+            "ContentDate",
+            "ContentTime",
+            "ConceptNameCodeSequence",
+        ],
+        "KEY OBJECT DOC" => &[
+            "InstanceNumber",
+            "ContentDate",
+            "ContentTime",
+            "ConceptNameCodeSequence",
+        ],
+        "SPECTROSCOPY" => &[
+            "ImageType",
+            "ContentDate",
+            "ContentTime",
+            "InstanceNumber",
+            "NumberOfFrames",
+            "Rows",
+            "Columns",
+            "DataPointRows",
+            "DataPointColumns",
+        ],
+        "HANGING PROTOCOL" => &[
+            "HangingProtocolCreator",
+            "HangingProtocolCreationDateTime",
+            "HangingProtocolDefinitionSequence",
+            "NumberOfPriorsReferenced",
+        ],
+        "ENCAP DOC" => &["InstanceNumber", "MIMETypeOfEncapsulatedDocument"],
+        "PALETTE" => &["ContentLabel"],
+        "IMPLANT" => &["Manufacturer", "ImplantName", "ImplantPartNumber"],
+        "IMPLANT ASSY" => &[
+            "ImplantAssemblyTemplateName",
+            "Manufacturer",
+            "ProcedureTypeCodeSequence",
+        ],
+        "IMPLANT GROUP" => &["ImplantTemplateGroupName", "ImplantTemplateGroupIssuer"],
+        "SURFACE SCAN" => &["ContentDate", "ContentTime"],
+        "ASSESSMENT" => &["InstanceNumber", "InstanceCreationDate"],
+        "RADIOTHERAPY" => &["InstanceNumber"],
+        "WAVEFORM" | "RAW DATA" => &["InstanceNumber", "ContentDate", "ContentTime"],
+        "REGISTRATION" | "FIDUCIAL" | "VALUE MAP" | "MEASUREMENT" | "SURFACE" | "TRACT" => &[
+            "InstanceNumber",
+            "ContentDate",
+            "ContentTime",
+            "ContentLabel",
+        ],
+        // Unknown record types need evidence from the pinned Python baseline
+        // before treating dcmnorm synthesis as a reason to discard the index.
+        _ => &[],
+    };
+    required.contains(&attribute)
+}
+
+fn dcmnorm_warning_requires_pydicom_fallback(warning: &str) -> Option<bool> {
+    const MISSING_TYPE1_SUFFIX: &str = " is missing in the instance; written empty";
+    const MISSING_TYPE1_PREFIX: &str = ": Type 1 key ";
+    const RECORD_TYPES: &[&str] = &[
+        "RT STRUCTURE SET",
+        "RT TREAT RECORD",
+        "RT DOSE",
+        "RT PLAN",
+        "KEY OBJECT DOC",
+        "SR DOCUMENT",
+        "HANGING PROTOCOL",
+        "IMPLANT GROUP",
+        "IMPLANT ASSY",
+        "SURFACE SCAN",
+        "SPECTROSCOPY",
+        "PRESENTATION",
+        "RADIOTHERAPY",
+        "REGISTRATION",
+        "ASSESSMENT",
+        "STEREOMETRIC",
+        "ENCAP DOC",
+        "MEASUREMENT",
+        "FIDUCIAL",
+        "PALETTE",
+        "IMPLANT",
+        "WAVEFORM",
+        "RAW DATA",
+        "VALUE MAP",
+        "SURFACE",
+        "TRACT",
+        "PATIENT",
+        "STUDY",
+        "SERIES",
+        "IMAGE",
+        "PLAN",
+    ];
+
+    if let Some((record_and_file_id, tail)) = warning.split_once(MISSING_TYPE1_PREFIX) {
+        let attribute = tail.strip_suffix(MISSING_TYPE1_SUFFIX).unwrap_or_default();
+        let Some(record_type) = RECORD_TYPES.iter().find(|record_type| {
+            record_and_file_id
+                .strip_prefix(**record_type)
+                .is_some_and(|suffix| suffix.starts_with(' '))
+        }) else {
+            return Some(true);
+        };
+        if attribute.is_empty() {
+            return Some(true);
+        }
+        return Some(pydicom_rejects_missing_key(record_type, attribute));
+    }
+
+    // dcmnorm 0.20.1 also warns about a VERIFIED SR record without an
+    // optional VerificationDateTime; pydicom's recorder accepts that record.
+    if warning.starts_with("SR DOCUMENT ")
+        && warning
+            .ends_with(": VERIFIED but no Verifying Observer Sequence > Verification DateTime")
+    {
+        return Some(false);
+    }
+
+    None
+}
+
+fn source_root_join(source_root: &Path, relative: &Path) -> Option<PathBuf> {
+    relative
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)))
+        .then(|| source_root.join(relative))
+}
+
+fn rewrite_viewer_dicom_links(
+    media_page: &Path,
+    source_page_relative: &Path,
+    source_file_ids: &HashMap<PathBuf, PathBuf>,
+    warnings: &mut Vec<String>,
+) {
+    let Ok(mut html) = fs::read_to_string(media_page) else {
+        return;
+    };
+    let Some(page_directory) = source_page_relative.parent() else {
+        return;
+    };
+    let mut changed = false;
+    for (source_file, file_id) in source_file_ids {
+        let (Some(source_url), Some(media_url)) = (
+            relative_path_url(page_directory, source_file),
+            relative_path_url(page_directory, file_id),
+        ) else {
+            continue;
+        };
+        if source_url != media_url && html.contains(&source_url) {
+            html = html.replace(&source_url, &media_url);
+            changed = true;
+        }
+    }
+    if changed && fs::write(media_page, html).is_err() {
+        warnings.push(format!(
+            "{}: link relativo a un'istanza DICOM non aggiornato nel viewer",
+            media_page.display()
+        ));
+    }
+}
+
+fn relative_path_url(from_directory: &Path, target: &Path) -> Option<String> {
+    let from = from_directory
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(value) => value.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let target = target
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(value) => value.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let common = from
+        .iter()
+        .zip(&target)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut components = vec![".."; from.len() - common];
+    components.extend(target[common..].iter().copied());
+    Some(components.join("/"))
 }
 
 /// Genera anteprime JPEG statiche e non diagnostiche per gli studi leggibili.

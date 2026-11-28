@@ -14,6 +14,7 @@ chrono = "=0.4.45"
 dicom-core = "=0.10.0"
 dicom-object = "=0.10.0"
 dicom-pixeldata = { version = "=0.10.0", default-features = false, features = ["image", "native"] }
+dcmnorm = { version = "=0.20.1", default-features = false }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 indexmap = "2.14.2"
 lopdf = { version = "=0.40.0", default-features = false }

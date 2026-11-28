@@ -7,6 +7,7 @@ use crate::config::{
 };
 use crate::logging::{Component, Level, Session, TraceValue};
 use crate::metadata::DocumentRecord;
+use crate::observation_imports::import_observations;
 use crate::pdf::{ExtractedText, TextPageSpan};
 use serde_json::Value;
 use std::fs;
@@ -359,6 +360,119 @@ fn duplicate_source_content_is_built_once_and_reported() {
             .warning_messages
             .iter()
             .any(|warning| warning.contains("duplicato"))
+    );
+}
+
+#[test]
+fn unsupported_csv_extraction_warning_is_persisted_in_the_cache() {
+    let temp = TestDirectory::new();
+    let person = person(&temp.0, "synthetic-csv-warning");
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    fs::write(person.source_documents.join("table.csv"), "a,b\n1,2\n")
+        .expect("CSV sintetico non supportato");
+    let built =
+        build_patient(&person, build_options(BuildMode::Full)).expect("build CSV sintetico");
+    assert_eq!(
+        built
+            .warning_messages
+            .iter()
+            .filter(|warning| warning.contains("estrazione testo non supportata per .csv"))
+            .count(),
+        1,
+        "il warning statico non deve duplicare quello dell'estrazione"
+    );
+    let documents =
+        crate::inventory::scan_document_inventory(&person).expect("inventario CSV sintetico");
+    let cache: Value = serde_json::from_slice(
+        &fs::read(person.local_build.join("cache/extracted_text.json"))
+            .expect("cache estrazione CSV leggibile"),
+    )
+    .expect("cache estrazione CSV JSON");
+    assert_eq!(
+        cache["documents"][&documents[0].document_id]["warnings"],
+        serde_json::json!(["estrazione testo non supportata per .csv"])
+    );
+
+    let cache_path = person.local_build.join("cache/extracted_text.json");
+    let mut stale_cache: Value = serde_json::from_slice(
+        &fs::read(&cache_path).expect("cache leggibile per simulare versione precedente"),
+    )
+    .expect("cache precedente JSON");
+    stale_cache["documents"][&documents[0].document_id]["warnings"] = serde_json::json!([]);
+    fs::write(
+        &cache_path,
+        serde_json::to_vec(&stale_cache).expect("cache precedente serializzata"),
+    )
+    .expect("cache precedente scritta");
+    let reused =
+        super::extract_documents(&person, &documents, build_options(BuildMode::Incremental))
+            .expect("riuso cache CSV");
+    assert_eq!(reused.cached, 1);
+    assert_eq!(reused.extracted, 0);
+    assert_eq!(
+        reused.items[0].warnings,
+        ["estrazione testo non supportata per .csv"]
+    );
+}
+
+#[test]
+fn build_patient_persists_current_rust_imported_observations() {
+    let temp = TestDirectory::new();
+    let person = person(&temp.0, "synthetic-observations");
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    fs::write(
+        person.source_documents.join("peso.csv"),
+        "Data,Peso\n2026-01-02,70.5\n",
+    )
+    .expect("CSV osservazioni sintetico");
+    fs::create_dir_all(&person.metadata_directory).expect("directory metadati");
+    fs::write(
+        person.metadata_directory.join("observation_imports.toml"),
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='peso.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n",
+    )
+    .expect("manifest import sintetico");
+
+    let imported = import_observations(&person.metadata_directory, &person.source_documents)
+        .expect("importazione Rust sintetica");
+    assert_eq!(imported.series.len(), 1);
+    assert_eq!(imported.points.len(), 1);
+
+    let built = build_patient(&person, build_options(BuildMode::Full))
+        .expect("build singola con osservazioni importate");
+    let database = rusqlite::Connection::open(&built.database).expect("database creato");
+    let observation_count: i64 = database
+        .query_row("SELECT COUNT(*) FROM observation_points", [], |row| {
+            row.get(0)
+        })
+        .expect("conteggio punti osservazione");
+    let imported_value: f64 = database
+        .query_row(
+            "SELECT numeric_value FROM observation_points WHERE series_id = 'peso'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("valore osservazione importato");
+    let series_count: i64 = database
+        .query_row(
+            "SELECT COUNT(*) FROM observation_series WHERE id = 'peso'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("serie importata");
+
+    assert_eq!(observation_count, 1);
+    assert_eq!(imported_value, 70.5);
+    assert_eq!(series_count, 1);
+
+    let database_before = fs::read(&built.database).expect("database prima del preflight");
+    fs::remove_file(person.metadata_directory.join("observation_imports.toml"))
+        .expect("manifest rimosso per simulare metadati incoerenti");
+    let error = build_patient(&person, build_options(BuildMode::Full))
+        .expect_err("build deve rifiutare output importati privi del manifest");
+    assert!(error.message().contains("manifest assente"));
+    assert_eq!(
+        fs::read(&built.database).expect("database conservato dopo il rifiuto"),
+        database_before
     );
 }
 

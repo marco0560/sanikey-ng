@@ -10,6 +10,7 @@ use crate::metadata::DocumentRecord;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -104,6 +105,7 @@ fn dicom_image(path: &Path) {
         b"1.2.826.0.1.3680043.10.999.2",
     );
     element(&mut dataset, (0x0008, 0x0020), "DA", b"20260102");
+    element(&mut dataset, (0x0008, 0x0030), "TM", b"000000");
     element(&mut dataset, (0x0008, 0x0060), "CS", b"CT");
     element(&mut dataset, (0x0010, 0x0010), "PN", b"SYNTHETIC^PATIENT");
     element(&mut dataset, (0x0010, 0x0020), "LO", b"synthetic-patient");
@@ -119,6 +121,7 @@ fn dicom_image(path: &Path) {
         "UI",
         b"1.2.826.0.1.3680043.10.999.4",
     );
+    element(&mut dataset, (0x0020, 0x0010), "SH", b"1");
     element(&mut dataset, (0x0020, 0x0011), "IS", b"1");
     element(&mut dataset, (0x0020, 0x0013), "IS", b"1");
     element(&mut dataset, (0x0028, 0x0002), "US", &1_u16.to_le_bytes());
@@ -156,6 +159,99 @@ fn dicomdir(path: &Path, records: &[(&str, &str, &str)]) {
     dataset.extend_from_slice(&(sequence.len() as u32).to_le_bytes());
     dataset.extend_from_slice(&sequence);
     write_dicom(path, dataset);
+}
+
+fn dicom_encapsulated_document_without_mime_type(path: &Path) {
+    let mut dataset = Vec::new();
+    element(
+        &mut dataset,
+        (0x0008, 0x0016),
+        "UI",
+        b"1.2.840.10008.5.1.4.1.1.104.1",
+    );
+    element(
+        &mut dataset,
+        (0x0008, 0x0018),
+        "UI",
+        b"1.2.826.0.1.3680043.10.999.2",
+    );
+    element(&mut dataset, (0x0008, 0x0020), "DA", b"20260102");
+    element(&mut dataset, (0x0008, 0x0030), "TM", b"000000");
+    element(&mut dataset, (0x0010, 0x0010), "PN", b"SYNTHETIC^PATIENT");
+    element(&mut dataset, (0x0010, 0x0020), "LO", b"synthetic-patient");
+    element(
+        &mut dataset,
+        (0x0020, 0x000d),
+        "UI",
+        b"1.2.826.0.1.3680043.10.999.3",
+    );
+    element(
+        &mut dataset,
+        (0x0020, 0x000e),
+        "UI",
+        b"1.2.826.0.1.3680043.10.999.4",
+    );
+    element(&mut dataset, (0x0020, 0x0010), "SH", b"1");
+    element(&mut dataset, (0x0020, 0x0011), "IS", b"1");
+    element(&mut dataset, (0x0020, 0x0013), "IS", b"1");
+    write_dicom_with_meta(
+        path,
+        dataset,
+        "1.2.840.10008.5.1.4.1.1.104.1",
+        "1.2.826.0.1.3680043.10.999.2",
+    );
+}
+
+fn dicom_verified_sr_without_verification_datetime(path: &Path) {
+    const SOP_CLASS_UID: &str = "1.2.840.10008.5.1.4.1.1.88.11";
+    const SOP_INSTANCE_UID: &str = "1.2.826.0.1.3680043.10.999.2";
+    let mut concept = Vec::new();
+    element(&mut concept, (0x0008, 0x0100), "SH", b"113000");
+    element(&mut concept, (0x0008, 0x0102), "SH", b"DCM");
+    element(&mut concept, (0x0008, 0x0104), "LO", b"Summary");
+    let mut sequence = vec![0xfe, 0xff, 0x00, 0xe0];
+    sequence.extend_from_slice(&(concept.len() as u32).to_le_bytes());
+    sequence.extend_from_slice(&concept);
+
+    let mut dataset = Vec::new();
+    element(
+        &mut dataset,
+        (0x0008, 0x0016),
+        "UI",
+        SOP_CLASS_UID.as_bytes(),
+    );
+    element(
+        &mut dataset,
+        (0x0008, 0x0018),
+        "UI",
+        SOP_INSTANCE_UID.as_bytes(),
+    );
+    element(&mut dataset, (0x0008, 0x0020), "DA", b"20260102");
+    element(&mut dataset, (0x0008, 0x0030), "TM", b"000000");
+    element(&mut dataset, (0x0008, 0x0060), "CS", b"SR");
+    element(&mut dataset, (0x0008, 0x0023), "DA", b"20260102");
+    element(&mut dataset, (0x0008, 0x0033), "TM", b"000000");
+    element(&mut dataset, (0x0010, 0x0010), "PN", b"SYNTHETIC^PATIENT");
+    element(&mut dataset, (0x0010, 0x0020), "LO", b"synthetic-patient");
+    element(
+        &mut dataset,
+        (0x0020, 0x000d),
+        "UI",
+        b"1.2.826.0.1.3680043.10.999.3",
+    );
+    element(
+        &mut dataset,
+        (0x0020, 0x000e),
+        "UI",
+        b"1.2.826.0.1.3680043.10.999.4",
+    );
+    element(&mut dataset, (0x0020, 0x0010), "SH", b"1");
+    element(&mut dataset, (0x0020, 0x0011), "IS", b"1");
+    element(&mut dataset, (0x0020, 0x0013), "IS", b"1");
+    element(&mut dataset, (0x0040, 0xa491), "CS", b"COMPLETE");
+    element(&mut dataset, (0x0040, 0xa493), "CS", b"VERIFIED");
+    element(&mut dataset, (0x0040, 0xa043), "SQ", &sequence);
+    write_dicom_with_meta(path, dataset, SOP_CLASS_UID, SOP_INSTANCE_UID);
 }
 
 fn dicomdir_with_image_reference(path: &Path, referenced_file_id: &str) {
@@ -228,6 +324,23 @@ fn element(output: &mut Vec<u8>, tag: (u16, u16), vr: &str, value: &[u8]) {
         output.extend_from_slice(&(value.len() as u16).to_le_bytes());
     }
     output.extend_from_slice(&value);
+}
+
+fn remove_short_explicit_vr_element(path: &Path, tag: (u16, u16)) {
+    let mut bytes = fs::read(path).expect("lettura DICOM sintetico");
+    let needle = [
+        tag.0.to_le_bytes()[0],
+        tag.0.to_le_bytes()[1],
+        tag.1.to_le_bytes()[0],
+        tag.1.to_le_bytes()[1],
+    ];
+    let start = bytes
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .expect("elemento esplicito presente");
+    let value_length = u16::from_le_bytes([bytes[start + 6], bytes[start + 7]]) as usize;
+    bytes.drain(start..start + 8 + value_length);
+    fs::write(path, bytes).expect("aggiornamento DICOM sintetico");
 }
 
 fn studies(root: &Path, documents: &[DocumentRecord]) -> Vec<DicomStudy> {
@@ -1045,6 +1158,374 @@ fn media_copies_original_instances_and_a_resolvable_dicomdir() {
 }
 
 #[test]
+fn media_generates_a_dicomdir_for_a_support_without_an_index() {
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-generated",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-generated");
+    let instance_path = stage.join("IM000001.dcm");
+    fs::create_dir_all(instance_path.parent().unwrap()).unwrap();
+    dicom_image(&instance_path);
+    let original_bytes = fs::read(&instance_path).unwrap();
+    let instance = document(
+        instance_path.clone(),
+        "dicom_file",
+        "instance-generated",
+        Some("container-generated"),
+    );
+    let person = person(temp.path());
+    let studies = catalog_dicom_studies(&person, &[support, instance]);
+
+    let media = prepare_dicom_media(&person, &studies).unwrap();
+
+    assert_eq!(media.len(), 1);
+    assert_eq!(media[0].instance_count, 1);
+    assert!(media[0].warnings.is_empty(), "{:?}", media[0].warnings);
+    let dicomdir = media[0].directory.join("DICOMDIR");
+    let generated_instance = media[0]
+        .directory
+        .join("PT000001/ST000001/SE000001/IM000001");
+    assert!(
+        super::validate_dicomdir(&dicomdir, &media[0].directory),
+        "{:?}",
+        media[0].warnings
+    );
+    assert_eq!(fs::read(&generated_instance).unwrap(), original_bytes);
+    assert_eq!(fs::read(&instance_path).unwrap(), original_bytes);
+    assert_pydicom_resolves_single_instance(&dicomdir);
+}
+
+#[test]
+fn media_generation_deduplicates_repeated_sop_instance_uids() {
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-duplicates",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-duplicates");
+    fs::create_dir_all(&stage).unwrap();
+    let first_path = stage.join("IM000001.dcm");
+    let second_path = stage.join("IM000002.dcm");
+    dicom_image(&first_path);
+    fs::copy(&first_path, &second_path).unwrap();
+    let first = document(
+        first_path.clone(),
+        "dicom_file",
+        "instance-duplicate-1",
+        Some("container-duplicates"),
+    );
+    let second = document(
+        second_path.clone(),
+        "dicom_file",
+        "instance-duplicate-2",
+        Some("container-duplicates"),
+    );
+    let person = person(temp.path());
+    let studies = catalog_dicom_studies(&person, &[support, first, second]);
+
+    let media = prepare_dicom_media(&person, &studies).unwrap();
+
+    assert_eq!(media[0].instance_count, 2);
+    assert!(media[0].warnings.is_empty());
+    assert!(
+        media[0]
+            .directory
+            .join("PT000001/ST000001/SE000001/IM000001")
+            .is_file()
+    );
+    assert_eq!(
+        fs::read(media[0].directory.join("IM000001.dcm")).unwrap(),
+        fs::read(&first_path).unwrap()
+    );
+    assert_eq!(
+        fs::read(media[0].directory.join("IM000002.dcm")).unwrap(),
+        fs::read(&second_path).unwrap()
+    );
+    assert!(
+        !media[0]
+            .directory
+            .join("PT000002/ST000002/SE000002/IM000002")
+            .exists()
+    );
+    let dicomdir = media[0].directory.join("DICOMDIR");
+    assert!(super::validate_dicomdir(&dicomdir, &media[0].directory));
+    assert_pydicom_resolves_single_instance(&dicomdir);
+}
+
+#[test]
+fn media_replaces_an_invalid_dicomdir_with_a_generated_file_set() {
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-invalid-index",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-invalid-index");
+    let instance_path = stage.join("IM000001.dcm");
+    fs::create_dir_all(instance_path.parent().unwrap()).unwrap();
+    dicom_image(&instance_path);
+    let original_bytes = fs::read(&instance_path).unwrap();
+    dicomdir_with_image_reference(&stage.join("DICOMDIR"), "PT\\ST\\SE\\MISSING");
+    let instance = document(
+        instance_path.clone(),
+        "dicom_file",
+        "instance-invalid-index",
+        Some("container-invalid-index"),
+    );
+    let person = person(temp.path());
+    let studies = catalog_dicom_studies(&person, &[support, instance]);
+
+    let media = prepare_dicom_media(&person, &studies).unwrap();
+
+    let dicomdir = media[0].directory.join("DICOMDIR");
+    assert!(
+        super::validate_dicomdir(&dicomdir, &media[0].directory),
+        "{:?}",
+        media[0].warnings
+    );
+    assert_eq!(media[0].instance_count, 1);
+    assert!(media[0].warnings.is_empty());
+    assert_eq!(
+        fs::read(
+            media[0]
+                .directory
+                .join("PT000001/ST000001/SE000001/IM000001")
+        )
+        .unwrap(),
+        original_bytes
+    );
+    assert_eq!(fs::read(&instance_path).unwrap(), original_bytes);
+    assert_pydicom_resolves_single_instance(&dicomdir);
+}
+
+#[test]
+fn media_keeps_original_when_baseline_rejects_missing_file_set_metadata() {
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-missing-required-key",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-missing-required-key");
+    let instance_path = stage.join("IM000001.dcm");
+    fs::create_dir_all(instance_path.parent().unwrap()).unwrap();
+    dicom_image(&instance_path);
+    remove_short_explicit_vr_element(&instance_path, (0x0008, 0x0030));
+    let original_bytes = fs::read(&instance_path).unwrap();
+    let instance = document(
+        instance_path,
+        "dicom_file",
+        "instance-missing-required-key",
+        Some("container-missing-required-key"),
+    );
+    let person = person(temp.path());
+    let studies = catalog_dicom_studies(&person, &[support, instance]);
+
+    let media = prepare_dicom_media(&person, &studies).unwrap();
+
+    assert_eq!(media[0].instance_count, 1);
+    assert!(!media[0].directory.join("DICOMDIR").exists());
+    assert!(media[0].warnings.iter().any(|warning| {
+        warning.contains("DICOMDIR non rigenerato") && warning.contains("istanze originali")
+    }));
+    assert_eq!(
+        fs::read(media[0].directory.join("IM000001.dcm")).unwrap(),
+        original_bytes
+    );
+}
+
+#[test]
+fn media_keeps_encapsulated_doc_when_pydicom_requires_missing_mime_type() {
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-encapsulated-doc",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-encapsulated-doc");
+    let instance_path = stage.join("encapsulated.dcm");
+    fs::create_dir_all(instance_path.parent().unwrap()).unwrap();
+    dicom_encapsulated_document_without_mime_type(&instance_path);
+    let original_bytes = fs::read(&instance_path).unwrap();
+    let instance = document(
+        instance_path.clone(),
+        "dicom_file",
+        "instance-encapsulated-doc",
+        Some("container-encapsulated-doc"),
+    );
+    let person = person(temp.path());
+    let studies = catalog_dicom_studies(&person, &[support, instance]);
+
+    let media = prepare_dicom_media(&person, &studies).unwrap();
+
+    assert_eq!(media[0].instance_count, 1);
+    assert!(!media[0].directory.join("DICOMDIR").exists());
+    assert!(media[0].warnings.iter().any(|warning| {
+        warning.contains("DICOMDIR non rigenerato") && warning.contains("chiavi obbligatorie")
+    }));
+    assert_eq!(
+        fs::read(media[0].directory.join("encapsulated.dcm")).unwrap(),
+        original_bytes
+    );
+    assert_eq!(fs::read(&instance_path).unwrap(), original_bytes);
+    assert_pydicom_rejects_encapsulated_doc_without_mime_type(&instance_path);
+}
+
+#[test]
+fn media_reports_nonfatal_dicomdir_warnings_without_dataset_values() {
+    let temp = TempDir::new();
+    let support = document(
+        temp.path().join("source/studio.iso"),
+        "dicom_iso",
+        "container-sr-warning",
+        None,
+    );
+    let stage = temp
+        .path()
+        .join("build/staging/containers/container-sr-warning");
+    let instance_path = stage.join("sr.dcm");
+    fs::create_dir_all(instance_path.parent().unwrap()).unwrap();
+    dicom_verified_sr_without_verification_datetime(&instance_path);
+    let instance = document(
+        instance_path,
+        "dicom_file",
+        "instance-sr-warning",
+        Some("container-sr-warning"),
+    );
+    let person = person(temp.path());
+    let studies = catalog_dicom_studies(&person, &[support, instance]);
+
+    let media = prepare_dicom_media(&person, &studies).unwrap();
+
+    assert!(media[0].directory.join("DICOMDIR").is_file());
+    assert_eq!(
+        media[0].warnings,
+        ["DICOMDIR generato con metadati non completi; verificare le istanze originali"]
+    );
+    assert_pydicom_resolves_single_instance(&media[0].directory.join("DICOMDIR"));
+}
+
+fn assert_pydicom_resolves_single_instance(dicomdir: &Path) {
+    let Some(python) = std::env::var_os("SANIKEY_TEST_PYTHON") else {
+        eprintln!("pydicom interop skipped: SANIKEY_TEST_PYTHON is not set");
+        return;
+    };
+    let script = concat!(
+        "import sys\n",
+        "from pathlib import Path\n",
+        "from pydicom.fileset import FileSet\n",
+        "fileset = FileSet(Path(sys.argv[1]))\n",
+        "assert len(fileset) == 1, len(fileset)\n",
+        "instance = next(iter(fileset)).load()\n",
+        "assert str(instance.PatientID) == 'synthetic-patient'\n",
+        "assert str(instance.SOPInstanceUID) == '1.2.826.0.1.3680043.10.999.2'\n",
+    );
+    let output = Command::new(python)
+        .args(["-c", script])
+        .arg(dicomdir)
+        .output()
+        .expect("avvio Python per la verifica d'interoperabilità pydicom");
+    assert!(
+        output.status.success(),
+        "pydicom non ha letto il DICOMDIR generato: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn assert_pydicom_rejects_encapsulated_doc_without_mime_type(instance_path: &Path) {
+    let Some(python) = std::env::var_os("SANIKEY_TEST_PYTHON") else {
+        eprintln!("pydicom baseline check skipped: SANIKEY_TEST_PYTHON is not set");
+        return;
+    };
+    let script = concat!(
+        "import sys\n",
+        "from pydicom import dcmread\n",
+        "from pydicom.fileset import DIRECTORY_RECORDERS\n",
+        "dataset = dcmread(sys.argv[1])\n",
+        "try:\n",
+        "    DIRECTORY_RECORDERS['ENCAP DOC'](dataset)\n",
+        "except ValueError as error:\n",
+        "    assert 'MIME Type of Encapsulated Document' in str(error), str(error)\n",
+        "else:\n",
+        "    raise AssertionError('missing MIMETypeOfEncapsulatedDocument was accepted')\n",
+    );
+    let output = Command::new(python)
+        .args(["-c", script])
+        .arg(instance_path)
+        .output()
+        .expect("avvio Python per il controllo ENCAP DOC pydicom");
+    assert!(
+        output.status.success(),
+        "recorder ENCAP DOC pydicom inatteso: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn synthesized_optional_study_uid_does_not_force_the_fallback_path() {
+    assert!(!super::pydicom_rejects_missing_key(
+        "STUDY",
+        "StudyInstanceUID"
+    ));
+    assert!(super::pydicom_rejects_missing_key("STUDY", "StudyDate"));
+    assert!(super::pydicom_rejects_missing_key(
+        "IMAGE",
+        "InstanceNumber"
+    ));
+
+    let Some(python) = std::env::var_os("SANIKEY_TEST_PYTHON") else {
+        eprintln!("pydicom baseline check skipped: SANIKEY_TEST_PYTHON is not set");
+        return;
+    };
+    let script = concat!(
+        "from pydicom.dataset import Dataset\n",
+        "from pydicom.fileset import DIRECTORY_RECORDERS\n",
+        "valid = Dataset()\n",
+        "valid.StudyDate = '20260101'\n",
+        "valid.StudyTime = '000000'\n",
+        "valid.StudyID = '1'\n",
+        "DIRECTORY_RECORDERS['STUDY'](valid)\n",
+        "missing_time = Dataset()\n",
+        "missing_time.StudyDate = '20260101'\n",
+        "missing_time.StudyID = '1'\n",
+        "try:\n",
+        "    DIRECTORY_RECORDERS['STUDY'](missing_time)\n",
+        "except ValueError:\n",
+        "    pass\n",
+        "else:\n",
+        "    raise AssertionError('missing StudyTime was accepted')\n",
+    );
+    let output = Command::new(python)
+        .args(["-c", script])
+        .output()
+        .expect("avvio Python per il controllo dei recorder pydicom");
+    assert!(
+        output.status.success(),
+        "recorder pydicom inatteso: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn media_keeps_relative_html_assets_and_excludes_native_launchers() {
     let temp = TempDir::new();
     let support = document(
@@ -1056,7 +1537,11 @@ fn media_keeps_relative_html_assets_and_excludes_native_launchers() {
     let stage = temp.path().join("build/staging/containers/container-3");
     let viewer = stage.join("IHE_PDI/PAGES/STUDIES/STUDY1.HTM");
     fs::create_dir_all(viewer.parent().unwrap()).unwrap();
-    fs::write(&viewer, "<html><img src='../image.jpg'></html>").unwrap();
+    fs::write(
+        &viewer,
+        "<html><img src='../image.jpg'><a href='../../../IM000001.dcm'>DICOM</a></html>",
+    )
+    .unwrap();
     fs::write(stage.join("IHE_PDI/PAGES/image.jpg"), [0xff, 0xd8, 0xff]).unwrap();
     fs::write(stage.join("viewer.exe"), b"synthetic executable marker").unwrap();
     let instance_path = stage.join("IM000001.dcm");
@@ -1083,18 +1568,28 @@ fn media_keeps_relative_html_assets_and_excludes_native_launchers() {
     assert!(copied_viewer.is_file());
     assert!(media[0].directory.join("IHE_PDI/PAGES/image.jpg").is_file());
     assert!(!media[0].directory.join("viewer.exe").exists());
-    assert!(!media[0].directory.join("DICOMDIR").exists());
+    assert!(super::validate_dicomdir(
+        &media[0].directory.join("DICOMDIR"),
+        &media[0].directory
+    ));
+    assert!(media[0].warnings.is_empty());
+    let copied_html = fs::read_to_string(&copied_viewer).unwrap();
+    let remapped_instance = "../../../PT000001/ST000001/SE000001/IM000001";
+    assert!(copied_html.contains(remapped_instance));
+    assert!(!copied_html.contains("../../../IM000001.dcm"));
     assert!(
-        media[0]
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("DICOMDIR"))
-    );
-    assert!(
-        !fs::read_to_string(copied_viewer)
+        copied_viewer
+            .parent()
             .unwrap()
-            .contains("https://")
+            .join(remapped_instance)
+            .is_file()
     );
+    assert!(
+        fs::read_to_string(viewer)
+            .unwrap()
+            .contains("../../../IM000001.dcm")
+    );
+    assert!(!copied_html.contains("https://"));
 }
 
 #[test]

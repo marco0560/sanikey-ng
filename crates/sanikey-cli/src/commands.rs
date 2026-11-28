@@ -1,0 +1,1995 @@
+//! Implementazione dei comandi CLI e delle relative operazioni.
+
+use super::*;
+use sanikey_core::operation::CancellationToken;
+use sanikey_core::usb_copy::{UsbCopyStrategy, mirror_validated_usb_image_with_strategy};
+use sanikey_core::usb_image::UsbImageResult;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub(super) fn refresh_aifa_reference_after_query(
+    references: &mut Vec<MedicationLeaflet>,
+    medication_id: &str,
+    query_requested: bool,
+    search_available: bool,
+) -> bool {
+    if !query_requested || !search_available {
+        return false;
+    }
+    references.retain(|reference| reference.medication_id != medication_id);
+    true
+}
+
+pub(super) fn automatic_aifa_candidate_choice(
+    exact_candidates: usize,
+    requested: Option<usize>,
+) -> Option<usize> {
+    requested.or_else(|| (exact_candidates == 1).then_some(1))
+}
+
+#[derive(Default)]
+struct SimpleConfigArguments {
+    config_option: Option<PathBuf>,
+    repo_root: Option<PathBuf>,
+    patient: Option<String>,
+    include_disabled: bool,
+    no_progress: bool,
+    positionals: Vec<String>,
+}
+
+fn parse_simple_config_arguments(
+    args: &[String],
+    allow_config_option: bool,
+    allow_patient: bool,
+    allow_include_disabled: bool,
+    allow_no_progress: bool,
+) -> Result<SimpleConfigArguments, String> {
+    let mut parsed = SimpleConfigArguments::default();
+    let mut index = 0;
+    let mut positional_only = false;
+    while index < args.len() {
+        let argument = &args[index];
+        if positional_only {
+            parsed.positionals.push(argument.clone());
+        } else if argument == "--" {
+            positional_only = true;
+        } else if allow_config_option && (argument == "-c" || argument == "--config") {
+            let value = next_value(args, &mut index, argument)?;
+            if parsed.config_option.replace(PathBuf::from(value)).is_some() {
+                return Err("è consentito un solo percorso di configurazione".to_owned());
+            }
+        } else if allow_config_option && let Some(value) = argument.strip_prefix("--config=") {
+            ensure_value(value, "--config")?;
+            if parsed.config_option.replace(PathBuf::from(value)).is_some() {
+                return Err("è consentito un solo percorso di configurazione".to_owned());
+            }
+        } else if argument == "-r" || argument == "--repo-root" {
+            parsed.repo_root = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+        } else if let Some(value) = argument.strip_prefix("--repo-root=") {
+            ensure_value(value, "--repo-root")?;
+            parsed.repo_root = Some(PathBuf::from(value));
+        } else if allow_patient && (argument == "-p" || argument == "--patient") {
+            parsed.patient = Some(next_value(args, &mut index, argument)?.to_owned());
+        } else if allow_patient && let Some(value) = argument.strip_prefix("--patient=") {
+            ensure_value(value, "--patient")?;
+            parsed.patient = Some(value.to_owned());
+        } else if allow_include_disabled && (argument == "-a" || argument == "--all") {
+            parsed.include_disabled = true;
+        } else if allow_no_progress && (argument == "-q" || argument == "--no-progress") {
+            parsed.no_progress = true;
+        } else if argument.starts_with('-') {
+            return Err(format!("opzione non riconosciuta: {argument}"));
+        } else {
+            parsed.positionals.push(argument.clone());
+        }
+        index += 1;
+    }
+    Ok(parsed)
+}
+
+fn config_path_from_arguments(
+    config_option: Option<PathBuf>,
+    positional_config: Option<&str>,
+) -> Result<PathBuf, String> {
+    match (config_option, positional_config) {
+        (Some(_), Some(_)) => Err("specificare la configurazione una sola volta".to_owned()),
+        (Some(path), None) => Ok(path),
+        (None, Some(path)) => Ok(PathBuf::from(path)),
+        (None, None) => default_accounts_path(None).map_err(|error| error.message().to_owned()),
+    }
+}
+
+fn display_path_from_root(path: &Path, root: Option<&Path>) -> String {
+    let Ok(current_directory) = std::env::current_dir() else {
+        return path.display().to_string();
+    };
+    let root = root.unwrap_or(&current_directory);
+    let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    absolute
+        .strip_prefix(&root)
+        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| path.display().to_string())
+}
+
+pub(super) fn execute_extract_text(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey extract-text [config.toml] [-p|--patient <id>] [-v|--verbose]\n"
+                .to_owned(),
+            String::new(),
+        );
+    }
+    let mut verbose = false;
+    let mut filtered = Vec::with_capacity(args.len());
+    for argument in args {
+        if argument == "-v" || argument == "--verbose" {
+            verbose = true;
+        } else {
+            filtered.push(argument.clone());
+        }
+    }
+    let parsed = match parse_simple_config_arguments(&filtered, false, true, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per extract-text"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let repo_root = parsed.repo_root.clone();
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, parsed.patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        let documents = match scan_documents(person) {
+            Ok(documents) => documents,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        for document in documents {
+            let extracted = match sanikey_core::build::extract_document_text_for_cli(
+                person, &document, false,
+            ) {
+                Ok(extracted) => extracted,
+                Err(error) => return CommandResult::operation_error(error.message()),
+            };
+            let pages = if document.kind == "text" {
+                "1".to_owned()
+            } else {
+                sanikey_core::pdf::pdf_page_count(&document)
+                    .map_or_else(|| "?".to_owned(), |count| count.to_string())
+            };
+            let fingerprint = if verbose {
+                format!(
+                    "sha256={} ",
+                    &document.sha256[..document.sha256.len().min(12)]
+                )
+            } else {
+                String::new()
+            };
+            output.push_str(&format!(
+                "{:<12} {}pagine={:>5} avvisi={:>3} {}\n",
+                person.id,
+                fingerprint,
+                pages,
+                extracted.warnings.len(),
+                display_path_from_root(&document.path, repo_root.as_deref())
+            ));
+            for warning in extracted.warnings {
+                output.push_str(&format!(
+                    "AVVISO: {}: {warning}\n",
+                    display_path_from_root(&document.path, repo_root.as_deref())
+                ));
+            }
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_discover_parameters(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey discover-parameters [-c|--config <file>] [patient]\n".to_owned(),
+            String::new(),
+        );
+    }
+    execute_parameter_command(args, ParameterCommand::Discover)
+}
+
+pub(super) fn execute_build_parameter_slices(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey build-parameter-slices [-c|--config <file>] [patient]\n".to_owned(),
+            String::new(),
+        );
+    }
+    execute_parameter_command(args, ParameterCommand::Slices)
+}
+
+#[derive(Clone, Copy)]
+enum ParameterCommand {
+    Discover,
+    Slices,
+}
+
+fn execute_parameter_command(args: &[String], command: ParameterCommand) -> CommandResult {
+    let parsed = match parse_simple_config_arguments(args, true, false, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per il comando parametri"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let patient_id = parsed.positionals.first().map(String::as_str);
+    let config_path = match config_path_from_arguments(parsed.config_option, None) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, patient_id) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        let documents: Vec<_> = match scan_document_inventory(person) {
+            Ok(documents) => documents
+                .into_iter()
+                .filter(|document| !document.kind.starts_with("dicom_"))
+                .collect(),
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let extracted = match sanikey_core::build::load_cached_extracted_text(person, &documents) {
+            Ok(extracted) => extracted,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let patient_rules = person.metadata_directory.join("parameters.toml");
+        if matches!(command, ParameterCommand::Slices) && !patient_rules.exists() {
+            return CommandResult::operation_error(format!(
+                "regole parametri assenti: {}",
+                patient_rules.display()
+            ));
+        }
+        let common_rules = person
+            .search
+            .dictionary
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|directory| directory.join("parameters.toml"))
+            .unwrap_or_else(|| person.metadata_directory.join("parameters.common.toml"));
+        let rules = match sanikey_core::parameter_rules::load_patient_parameter_rules(
+            &common_rules,
+            &patient_rules,
+            &person.search.dictionary_data,
+        ) {
+            Ok(rules) => rules,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        match command {
+            ParameterCommand::Discover => {
+                let discovery = match sanikey_core::parameter_slices::discover_candidates(
+                    &documents,
+                    &extracted,
+                    None,
+                    &rules.discovery,
+                    None,
+                ) {
+                    Ok(discovery) => discovery,
+                    Err(error) => return CommandResult::operation_error(error),
+                };
+                if let Err(error) = sanikey_core::parameter_reports::write_parameter_reports(
+                    &person.local_build,
+                    &discovery,
+                    None,
+                ) {
+                    return CommandResult::operation_error(error.message());
+                }
+                output.push_str(&format!(
+                    "paziente={} righe_analizzate={} candidati={} gruppi_proposti={}\n",
+                    person.id,
+                    discovery.analyzed_lines,
+                    discovery.candidates.len(),
+                    discovery.proposed_groups.len()
+                ));
+            }
+            ParameterCommand::Slices => {
+                let accepted_labels: Vec<_> = rules
+                    .rules
+                    .iter()
+                    .filter(|rule| rule.enabled)
+                    .flat_map(|rule| rule.synonyms.iter().cloned())
+                    .collect();
+                let discovery = match sanikey_core::parameter_slices::discover_configured_candidates(
+                    &documents,
+                    &extracted,
+                    &accepted_labels,
+                    None,
+                    &rules.discovery,
+                ) {
+                    Ok(discovery) => discovery,
+                    Err(error) => return CommandResult::operation_error(error),
+                };
+                let result = sanikey_core::parameter_rules::build_parameter_slices(
+                    &discovery.candidates,
+                    &rules,
+                );
+                if let Err(error) =
+                    sanikey_core::parameter_reports::write_parameter_extraction_reports(
+                        &person.local_build,
+                        &result,
+                    )
+                {
+                    return CommandResult::operation_error(error.message());
+                }
+                if let Err(error) = sanikey_core::parameter_reports::write_parameter_rejections(
+                    &person.local_build,
+                    &discovery,
+                    &result,
+                    &[],
+                ) {
+                    return CommandResult::operation_error(error.message());
+                }
+                let rejected = result
+                    .decisions
+                    .iter()
+                    .filter(|decision| !decision.accepted)
+                    .count();
+                output.push_str(&format!(
+                    "paziente={} righe_analizzate={} candidati={} regole_applicate={} punti_accettati={} punti_rifiutati={}\n",
+                    person.id,
+                    discovery.analyzed_lines,
+                    discovery.candidates.len(),
+                    rules.rules.len(),
+                    result.points.len(),
+                    rejected
+                ));
+            }
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_build_database(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey build-database [config.toml] [-p|--patient <id>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let parsed = match parse_simple_config_arguments(args, false, true, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per build-database"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let repo_root = parsed.repo_root.clone();
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, parsed.patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        let documents = match scan_document_inventory(person) {
+            Ok(documents) => documents,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let metadata = match load_curated_metadata(&person.metadata_directory) {
+            Ok(metadata) => metadata,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let studies = sanikey_core::dicom::catalog_dicom_studies(person, &documents);
+        let result = match sanikey_core::database::build_database(
+            person,
+            &documents,
+            &metadata,
+            &studies,
+            &[],
+        ) {
+            Ok(result) => result,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        output.push_str(&format!(
+            "paziente={} database={} documenti={} studi_dicom={}\n",
+            person.id,
+            display_path_from_root(&result.path, repo_root.as_deref()),
+            result.documents,
+            result.dicom_studies
+        ));
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_generate_exports(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey generate-exports [config.toml] [-p|--patient <id>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let parsed = match parse_simple_config_arguments(args, false, true, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per generate-exports"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let repo_root = parsed.repo_root.clone();
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, parsed.patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        let documents = match scan_document_inventory(person) {
+            Ok(documents) => documents,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let metadata = match load_curated_metadata(&person.metadata_directory) {
+            Ok(metadata) => metadata,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let result = match sanikey_core::exports::generate_exports(
+            person,
+            &documents,
+            &metadata,
+            &[],
+            &[],
+        ) {
+            Ok(result) => result,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        output.push_str(&format!(
+            "paziente={} dati={}\n",
+            person.id,
+            display_path_from_root(&result.data_dir, repo_root.as_deref())
+        ));
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_validate_config(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey validate-config [config.toml] [-r|--repo-root <directory>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let parsed = match parse_simple_config_arguments(args, false, false, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per validate-config"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let repo_root = parsed
+        .repo_root
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    if let Err(error) = prepare_people_metadata(&config, repo_root) {
+        return CommandResult::operation_error(error.message());
+    }
+    let enabled = config.enabled_people().count();
+    let total = config.people.len();
+    let output = format!(
+        "configurazione={}\npazienti={total}\nabilitati={enabled}\nstato=ok\n",
+        display_path(&config.path)
+    );
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_list_patients(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey list-patients [config.toml] [-a|--all] [-r|--repo-root <directory>]\n"
+                .to_owned(),
+            String::new(),
+        );
+    }
+    let parsed = match parse_simple_config_arguments(args, false, false, true, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per list-patients"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let mut people: Vec<_> = if parsed.include_disabled {
+        config.people.iter().collect()
+    } else {
+        config.enabled_people().collect()
+    };
+    people.sort_by(|left, right| {
+        (!left.enabled, left.id.to_lowercase()).cmp(&(!right.enabled, right.id.to_lowercase()))
+    });
+    let id_width = people
+        .iter()
+        .map(|person| person.id.len())
+        .max()
+        .unwrap_or(0);
+    let state_width = if parsed.include_disabled {
+        "disabilitato".len()
+    } else {
+        "abilitato".len()
+    };
+    let mut output = String::new();
+    for person in people {
+        let state = if person.enabled {
+            "abilitato"
+        } else {
+            "disabilitato"
+        };
+        output.push_str(&format!(
+            "{:<id_width$}   {state:<state_width$}   {}\n",
+            person.id, person.display_name
+        ));
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_scan_documents(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey scan-documents [config.toml] [-p|--patient <id>] [-v|--verbose] [-o|--output <file>] [-f|--format text|csv] [-P|--preflight] [-S|--no-stage-containers] [-q|--no-progress] [-r|--repo-root <directory>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let mut config = None;
+    let mut patient = None;
+    let mut output_path = None;
+    let mut output_format = None;
+    let mut verbose = false;
+    let mut preflight = false;
+    let mut no_stage = false;
+    let mut index = 0;
+    let mut positional_only = false;
+    let mut positionals = Vec::new();
+    while index < args.len() {
+        let argument = &args[index];
+        if positional_only {
+            positionals.push(argument.clone());
+        } else if argument == "--" {
+            positional_only = true;
+        } else if argument == "-p" || argument == "--patient" {
+            patient = match next_value(args, &mut index, argument) {
+                Ok(value) => Some(value.to_owned()),
+                Err(error) => return CommandResult::usage_error(error),
+            };
+        } else if let Some(value) = argument.strip_prefix("--patient=") {
+            if let Err(error) = ensure_value(value, "--patient") {
+                return CommandResult::usage_error(error);
+            }
+            patient = Some(value.to_owned());
+        } else if argument == "-o" || argument == "--output" {
+            output_path = match next_value(args, &mut index, argument) {
+                Ok(value) => Some(PathBuf::from(value)),
+                Err(error) => return CommandResult::usage_error(error),
+            };
+        } else if let Some(value) = argument.strip_prefix("--output=") {
+            if let Err(error) = ensure_value(value, "--output") {
+                return CommandResult::usage_error(error);
+            }
+            output_path = Some(PathBuf::from(value));
+        } else if argument == "-f" || argument == "--format" {
+            output_format = match next_value(args, &mut index, argument) {
+                Ok(value) => Some(value.to_owned()),
+                Err(error) => return CommandResult::usage_error(error),
+            };
+        } else if let Some(value) = argument.strip_prefix("--format=") {
+            output_format = Some(value.to_owned());
+        } else if argument == "-v" || argument == "--verbose" {
+            verbose = true;
+        } else if argument == "-P" || argument == "--preflight" {
+            preflight = true;
+        } else if argument == "-S" || argument == "--no-stage-containers" {
+            no_stage = true;
+        } else if argument == "-q" || argument == "--no-progress" {
+            // The inventory API does not emit progress events.
+        } else if argument == "-r" || argument == "--repo-root" {
+            if let Err(error) = next_value(args, &mut index, argument) {
+                return CommandResult::usage_error(error);
+            }
+        } else if let Some(value) = argument.strip_prefix("--repo-root=") {
+            if let Err(error) = ensure_value(value, "--repo-root") {
+                return CommandResult::usage_error(error);
+            }
+        } else if argument.starts_with('-') {
+            return CommandResult::usage_error(format!("opzione non riconosciuta: {argument}"));
+        } else {
+            positionals.push(argument.clone());
+        }
+        index += 1;
+    }
+    if positionals.len() > 1 {
+        return CommandResult::usage_error("troppi argomenti per scan-documents");
+    }
+    if output_format
+        .as_deref()
+        .is_some_and(|format| format != "text" && format != "csv")
+    {
+        return CommandResult::usage_error("--format: scegliere text o csv");
+    }
+    if output_path.is_none() && output_format.is_some() {
+        return CommandResult::operation_error("--format è valido solo con --output");
+    }
+    let config_path =
+        match config_path_from_arguments(config.take(), positionals.first().map(String::as_str)) {
+            Ok(path) => path,
+            Err(error) => return CommandResult::usage_error(error),
+        };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    let mut rows = Vec::new();
+    for person in people {
+        if let Err(error) = load_curated_metadata(&person.metadata_directory) {
+            return CommandResult::operation_error(error.message());
+        }
+        let inventory = match scan_document_inventory(person) {
+            Ok(documents) => documents,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let duplicates = find_duplicate_documents(&inventory);
+        let excluded = match excluded_source_files(person) {
+            Ok(paths) => paths,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let source_documents = match scan_documents(person) {
+            Ok(documents) => documents,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let mut catalog_documents = source_documents.clone();
+        let mut staging_warnings = Vec::new();
+        let mut preflight_warnings = Vec::new();
+        let mut dicom_warnings = Vec::new();
+        let mut warning_messages = Vec::new();
+        for (digest, copies) in &duplicates {
+            if let Some(retained) = copies.first() {
+                for skipped in copies.iter().skip(1) {
+                    warning_messages.push(format!(
+                        "contenuto documento duplicato saltato. I file seguenti sono identici (sha256={digest}): \n{}\n{}",
+                        retained.path.display(),
+                        skipped.path.display()
+                    ));
+                }
+            }
+        }
+        if preflight {
+            for document in &source_documents {
+                let suffix = document
+                    .path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if suffix == "pdf"
+                    || suffix == "doc"
+                    || document.kind.starts_with("dicom_")
+                    || !matches!(document.kind.as_str(), "archive" | "office")
+                {
+                    continue;
+                }
+                let warnings =
+                    match sanikey_core::build::preflight_document_for_cli(person, document) {
+                        Ok(warnings) => warnings,
+                        Err(error) => return CommandResult::operation_error(error.message()),
+                    };
+                preflight_warnings.extend(
+                    warnings
+                        .into_iter()
+                        .map(|warning| format!("{}: {warning}", document.path.display())),
+                );
+            }
+        }
+        if !no_stage {
+            match stage_container_documents(person, &source_documents) {
+                Ok(staging) => {
+                    catalog_documents.extend(staging.documents);
+                    staging_warnings = staging.warning_messages;
+                }
+                Err(error) => return CommandResult::operation_error(error.message()),
+            }
+        }
+        let studies = catalog_dicom_studies(person, &catalog_documents);
+        dicom_warnings.extend(studies.iter().flat_map(|study| {
+            study
+                .warnings
+                .iter()
+                .map(|warning| format!("{}: {warning}", study.support_path.display()))
+        }));
+        let mut static_warnings = Vec::new();
+        for document in &source_documents {
+            if document.kind == "binary" {
+                let suffix = document
+                    .path
+                    .extension()
+                    .map(|extension| format!(".{}", extension.to_string_lossy().to_lowercase()))
+                    .unwrap_or_else(|| "file senza estensione".to_owned());
+                static_warnings.push(format!(
+                    "{}: estrazione testo non supportata per {suffix}",
+                    document.path.display()
+                ));
+            }
+        }
+        warning_messages.extend(dicom_warnings);
+        warning_messages.extend(static_warnings);
+        warning_messages.extend(staging_warnings.iter().cloned());
+        warning_messages.extend(preflight_warnings);
+        output.push_str(&format!(
+            "paziente={} files={} documenti={} duplicati={} avvisi={} esclusi={}\n",
+            person.id,
+            inventory.len(),
+            source_documents.len(),
+            duplicates.len(),
+            warning_messages.len(),
+            excluded.len()
+        ));
+        for warning in &warning_messages {
+            output.push_str(&format!("AVVISO: {warning}\n"));
+        }
+        if verbose {
+            output.push_str(&format_scan_verbose(person, &source_documents));
+        }
+        rows.extend(
+            source_documents
+                .into_iter()
+                .map(|document| (person, document)),
+        );
+    }
+    if let Some(path) = output_path {
+        let format = output_format.as_deref().unwrap_or("text");
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            return CommandResult::operation_error(format!(
+                "impossibile creare la directory output {}: {error}",
+                display_path(parent)
+            ));
+        }
+        let contents = format_scan_file(&rows, format);
+        if let Err(error) = std::fs::write(&path, contents) {
+            return CommandResult::operation_error(format!(
+                "impossibile scrivere l'output della scansione {}: {error}",
+                display_path(&path)
+            ));
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+fn scan_legacy_row(document: &DocumentRecord) -> [String; 7] {
+    [
+        document.patient_id.clone(),
+        document.kind.clone(),
+        document.category.clone(),
+        document.date.clone().unwrap_or_default(),
+        document.title.clone(),
+        document.sha256.clone(),
+        document.path.display().to_string(),
+    ]
+}
+
+fn format_scan_file(rows: &[(&PersonConfig, DocumentRecord)], format: &str) -> String {
+    let mut output = String::new();
+    if format == "csv" {
+        output.push_str("paziente,tipo,categoria,data,titolo,sha256,path\n");
+        for (_, document) in rows {
+            let row = scan_legacy_row(document);
+            output.push_str(
+                &row.iter()
+                    .map(|field| format!("\"{}\"", field.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            output.push('\n');
+        }
+    } else {
+        for (_, document) in rows {
+            output.push_str(&scan_legacy_row(document).join("\t"));
+            output.push('\n');
+        }
+    }
+    output
+}
+
+fn format_scan_verbose(person: &PersonConfig, documents: &[DocumentRecord]) -> String {
+    if documents.is_empty() {
+        return format!("paziente={} documenti_acquisiti=0\n", person.id);
+    }
+    let mut rows = vec![[
+        "paziente".to_owned(),
+        "tipo".to_owned(),
+        "data".to_owned(),
+        "categoria".to_owned(),
+        "sha256".to_owned(),
+        "file".to_owned(),
+    ]];
+    rows.extend(documents.iter().map(|document| {
+        [
+            document.patient_id.clone(),
+            document.kind.clone(),
+            document.date.clone().unwrap_or_default(),
+            document.category.clone(),
+            document.sha256.chars().take(12).collect(),
+            display_path(&document.path),
+        ]
+    }));
+    let widths = (0..6)
+        .map(|index| rows.iter().map(|row| row[index].len()).max().unwrap_or(0))
+        .collect::<Vec<_>>();
+    let mut output = format!(
+        "paziente={} documenti_acquisiti={}\n",
+        person.id,
+        documents.len()
+    );
+    for (row_index, row) in rows.iter().enumerate() {
+        for index in 0..row.len() {
+            if index > 0 {
+                output.push_str("  ");
+            }
+            if index + 1 == row.len() {
+                output.push_str(&row[index]);
+            } else {
+                output.push_str(&format!("{:<width$}", row[index], width = widths[index]));
+            }
+        }
+        output.push('\n');
+        if row_index == 0 {
+            output.push_str(
+                &widths
+                    .iter()
+                    .enumerate()
+                    .map(|(index, width)| {
+                        if index + 1 == widths.len() {
+                            "----".to_owned()
+                        } else {
+                            "-".repeat((*width).min(20))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  "),
+            );
+            output.push('\n');
+        }
+    }
+    output
+}
+
+pub(super) fn execute_document_integrity(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey document-integrity [-c|--config <file>] <before|after|check> [-p|--patient <id>] [-o|--output-dir <directory>] [-r|--repo-root <directory>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let mut filtered = Vec::with_capacity(args.len());
+    let mut output_dir = PathBuf::from("local-data");
+    let mut output_dir_seen = false;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        if argument == "-o" || argument == "--output-dir" {
+            let value = match next_value(args, &mut index, argument) {
+                Ok(value) => value,
+                Err(error) => return CommandResult::usage_error(error),
+            };
+            output_dir = PathBuf::from(value);
+            output_dir_seen = true;
+        } else if let Some(value) = argument.strip_prefix("--output-dir=") {
+            if let Err(error) = ensure_value(value, "--output-dir") {
+                return CommandResult::usage_error(error);
+            }
+            output_dir = PathBuf::from(value);
+            output_dir_seen = true;
+        } else {
+            filtered.push(argument.clone());
+        }
+        index += 1;
+    }
+    let parsed = match parse_simple_config_arguments(&filtered, true, true, false, false) {
+        Ok(parsed) if parsed.positionals.len() == 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("specificare before, after o check"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let action = parsed.positionals[0].as_str();
+    if !matches!(action, "before" | "after" | "check") {
+        return CommandResult::usage_error("azione non valida: scegliere before, after o check");
+    }
+    if output_dir_seen && output_dir.as_os_str().is_empty() {
+        return CommandResult::usage_error("--output-dir: atteso un percorso");
+    }
+    let config_path = match config_path_from_arguments(parsed.config_option, None) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, parsed.patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    let mut status = 0;
+    for person in people {
+        let result = if action == "check" {
+            check_source_snapshots(&person.id, &output_dir)
+        } else {
+            write_source_snapshot(&person.id, &person.source_documents, action, &output_dir)
+        };
+        match result {
+            Ok(result) => {
+                output.push_str(&format!(
+                    "paziente={} azione={} stato={} sha256={} mtime={}\n",
+                    result.patient_id,
+                    action,
+                    result.status,
+                    display_path(&result.sha256_path),
+                    display_path(&result.mtime_path)
+                ));
+                if action == "check" && result.status != "ok" {
+                    status = 1;
+                }
+            }
+            Err(error) => {
+                output.push_str(&format!("ERRORE: paziente={} {}\n", person.id, error));
+                status = 1;
+            }
+        }
+    }
+    CommandResult {
+        stdout: output,
+        stderr: String::new(),
+        status,
+    }
+}
+
+pub(super) fn execute_import_observations(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey import-observations [-c|--config <file>] [paziente] [-r|--repo-root <directory>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let parsed = match parse_simple_config_arguments(args, true, false, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("specificare al massimo un paziente"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let patient_id = parsed.positionals.first().map(String::as_str);
+    let config_path = match config_path_from_arguments(parsed.config_option, None) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, patient_id) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        match import_observations(&person.metadata_directory, &person.source_documents) {
+            Ok(result) => {
+                output.push_str(&format!(
+                    "paziente={} serie={} punti={}\n",
+                    person.id,
+                    result.series.len(),
+                    result.points.len()
+                ));
+                for warning in result.warnings {
+                    output.push_str(&format!("AVVISO: {warning}\n"));
+                }
+            }
+            Err(error) => return CommandResult::operation_error(error.message()),
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_process_dicom(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey process-dicom [config.toml] [-p|--patient <id>] [-S|--no-stage-containers] [-v|--verbose] [-q|--no-progress] [-r|--repo-root <directory>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let mut patient = None;
+    let mut no_stage = false;
+    let mut verbose = false;
+    let mut positionals = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        if argument == "-p" || argument == "--patient" {
+            patient = match next_value(args, &mut index, argument) {
+                Ok(value) => Some(value.to_owned()),
+                Err(error) => return CommandResult::usage_error(error),
+            };
+        } else if let Some(value) = argument.strip_prefix("--patient=") {
+            if let Err(error) = ensure_value(value, "--patient") {
+                return CommandResult::usage_error(error);
+            }
+            patient = Some(value.to_owned());
+        } else if argument == "-S" || argument == "--no-stage-containers" {
+            no_stage = true;
+        } else if argument == "-v" || argument == "--verbose" {
+            verbose = true;
+        } else if argument == "-q" || argument == "--no-progress" {
+            // The catalog API does not emit progress events.
+        } else if argument == "-r" || argument == "--repo-root" {
+            if let Err(error) = next_value(args, &mut index, argument) {
+                return CommandResult::usage_error(error);
+            }
+        } else if let Some(value) = argument.strip_prefix("--repo-root=") {
+            if let Err(error) = ensure_value(value, "--repo-root") {
+                return CommandResult::usage_error(error);
+            }
+        } else if argument.starts_with('-') {
+            return CommandResult::usage_error(format!("opzione non riconosciuta: {argument}"));
+        } else {
+            positionals.push(argument.clone());
+        }
+        index += 1;
+    }
+    if positionals.len() > 1 {
+        return CommandResult::usage_error("troppi argomenti per process-dicom");
+    }
+    let config_path =
+        match config_path_from_arguments(None, positionals.first().map(String::as_str)) {
+            Ok(path) => path,
+            Err(error) => return CommandResult::usage_error(error),
+        };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        let source_documents = match scan_document_inventory(person) {
+            Ok(documents) => documents,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        let (documents, staging_summary) = if no_stage {
+            (source_documents.clone(), None)
+        } else {
+            match stage_container_documents(person, &source_documents) {
+                Ok(staging) => {
+                    let summary = format!(
+                        " archivi_preparati={} membri_in_archivi={} documenti_derivati={}",
+                        staging
+                            .members
+                            .iter()
+                            .map(|member| member.container_id.as_str())
+                            .collect::<std::collections::HashSet<_>>()
+                            .len(),
+                        staging.members.len(),
+                        staging.documents.len()
+                    );
+                    let mut documents = source_documents.clone();
+                    documents.extend(staging.documents);
+                    for warning in staging.warning_messages {
+                        output.push_str(&format!("AVVISO: {warning}\n"));
+                    }
+                    (documents, Some(summary))
+                }
+                Err(error) => return CommandResult::operation_error(error.message()),
+            }
+        };
+        let studies = catalog_dicom_studies(person, &documents);
+        if verbose {
+            output.push_str(&format!(
+                "paziente={} studi_dicom={}{}\n",
+                person.id,
+                studies.len(),
+                staging_summary.unwrap_or_default()
+            ));
+            for study in studies {
+                let extracted = study
+                    .extracted_path
+                    .as_deref()
+                    .map(display_path)
+                    .unwrap_or_default();
+                output.push_str(&format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    study.patient_id,
+                    study.support_kind,
+                    study.instance_count,
+                    study.viewer_paths.len(),
+                    study.warnings.len(),
+                    study.study_date.as_deref().unwrap_or_default(),
+                    study.study_instance_uid.as_deref().unwrap_or_default(),
+                    study.study_description.as_deref().unwrap_or_default(),
+                    display_path(&study.support_path),
+                    extracted
+                ));
+                for warning in study.warnings {
+                    output.push_str(&format!("AVVISO: {warning}\n"));
+                }
+            }
+        } else {
+            for study in studies {
+                output.push_str(&format!(
+                    "{}\t{}\t{}\t{}\n",
+                    study.patient_id,
+                    study.support_kind,
+                    study.instance_count,
+                    display_path(&study.support_path)
+                ));
+            }
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey resolve-medication-leaflets [-c|--config <file>] <paziente> [-s|--select FARMACO=NUMERO] [-q|--query FARMACO=TESTO] [-n|--mark-non-aifa FARMACO]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let mut select = std::collections::BTreeMap::<String, usize>::new();
+    let mut query = std::collections::BTreeMap::<String, String>::new();
+    let mut mark_non_aifa = std::collections::BTreeSet::<String>::new();
+    let mut filtered = Vec::with_capacity(args.len());
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        let (kind, value) = if argument == "-s" || argument == "--select" {
+            let value = match next_value(args, &mut index, argument) {
+                Ok(value) => value,
+                Err(error) => return CommandResult::usage_error(error),
+            };
+            ("select", value.to_owned())
+        } else if let Some(value) = argument.strip_prefix("--select=") {
+            ("select", value.to_owned())
+        } else if argument == "-q" || argument == "--query" {
+            let value = match next_value(args, &mut index, argument) {
+                Ok(value) => value,
+                Err(error) => return CommandResult::usage_error(error),
+            };
+            ("query", value.to_owned())
+        } else if let Some(value) = argument.strip_prefix("--query=") {
+            ("query", value.to_owned())
+        } else if argument == "-n" || argument == "--mark-non-aifa" {
+            let value = match next_value(args, &mut index, argument) {
+                Ok(value) => value,
+                Err(error) => return CommandResult::usage_error(error),
+            };
+            ("mark", value.to_owned())
+        } else if let Some(value) = argument.strip_prefix("--mark-non-aifa=") {
+            ("mark", value.to_owned())
+        } else {
+            filtered.push(argument.clone());
+            index += 1;
+            continue;
+        };
+        if kind != "mark" {
+            let Some((medication_id, value_part)) = value.split_once('=') else {
+                return CommandResult::usage_error(format!("opzione AIFA non valida: {value}"));
+            };
+            if medication_id.is_empty() || value_part.trim().is_empty() {
+                return CommandResult::usage_error(format!("opzione AIFA non valida: {value}"));
+            }
+            if kind == "select" {
+                let Ok(number) = value_part.trim().parse::<usize>() else {
+                    return CommandResult::usage_error(format!(
+                        "selezione AIFA non valida: {value}"
+                    ));
+                };
+                if select.insert(medication_id.to_owned(), number).is_some() {
+                    return CommandResult::usage_error(format!(
+                        "selezione ripetuta per il farmaco: {medication_id}"
+                    ));
+                }
+            } else if query
+                .insert(medication_id.to_owned(), value_part.trim().to_owned())
+                .is_some()
+            {
+                return CommandResult::usage_error(format!(
+                    "ricerca ripetuta per il farmaco: {medication_id}"
+                ));
+            }
+        } else {
+            if value.is_empty() {
+                return CommandResult::usage_error("--mark-non-aifa: atteso un id farmaco");
+            }
+            mark_non_aifa.insert(value);
+        }
+        index += 1;
+    }
+    let parsed = match parse_simple_config_arguments(&filtered, true, false, false, false) {
+        Ok(parsed) if parsed.positionals.len() == 1 => parsed,
+        Ok(_) => {
+            return CommandResult::usage_error(
+                "specificare un solo id paziente per resolve-medication-leaflets",
+            );
+        }
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let patient_id = parsed.positionals[0].as_str();
+    let config_path = match config_path_from_arguments(parsed.config_option, None) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, Some(patient_id)) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let person = people[0];
+    let metadata = match load_curated_metadata(&person.metadata_directory) {
+        Ok(metadata) => metadata,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let known = metadata
+        .medications
+        .iter()
+        .map(|medication| medication.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    for medication_id in select
+        .keys()
+        .chain(query.keys())
+        .chain(mark_non_aifa.iter())
+    {
+        if !known.contains(medication_id.as_str()) {
+            return CommandResult::operation_error(format!(
+                "farmaco non presente nei metadati curati: {medication_id}"
+            ));
+        }
+    }
+    if let Some(conflict) = mark_non_aifa
+        .iter()
+        .find(|id| select.contains_key(*id) || query.contains_key(*id))
+    {
+        return CommandResult::operation_error(format!(
+            "azioni AIFA incompatibili per il farmaco: {conflict}"
+        ));
+    }
+
+    let mut references = metadata.medication_leaflets.clone();
+    let mut exclusions = metadata.medication_leaflet_exclusions.clone();
+    let mut changed = false;
+    let mut unresolved = 0;
+    let mut output = String::new();
+    for medication in &metadata.medications {
+        if mark_non_aifa.contains(&medication.id) {
+            references.retain(|reference| reference.medication_id != medication.id);
+            if !exclusions
+                .iter()
+                .any(|exclusion| exclusion.medication_id == medication.id)
+            {
+                exclusions.push(MedicationLeafletExclusion {
+                    medication_id: medication.id.clone(),
+                    reason: "non_aifa".to_owned(),
+                });
+            }
+            output.push_str(&format!(
+                "farmaco={} stato=non_aifa confermato\n",
+                medication.id
+            ));
+            changed = true;
+            continue;
+        }
+        if exclusions
+            .iter()
+            .any(|exclusion| exclusion.medication_id == medication.id)
+        {
+            output.push_str(&format!(
+                "farmaco={} stato=non_aifa conservato\n",
+                medication.id
+            ));
+            continue;
+        }
+        let current = references
+            .iter()
+            .find(|reference| reference.medication_id == medication.id)
+            .cloned();
+        let search =
+            lookup_aifa_candidate_search(medication, query.get(&medication.id).map(String::as_str));
+        changed |= refresh_aifa_reference_after_query(
+            &mut references,
+            &medication.id,
+            query.contains_key(&medication.id),
+            search.is_some(),
+        );
+        let Some(search) = search else {
+            if current.is_some() {
+                output.push_str(&format!(
+                    "farmaco={} riferimento AIFA conservato (verifica AIFA non disponibile)\n",
+                    medication.id
+                ));
+            } else {
+                output.push_str(&format!(
+                    "farmaco={} ricerca AIFA non disponibile; nessun riferimento creato\n",
+                    medication.id
+                ));
+                unresolved += 1;
+            }
+            continue;
+        };
+        let candidates = if search.exact.is_empty() {
+            &search.review
+        } else {
+            &search.exact
+        };
+        if let Some(current) = current
+            .as_ref()
+            .filter(|_| !query.contains_key(&medication.id))
+            && search.all_candidates.iter().any(|candidate| {
+                candidate.codice_sis == current.codice_sis && candidate.aic6 == current.aic6
+            })
+        {
+            let failures = probe_leaflet_documents(current);
+            if failures.is_empty() {
+                let mut updated = current.clone();
+                updated.source_fingerprint = Some(medication_fingerprint(medication));
+                references.retain(|reference| reference.medication_id != medication.id);
+                references.push(updated);
+                output.push_str(&format!(
+                    "farmaco={} riferimento AIFA verificato\n",
+                    medication.id
+                ));
+                changed = true;
+                continue;
+            }
+        }
+        let requested = select.get(&medication.id).copied();
+        let choice = automatic_aifa_candidate_choice(search.exact.len(), requested);
+        let Some(choice) = choice else {
+            output.push_str(&format!(
+                "farmaco={} nome={} candidati={}\n",
+                medication.id,
+                medication.name,
+                candidates.len()
+            ));
+            for (candidate_index, candidate) in candidates.iter().enumerate() {
+                let mismatches = if candidate.mismatches.is_empty() {
+                    String::new()
+                } else {
+                    format!(" da verificare: {}", candidate.mismatches.join(", "))
+                };
+                output.push_str(&format!(
+                    "  {}. {} AIFA={}/{}{}\n",
+                    candidate_index + 1,
+                    candidate.title,
+                    candidate.codice_sis,
+                    candidate.aic6,
+                    mismatches
+                ));
+            }
+            unresolved += 1;
+            continue;
+        };
+        if choice == 0 || choice > candidates.len() {
+            return CommandResult::operation_error(format!(
+                "selezione non valida per {}: {choice}",
+                medication.id
+            ));
+        }
+        let reference = confirm_aifa_candidate(medication, &candidates[choice - 1]);
+        let failures = probe_leaflet_documents(&reference);
+        if !failures.is_empty() {
+            output.push_str(&format!(
+                "farmaco={} candidato AIFA senza FI/RCP: {}\n",
+                medication.id,
+                failures
+                    .iter()
+                    .map(|failure| format!("{} {}", failure.kind, failure.reason))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+            unresolved += 1;
+            continue;
+        }
+        references.retain(|existing| existing.medication_id != medication.id);
+        references.push(reference);
+        changed = true;
+        if requested.is_none() {
+            output.push_str(&format!(
+                "farmaco={} riferimento AIFA confermato automaticamente\n",
+                medication.id
+            ));
+        }
+    }
+    if changed && (!references.is_empty() || !exclusions.is_empty()) {
+        let target = match write_confirmed_references(
+            &person.metadata_directory,
+            &references,
+            &exclusions,
+        ) {
+            Ok(path) => path,
+            Err(error) => return CommandResult::operation_error(error.message()),
+        };
+        output.push_str(&format!(
+            "paziente={} riferimenti_confermati={} non_aifa={} da_confermare={} {}\n",
+            person.id,
+            references.len(),
+            exclusions.len(),
+            unresolved,
+            display_path(&target)
+        ));
+    }
+    CommandResult::success(output, String::new())
+}
+
+fn selected_people<'a>(
+    config: &'a AccountsConfig,
+    patient_id: Option<&str>,
+) -> Result<Vec<&'a PersonConfig>, String> {
+    match patient_id {
+        Some(patient_id) => config
+            .enabled_people()
+            .find(|person| person.id == patient_id)
+            .map(|person| vec![person])
+            .ok_or_else(|| format!("paziente non trovato o disabilitato: {patient_id}")),
+        None => Ok(config.enabled_people().collect()),
+    }
+}
+
+pub(super) fn execute_build_web(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey build-web [config.toml] [-p|--patient <id>] [-r|--repo-root <directory>]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let parsed = match parse_simple_config_arguments(args, false, true, false, false) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per build-web"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, parsed.patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    let mut output = String::new();
+    for person in people {
+        match build_frontend(person) {
+            Ok(result) => output.push_str(&format!(
+                "paziente={} web={}\n",
+                person.id,
+                display_path(&result.web_dir)
+            )),
+            Err(error) => return CommandResult::operation_error(error.message()),
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_update_archive(
+    args: &[String],
+    report_progress_notice: &mut impl FnMut(&str),
+) -> CommandResult {
+    let parsed = match parse_simple_config_arguments(args, false, true, false, true) {
+        Ok(parsed) if parsed.positionals.len() <= 1 => parsed,
+        Ok(_) => return CommandResult::usage_error("troppi argomenti per update-archive"),
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(
+        parsed.config_option,
+        parsed.positionals.first().map(String::as_str),
+    ) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let people = match selected_people(&config, parsed.patient.as_deref()) {
+        Ok(people) => people,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    if !parsed.no_progress && !people.is_empty() {
+        report_progress_notice(&progress_limit_notice("update-archive", false).unwrap_or_default());
+    }
+    let options = BuildOptions::default();
+    let mut output = String::new();
+    for person in people {
+        match build_patient(person, options) {
+            Ok(result) => output.push_str(&format_build_result(&result)),
+            Err(error) => return CommandResult::operation_error(error.message()),
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+fn parse_usb_target_arguments(
+    args: &[String],
+    allow_progress: bool,
+) -> Result<(Option<PathBuf>, PathBuf, bool, Option<PathBuf>), String> {
+    let mut config = None;
+    let mut target = None;
+    let mut no_progress = false;
+    let mut repo_root = None;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        if argument == "-c" || argument == "--config" {
+            let value = next_value(args, &mut index, argument)?;
+            if config.replace(PathBuf::from(value)).is_some() {
+                return Err("è consentito un solo percorso di configurazione".to_owned());
+            }
+        } else if let Some(value) = argument.strip_prefix("--config=") {
+            ensure_value(value, "--config")?;
+            if config.replace(PathBuf::from(value)).is_some() {
+                return Err("è consentito un solo percorso di configurazione".to_owned());
+            }
+        } else if argument == "-r" || argument == "--repo-root" {
+            repo_root = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+        } else if let Some(value) = argument.strip_prefix("--repo-root=") {
+            ensure_value(value, "--repo-root")?;
+            repo_root = Some(PathBuf::from(value));
+        } else if allow_progress && (argument == "-q" || argument == "--no-progress") {
+            no_progress = true;
+        } else if argument.starts_with('-') {
+            return Err(format!("opzione non riconosciuta: {argument}"));
+        } else if target.replace(PathBuf::from(argument)).is_some() {
+            return Err("è consentita una sola destinazione USB".to_owned());
+        }
+        index += 1;
+    }
+    let target = target.ok_or_else(|| "argomento obbligatorio mancante: target".to_owned())?;
+    Ok((config, target, no_progress, repo_root))
+}
+
+fn absolute_target(path: PathBuf) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(path))
+            .map_err(|error| format!("directory corrente non disponibile: {error}"))
+    }
+}
+
+fn build_results_from_existing(config: &AccountsConfig) -> Result<Vec<PatientBuildResult>, String> {
+    config
+        .enabled_people()
+        .map(|person| {
+            let database = sanikey_core::database::database_path(person);
+            if !database.is_file() {
+                return Err(format!(
+                    "database non trovato per {}: {}",
+                    person.id,
+                    database.display()
+                ));
+            }
+            Ok(PatientBuildResult {
+                patient_id: person.id.clone(),
+                build_root: person.local_build.clone(),
+                counts: Default::default(),
+                duplicates: 0,
+                warnings: 0,
+                warning_messages: Vec::new(),
+                database,
+                manifest: person.local_build.join("manifest.json"),
+                checksums: person.local_build.join("checksums.sha256"),
+                report: person.local_build.join("report.txt"),
+            })
+        })
+        .collect()
+}
+
+fn canonical_usb_image_root(config: &AccountsConfig) -> Result<PathBuf, String> {
+    let config_directory = config
+        .path
+        .parent()
+        .ok_or_else(|| "directory config non disponibile".to_owned())?;
+    let repository_root = if config_directory
+        .file_name()
+        .is_some_and(|name| name == "config")
+    {
+        config_directory.parent().unwrap_or(config_directory)
+    } else {
+        config_directory
+    };
+    Ok(repository_root.join("exports").join("usb-image"))
+}
+
+fn validate_usb_output_paths(config: &AccountsConfig, target: &Path) -> Result<PathBuf, String> {
+    let image_root = canonical_usb_image_root(config)?;
+    let mut protected = vec![config.path.clone()];
+    if let Some(directory) = config.path.parent() {
+        protected.push(directory.to_path_buf());
+    }
+    for person in &config.people {
+        protected.push(person.source_documents.clone());
+        protected.push(person.metadata_directory.clone());
+        protected.push(person.local_build.clone());
+    }
+    for path in protected {
+        if paths_overlap(&image_root, &path) || paths_overlap(target, &path) {
+            return Err(format!(
+                "destinazione USB sovrapposta a un percorso protetto: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(image_root)
+}
+
+fn temporary_usb_image_path() -> Result<PathBuf, String> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("orologio di sistema non valido: {error}"))?
+        .as_nanos();
+    Ok(std::env::temp_dir().join(format!(
+        "sanikey-cli-usb-image-{}-{timestamp}",
+        std::process::id()
+    )))
+}
+
+fn same_existing_path(left: &Path, right: &Path) -> bool {
+    normalized_absolute_path(left) == normalized_absolute_path(right)
+}
+
+fn paths_overlap(left: &Path, right: &Path) -> bool {
+    let left = normalized_absolute_path(left);
+    let right = normalized_absolute_path(right);
+    left.starts_with(&right) || right.starts_with(&left)
+}
+
+fn normalized_absolute_path(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut existing = absolute.as_path();
+    let mut suffix = Vec::new();
+    while std::fs::canonicalize(existing).is_err() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let mut absolute = std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    for component in suffix.into_iter().rev() {
+        absolute.push(component);
+    }
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn mirror_usb_image(source: &Path, target: &Path, strategy: UsbCopyStrategy) -> Result<(), String> {
+    let run = mirror_validated_usb_image_with_strategy(
+        source,
+        target,
+        &CancellationToken::default(),
+        strategy,
+    );
+    match run.outcome {
+        OperationOutcome::Succeeded(_) => Ok(()),
+        OperationOutcome::Failed(error) => Err(error.message().to_owned()),
+        OperationOutcome::Cancelled => Err("esportazione USB annullata".to_owned()),
+    }
+}
+
+fn mirror_physical_usb_image(
+    config: &AccountsConfig,
+    source: &Path,
+    target: &Path,
+    image_bytes: u64,
+    strategy: UsbCopyStrategy,
+) -> Result<(), String> {
+    std::fs::create_dir_all(target).map_err(|error| {
+        format!(
+            "impossibile creare la destinazione USB {}: {error}",
+            target.display()
+        )
+    })?;
+    #[cfg(target_os = "linux")]
+    let before = sanikey_core::linux_volume::validate_linux_volume(config, target, image_bytes)
+        .map_err(|error| format!("target USB Linux non valido: {}", error.message()))?;
+
+    mirror_usb_image(source, target, strategy)?;
+    sanikey_core::usb_image::validate_usb_image(target)
+        .map_err(|error| format!("copia USB non valida: {}", error.message()))?;
+
+    #[cfg(target_os = "linux")]
+    {
+        let after = sanikey_core::linux_volume::validate_linux_volume(config, target, 0).map_err(
+            |error| format!("verifica finale volume Linux fallita: {}", error.message()),
+        )?;
+        if before.mount_target != after.mount_target
+            || before.filesystem != after.filesystem
+            || before.uuid != after.uuid
+        {
+            return Err("il volume USB Linux è cambiato durante la copia".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn assemble_and_export_usb_image(
+    config: &AccountsConfig,
+    builds: &[PatientBuildResult],
+    target: &Path,
+) -> Result<UsbImageResult, String> {
+    let image_root = validate_usb_output_paths(config, target)?;
+    let strategy =
+        UsbCopyStrategy::from_config_value(&config.usb.copy_strategy).ok_or_else(|| {
+            format!(
+                "strategia di copia USB non valida: {}",
+                config.usb.copy_strategy
+            )
+        })?;
+    if !same_existing_path(&image_root, target) && paths_overlap(&image_root, target) {
+        return Err(format!(
+            "destinazione USB sovrapposta all'immagine canonica: {}",
+            target.display()
+        ));
+    }
+    let staging = temporary_usb_image_path()?;
+    let result = (|| {
+        let image = assemble_usb_image(config, builds, &staging)
+            .map_err(|error| error.message().to_owned())?;
+        mirror_usb_image(&image.root, &image_root, strategy)?;
+        if !same_existing_path(&image_root, target) {
+            mirror_physical_usb_image(config, &image.root, target, image.bytes, strategy)?;
+        }
+        Ok(image)
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+pub(super) fn execute_export_usb(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey export-usb [-c|--config <file>] <target> [-r|--repo-root <directory>] [-q|--no-progress]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let (config_option, target, _, repo_root) = match parse_usb_target_arguments(args, true) {
+        Ok(parsed) => parsed,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config_path = match config_path_from_arguments(config_option, None) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let target = match absolute_target(target) {
+        Ok(target) => target,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    if let Err(error) = validate_usb_output_paths(&config, &target) {
+        return CommandResult::operation_error(error);
+    }
+    let builds = match build_results_from_existing(&config) {
+        Ok(builds) => builds,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    match assemble_and_export_usb_image(&config, &builds, &target) {
+        Ok(result) => CommandResult::success(
+            format!(
+                "usb={} pazienti={} file={}\n",
+                display_path_from_root(&target, repo_root.as_deref()),
+                result.patients,
+                result.files
+            ),
+            String::new(),
+        ),
+        Err(error) => CommandResult::operation_error(error),
+    }
+}
+
+pub(super) fn execute_deploy_usb(
+    args: &[String],
+    report_progress_notice: &mut impl FnMut(&str),
+) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey deploy-usb [-c|--config <file>] <target> [-r|--repo-root <directory>] [-q|--no-progress]\n".to_owned(),
+            String::new(),
+        );
+    }
+    let (config_option, target, no_progress, repo_root) =
+        match parse_usb_target_arguments(args, true) {
+            Ok(parsed) => parsed,
+            Err(error) => return CommandResult::usage_error(error),
+        };
+    let config_path = match config_path_from_arguments(config_option, None) {
+        Ok(path) => path,
+        Err(error) => return CommandResult::usage_error(error),
+    };
+    let config = match load_accounts(config_path) {
+        Ok(config) => config,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let target = match absolute_target(target) {
+        Ok(target) => target,
+        Err(error) => return CommandResult::operation_error(error),
+    };
+    if let Err(error) = validate_usb_output_paths(&config, &target) {
+        return CommandResult::operation_error(error);
+    }
+    if !no_progress && config.enabled_people().next().is_some() {
+        report_progress_notice(&progress_limit_notice("deploy-usb", false).unwrap_or_default());
+    }
+    let builds = match build_all(&config, BuildOptions::default()) {
+        Ok(builds) => builds,
+        Err(error) => return CommandResult::operation_error(error.message()),
+    };
+    let mut output = builds.iter().map(format_build_result).collect::<String>();
+    match assemble_and_export_usb_image(&config, &builds, &target) {
+        Ok(result) => output.push_str(&format!(
+            "usb={} pazienti={} file={}\n",
+            display_path_from_root(&target, repo_root.as_deref()),
+            result.patients,
+            result.files
+        )),
+        Err(error) => {
+            output.push_str(&format!("ERRORE: {error}\n"));
+            return CommandResult {
+                stdout: output,
+                stderr: String::new(),
+                status: 1,
+            };
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+pub(super) fn execute_validate_usb(args: &[String]) -> CommandResult {
+    if args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return CommandResult::success(
+            "Uso: sanikey validate-usb <target>\n".to_owned(),
+            String::new(),
+        );
+    }
+    if args.len() != 1 {
+        return CommandResult::usage_error("specificare una sola destinazione USB");
+    }
+    match validate_usb_image(&args[0]) {
+        Ok(()) => CommandResult::success("stato=ok\n".to_owned(), String::new()),
+        Err(_) => CommandResult {
+            stdout: "stato=invalido\n".to_owned(),
+            stderr: String::new(),
+            status: 1,
+        },
+    }
+}

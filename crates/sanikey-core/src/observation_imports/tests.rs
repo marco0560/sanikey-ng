@@ -1,7 +1,11 @@
 //! Fixture sintetiche per importazione e aggiornamento delle osservazioni.
 
-use super::{Cell, ensure_observation_imports_current, import_observations};
+use super::{
+    Cell, ObservationImportLayout, current_observation_import_layout,
+    ensure_observation_imports_current, import_observations, sha256, slug,
+};
 use crate::logging::{Component, Level, Session};
+use crate::metadata::{load_curated_metadata, load_curated_metadata_with_current_imports};
 use serde_json::{Value as JsonValue, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,6 +50,47 @@ fn setup(csv: &str, manifest: &str) -> (TestDirectory, PathBuf, PathBuf) {
     fs::write(documents.join("input.csv"), csv).expect("CSV sintetico");
     fs::write(metadata.join("observation_imports.toml"), manifest).expect("manifest sintetico");
     (directory, metadata, documents)
+}
+
+#[test]
+fn series_slug_matches_python_invalid_run_replacement() {
+    assert_eq!(slug("peso / / manuale"), "peso-manuale");
+    assert_eq!(slug("///"), "osservazione");
+}
+
+fn write_python_observation_outputs(
+    metadata: &Path,
+    documents: &Path,
+    point_value: f64,
+    manifest_hash_override: Option<&str>,
+) {
+    let manifest = fs::read(metadata.join("observation_imports.toml")).unwrap();
+    let source = fs::read(documents.join("input.csv")).unwrap();
+    let manifest_hash = manifest_hash_override
+        .map(str::to_owned)
+        .unwrap_or_else(|| sha256(&manifest));
+    let observations = metadata.join("observations");
+    fs::create_dir_all(&observations).expect("directory output baseline");
+    fs::write(
+        observations.join("series.toml"),
+        "[[series]]\nid = \"peso\"\nname = \"Peso\"\nvalue_type = \"numeric\"\nwarn_duplicate_same_day = true\nunit = \"kg\"\n",
+    )
+    .expect("serie nel formato baseline");
+    fs::write(
+        observations.join("peso.toml"),
+        format!(
+            "[[point]]\nid = \"peso-2026-01-02-1-1-2\"\nseries_id = \"peso\"\nobservation_date = \"2026-01-02\"\nsource_type = \"spreadsheet\"\nsource_reference = \"input.csv\"\nnumeric_value = {point_value}\n"
+        ),
+    )
+    .expect("punti nel formato baseline per serie");
+    fs::write(
+        observations.join("import_state.toml"),
+        format!(
+            "manifest_hash = \"{manifest_hash}\"\n\n[source_hashes]\n\"input.csv\" = \"{}\"\n",
+            sha256(&source)
+        ),
+    )
+    .expect("stato nel formato baseline");
 }
 
 fn traced<R>(operation: impl FnOnce() -> R) -> (R, String, Vec<JsonValue>) {
@@ -144,6 +189,250 @@ fn imports_normalized_points_without_overwriting_curated_metadata() {
     )
     .unwrap();
     assert_eq!(saved["point"][0]["numeric_value"].as_float(), Some(70.5));
+    let loaded = load_curated_metadata_with_current_imports(&metadata, &documents)
+        .expect("loader include l'importazione Rust");
+    assert_eq!(loaded.observation_series.len(), 1);
+    assert_eq!(loaded.observation_points.len(), 1);
+    drop(directory);
+}
+
+#[test]
+fn accepts_baseline_python_outputs_and_loads_their_series_and_points() {
+    let (directory, metadata, documents) = setup(
+        "Data,Peso\n2026-01-02,70.5\n",
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n",
+    );
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+
+    ensure_observation_imports_current(&metadata, &documents)
+        .expect("output baseline aggiornato accettato");
+    let loaded = load_curated_metadata(&metadata).expect("metadati baseline caricati");
+
+    assert_eq!(loaded.observation_series.len(), 1);
+    assert_eq!(loaded.observation_series[0].id, "peso");
+    assert_eq!(loaded.observation_points.len(), 1);
+    assert_eq!(loaded.observation_points[0].series_id, "peso");
+    assert_eq!(loaded.observation_points[0].source_type, "spreadsheet");
+    assert_eq!(loaded.observation_points[0].numeric_value, Some(70.5));
+
+    fs::write(documents.join("input.csv"), "Data,Peso\n2026-01-02,71.0\n")
+        .expect("modifica sintetica della fonte");
+    let stale = ensure_observation_imports_current(&metadata, &documents)
+        .expect_err("una fonte cambiata rende obsoleto l'output baseline");
+    assert_eq!(stale.code(), crate::operation::ErrorCode::Configuration);
+    assert_eq!(
+        load_curated_metadata(&metadata)
+            .expect("il preflight legacy non impone freschezza per un singolo layout")
+            .observation_points[0]
+            .numeric_value,
+        Some(70.5)
+    );
+    drop(directory);
+}
+
+#[test]
+fn selects_the_current_layout_when_python_and_rust_outputs_coexist() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+
+    let (_python_stale_dir, rust_metadata, rust_documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&rust_metadata, &rust_documents, 88.5, Some("stale"));
+    import_observations(&rust_metadata, &rust_documents).expect("output Rust aggiornato");
+    let ambiguous = current_observation_import_layout(&rust_metadata, &rust_documents)
+        .expect_err("output Python obsoleto potenzialmente curato");
+    assert!(
+        ambiguous
+            .message()
+            .contains("riconciliare gli artefatti legacy")
+    );
+    let python_value: toml::Value =
+        toml::from_str(&fs::read_to_string(rust_metadata.join("observations/peso.toml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        python_value["point"][0]["numeric_value"].as_float(),
+        Some(88.5)
+    );
+    let rust_value: toml::Value = toml::from_str(
+        &fs::read_to_string(rust_metadata.join("observations/imported/points.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        rust_value["point"][0]["numeric_value"].as_float(),
+        Some(70.5)
+    );
+
+    let (_rust_stale_dir, python_metadata, python_documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    import_observations(&python_metadata, &python_documents).expect("output Rust iniziale");
+    fs::write(
+        python_documents.join("input.csv"),
+        "Data,Peso\n2026-01-02,71.5\n",
+    )
+    .expect("aggiornamento sintetico fonte");
+    write_python_observation_outputs(&python_metadata, &python_documents, 72.5, None);
+    assert!(
+        load_curated_metadata(&python_metadata)
+            .expect_err("validate-config deve rifiutare output Python e Rust divergenti")
+            .message()
+            .contains("divergenti")
+    );
+    assert_eq!(
+        current_observation_import_layout(&python_metadata, &python_documents)
+            .expect("selezione layout")
+            .expect("layout presente"),
+        ObservationImportLayout::PythonBaseline,
+        "layout Python aggiornato prevale sul Rust obsoleto"
+    );
+    let python_loaded =
+        load_curated_metadata_with_current_imports(&python_metadata, &python_documents)
+            .expect("loader usa layout Python selezionato");
+    assert_eq!(python_loaded.observation_points.len(), 1);
+    assert_eq!(
+        python_loaded.observation_points[0].numeric_value,
+        Some(72.5)
+    );
+}
+
+#[test]
+fn current_python_and_rust_outputs_must_be_equivalent_before_selecting_python() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+
+    let (_same_dir, same_metadata, same_documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&same_metadata, &same_documents, 70.5, None);
+    import_observations(&same_metadata, &same_documents).expect("output Rust aggiornato");
+    assert_eq!(
+        current_observation_import_layout(&same_metadata, &same_documents)
+            .expect("confronto output aggiornati"),
+        Some(ObservationImportLayout::PythonBaseline),
+        "output equivalenti mantengono il layout baseline"
+    );
+
+    let (_different_dir, different_metadata, different_documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&different_metadata, &different_documents, 88.5, None);
+    import_observations(&different_metadata, &different_documents).expect("output Rust aggiornato");
+    let python_output_before = fs::read(different_metadata.join("observations/peso.toml"))
+        .expect("output Python prima del confronto");
+    let rust_output_before = fs::read(different_metadata.join("observations/imported/points.toml"))
+        .expect("output Rust prima del confronto");
+
+    let error = current_observation_import_layout(&different_metadata, &different_documents)
+        .expect_err("output aggiornati divergenti non vanno scelti silenziosamente");
+    assert!(error.message().contains("Python e Rust"));
+    assert!(
+        different_metadata
+            .join("observations/import_state.toml")
+            .is_file()
+    );
+    assert!(
+        different_metadata
+            .join("observations/imported/import_state.toml")
+            .is_file()
+    );
+    let validation_error = load_curated_metadata(&different_metadata)
+        .expect_err("validatore legacy deve rilevare il conflitto");
+    assert!(validation_error.message().contains("divergenti"));
+    assert_eq!(
+        fs::read(different_metadata.join("observations/peso.toml")).unwrap(),
+        python_output_before,
+        "il confronto non modifica l'output Python"
+    );
+    assert_eq!(
+        fs::read(different_metadata.join("observations/imported/points.toml")).unwrap(),
+        rust_output_before,
+        "il confronto non modifica l'output Rust"
+    );
+}
+
+#[test]
+fn current_python_and_rust_series_metadata_divergence_is_not_hidden_by_merge() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (_directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+    import_observations(&metadata, &documents).expect("output Rust aggiornato");
+
+    let rust_series_path = metadata.join("observations/imported/series.toml");
+    let rust_series = fs::read_to_string(&rust_series_path).unwrap();
+    let divergent_rust_series = rust_series
+        .replace("name = \"Peso\"", "name = \"Peso Rust\"")
+        .replace(
+            "value_type = \"numeric\"",
+            "value_type = \"numeric\"\ndescription = \"Descrizione Rust\"",
+        );
+    fs::write(&rust_series_path, divergent_rust_series).unwrap();
+    let rust_series_before = fs::read(&rust_series_path).unwrap();
+
+    let error = current_observation_import_layout(&metadata, &documents)
+        .expect_err("nome e descrizione divergenti devono essere segnalati");
+    assert!(error.message().contains("Python e Rust"));
+    assert_eq!(fs::read(&rust_series_path).unwrap(), rust_series_before);
+}
+
+#[test]
+fn imported_observations_without_the_manifest_block_build_metadata_loading() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (_directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+    import_observations(&metadata, &documents).expect("output Rust aggiornato");
+    let rust_points_path = metadata.join("observations/imported/points.toml");
+    let rust_points_before = fs::read(&rust_points_path).unwrap();
+    fs::remove_file(metadata.join("observation_imports.toml")).unwrap();
+
+    let import_error = ensure_observation_imports_current(&metadata, &documents)
+        .expect_err("l'importazione senza manifest deve bloccare il build");
+    assert!(import_error.message().contains("manifest assente"));
+    let metadata_error = load_curated_metadata_with_current_imports(&metadata, &documents)
+        .expect_err("preflight build non deve ignorare gli artefatti importati");
+    assert!(metadata_error.message().contains("manifest assente"));
+    assert_eq!(fs::read(rust_points_path).unwrap(), rust_points_before);
+}
+
+#[test]
+fn rust_imports_merge_with_curated_observations_without_overwriting_or_duplicates() {
+    let (directory, metadata, documents) = setup(
+        "Data,Peso\n2026-01-02,70.5\n",
+        "[[series]]\nid='peso'\nname='Peso importato'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n",
+    );
+    fs::create_dir_all(metadata.join("observations")).expect("directory curata");
+    fs::write(
+        metadata.join("observations/series.toml"),
+        "[[series]]\nid='peso'\nname='Peso curato'\nvalue_type='numeric'\nunit='kg'\nsynonyms=['massa']\n\n[[series]]\nid='frequenza'\nname='Frequenza'\nvalue_type='numeric'\nunit='bpm'\n",
+    )
+    .expect("serie curate");
+    fs::write(
+        metadata.join("observations/curated.toml"),
+        "[[point]]\nid='curated-point'\nseries_id='frequenza'\nobservation_date='2026-01-01'\nsource_type='manual'\nsource_reference='diario'\nnumeric_value=72.0\n",
+    )
+    .expect("punto curato");
+    import_observations(&metadata, &documents).expect("importazione Rust sintetica");
+
+    let loaded = load_curated_metadata_with_current_imports(&metadata, &documents)
+        .expect("serie e punti curati e importati caricati");
+
+    assert_eq!(loaded.observation_series.len(), 2);
+    let weight = loaded
+        .observation_series
+        .iter()
+        .find(|series| series.id == "peso")
+        .expect("serie peso curata mantenuta");
+    assert_eq!(weight.name, "Peso curato");
+    assert_eq!(weight.synonyms, ["massa"]);
+    assert_eq!(loaded.observation_points.len(), 2);
+    assert!(
+        loaded
+            .observation_points
+            .iter()
+            .any(|point| point.id == "curated-point")
+    );
+    assert_eq!(
+        loaded
+            .observation_points
+            .iter()
+            .filter(|point| point.series_id == "peso")
+            .count(),
+        1
+    );
     drop(directory);
 }
 
@@ -256,6 +545,55 @@ fn supports_xlsx_spreadsheets() {
     let result = import_observations(&metadata, &documents).expect("lettura XLSX");
     assert_eq!(result.points[0].observation_date, "2026-01-02");
     assert_eq!(result.points[0].numeric_value, Some(70.5));
+}
+
+#[test]
+fn xlsx_table_indices_include_leading_empty_rows_and_columns_like_python_baseline() {
+    let directory = TestDirectory::new();
+    let (_metadata, documents) = directory.roots();
+    let workbook_path = documents.join("offset.xlsx");
+    write_xlsx_with_sheets(
+        &workbook_path,
+        &[(
+            "Data",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="3"><c r="C3" t="inlineStr"><is><t>Data</t></is></c><c r="D3" t="inlineStr"><is><t>Peso</t></is></c></row><row r="4"><c r="C4" t="inlineStr"><is><t>2026-01-02</t></is></c><c r="D4"><v>70.5</v></c></row></sheetData></worksheet>"#,
+        )],
+    );
+    let source = super::SourceSpec {
+        path: workbook_path,
+        raw_path: "offset.xlsx".to_owned(),
+        sheet: Some("Data".to_owned()),
+        header_rows: vec![3],
+        data_start_row: Some(4),
+        fill_down: std::collections::HashSet::new(),
+        layout: "table".to_owned(),
+        matrix: Table::new(),
+        extracts: Vec::new(),
+    };
+
+    let rows =
+        super::read_source(&source).expect("lettura XLSX con righe e colonne iniziali vuote");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].get("Data"),
+        Some(&super::Cell::Text("2026-01-02".to_owned()))
+    );
+    assert_eq!(rows[0].get("Peso"), Some(&super::Cell::Number(70.5)));
+}
+
+#[test]
+fn xlsx_absolute_coordinate_expansion_rejects_coordinate_overflow() {
+    let error = super::worksheet_rows_with_absolute_coordinates(
+        Some((u32::MAX, u32::MAX)),
+        Some((u32::MAX, u32::MAX)),
+        vec![vec![super::Cell::Number(1.0)]],
+    )
+    .expect_err("coordinate che eccedono l'indice rappresentabile devono essere rifiutate");
+    assert!(
+        error
+            .message()
+            .contains("indice riga worksheet non rappresentabile")
+    );
 }
 
 #[test]
@@ -497,12 +835,12 @@ fn error_text_is_redacted_in_trace_without_changing_the_returned_error() {
 fn synthetic_trace_records_complete_observation_import_helper_spans() {
     let slug_input = "Hb / 13.7";
     let (slug, _, slug_records) = traced(|| super::slug(slug_input));
-    assert_eq!(slug, "Hb---13.7");
+    assert_eq!(slug, "Hb-13.7");
     assert_span(
         &slug_records,
         "observation_imports::slug",
         json!([expected_argument("value", expected_text(slug_input))]),
-        expected_text("Hb---13.7"),
+        expected_text("Hb-13.7"),
     );
 
     let secret = "synthetic-observation-token-41";

@@ -1,5 +1,31 @@
 # Registro di avanzamento
 
+## Lotto Linux del 2026-11-28
+
+La GUI mostra e consente di selezionare contemporaneamente i candidati AIFA
+esatti e quelli da rivedere, con conferma esplicita. Sono stati ampliati i
+comandi CLI, il caricamento delle osservazioni importate dalla baseline, la
+generazione di DICOMDIR e le strategie di copia USB. La ricevuta di
+[confronto Linux](verification/2026-11-28-linux-parity-comparison.md) riporta
+prove, differenze residue e limiti: non è una dichiarazione di parità completa.
+I test sintetici includono confronto diretto con Python e lettura indipendente
+dei media DICOM; una ricerca AIFA reale ha coperto un solo campione. Non era
+disponibile una USB fisica e manca la prova interattiva nativa della GUI.
+Con la toolchain Rust 1.98.1, `cargo xtask check` è passato, inclusi test,
+Clippy, documentazione e controllo dei contenuti pubblicabili; tre test core
+sono stati ignorati dalla suite ordinaria. Il test separato che usa `rsync`
+installato è stato eseguito esplicitamente con esito positivo.
+Codira, dopo l'indicizzazione anche dei nuovi file e un aggiornamento
+documentale in batch, non ha segnalato documentazione mancante nei 265 file
+supportati; questa copertura non include i tipi di file non supportati.
+
+Restano da completare le differenze CLI e di estrazione elencate nella
+ricevuta, le verifiche su frontend e supporto fisico, e il sistema di trace.
+Sono aperte le divergenze di contratto G2 su `background_opacity = NaN` e
+sull'ordine di rimozione dei file durante la copia USB. Il lavoro prosegue in
+lotti sostanziali: al massimo quattro commit per la parità Linux e uno
+successivo per completare il trace.
+
 ## Stato della preparazione
 
 Data: 2026-10-26. Il piano è approvato con la modifica preliminare P01.

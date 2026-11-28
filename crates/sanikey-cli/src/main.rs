@@ -2,20 +2,43 @@
 
 #![forbid(unsafe_code)]
 
+mod commands;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use sanikey_core::build::{BuildMode, BuildOptions, PatientBuildResult, build_all, build_patient};
-use sanikey_core::config::{default_accounts_path, load_accounts};
+use sanikey_core::config::{AccountsConfig, PersonConfig, default_accounts_path, load_accounts};
 use sanikey_core::logging::{
     Activity, Component, FailureCategory, Level, Outcome, Session, TraceField, TraceOmission,
     TraceValue, redact_secret_assignments, trace_current,
 };
+use sanikey_core::metadata::{
+    DocumentRecord, MedicationLeaflet, MedicationLeafletExclusion, load_curated_metadata,
+};
 use sanikey_core::operation::OperationOutcome;
 use sanikey_core::privacy::validate_runtime_privacy;
+use sanikey_core::{
+    aifa::{
+        confirm_aifa_candidate, lookup_aifa_candidate_search, medication_fingerprint,
+        probe_leaflet_documents, write_confirmed_references,
+    },
+    containers::stage_container_documents,
+    dicom::catalog_dicom_studies,
+    frontend::build_frontend,
+    integrity::{check_source_snapshots, write_source_snapshot},
+    inventory::{
+        excluded_source_files, find_duplicate_documents, scan_document_inventory, scan_documents,
+    },
+    metadata::prepare_people_metadata,
+    observation_imports::import_observations,
+    usb_image::{assemble_usb_image, validate_usb_image},
+};
 use sanikey_core::{project_info, version};
 
-const HELP: &str = "Uso: sanikey [opzioni-log] [--version] [info|build-patient|build-all] [opzioni]\n\nComandi disponibili:\n  info                         Mostra le informazioni essenziali del progetto\n  build-patient <persona>      Costruisce gli artefatti locali di una persona\n  build-all [config.toml]      Costruisce gli artefatti locali di tutte le persone abilitate\n\nOpzioni log per il solo processo, disattivate per default:\n  --log-level <livello>        events, diagnostic o trace\n  --log-dir <directory>        Directory log (default: directory locale SaniKey)\n  --confirm-sensitive-logging  Consenso esplicito richiesto per diagnostic e trace\n\nDiagnostic e trace possono includere dati sanitari o privati. La traccia delle\nchiamate e dei dati è parziale; gli elementi non strumentati non vengono registrati.\n\nOpzioni build:\n  -c, --config <file>          File account per build-patient\n  -m, --mode <modalita>        full, incremental (default) o validation\n  -O, --force-pdf-ocr          Forza una nuova estrazione OCR dei PDF\n  -q, --no-progress            Sopprime la nota sull'avanzamento non disponibile\n  -r, --repo-root <directory>  Root per controlli privacy (default: directory corrente)\n\nQuesta versione non riceve eventi di avanzamento dettagliato dal core; senza -q\nlo segnala su stderr prima della build.\n";
+const HELP: &str = "Uso: sanikey [opzioni-log] [--version] [comando] [opzioni]\n\nComandi disponibili:\n  info                         Mostra le informazioni essenziali del progetto\n  validate-config [config]     Valida configurazione, metadati e privacy\n  list-patients [config]       Elenca i pazienti configurati\n  scan-documents [config]      Scansiona i documenti sorgente\n  document-integrity           Crea o verifica snapshot di integrità\n  process-dicom [config]       Cataloga supporti e studi DICOM\n  import-observations [config] Importa le misurazioni dichiarate\n  resolve-medication-leaflets  Cerca e conferma riferimenti AIFA\n  build-web [config]           Genera il frontend statico\n  build-patient <persona>      Costruisce gli artefatti locali di una persona\n  build-all [config.toml]      Costruisce gli artefatti locali di tutte le persone abilitate\n  update-archive [config]      Aggiorna incrementalmente l'archivio\n  export-usb <target>          Assembla l'immagine dai build esistenti\n  deploy-usb <target>          Aggiorna i build e assembla l'immagine USB\n  validate-usb <target>        Verifica manifest e checksum dell'immagine USB\n\nOpzioni log per il solo processo, disattivate per default:\n  --log-level <livello>        events, diagnostic o trace\n  --log-dir <directory>        Directory log (default: directory locale SaniKey)\n  --confirm-sensitive-logging  Consenso esplicito richiesto per diagnostic e trace\n\nDiagnostic e trace possono includere dati sanitari o privati. La traccia delle\nchiamate e dei dati è parziale; gli elementi non strumentati non vengono registrati.\n\nOpzioni build:\n  -c, --config <file>          File account per build-patient\n  -m, --mode <modalita>        full, incremental (default) o validation\n  -O, --force-pdf-ocr          Forza una nuova estrazione OCR dei PDF\n  -q, --no-progress            Sopprime la nota sull'avanzamento non disponibile\n  -r, --repo-root <directory>  Root per controlli privacy (default: directory corrente)\n\nQuesta versione non riceve eventi di avanzamento dettagliato dal core; senza -q\nlo segnala su stderr prima della build.\n";
+
+const EXTRA_COMMAND_HELP: &str = "\nAltri comandi:\n  extract-text [config]        Estrae testo dai documenti supportati\n  discover-parameters         Genera proposte deterministiche di parametri\n  build-parameter-slices      Applica le regole curate ai testi in cache\n  build-database [config]     Costruisce il database SQLite di archivio\n  generate-exports [config]   Genera export JSON statici\n";
 
 const BUILD_PATIENT_HELP: &str = "Uso: sanikey build-patient <persona> [-c|--config <file>] [-m|--mode full|incremental|validation] [-O|--force-pdf-ocr] [-q|--no-progress] [-r|--repo-root <directory>]\n\nEsegue la pipeline di build locale per una sola persona abilitata.\n";
 
@@ -232,9 +255,9 @@ fn execute_command(
         ]
     });
     let result = match args {
-        [] => CommandResult::success(HELP.to_owned(), String::new()),
+        [] => CommandResult::success(format!("{HELP}{EXTRA_COMMAND_HELP}"), String::new()),
         [flag] if flag == "--help" || flag == "-h" => {
-            CommandResult::success(HELP.to_owned(), String::new())
+            CommandResult::success(format!("{HELP}{EXTRA_COMMAND_HELP}"), String::new())
         }
         [flag] if flag == "--version" || flag == "-V" => {
             CommandResult::success(format!("sanikey {}\n", version()), String::new())
@@ -256,6 +279,45 @@ fn execute_command(
         [command, ..] if command == "build-all" => {
             execute_build_all(&args[1..], report_progress_notice)
         }
+        [command, ..] if command == "validate-config" => {
+            commands::execute_validate_config(&args[1..])
+        }
+        [command, ..] if command == "list-patients" => commands::execute_list_patients(&args[1..]),
+        [command, ..] if command == "scan-documents" => {
+            commands::execute_scan_documents(&args[1..])
+        }
+        [command, ..] if command == "process-dicom" => commands::execute_process_dicom(&args[1..]),
+        [command, ..] if command == "extract-text" => commands::execute_extract_text(&args[1..]),
+        [command, ..] if command == "discover-parameters" => {
+            commands::execute_discover_parameters(&args[1..])
+        }
+        [command, ..] if command == "build-parameter-slices" => {
+            commands::execute_build_parameter_slices(&args[1..])
+        }
+        [command, ..] if command == "build-database" => {
+            commands::execute_build_database(&args[1..])
+        }
+        [command, ..] if command == "generate-exports" => {
+            commands::execute_generate_exports(&args[1..])
+        }
+        [command, ..] if command == "document-integrity" => {
+            commands::execute_document_integrity(&args[1..])
+        }
+        [command, ..] if command == "import-observations" => {
+            commands::execute_import_observations(&args[1..])
+        }
+        [command, ..] if command == "resolve-medication-leaflets" => {
+            commands::execute_resolve_medication_leaflets(&args[1..])
+        }
+        [command, ..] if command == "build-web" => commands::execute_build_web(&args[1..]),
+        [command, ..] if command == "update-archive" => {
+            commands::execute_update_archive(&args[1..], report_progress_notice)
+        }
+        [command, ..] if command == "export-usb" => commands::execute_export_usb(&args[1..]),
+        [command, ..] if command == "deploy-usb" => {
+            commands::execute_deploy_usb(&args[1..], report_progress_notice)
+        }
+        [command, ..] if command == "validate-usb" => commands::execute_validate_usb(&args[1..]),
         [command, ..] if command == "info" => {
             CommandResult::usage_error("il comando info non accetta argomenti")
         }
@@ -1044,7 +1106,9 @@ fn trace_text(value: &str) -> TraceValue {
 #[cfg(test)]
 mod tests {
     use super::{
-        CommandResult, Component, Level, PatientBuildResult, Session, execute, format_build_result,
+        BuildOptions, CommandResult, Component, Level, MedicationLeaflet, PatientBuildResult,
+        Session, build_patient, commands, execute, format_build_result, load_accounts,
+        validate_usb_image,
     };
     use serde_json::{Value, json};
     use std::fs;
@@ -1092,7 +1156,9 @@ mod tests {
             )
             .expect("documento sintetico");
         }
-        let path = root.join("accounts.toml");
+        let config_directory = root.join("config");
+        fs::create_dir_all(&config_directory).expect("directory configurazione sintetica");
+        let path = config_directory.join("accounts.toml");
         fs::write(&path, config).expect("configurazione sintetica");
         path
     }
@@ -1484,7 +1550,10 @@ mod tests {
         let help_args = args(&["--help"]);
         let help_result = session.scoped(|| super::execute_command(&help_args, &mut |_| {}));
         assert_eq!(help_result.status, 0);
-        assert_eq!(help_result.stdout, super::HELP);
+        assert_eq!(
+            help_result.stdout,
+            format!("{}{}", super::HELP, super::EXTRA_COMMAND_HELP)
+        );
         assert!(help_result.stderr.is_empty());
 
         let unknown_args = args(&["COMANDO-SINTETICO-UNKNOWN"]);
@@ -1562,7 +1631,7 @@ mod tests {
             json!({
                 "kind":"data",
                 "value":[
-                    {"name":"stdout", "content":{"kind":"data", "value":super::HELP}},
+                    {"name":"stdout", "content":{"kind":"data", "value":format!("{}{}", super::HELP, super::EXTRA_COMMAND_HELP)}},
                     {"name":"stderr", "content":{"kind":"data", "value":""}},
                     {"name":"status", "content":{"kind":"data", "value":0}},
                 ]
@@ -1572,7 +1641,7 @@ mod tests {
         let success_id = assert_span(
             "cli::CommandResult::success",
             json!([
-                {"name":"stdout_bytes", "content":{"kind":"data", "value":super::HELP.len()}},
+                {"name":"stdout_bytes", "content":{"kind":"data", "value":super::HELP.len() + super::EXTRA_COMMAND_HELP.len()}},
                 {"name":"stderr_bytes", "content":{"kind":"data", "value":0}},
             ]),
             json!({"kind":"data", "value":0}),
@@ -2406,12 +2475,741 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_commands_fail_with_usage_status() {
-        let result = execute(&args(&["deploy-usb"]));
+    fn unknown_commands_fail_with_usage_status() {
+        let result = execute(&args(&["unknown-synthetic-command"]));
 
         assert_eq!(result.status, 2);
         assert!(result.stdout.is_empty());
-        assert!(result.stderr.contains("comando non supportato: deploy-usb"));
+        assert!(
+            result
+                .stderr
+                .contains("comando non supportato: unknown-synthetic-command")
+        );
+    }
+
+    #[test]
+    fn validate_config_and_list_patients_use_synthetic_accounts() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(
+            &temp.0,
+            &[
+                ("patient-b", true),
+                ("disabled", false),
+                ("patient-a", true),
+            ],
+        );
+        let validation = execute(&args(&[
+            "validate-config",
+            config_path.to_str().expect("config UTF-8"),
+            "--repo-root",
+            temp.0.to_str().expect("root UTF-8"),
+        ]));
+        assert_eq!(validation.status, 0);
+        assert!(
+            validation
+                .stdout
+                .contains("pazienti=3\nabilitati=2\nstato=ok")
+        );
+
+        let listing = execute(&args(&[
+            "list-patients",
+            config_path.to_str().expect("config UTF-8"),
+            "--all",
+        ]));
+        assert_eq!(listing.status, 0);
+        let first = listing.stdout.find("patient-a").expect("patient-a");
+        let second = listing.stdout.find("patient-b").expect("patient-b");
+        let disabled = listing.stdout.find("disabled").expect("disabled");
+        assert!(first < second && second < disabled);
+        assert!(listing.stdout.contains("disabilitato"));
+    }
+
+    #[test]
+    fn scan_documents_writes_synthetic_csv_and_verbose_inventory() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let output_path = temp.0.join("reports/scan.csv");
+        let result = execute(&args(&[
+            "scan-documents",
+            config_path.to_str().expect("config UTF-8"),
+            "--no-stage-containers",
+            "--verbose",
+            "--output",
+            output_path.to_str().expect("output UTF-8"),
+            "--format",
+            "csv",
+        ]));
+        assert_eq!(result.status, 0, "{}", result.stdout);
+        assert!(
+            result
+                .stdout
+                .contains("paziente=patient-a files=1 documenti=1")
+        );
+        assert!(result.stdout.contains("documenti_acquisiti=1"));
+        let csv = fs::read_to_string(output_path).expect("CSV sintetico");
+        assert!(csv.starts_with("paziente,tipo,categoria,data,titolo,sha256,path\n"));
+        assert!(csv.contains("patient-a"));
+    }
+
+    #[test]
+    fn scan_documents_preflights_broken_synthetic_archive_without_persisted_staging() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let archive = temp.0.join("patients/patient-a/documents/broken.zip");
+        fs::write(&archive, b"not a zip archive").expect("archivio sintetico corrotto");
+        let result = execute(&args(&[
+            "scan-documents",
+            config_path.to_str().expect("config UTF-8"),
+            "--preflight",
+            "--no-stage-containers",
+        ]));
+        assert_eq!(result.status, 0, "{}", result.stdout);
+        assert!(result.stdout.contains("avvisi=1"));
+        assert!(result.stdout.contains("AVVISO:"));
+        assert!(!temp.0.join("generated/patient-a").exists());
+    }
+
+    #[test]
+    fn process_dicom_reports_empty_synthetic_catalog() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let result = execute(&args(&[
+            "process-dicom",
+            config_path.to_str().expect("config UTF-8"),
+            "--no-stage-containers",
+            "--verbose",
+        ]));
+        assert_eq!(result.status, 0);
+        assert!(result.stdout.contains("paziente=patient-a studi_dicom=0"));
+    }
+
+    #[test]
+    fn scan_and_extract_deduplicate_and_report_exclusions_and_warnings() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let config_text = fs::read_to_string(&config_path).expect("config sintetica leggibile");
+        fs::write(
+            &config_path,
+            format!("{config_text}\n[global.ingestion]\nexclude_patterns = [\"ignored/**\"]\n"),
+        )
+        .expect("config con esclusione sintetica");
+        let documents = temp.0.join("patients/patient-a/documents");
+        fs::copy(
+            documents.join("report.txt"),
+            documents.join("duplicate.txt"),
+        )
+        .expect("duplicato sintetico");
+        fs::write(documents.join("table.csv"), "a,b\n1,2\n").expect("CSV sintetico");
+        fs::create_dir_all(documents.join("ignored")).expect("directory esclusa");
+        fs::write(documents.join("ignored/skip.txt"), "excluded").expect("file escluso");
+        let output_path = temp.0.join("scan.csv");
+
+        let scan = execute(&args(&[
+            "scan-documents",
+            config_path.to_str().expect("config UTF-8"),
+            "--no-stage-containers",
+            "--no-progress",
+            "--output",
+            output_path.to_str().expect("output UTF-8"),
+            "--format",
+            "csv",
+        ]));
+        assert_eq!(scan.status, 0, "{}", scan.stdout);
+        assert!(
+            scan.stdout
+                .contains("files=3 documenti=2 duplicati=1 avvisi=2 esclusi=1"),
+            "{}",
+            scan.stdout
+        );
+        assert!(
+            scan.stdout
+                .contains("contenuto documento duplicato saltato")
+        );
+        assert!(
+            scan.stdout
+                .contains("estrazione testo non supportata per .csv")
+        );
+        let csv = fs::read_to_string(&output_path).expect("CSV scansione leggibile");
+        assert_eq!(csv.lines().count(), 3, "header più due documenti distinti");
+        assert_ne!(csv.contains("duplicate.txt"), csv.contains("report.txt"));
+
+        let extract = execute(&args(&[
+            "extract-text",
+            config_path.to_str().expect("config UTF-8"),
+            "--patient",
+            "patient-a",
+        ]));
+        assert_eq!(extract.status, 0, "{}", extract.stdout);
+        assert_eq!(extract.stdout.matches("pagine=").count(), 2);
+        assert!(
+            extract
+                .stdout
+                .contains("estrazione testo non supportata per .csv")
+        );
+        assert_ne!(
+            extract.stdout.contains("duplicate.txt"),
+            extract.stdout.contains("report.txt")
+        );
+    }
+
+    #[test]
+    fn document_integrity_cli_writes_and_compares_synthetic_snapshots() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let snapshots = temp.0.join("snapshots");
+        let snapshot_args = [
+            "document-integrity",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "before",
+            "--output-dir",
+            snapshots.to_str().expect("snapshot dir UTF-8"),
+        ];
+        let before = execute(&args(&snapshot_args));
+        assert_eq!(before.status, 0, "{}", before.stdout);
+        assert!(snapshots.join("patient-a-before.sha256").is_file());
+
+        let after = execute(&args(&[
+            "document-integrity",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "after",
+            "--output-dir",
+            snapshots.to_str().expect("snapshot dir UTF-8"),
+        ]));
+        assert_eq!(after.status, 0);
+        let check = execute(&args(&[
+            "document-integrity",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "check",
+            "--output-dir",
+            snapshots.to_str().expect("snapshot dir UTF-8"),
+        ]));
+        assert_eq!(check.status, 0);
+
+        fs::write(
+            temp.0.join("patients/patient-a/documents/report.txt"),
+            "Documento aggiornato",
+        )
+        .expect("modifica sintetica");
+        let changed = execute(&args(&[
+            "document-integrity",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "after",
+            "--output-dir",
+            snapshots.to_str().expect("snapshot dir UTF-8"),
+        ]));
+        assert_eq!(changed.status, 0);
+        let check_changed = execute(&args(&[
+            "document-integrity",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "check",
+            "--output-dir",
+            snapshots.to_str().expect("snapshot dir UTF-8"),
+        ]));
+        assert_eq!(check_changed.status, 1);
+        assert!(check_changed.stdout.contains("stato=changed"));
+    }
+
+    #[test]
+    fn resolve_aifa_handles_empty_synthetic_metadata_and_rejects_bad_options() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let result = execute(&args(&[
+            "resolve-medication-leaflets",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "patient-a",
+        ]));
+        assert_eq!(result.status, 0);
+        assert!(result.stdout.is_empty());
+
+        let invalid = execute(&args(&[
+            "resolve-medication-leaflets",
+            "--select",
+            "medication=zero",
+            "patient-a",
+        ]));
+        assert_eq!(invalid.status, 2);
+        assert!(invalid.stderr.contains("selezione AIFA non valida"));
+    }
+
+    #[test]
+    fn aifa_review_candidates_require_selection_and_failed_query_preserves_reference() {
+        assert_eq!(commands::automatic_aifa_candidate_choice(0, None), None);
+        assert_eq!(commands::automatic_aifa_candidate_choice(1, None), Some(1));
+        assert_eq!(
+            commands::automatic_aifa_candidate_choice(0, Some(1)),
+            Some(1)
+        );
+
+        let reference = MedicationLeaflet {
+            medication_id: "medication-a".to_owned(),
+            codice_sis: "sis-a".to_owned(),
+            aic6: "123456".to_owned(),
+            downloaded_at: None,
+            source_fingerprint: None,
+        };
+        let mut references = vec![reference.clone()];
+        assert!(!commands::refresh_aifa_reference_after_query(
+            &mut references,
+            "medication-a",
+            true,
+            false,
+        ));
+        assert_eq!(references.as_slice(), std::slice::from_ref(&reference));
+        assert!(commands::refresh_aifa_reference_after_query(
+            &mut references,
+            "medication-a",
+            true,
+            true,
+        ));
+        assert!(references.is_empty());
+    }
+
+    #[test]
+    fn baseline_extraction_parameter_database_and_export_commands_use_synthetic_data() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let metadata = temp.0.join("patients/patient-a/metadata");
+        fs::create_dir_all(&metadata).expect("directory metadati sintetici");
+        fs::write(metadata.join("parameters.common.toml"), "").expect("regole comuni sintetiche");
+        fs::write(metadata.join("parameters.toml"), "").expect("regole paziente sintetiche");
+        let config = load_accounts(&config_path).expect("configurazione sintetica");
+        build_patient(&config.people[0], BuildOptions::default()).expect("cache testo sintetica");
+
+        let extract = execute(&args(&[
+            "extract-text",
+            config_path.to_str().expect("config UTF-8"),
+            "--patient",
+            "patient-a",
+            "--verbose",
+        ]));
+        assert_eq!(extract.status, 0, "{}", extract.stdout);
+        assert!(extract.stdout.contains("patient-a"));
+        assert!(extract.stdout.contains("sha256="));
+        assert!(extract.stdout.contains("pagine=    1"));
+
+        let discover = execute(&args(&[
+            "discover-parameters",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "patient-a",
+        ]));
+        assert_eq!(discover.status, 0, "{}", discover.stdout);
+        assert!(
+            discover
+                .stdout
+                .contains("paziente=patient-a righe_analizzate=")
+        );
+        assert!(
+            temp.0
+                .join("generated/patient-a/reports/parameter-candidates.json")
+                .is_file()
+        );
+
+        let slices = execute(&args(&[
+            "build-parameter-slices",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "patient-a",
+        ]));
+        assert_eq!(slices.status, 0, "{}", slices.stdout);
+        assert!(slices.stdout.contains("punti_accettati=0"));
+
+        let database = execute(&args(&[
+            "build-database",
+            config_path.to_str().expect("config UTF-8"),
+            "--patient",
+            "patient-a",
+        ]));
+        assert_eq!(database.status, 0, "{}", database.stdout);
+        assert!(database.stdout.contains("documenti=1 studi_dicom=0"));
+        assert!(
+            temp.0
+                .join("generated/patient-a/database/medical_archive.db")
+                .is_file()
+        );
+
+        let exports = execute(&args(&[
+            "generate-exports",
+            config_path.to_str().expect("config UTF-8"),
+            "--patient",
+            "patient-a",
+        ]));
+        assert_eq!(exports.status, 0, "{}", exports.stdout);
+        assert!(exports.stdout.contains("paziente=patient-a dati="));
+        assert!(temp.0.join("generated/patient-a/web/data").is_dir());
+    }
+
+    #[test]
+    fn import_observations_cli_uses_synthetic_manifest_and_csv() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let metadata = temp.0.join("patients/patient-a/metadata");
+        let documents = temp.0.join("patients/patient-a/documents");
+        fs::create_dir_all(&metadata).expect("directory metadati sintetici");
+        fs::write(
+            metadata.join("observation_imports.toml"),
+            "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n",
+        )
+        .expect("manifest import sintetico");
+        fs::write(documents.join("input.csv"), "Data,Peso\n2026-01-02,72.5\n")
+            .expect("CSV import sintetico");
+
+        let result = execute(&args(&[
+            "import-observations",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            "patient-a",
+        ]));
+        assert_eq!(result.status, 0, "{}", result.stdout);
+        assert!(result.stdout.contains("paziente=patient-a serie=1 punti=1"));
+        assert!(metadata.join("observations/imported/series.toml").is_file());
+        assert!(metadata.join("observations/imported/points.toml").is_file());
+    }
+
+    #[test]
+    fn database_and_export_commands_reject_ambiguous_observation_layouts() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let metadata = temp.0.join("patients/patient-a/metadata/observations");
+        fs::create_dir_all(metadata.join("imported")).expect("directory layout Rust");
+        fs::write(metadata.join("import_state.toml"), "").expect("state Python sintetico");
+        fs::write(metadata.join("imported/import_state.toml"), "").expect("state Rust sintetico");
+
+        for command in ["build-database", "generate-exports"] {
+            let result = execute(&args(&[
+                command,
+                config_path.to_str().expect("config UTF-8"),
+                "--patient",
+                "patient-a",
+            ]));
+            assert_eq!(result.status, 1, "{}: {}", command, result.stdout);
+            assert!(
+                result
+                    .stdout
+                    .contains("layout Python e Rust coesistono senza manifest"),
+                "{}: {}",
+                command,
+                result.stdout
+            );
+        }
+        assert!(!temp.0.join("generated/patient-a/database.sqlite").exists());
+        assert!(!temp.0.join("generated/patient-a/web/data").exists());
+    }
+
+    #[test]
+    fn build_web_and_usb_commands_use_existing_core_apis() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let config = load_accounts(&config_path).expect("configurazione sintetica");
+        let built =
+            build_patient(&config.people[0], BuildOptions::default()).expect("build sintetica");
+        let web = execute(&args(&[
+            "build-web",
+            config_path.to_str().expect("config UTF-8"),
+            "--patient",
+            "patient-a",
+        ]));
+        assert_eq!(web.status, 0);
+        assert!(web.stdout.contains("paziente=patient-a web="));
+        assert!(
+            config.people[0]
+                .local_build
+                .join("web/index.html")
+                .is_file()
+        );
+
+        let target = temp.0.join("usb-image");
+        fs::create_dir_all(&target).expect("directory USB simulata");
+        fs::write(target.join("obsolete.txt"), "file obsoleto").expect("file obsoleto");
+        let exported = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(exported.status, 0, "{}", exported.stdout);
+        assert!(exported.stdout.contains("pazienti=1"));
+        assert!(!target.join("obsolete.txt").exists());
+        assert!(
+            temp.0
+                .join("exports/usb-image/SANIKEY-MANIFEST.json")
+                .is_file()
+        );
+        assert!(validate_usb_image(&target).is_ok());
+
+        let canonical = temp.0.join("exports/usb-image");
+        for overlapping_target in [
+            canonical.join("nested-target"),
+            canonical.parent().unwrap().to_path_buf(),
+        ] {
+            let rejected_overlap = execute(&args(&[
+                "export-usb",
+                "--config",
+                config_path.to_str().expect("config UTF-8"),
+                overlapping_target.to_str().expect("target UTF-8"),
+            ]));
+            assert_eq!(rejected_overlap.status, 1);
+            assert!(
+                rejected_overlap
+                    .stdout
+                    .contains("sovrapposta all'immagine canonica")
+            );
+            assert!(validate_usb_image(&canonical).is_ok());
+        }
+        assert!(!canonical.join("nested-target").exists());
+
+        let source_target = temp.0.join("patients/patient-a/documents");
+        let source_sentinel = source_target.join("preserve.txt");
+        fs::write(&source_sentinel, "sorgente protetta").expect("sentinel sorgente");
+        let rejected_source_target = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            source_target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(rejected_source_target.status, 1);
+        assert!(rejected_source_target.stdout.contains("percorso protetto"));
+        assert_eq!(
+            fs::read_to_string(&source_sentinel).expect("sorgente intatta"),
+            "sorgente protetta"
+        );
+        #[cfg(unix)]
+        {
+            let source_link = temp.0.join("source-link");
+            std::os::unix::fs::symlink(&source_target, &source_link)
+                .expect("link sintetico alla sorgente");
+            let linked_target = source_link.join("usb-output");
+            let rejected_linked_target = execute(&args(&[
+                "export-usb",
+                "--config",
+                config_path.to_str().expect("config UTF-8"),
+                linked_target.to_str().expect("target UTF-8"),
+            ]));
+            assert_eq!(rejected_linked_target.status, 1);
+            assert!(source_sentinel.is_file());
+            assert!(!source_target.join("usb-output").exists());
+        }
+
+        let config_directory = config_path.parent().expect("directory config");
+        let config_sentinel = config_directory.join("preserve.txt");
+        fs::write(&config_sentinel, "config protetta").expect("sentinel config");
+        let rejected_config_target = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            config_directory.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(rejected_config_target.status, 1);
+        assert_eq!(
+            fs::read_to_string(&config_sentinel).expect("config intatta"),
+            "config protetta"
+        );
+
+        let metadata_target = temp.0.join("patients/patient-a/metadata");
+        fs::create_dir_all(&metadata_target).expect("directory metadati");
+        let metadata_sentinel = metadata_target.join("preserve.txt");
+        fs::write(&metadata_sentinel, "metadati protetti").expect("sentinel metadati");
+        let rejected_metadata_target = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            metadata_target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(rejected_metadata_target.status, 1);
+        assert_eq!(
+            fs::read_to_string(&metadata_sentinel).expect("metadati intatti"),
+            "metadati protetti"
+        );
+
+        let build_target = temp.0.join("generated/patient-a");
+        let build_sentinel = build_target.join("preserve.txt");
+        fs::create_dir_all(&build_target).expect("directory build");
+        fs::write(&build_sentinel, "build protetto").expect("sentinel build");
+        let rejected_build_target = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            build_target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(rejected_build_target.status, 1);
+        assert_eq!(
+            fs::read_to_string(&build_sentinel).expect("build intatto"),
+            "build protetto"
+        );
+
+        let wrong_uuid_config = fs::read_to_string(&config_path)
+            .expect("config sintetica leggibile")
+            .replace("SYNTHETIC-UUID", "MISMATCH-UUID");
+        fs::write(
+            &config_path,
+            format!("{wrong_uuid_config}\n[global.usb]\nusb_uuid = \"MISMATCH-UUID\"\n"),
+        )
+        .expect("config UUID sintetico discordante");
+        let rejected_target = temp.0.join("wrong-usb");
+        fs::create_dir_all(&rejected_target).expect("target discordante sintetico");
+        let rejected = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            rejected_target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(rejected.status, 1);
+        assert!(rejected.stdout.contains("target USB Linux non valido"));
+        assert_eq!(
+            fs::read_dir(&rejected_target)
+                .expect("target esistente")
+                .count(),
+            0,
+            "un target con UUID errato non deve ricevere file"
+        );
+
+        let validated = execute(&args(&[
+            "validate-usb",
+            target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(validated.stdout, "stato=ok\n");
+        assert_eq!(validated.status, 0);
+        drop(built);
+    }
+
+    #[test]
+    fn export_usb_rejects_canonical_image_overlapping_source_without_touching_it() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let canonical = temp.0.join("exports/usb-image");
+        fs::create_dir_all(&canonical).expect("directory canonica sintetica");
+        let sentinel = canonical.join("source-preserve.txt");
+        fs::write(&sentinel, "source canonica protetta").expect("sentinel canonica");
+        let old_source = temp.0.join("patients/patient-a/documents");
+        let replacement = fs::read_to_string(&config_path)
+            .expect("config sintetica leggibile")
+            .replace(
+                &old_source.display().to_string(),
+                &canonical.display().to_string(),
+            );
+        fs::write(&config_path, replacement).expect("source configurata nella canonica");
+
+        let target = temp.0.join("external-usb-target");
+        let rejected = execute(&args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            target.to_str().expect("target UTF-8"),
+        ]));
+        assert_eq!(rejected.status, 1);
+        assert!(rejected.stdout.contains("percorso protetto"));
+        assert_eq!(
+            fs::read_to_string(&sentinel).expect("source canonica intatta"),
+            "source canonica protetta"
+        );
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn export_usb_uses_the_configured_copy_strategy() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let config_text = fs::read_to_string(&config_path).expect("config sintetica leggibile");
+        fs::write(
+            &config_path,
+            format!("{config_text}\n[global.usb]\ncopy_strategy = \"python\"\n"),
+        )
+        .expect("strategia di copia python");
+        let built = load_accounts(&config_path).expect("configurazione strategia valida");
+        build_patient(&built.people[0], BuildOptions::default()).expect("build sintetica");
+
+        for (strategy, target_name) in [
+            ("python", "usb-python"),
+            ("rsync-preferred", "usb-rsync-preferred"),
+        ] {
+            let config_text = fs::read_to_string(&config_path).expect("config leggibile");
+            let config_text = config_text.replace(
+                "copy_strategy = \"python\"",
+                &format!("copy_strategy = \"{strategy}\""),
+            );
+            fs::write(&config_path, config_text).expect("strategia aggiornata");
+            let target = temp.0.join(target_name);
+            let exported = execute(&args(&[
+                "export-usb",
+                "--config",
+                config_path.to_str().expect("config UTF-8"),
+                target.to_str().expect("target UTF-8"),
+            ]));
+            assert_eq!(exported.status, 0, "{}", exported.stdout);
+            assert!(validate_usb_image(&target).is_ok());
+        }
+    }
+
+    #[test]
+    fn deploy_usb_builds_and_assembles_a_synthetic_image() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let build_target = temp.0.join("generated/patient-a");
+        fs::create_dir_all(&build_target).expect("build directory protetta");
+        fs::write(build_target.join("preserve.txt"), "build protetto")
+            .expect("sentinel build protetto");
+        let rejected_build_target = execute(&args(&[
+            "deploy-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            build_target.to_str().expect("target UTF-8"),
+            "--no-progress",
+        ]));
+        assert_eq!(rejected_build_target.status, 1);
+        assert_eq!(
+            fs::read_to_string(build_target.join("preserve.txt")).expect("build intatto"),
+            "build protetto"
+        );
+        let target = temp.0.join("deployed-usb");
+        let result = execute(&args(&[
+            "deploy-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            target.to_str().expect("target UTF-8"),
+            "--no-progress",
+        ]));
+        assert_eq!(result.status, 0, "{}", result.stdout);
+        assert!(result.stdout.contains("paziente=patient-a stato=ok"));
+        assert!(result.stdout.contains("usb="));
+        assert!(result.stdout.contains("deployed-usb"));
+        assert!(!result.stdout.contains("sanikey-cli-usb-image-"));
+        assert!(validate_usb_image(target).is_ok());
+
+        let mismatch_config = fs::read_to_string(&config_path)
+            .expect("config sintetica leggibile")
+            .replace("SYNTHETIC-UUID", "MISMATCH-UUID");
+        fs::write(
+            &config_path,
+            format!("{mismatch_config}\n[global.usb]\nusb_uuid = \"MISMATCH-UUID\"\n"),
+        )
+        .expect("config UUID discordante");
+        let failed_target = temp.0.join("failed-deploy");
+        let failed = execute(&args(&[
+            "deploy-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            failed_target.to_str().expect("target UTF-8"),
+            "--no-progress",
+        ]));
+        assert_eq!(failed.status, 1);
+        assert!(failed.stdout.contains("paziente=patient-a stato=ok"));
+        assert!(
+            failed
+                .stdout
+                .contains("ERRORE: target USB Linux non valido")
+        );
+        assert_eq!(
+            fs::read_dir(&failed_target)
+                .expect("target creato per preflight")
+                .count(),
+            0
+        );
     }
 
     #[test]

@@ -20,8 +20,16 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::process::Command;
+#[cfg(target_os = "linux")]
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 
 static NEXT_TEMP_FILE: AtomicUsize = AtomicUsize::new(0);
 
@@ -199,6 +207,50 @@ pub struct UsbCopyResult {
     pub bytes_copied: u64,
 }
 
+/// Strategia configurabile per aggiornare la destinazione USB.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsbCopyStrategy {
+    /// Riscrive tutti i file usando le primitive portabili del core.
+    ///
+    /// I file obsoleti vengono eliminati solo dopo le copie verificate; il
+    /// baseline svuota il target prima di iniziare, quindi gli esiti parziali
+    /// in caso d'errore o annullamento non sono identici. Questa deviazione
+    /// non è stata approvata come cambio di contratto G2: non costituisce
+    /// parità completa finché la semantica non viene decisa esplicitamente.
+    Python,
+    /// Usa rsync con `--delete` su Linux se è installato, altrimenti copia tutti i file.
+    RsyncPreferred,
+}
+
+impl UsbCopyStrategy {
+    /// Converte il valore validato della configurazione globale.
+    #[must_use]
+    pub const fn from_config_value(value: &str) -> Option<Self> {
+        match value.as_bytes() {
+            b"python" => Some(Self::Python),
+            b"rsync-preferred" => Some(Self::RsyncPreferred),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CopyMode {
+    ReuseUnchanged,
+    AlwaysCopy,
+    RsyncPreferred,
+}
+
+/// Traduce la strategia pubblica nel comportamento interno della copia.
+impl From<UsbCopyStrategy> for CopyMode {
+    fn from(strategy: UsbCopyStrategy) -> Self {
+        match strategy {
+            UsbCopyStrategy::Python => Self::AlwaysCopy,
+            UsbCopyStrategy::RsyncPreferred => Self::RsyncPreferred,
+        }
+    }
+}
+
 #[derive(Default)]
 struct SourceTree {
     directories: Vec<PathBuf>,
@@ -246,7 +298,56 @@ pub fn mirror_directory(
         run_operation_with_trace_result(
             "usb.copy",
             cancellation,
-            |context| mirror_directory_inner(source.as_ref(), target.as_ref(), context),
+            |context| {
+                mirror_directory_inner(
+                    source.as_ref(),
+                    target.as_ref(),
+                    context,
+                    CopyMode::ReuseUnchanged,
+                    None,
+                )
+            },
+            trace_usb_copy_value,
+        ),
+        trace_run_result
+    )
+}
+
+/// Aggiorna una directory applicando una strategia USB esplicita.
+///
+/// # Errors
+///
+/// Restituisce un esito fallito se la destinazione non è sicura o la copia
+/// non supera le verifiche di integrità.
+pub fn mirror_directory_with_strategy(
+    source: impl AsRef<Path>,
+    target: impl AsRef<Path>,
+    cancellation: &CancellationToken,
+    strategy: UsbCopyStrategy,
+) -> OperationRun<UsbCopyResult> {
+    trace_usb_call!(
+        "usb_copy::mirror_directory_with_strategy",
+        [
+            TraceField::new("source", TraceValue::path(source.as_ref())),
+            TraceField::new("target", TraceValue::path(target.as_ref())),
+            TraceField::new("strategy", trace_debug(&strategy)),
+            TraceField::new(
+                "cancellation_requested",
+                TraceValue::Data(json!(cancellation.is_cancelled())),
+            ),
+        ],
+        run_operation_with_trace_result(
+            "usb.copy",
+            cancellation,
+            |context| {
+                mirror_directory_inner(
+                    source.as_ref(),
+                    target.as_ref(),
+                    context,
+                    strategy.into(),
+                    rsync_executable(),
+                )
+            },
             trace_usb_copy_value,
         ),
         trace_run_result
@@ -317,7 +418,57 @@ pub fn mirror_validated_usb_image(
                 if context.is_cancelled() {
                     return Ok(empty_result(target.as_ref().to_path_buf()));
                 }
-                mirror_validated_usb_image_inner(source.as_ref(), target.as_ref(), context)
+                mirror_validated_usb_image_inner(
+                    source.as_ref(),
+                    target.as_ref(),
+                    context,
+                    CopyMode::ReuseUnchanged,
+                    None,
+                )
+            },
+            trace_usb_copy_value,
+        ),
+        trace_run_result
+    )
+}
+
+/// Copia un'immagine USB validata applicando la strategia configurata.
+///
+/// # Errors
+///
+/// Restituisce un esito fallito se la sorgente non è valida, la copia fallisce
+/// o il target non supera la convalida finale.
+pub fn mirror_validated_usb_image_with_strategy(
+    source: impl AsRef<Path>,
+    target: impl AsRef<Path>,
+    cancellation: &CancellationToken,
+    strategy: UsbCopyStrategy,
+) -> OperationRun<UsbCopyResult> {
+    trace_usb_call!(
+        "usb_copy::mirror_validated_usb_image_with_strategy",
+        [
+            TraceField::new("source", TraceValue::path(source.as_ref())),
+            TraceField::new("target", TraceValue::path(target.as_ref())),
+            TraceField::new("strategy", trace_debug(&strategy)),
+            TraceField::new(
+                "cancellation_requested",
+                TraceValue::Data(json!(cancellation.is_cancelled())),
+            ),
+        ],
+        run_operation_with_trace_result(
+            "usb.copy.validate_image",
+            cancellation,
+            |context| {
+                if context.is_cancelled() {
+                    return Ok(empty_result(target.as_ref().to_path_buf()));
+                }
+                mirror_validated_usb_image_inner(
+                    source.as_ref(),
+                    target.as_ref(),
+                    context,
+                    strategy.into(),
+                    rsync_executable(),
+                )
             },
             trace_usb_copy_value,
         ),
@@ -374,6 +525,7 @@ pub fn mirror_validated_txt_image_on_linux_volume(
                 })?;
                 let image_bytes = source_directory_bytes(&source)?;
                 let target = target.as_ref();
+                ensure_target_disjoint_from_config(config, &source, target)?;
                 let before =
                     validate_linux_volume(config, target, image_bytes).map_err(|error| {
                         usb_error(format!(
@@ -381,7 +533,13 @@ pub fn mirror_validated_txt_image_on_linux_volume(
                             error.message()
                         ))
                     })?;
-                let result = mirror_directory_inner(&source, target, context)?;
+                let result = mirror_directory_inner(
+                    &source,
+                    target,
+                    context,
+                    CopyMode::ReuseUnchanged,
+                    None,
+                )?;
                 if context.is_cancelled() {
                     return Ok(result);
                 }
@@ -456,6 +614,7 @@ pub fn mirror_validated_usb_image_on_linux_volume(
                 })?;
                 let image_bytes = source_directory_bytes(&source)?;
                 let volume_root = target.as_ref();
+                ensure_target_disjoint_from_config(config, &source, volume_root)?;
                 let before =
                     validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
                         usb_error(format!(
@@ -464,7 +623,106 @@ pub fn mirror_validated_usb_image_on_linux_volume(
                         ))
                     })?;
                 let image_target = volume_root.join("SaniKey");
-                let result = mirror_directory_inner(&source, &image_target, context)?;
+                let result = mirror_directory_inner(
+                    &source,
+                    &image_target,
+                    context,
+                    CopyMode::ReuseUnchanged,
+                    None,
+                )?;
+                if context.is_cancelled() {
+                    return Ok(result);
+                }
+                context.set_phase(OperationPhase::Finalizing);
+                validate_usb_image(&result.root).map_err(|cause| {
+                    usb_error(format!("copia USB non valida: {}", cause.message()))
+                })?;
+                let after = validate_linux_volume(config, volume_root, 0).map_err(|error| {
+                    usb_error(format!(
+                        "verifica finale volume Linux fallita: {}",
+                        error.message()
+                    ))
+                })?;
+                if before.mount_target != after.mount_target
+                    || before.filesystem != after.filesystem
+                    || before.uuid != after.uuid
+                {
+                    return Err(usb_error(
+                        "mount o identità del volume Linux cambiati durante la copia USB",
+                    ));
+                }
+                context.report_progress(1, Some(1));
+                Ok(result)
+            },
+            trace_usb_copy_value,
+        ),
+        trace_run_result
+    )
+}
+
+/// Copia un'immagine USB validata su un volume Linux usando la strategia configurata.
+///
+/// # Errors
+///
+/// Restituisce un esito fallito quando una verifica del volume, la copia o la
+/// convalida finale non riescono.
+#[cfg(target_os = "linux")]
+pub fn mirror_validated_usb_image_on_linux_volume_with_strategy(
+    config: &AccountsConfig,
+    source: impl AsRef<Path>,
+    target: impl AsRef<Path>,
+    cancellation: &CancellationToken,
+    strategy: UsbCopyStrategy,
+) -> OperationRun<UsbCopyResult> {
+    trace_usb_call!(
+        "usb_copy::mirror_validated_usb_image_on_linux_volume_with_strategy",
+        [
+            TraceField::new("config", trace_sensitive_text(&format!("{config:#?}"))),
+            TraceField::new("config_paths", trace_config_paths(config)),
+            TraceField::new("source", TraceValue::path(source.as_ref())),
+            TraceField::new("target", TraceValue::path(target.as_ref())),
+            TraceField::new("strategy", trace_debug(&strategy)),
+            TraceField::new(
+                "cancellation_requested",
+                TraceValue::Data(json!(cancellation.is_cancelled())),
+            ),
+        ],
+        run_operation_with_trace_result(
+            "usb.copy.validate_image_linux_volume",
+            cancellation,
+            |context| {
+                if context.is_cancelled() {
+                    return Ok(empty_result(target.as_ref().to_path_buf()));
+                }
+                let source_input = source.as_ref();
+                reject_symlink_image_root(source_input)?;
+                let source = fs::canonicalize(source_input).map_err(|cause| {
+                    filesystem_error("immagine sorgente non leggibile", source_input, cause)
+                })?;
+                validate_usb_image(&source).map_err(|cause| {
+                    usb_error(format!(
+                        "immagine USB sorgente non valida: {}",
+                        cause.message()
+                    ))
+                })?;
+                let image_bytes = source_directory_bytes(&source)?;
+                let volume_root = target.as_ref();
+                ensure_target_disjoint_from_config(config, &source, volume_root)?;
+                let before =
+                    validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
+                        usb_error(format!(
+                            "preflight volume Linux fallito: {}",
+                            error.message()
+                        ))
+                    })?;
+                let image_target = volume_root.join("SaniKey");
+                let result = mirror_directory_inner(
+                    &source,
+                    &image_target,
+                    context,
+                    strategy.into(),
+                    rsync_executable(),
+                )?;
                 if context.is_cancelled() {
                     return Ok(result);
                 }
@@ -520,7 +778,8 @@ fn mirror_validated_txt_image_inner(
                     cause.message()
                 ))
             })?;
-            let result = mirror_directory_inner(&source, target, context)?;
+            let result =
+                mirror_directory_inner(&source, target, context, CopyMode::ReuseUnchanged, None)?;
             if context.is_cancelled() {
                 return Ok(result);
             }
@@ -538,6 +797,8 @@ fn mirror_validated_usb_image_inner(
     source: &Path,
     target: &Path,
     context: &mut OperationContext<'_>,
+    copy_mode: CopyMode,
+    rsync: Option<PathBuf>,
 ) -> Result<UsbCopyResult, OperationError> {
     trace_usb_call!(
         "usb_copy::mirror_validated_usb_image_inner",
@@ -560,7 +821,7 @@ fn mirror_validated_usb_image_inner(
                     cause.message()
                 ))
             })?;
-            let result = mirror_directory_inner(&source, target, context)?;
+            let result = mirror_directory_inner(&source, target, context, copy_mode, rsync)?;
             if context.is_cancelled() {
                 return Ok(result);
             }
@@ -619,6 +880,8 @@ fn mirror_directory_inner(
     source: &Path,
     target: &Path,
     context: &mut OperationContext<'_>,
+    copy_mode: CopyMode,
+    rsync: Option<PathBuf>,
 ) -> Result<UsbCopyResult, OperationError> {
     trace_usb_call!(
         "usb_copy::mirror_directory_inner",
@@ -686,6 +949,23 @@ fn mirror_directory_inner(
             fs::create_dir_all(&target).map_err(|cause| {
                 filesystem_error("impossibile creare la destinazione", &target, cause)
             })?;
+
+            if copy_mode == CopyMode::RsyncPreferred
+                && let Some(rsync) = rsync.as_deref()
+            {
+                return match run_rsync_mirror(
+                    rsync,
+                    &source,
+                    &target,
+                    &source_tree,
+                    &target_tree,
+                    context,
+                )? {
+                    Some(result) => Ok(result),
+                    None => Ok(empty_result(target)),
+                };
+            }
+
             for relative in &source_tree.directories {
                 let directory = target.join(relative);
                 fs::create_dir_all(&directory).map_err(|cause| {
@@ -707,7 +987,10 @@ fn mirror_directory_inner(
                 let source_file = source.join(relative);
                 let target_file = target.join(relative);
                 let source_digest = sha256_file(&source_file)?;
-                if target_file.is_file() && sha256_file(&target_file)? == source_digest {
+                if copy_mode == CopyMode::ReuseUnchanged
+                    && target_file.is_file()
+                    && sha256_file(&target_file)? == source_digest
+                {
                     result.reused_files += 1;
                 } else {
                     let bytes = copy_file_atomically(&source_file, &target_file, &source_digest)?;
@@ -746,6 +1029,144 @@ fn mirror_directory_inner(
         },
         trace_copy_result
     )
+}
+
+#[cfg(target_os = "linux")]
+fn rsync_executable() -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|directory| directory.join("rsync"))
+        .find(|candidate| {
+            fs::metadata(candidate).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rsync_executable() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn run_rsync_mirror(
+    executable: &Path,
+    source: &Path,
+    target: &Path,
+    source_tree: &SourceTree,
+    target_tree: &TargetTree,
+    context: &mut OperationContext<'_>,
+) -> Result<Option<UsbCopyResult>, OperationError> {
+    let mut source_digests = std::collections::BTreeMap::new();
+    let mut source_sizes = std::collections::BTreeMap::new();
+    for relative in &source_tree.files {
+        let path = source.join(relative);
+        source_digests.insert(relative.clone(), sha256_file(&path)?);
+        let size = fs::metadata(&path)
+            .map_err(|cause| filesystem_error("file immagine non leggibile", &path, cause))?
+            .len();
+        source_sizes.insert(relative.clone(), size);
+    }
+    let mut target_digests = std::collections::BTreeMap::new();
+    for relative in &target_tree.files {
+        let path = target.join(relative);
+        target_digests.insert(relative.clone(), sha256_file(&path)?);
+    }
+
+    let mut source_contents = source.as_os_str().to_os_string();
+    source_contents.push("/");
+    let mut target_contents = target.as_os_str().to_os_string();
+    target_contents.push("/");
+    let mut child = Command::new(executable)
+        .arg("-a")
+        .arg("--delete")
+        .arg("--checksum")
+        .arg("--")
+        .arg(source_contents)
+        .arg(target_contents)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|cause| filesystem_error("avvio di rsync non riuscito", executable, cause))?;
+    let status = loop {
+        if context.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(cause) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(filesystem_error(
+                    "attesa di rsync non riuscita",
+                    executable,
+                    cause,
+                ));
+            }
+        }
+    };
+    if !status.success() {
+        return Err(usb_error(format!(
+            "rsync non è riuscito (codice {})",
+            status
+                .code()
+                .map_or_else(|| "segnale".to_owned(), |code| code.to_string())
+        )));
+    }
+
+    let mut actual_target = TargetTree::default();
+    collect_target_tree(target, target, &mut actual_target)?;
+    validate_type_collisions(source_tree, &actual_target)?;
+    let expected_files: HashSet<_> = source_tree.files.iter().collect();
+    let actual_files: HashSet<_> = actual_target.files.iter().collect();
+    let expected_directories: HashSet<_> = source_tree.directories.iter().collect();
+    let actual_directories: HashSet<_> = actual_target.directories.iter().collect();
+    if expected_files != actual_files || expected_directories != actual_directories {
+        return Err(usb_error(
+            "rsync ha completato la copia ma l'albero USB non corrisponde alla sorgente",
+        ));
+    }
+
+    let mut result = empty_result(target.to_path_buf());
+    for relative in &source_tree.files {
+        let source_path = source.join(relative);
+        let target_path = target.join(relative);
+        let expected = &source_digests[relative];
+        if sha256_file(&source_path)? != *expected || sha256_file(&target_path)? != *expected {
+            return Err(usb_error(format!(
+                "verifica SHA-256 post-copia non riuscita: {}",
+                relative.display()
+            )));
+        }
+        if target_digests.get(relative) == Some(expected) {
+            result.reused_files += 1;
+        } else {
+            result.copied_files += 1;
+            result.bytes_copied = result.bytes_copied.saturating_add(source_sizes[relative]);
+        }
+    }
+    result.removed_files = target_tree
+        .files
+        .iter()
+        .filter(|relative| !expected_files.contains(relative))
+        .count();
+    context.report_progress(1, Some(1));
+    Ok(Some(result))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_rsync_mirror(
+    _executable: &Path,
+    _source: &Path,
+    _target: &Path,
+    _source_tree: &SourceTree,
+    _target_tree: &TargetTree,
+    _context: &mut OperationContext<'_>,
+) -> Result<Option<UsbCopyResult>, OperationError> {
+    Ok(None)
 }
 
 fn collect_source_tree(
@@ -1148,6 +1569,45 @@ fn resolve_path(path: &Path) -> Result<PathBuf, OperationError> {
             "result": trace_result_debug(result).to_json(),
         }))
     )
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_target_disjoint_from_config(
+    config: &AccountsConfig,
+    source: &Path,
+    target: &Path,
+) -> Result<(), OperationError> {
+    let target = resolve_path(target)?;
+    let source = fs::canonicalize(source)
+        .map_err(|cause| filesystem_error("immagine sorgente non leggibile", source, cause))?;
+    let mut protected = vec![config.path.clone()];
+    if let Some(config_directory) = config.path.parent() {
+        protected.push(config_directory.to_path_buf());
+    }
+    for person in &config.people {
+        protected.push(person.source_documents.clone());
+        protected.push(person.metadata_directory.clone());
+        protected.push(person.local_build.clone());
+    }
+    for path in protected {
+        let resolved = resolve_path(&path)?;
+        if paths_overlap(&target, &resolved) {
+            return Err(usb_error(format!(
+                "destinazione USB sovrapposta a un percorso protetto: {}",
+                path.display()
+            )));
+        }
+    }
+    if paths_overlap(&target, &source) {
+        return Err(usb_error(
+            "destinazione USB sovrapposta all'immagine sorgente",
+        ));
+    }
+    Ok(())
+}
+
+fn paths_overlap(left: &Path, right: &Path) -> bool {
+    left.starts_with(right) || right.starts_with(left)
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, OperationError> {

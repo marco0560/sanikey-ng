@@ -4,14 +4,16 @@
 use super::{mirror_validated_txt_image_on_linux_volume, source_directory_bytes};
 
 use super::{
-    absolute_path, empty_result, mirror_directory, mirror_validated_txt_image, normalize,
-    reject_symlink_image_root, resolve_path, trace_error, usb_error,
+    CopyMode, UsbCopyStrategy, absolute_path, empty_result, ensure_target_disjoint_from_config,
+    mirror_directory, mirror_directory_with_strategy, mirror_validated_txt_image, normalize,
+    reject_symlink_image_root, resolve_path, trace_error, trace_usb_copy_value, usb_error,
 };
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
 };
 use crate::operation::{
     CancellationToken, ErrorCode, OperationError, OperationEvent, OperationOutcome, OperationPhase,
+    OperationRun, run_operation_with_trace_result,
 };
 use crate::simulated_export::{export_txt_simulation, validate_txt_simulation};
 use serde_json::{Value, json};
@@ -20,6 +22,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+fn run_mirror_with_mode(
+    source: &Path,
+    target: &Path,
+    mode: CopyMode,
+    rsync: Option<PathBuf>,
+) -> OperationRun<super::UsbCopyResult> {
+    run_operation_with_trace_result(
+        "usb.copy",
+        &CancellationToken::default(),
+        |context| super::mirror_directory_inner(source, target, context, mode, rsync),
+        trace_usb_copy_value,
+    )
+}
 
 struct TestDirectory(PathBuf);
 
@@ -1105,6 +1121,296 @@ fn rejects_source_target_overlap() {
         .to_path_buf();
     let parent = mirror_directory(&source, &target_parent, &CancellationToken::default());
     assert!(matches!(parent.outcome, OperationOutcome::Failed(_)));
+}
+
+#[test]
+fn python_strategy_rewrites_matching_files_instead_of_reusing_them() {
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    fs::create_dir_all(&source).expect("sorgente sintetica");
+    fs::create_dir_all(&target).expect("destinazione sintetica");
+    fs::write(source.join("report.txt"), b"same synthetic bytes").unwrap();
+    fs::write(target.join("report.txt"), b"same synthetic bytes").unwrap();
+    fs::write(target.join("obsolete.txt"), b"obsolete synthetic bytes").unwrap();
+
+    let run = mirror_directory_with_strategy(
+        &source,
+        &target,
+        &CancellationToken::default(),
+        UsbCopyStrategy::Python,
+    );
+
+    let OperationOutcome::Succeeded(result) = run.outcome else {
+        panic!("la strategia Python deve copiare la fixture");
+    };
+    assert_eq!(result.copied_files, 1);
+    assert_eq!(result.reused_files, 0);
+    assert_eq!(result.removed_files, 1);
+    assert_eq!(result.bytes_copied, b"same synthetic bytes".len() as u64);
+    assert!(!target.join("obsolete.txt").exists());
+    assert_eq!(
+        fs::read(target.join("report.txt")).unwrap(),
+        b"same synthetic bytes"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn python_strategy_rejects_symlink_source_without_clearing_existing_target() {
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("regular.txt"), b"regular synthetic file").unwrap();
+    std::os::unix::fs::symlink(source.join("missing.txt"), source.join("linked.txt")).unwrap();
+    fs::write(target.join("old.txt"), b"previous target sentinel").unwrap();
+
+    let run = mirror_directory_with_strategy(
+        &source,
+        &target,
+        &CancellationToken::default(),
+        UsbCopyStrategy::Python,
+    );
+
+    assert!(matches!(run.outcome, OperationOutcome::Failed(_)));
+    assert_eq!(
+        fs::read(target.join("old.txt")).unwrap(),
+        b"previous target sentinel"
+    );
+    assert!(!target.join("regular.txt").exists());
+}
+
+#[test]
+fn python_strategy_cancellation_preserves_the_existing_target_before_copying() {
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("new.txt"), b"new synthetic file").unwrap();
+    fs::write(target.join("old.txt"), b"previous target sentinel").unwrap();
+    let cancellation = CancellationToken::default();
+    cancellation.cancel();
+
+    let run =
+        mirror_directory_with_strategy(&source, &target, &cancellation, UsbCopyStrategy::Python);
+
+    assert!(matches!(run.outcome, OperationOutcome::Cancelled));
+    assert_eq!(
+        fs::read(target.join("old.txt")).unwrap(),
+        b"previous target sentinel"
+    );
+    assert!(!target.join("new.txt").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rsync_strategy_passes_delete_and_verifies_the_mirrored_tree() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    let fake_rsync = temp.0.join("fake-rsync");
+    fs::create_dir_all(source.join("nested")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("nested/current.txt"), b"current").unwrap();
+    fs::write(target.join("obsolete.txt"), b"obsolete").unwrap();
+    fs::write(
+        &fake_rsync,
+        "#!/bin/sh\n[ \"$2\" = \"--delete\" ] || exit 91\nsource=$5\ntarget=$6\nfind \"$target\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 92\ncp -a \"$source/.\" \"$target/\" || exit 93\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&fake_rsync).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_rsync, permissions).unwrap();
+
+    let run = run_mirror_with_mode(&source, &target, CopyMode::RsyncPreferred, Some(fake_rsync));
+
+    let OperationOutcome::Succeeded(result) = run.outcome else {
+        panic!("rsync sintetico deve completare la copia");
+    };
+    assert_eq!(result.copied_files, 1);
+    assert_eq!(result.removed_files, 1);
+    assert!(!target.join("obsolete.txt").exists());
+    assert_eq!(
+        fs::read(target.join("nested/current.txt")).unwrap(),
+        b"current"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rsync_preferred_uses_python_fallback_when_executable_is_absent() {
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("current.txt"), b"current").unwrap();
+    fs::write(target.join("obsolete.txt"), b"obsolete").unwrap();
+
+    let run = run_mirror_with_mode(&source, &target, CopyMode::RsyncPreferred, None);
+
+    let OperationOutcome::Succeeded(result) = run.outcome else {
+        panic!("il fallback deve completare la copia sintetica");
+    };
+    assert_eq!(result.copied_files, 1);
+    assert_eq!(result.removed_files, 1);
+    assert_eq!(result.reused_files, 0);
+    assert!(!target.join("obsolete.txt").exists());
+    assert_eq!(fs::read(target.join("current.txt")).unwrap(), b"current");
+}
+
+#[cfg(target_os = "linux")]
+#[ignore = "richiede rsync installato; eseguire esplicitamente con --ignored"]
+#[test]
+fn rsync_preferred_mirrors_a_synthetic_tree_with_the_installed_rsync() {
+    assert!(
+        super::rsync_executable().is_some(),
+        "rsync deve essere installato"
+    );
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    fs::create_dir_all(source.join("nested")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        source.join("nested/current.txt"),
+        b"current synthetic payload",
+    )
+    .unwrap();
+    fs::write(target.join("obsolete.txt"), b"obsolete synthetic payload").unwrap();
+
+    let run = mirror_directory_with_strategy(
+        &source,
+        &target,
+        &CancellationToken::default(),
+        UsbCopyStrategy::RsyncPreferred,
+    );
+
+    let OperationOutcome::Succeeded(result) = run.outcome else {
+        panic!("rsync installato deve sincronizzare l'albero sintetico");
+    };
+    assert_eq!(result.copied_files, 1);
+    assert_eq!(result.removed_files, 1);
+    assert!(!target.join("obsolete.txt").exists());
+    assert_eq!(
+        fs::read(target.join("nested/current.txt")).unwrap(),
+        b"current synthetic payload"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn installed_rsync_failure_does_not_fall_back_to_copying() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let source = temp.0.join("source");
+    let target = temp.0.join("target");
+    let fake_rsync = temp.0.join("fake-rsync");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    fs::write(source.join("new.txt"), b"source data").unwrap();
+    fs::write(target.join("keep.txt"), b"target data").unwrap();
+    fs::write(&fake_rsync, "#!/bin/sh\nexit 23\n").unwrap();
+    let mut permissions = fs::metadata(&fake_rsync).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_rsync, permissions).unwrap();
+
+    let run = run_mirror_with_mode(&source, &target, CopyMode::RsyncPreferred, Some(fake_rsync));
+
+    assert!(matches!(run.outcome, OperationOutcome::Failed(_)));
+    assert_eq!(fs::read(target.join("keep.txt")).unwrap(), b"target data");
+    assert!(!target.join("new.txt").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn config_protected_target_and_symlink_alias_are_rejected_without_writes() {
+    let temp = TestDirectory::new();
+    let source = temp.0.join("image");
+    let metadata = temp.0.join("patient/metadata");
+    let alias = temp.0.join("metadata-alias");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(&metadata).unwrap();
+    fs::write(source.join("source.txt"), b"source sentinel").unwrap();
+    fs::write(metadata.join("curated.toml"), b"curated sentinel").unwrap();
+    std::os::unix::fs::symlink(&metadata, &alias).unwrap();
+    let mut person = person(&temp.0);
+    person.metadata_directory = metadata.clone();
+    let config = AccountsConfig {
+        config_version: 1,
+        people: vec![person],
+        path: temp.0.join("config/accounts.toml"),
+        ui: UiConfig::default(),
+        search: SearchConfig::default(),
+        ingestion: IngestionConfig::default(),
+        usb: UsbConfig::default(),
+    };
+
+    assert!(ensure_target_disjoint_from_config(&config, &source, &metadata).is_err());
+    assert!(ensure_target_disjoint_from_config(&config, &source, &alias).is_err());
+    assert_eq!(
+        fs::read(metadata.join("curated.toml")).unwrap(),
+        b"curated sentinel"
+    );
+    assert_eq!(
+        fs::read(source.join("source.txt")).unwrap(),
+        b"source sentinel"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_usb_api_rejects_metadata_target_before_mount_preflight_or_writes() {
+    use super::mirror_validated_usb_image_on_linux_volume_with_strategy;
+    use crate::build::{BuildOptions, build_patient};
+    use crate::usb_image::assemble_usb_image;
+
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0);
+    fs::create_dir_all(&patient.source_documents).unwrap();
+    fs::create_dir_all(&patient.metadata_directory).unwrap();
+    fs::write(
+        patient.source_documents.join("report.txt"),
+        b"synthetic report",
+    )
+    .unwrap();
+    let protected = patient.metadata_directory.join("curated.toml");
+    fs::write(&protected, b"curated sentinel").unwrap();
+    let config_directory = temp.0.join("config");
+    fs::create_dir_all(&config_directory).unwrap();
+    let config = AccountsConfig {
+        config_version: 1,
+        people: vec![patient.clone()],
+        path: config_directory.join("accounts.toml"),
+        ui: UiConfig::default(),
+        search: SearchConfig::default(),
+        ingestion: IngestionConfig::default(),
+        usb: UsbConfig::default(),
+    };
+    let build = build_patient(&patient, BuildOptions::default()).expect("build sintetica");
+    let image = temp.0.join("image");
+    assemble_usb_image(&config, &[build], &image).expect("immagine USB sintetica valida");
+
+    let run = mirror_validated_usb_image_on_linux_volume_with_strategy(
+        &config,
+        &image,
+        &patient.metadata_directory,
+        &CancellationToken::default(),
+        UsbCopyStrategy::Python,
+    );
+
+    let OperationOutcome::Failed(error) = run.outcome else {
+        panic!("la directory metadata protetta deve essere rifiutata");
+    };
+    assert!(error.message().contains("percorso protetto"));
+    assert_eq!(fs::read(&protected).unwrap(), b"curated sentinel");
+    assert!(image.join("SANIKEY-MANIFEST.json").is_file());
 }
 
 #[test]

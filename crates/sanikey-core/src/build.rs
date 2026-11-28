@@ -13,7 +13,8 @@ use crate::frontend::build_frontend;
 use crate::inventory::{find_duplicate_documents, scan_document_inventory};
 use crate::logging::{Component, TraceField, TraceValue, redact_secret_assignments, trace_current};
 use crate::metadata::{
-    CuratedMetadata, DocumentRecord, load_curated_metadata, prepare_people_metadata,
+    CuratedMetadata, DocumentRecord, load_curated_metadata_with_current_imports,
+    prepare_people_metadata_for_build,
 };
 use crate::observation_imports::ensure_observation_imports_current;
 use crate::office::{OfficeRenderOutcome, render_office_document, supports_conversion};
@@ -33,8 +34,11 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const CACHE_SCHEMA_VERSION: u64 = 1;
+static NEXT_CLI_TEMP_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 macro_rules! trace_build_call {
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result_paths [$($result_path_name:literal => $result_path:expr),* $(,)?], $body:expr) => {{
@@ -292,7 +296,10 @@ pub fn build_patient(
         result_paths ["patient_native_paths" => trace_patient_result_paths],
         || {
             let parameter_rules = load_person_parameter_rules(person)?;
-            let metadata = load_curated_metadata(&person.metadata_directory)?;
+            let metadata = load_curated_metadata_with_current_imports(
+                &person.metadata_directory,
+                &person.source_documents,
+            )?;
             build_prepared_patient(person.clone(), metadata, parameter_rules, options)
         }
     )
@@ -321,7 +328,7 @@ pub fn build_all(
         result_paths ["patient_native_paths" => trace_patient_results_paths],
         || {
             let root = repository_root(&config.path);
-            let prepared_metadata = prepare_people_metadata(config, &root)?;
+            let prepared_metadata = prepare_people_metadata_for_build(config, &root)?;
             let metadata_by_person: HashMap<_, _> = prepared_metadata
                 .into_iter()
                 .map(|prepared| (prepared.person_id, prepared.metadata))
@@ -552,6 +559,140 @@ fn deduplicate_documents(documents: &[DocumentRecord]) -> Vec<DocumentRecord> {
     )
 }
 
+/// Estrae il testo di un documento senza eseguire una build del paziente.
+///
+/// L'estrattore applicato e gli avvisi sono gli stessi usati dalla pipeline
+/// locale; il risultato non viene scritto nella cache.
+///
+/// # Errors
+///
+/// Restituisce un errore quando una fonte supportata non può essere letta o
+/// elaborata.
+pub fn extract_document_text_for_cli(
+    person: &PersonConfig,
+    document: &DocumentRecord,
+    force_pdf_ocr: bool,
+) -> Result<ExtractedText, OperationError> {
+    with_temporary_cli_person(person, |isolated_person| {
+        if document.kind == "archive" {
+            let staging =
+                stage_container_documents(isolated_person, std::slice::from_ref(document))?;
+            return Ok(ExtractedText {
+                document_id: document.document_id.clone(),
+                text: String::new(),
+                warnings: staging.warning_messages,
+                page_spans: Vec::new(),
+            });
+        }
+        let mut extracted = extract_document_text(isolated_person, document, force_pdf_ocr)?;
+        if document.kind == "binary" && extracted.warnings.is_empty() {
+            let suffix = document
+                .path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map_or_else(
+                    || "file senza estensione".to_owned(),
+                    |value| format!(".{value}"),
+                );
+            extracted
+                .warnings
+                .push(format!("estrazione testo non supportata per {suffix}"));
+        }
+        Ok(extracted)
+    })
+}
+
+/// Esegue il preflight leggero di un archivio o documento Office senza
+/// conservare file temporanei nella build del paziente.
+///
+/// # Errors
+///
+/// Restituisce un errore se lo staging temporaneo non può essere creato o
+/// rimosso o se il core non riesce a controllare il documento.
+pub fn preflight_document_for_cli(
+    person: &PersonConfig,
+    document: &DocumentRecord,
+) -> Result<Vec<String>, OperationError> {
+    with_temporary_cli_person(person, |isolated_person| {
+        if document.kind == "archive" {
+            let result =
+                stage_container_documents(isolated_person, std::slice::from_ref(document))?;
+            Ok(result.warning_messages)
+        } else {
+            Ok(extract_document_text(isolated_person, document, false)?.warnings)
+        }
+    })
+}
+
+fn with_temporary_cli_person<T>(
+    person: &PersonConfig,
+    operation: impl FnOnce(&PersonConfig) -> Result<T, OperationError>,
+) -> Result<T, OperationError> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| build_error(format!("orologio di sistema non valido: {error}")))?
+        .as_nanos();
+    let sequence = NEXT_CLI_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+    let temporary_root = std::env::temp_dir().join(format!(
+        "sanikey-cli-extraction-{}-{timestamp}-{sequence}",
+        std::process::id()
+    ));
+    fs::create_dir(&temporary_root).map_err(|cause| {
+        filesystem_error(
+            "impossibile creare la directory temporanea di estrazione",
+            &temporary_root,
+            cause,
+        )
+    })?;
+    let mut isolated_person = person.clone();
+    isolated_person.local_build.clone_from(&temporary_root);
+    let result = operation(&isolated_person);
+    let cleanup = fs::remove_dir_all(&temporary_root).map_err(|cause| {
+        filesystem_error(
+            "impossibile rimuovere la directory temporanea di estrazione",
+            &temporary_root,
+            cause,
+        )
+    });
+    match (result, cleanup) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+    }
+}
+
+/// Carica dalla cache solo i testi ancora validi per i documenti correnti.
+///
+/// Non invoca estrattori né modifica la cache, come richiesto dai comandi di
+/// scoperta e costruzione delle slice.
+///
+/// # Errors
+///
+/// Restituisce un errore se la cache manca, è vuota o non contiene un testo
+/// valido per ogni documento richiesto.
+pub fn load_cached_extracted_text(
+    person: &PersonConfig,
+    documents: &[DocumentRecord],
+) -> Result<Vec<ExtractedText>, OperationError> {
+    let cache = read_extraction_cache(&person.local_build.join("cache/extracted_text.json"));
+    if cache.is_empty() {
+        return Err(build_error(
+            "testo estratto non disponibile: eseguire prima build-patient".to_owned(),
+        ));
+    }
+    documents
+        .iter()
+        .map(|document| {
+            cache
+                .get(&document.document_id)
+                .and_then(|entry| cached_extracted_text(entry, document))
+                .ok_or_else(|| {
+                    build_error("testo estratto stale: eseguire prima build-patient".to_owned())
+                })
+        })
+        .collect()
+}
+
 fn extract_documents(
     person: &PersonConfig,
     documents: &[DocumentRecord],
@@ -577,13 +718,18 @@ fn extract_documents(
         let cached_item = cache
             .get(&document.document_id)
             .and_then(|entry| cached_extracted_text(entry, document));
-        let item = if let Some(item) = cached_item {
+        let mut item = if let Some(item) = cached_item {
             cached += 1;
             item
         } else {
             extracted += 1;
             extract_document_text(person, document, options.force_pdf_ocr)?
         };
+        if let Some(warning) = unsupported_binary_warning(document)
+            && !item.warnings.contains(&warning)
+        {
+            item.warnings.push(warning);
+        }
         next_cache.insert(
             document.document_id.clone(),
             extraction_cache_entry(document, &item),
@@ -658,6 +804,12 @@ fn extract_document_text(
             },
         );
     }
+    if let Some(warning) = unsupported_binary_warning(document) {
+        return Ok(empty_extraction(
+            document,
+            vec![warning],
+        ));
+    }
     Ok(empty_extraction(document, Vec::new()))
         }
     )
@@ -678,6 +830,21 @@ fn empty_extraction(document: &DocumentRecord, warnings: Vec<String>) -> Extract
     }
         }
     )
+}
+
+fn unsupported_binary_warning(document: &DocumentRecord) -> Option<String> {
+    if document.kind != "binary" {
+        return None;
+    }
+    let suffix = document
+        .path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map_or_else(
+            || "file senza estensione".to_owned(),
+            |value| format!(".{}", value.to_ascii_lowercase()),
+        );
+    Some(format!("estrazione testo non supportata per {suffix}"))
 }
 
 fn read_extraction_cache(path: &Path) -> BTreeMap<String, Value> {
@@ -1097,6 +1264,10 @@ fn extraction_warning_messages(
                 .flat_map(|(document, item)| {
                     item.warnings
                         .iter()
+                        .filter(|warning| {
+                            unsupported_binary_warning(document).as_deref()
+                                != Some(warning.as_str())
+                        })
                         .map(|warning| format!("{}: {warning}", document.path.display()))
                         .collect::<Vec<_>>()
                 })

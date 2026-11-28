@@ -39,7 +39,9 @@ use sanikey_core::operation::{
     CancellationToken, OperationEvent, OperationPhase, run_operation_with_trace_result,
 };
 #[cfg(target_os = "linux")]
-use sanikey_core::usb_copy::{UsbCopyResult, mirror_validated_usb_image_on_linux_volume};
+use sanikey_core::usb_copy::{
+    UsbCopyResult, UsbCopyStrategy, mirror_validated_usb_image_on_linux_volume_with_strategy,
+};
 use sanikey_core::usb_image::UsbImageResult;
 #[cfg(target_os = "linux")]
 use sanikey_core::usb_image::assemble_usb_image;
@@ -1040,6 +1042,10 @@ impl DesktopApp {
         ) else {
             return;
         };
+        let Some(strategy) = UsbCopyStrategy::from_config_value(&config.usb.copy_strategy) else {
+            self.status = "La strategia di copia USB configurata non è valida.".to_owned();
+            return;
+        };
         if !self.confirm_usb_target {
             self.status = "Conferma esplicitamente la destinazione prima della copia.".to_owned();
             return;
@@ -1049,11 +1055,12 @@ impl DesktopApp {
         self.progress = None;
         self.status = "Copia USB in corso; verifica finale in attesa…".to_owned();
         self.launch_session_worker(move || {
-            let run = mirror_validated_usb_image_on_linux_volume(
+            let run = mirror_validated_usb_image_on_linux_volume_with_strategy(
                 &config,
                 &image.root,
                 &target,
                 &CancellationToken::default(),
+                strategy,
             );
             let _ = sender.send(DesktopEvent::UsbCopied(run.outcome));
         });
@@ -1457,14 +1464,47 @@ fn load_aifa_people(people: &[PersonConfig]) -> Result<Vec<AifaPersonReview>, St
     })
 }
 
-fn candidates_for_review(search: &AifaCandidateSearch) -> &[AifaCandidate] {
-    trace_desktop_call!("desktop::candidates_for_review", fields ["search" => trace_desktop_debug(search)], || {
-    if search.exact.is_empty() {
-        &search.review
-    } else {
-        &search.exact
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AifaCandidateCategory {
+    Exact,
+    Review,
+}
+
+/// Etichette delle categorie mostrate nella revisione AIFA.
+impl AifaCandidateCategory {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Exact => "Candidati esatti",
+            Self::Review => "Candidati da rivedere",
+        }
     }
+}
+
+fn candidates_for_review(
+    search: &AifaCandidateSearch,
+) -> impl Iterator<Item = (AifaCandidateCategory, usize, &AifaCandidate)> {
+    trace_desktop_call!("desktop::candidates_for_review", fields ["search" => trace_desktop_debug(search)], || {
+        search
+            .exact
+            .iter()
+            .enumerate()
+            .map(|(index, candidate)| (AifaCandidateCategory::Exact, index, candidate))
+            .chain(search.review.iter().enumerate().map(|(index, candidate)| {
+                (
+                    AifaCandidateCategory::Review,
+                    search.exact.len() + index,
+                    candidate,
+                )
+            }))
     })
+}
+
+fn selected_aifa_candidate(
+    search: &AifaCandidateSearch,
+    selected_index: usize,
+) -> Option<&AifaCandidate> {
+    candidates_for_review(search)
+        .find_map(|(_, index, candidate)| (index == selected_index).then_some(candidate))
 }
 
 fn show_aifa_candidate(
@@ -3201,7 +3241,7 @@ impl DesktopApp {
                                     }
                                 });
                                 if let Some(search) = &item.search {
-                                    let candidates = candidates_for_review(search);
+                                    let candidates = candidates_for_review(search).collect::<Vec<_>>();
                                     if candidates.is_empty() {
                                         ui.label(presented!(
                                             self,
@@ -3214,9 +3254,27 @@ impl DesktopApp {
                                             "Nessun candidato da confermare."
                                         ));
                                     }
-                                    for (candidate_index, candidate) in
-                                        candidates.iter().enumerate()
-                                    {
+                                    let mut visible_category = None;
+                                    for (category, candidate_index, candidate) in &candidates {
+                                        if visible_category != Some(*category) {
+                                            let control_name = match category {
+                                                AifaCandidateCategory::Exact => "aifa_exact_candidates",
+                                                AifaCandidateCategory::Review => "aifa_review_candidates",
+                                            };
+                                            let category_label = category.label();
+                                            ui.label(presented!(
+                                                self,
+                                                DisplayControl::nested(
+                                                    control_name,
+                                                    person_index,
+                                                    medication_index,
+                                                    0,
+                                                ),
+                                                Classification::Public,
+                                                category_label
+                                            ));
+                                            visible_category = Some(*category);
+                                        }
                                         let label = format!(
                                             "{} · {} · {}",
                                             candidate.title,
@@ -3238,13 +3296,13 @@ impl DesktopApp {
                                                 "aifa_candidate",
                                                 person_index,
                                                 medication_index,
-                                                candidate_index,
+                                                *candidate_index,
                                             ),
                                         );
                                         if ui
                                             .selectable_value(
                                                 &mut item.selected_candidate,
-                                                Some(candidate_index),
+                                                Some(*candidate_index),
                                                 label.to_owned(),
                                             )
                                             .changed()
@@ -3257,14 +3315,14 @@ impl DesktopApp {
                                                     "aifa_candidate",
                                                     person_index,
                                                     medication_index,
-                                                    candidate_index,
+                                                    *candidate_index,
                                                 ),
                                             );
                                         }
                                     }
                                     if let Some(candidate) = item
                                         .selected_candidate
-                                        .and_then(|index| candidates.get(index))
+                                        .and_then(|index| selected_aifa_candidate(search, index))
                                     {
                                         show_aifa_candidate(
                                             ui,
@@ -3597,8 +3655,9 @@ mod tests {
         build_selected_people, build_selected_people_with, choose_folder_with_picker,
         configure_desktop_theme, desktop_visuals, import_selected_observations,
         indeterminate_progress_segment, load_aifa_people, record_native_dialog_omission,
-        record_ui_action, review_profile, save_aifa_decision_with, selection_from_person,
-        show_path, spawn_logged_worker, trace_desktop_path, warning_text_color,
+        record_ui_action, review_profile, save_aifa_decision_with, selected_aifa_candidate,
+        selection_from_person, show_path, spawn_logged_worker, trace_desktop_path,
+        warning_text_color,
     };
     use eframe::egui;
     use sanikey_core::build::{BuildCounts, BuildOptions, PatientBuildResult, build_patient};
@@ -3710,6 +3769,57 @@ mod tests {
             },
         ] {
             run_app_frame(app, context, frame, vec![event]).drop_without_applying_deltas();
+        }
+    }
+
+    fn click_text(
+        app: &mut DesktopApp,
+        context: &egui::Context,
+        frame: &mut eframe::Frame,
+        text: &str,
+    ) {
+        let mut run = |events| {
+            context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 3000.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(app, ui, frame),
+            )
+        };
+        let initial = run(Vec::new());
+        let position = initial
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(galley) if galley.galley.text() == text => {
+                    Some(galley.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("testo sintetico non renderizzato: {text}"));
+        initial.drop_without_applying_deltas();
+
+        for event in [
+            egui::Event::PointerMoved(position),
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ] {
+            run(vec![event]).drop_without_applying_deltas();
         }
     }
 
@@ -6711,6 +6821,19 @@ enabled = false
                             packages: Vec::new(),
                             mismatches: Vec::new(),
                         }],
+                        review: vec![AifaCandidate {
+                            title: "Farmaco da rivedere".into(),
+                            codice_sis: "789".into(),
+                            aic6: "012".into(),
+                            active_ingredients: vec!["principio alternativo".into()],
+                            form: Some("capsule".into()),
+                            strength: Some("20 mg".into()),
+                            company: Some("Altra azienda".into()),
+                            atc: Vec::new(),
+                            routes: Vec::new(),
+                            packages: Vec::new(),
+                            mismatches: vec!["principio attivo".into()],
+                        }],
                         ..AifaCandidateSearch::default()
                     }),
                     selected_candidate: Some(0),
@@ -6790,6 +6913,55 @@ enabled = false
             labels
                 .iter()
                 .any(|label| { label == "Conferma candidato e verifica FI/RCP" })
+        );
+        assert!(log.contains("Candidati esatti"));
+        assert!(log.contains("Candidati da rivedere"));
+        assert!(log.contains("Farmaco da rivedere · 20 mg · capsule"));
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            "Farmaco sintetico 10 mg · 10 mg · compresse",
+        );
+        assert_eq!(
+            app.aifa_people.as_ref().unwrap()[0].medications[0].selected_candidate,
+            Some(0),
+            "il candidato esatto resta selezionabile"
+        );
+        assert_eq!(
+            selected_aifa_candidate(
+                app.aifa_people.as_ref().unwrap()[0].medications[0]
+                    .search
+                    .as_ref()
+                    .unwrap(),
+                0,
+            )
+            .unwrap()
+            .codice_sis,
+            "123"
+        );
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            "Farmaco da rivedere · 20 mg · capsule",
+        );
+        assert_eq!(
+            app.aifa_people.as_ref().unwrap()[0].medications[0].selected_candidate,
+            Some(1),
+            "il candidato da rivedere resta selezionabile dopo quelli esatti"
+        );
+        assert_eq!(
+            selected_aifa_candidate(
+                app.aifa_people.as_ref().unwrap()[0].medications[0]
+                    .search
+                    .as_ref()
+                    .unwrap(),
+                1,
+            )
+            .unwrap()
+            .codice_sis,
+            "789"
         );
     }
 
@@ -7152,9 +7324,9 @@ enabled = false
             ..CuratedMetadata::default()
         };
         let candidate = AifaCandidate {
-            title: "Farmaco sintetico 10 mg".into(),
-            codice_sis: "123".into(),
-            aic6: "456".into(),
+            title: "Farmaco da rivedere 20 mg".into(),
+            codice_sis: "789".into(),
+            aic6: "012".into(),
             active_ingredients: vec!["principio".into()],
             form: Some("compresse".into()),
             strength: Some("10 mg".into()),
@@ -7165,14 +7337,36 @@ enabled = false
             mismatches: Vec::new(),
         };
         let medication = metadata.medications[0].clone();
+        let search = AifaCandidateSearch {
+            exact: vec![AifaCandidate {
+                title: "Farmaco esatto 10 mg".into(),
+                codice_sis: "123".into(),
+                aic6: "456".into(),
+                active_ingredients: Vec::new(),
+                form: None,
+                strength: None,
+                company: None,
+                atc: Vec::new(),
+                routes: Vec::new(),
+                packages: Vec::new(),
+                mismatches: Vec::new(),
+            }],
+            review: vec![candidate],
+            ..AifaCandidateSearch::default()
+        };
+        let selected_candidate = selected_aifa_candidate(&search, 1)
+            .expect("selezione del candidato da rivedere dopo l'esatto")
+            .clone();
 
         let saved = save_aifa_decision_with(
             &medication_directory,
             metadata,
             &medication,
-            AifaDecision::Confirm(Box::new(candidate)),
+            AifaDecision::Confirm(Box::new(selected_candidate)),
             |reference| {
                 assert_eq!(reference.medication_id, "drug-a");
+                assert_eq!(reference.codice_sis, "789");
+                assert_eq!(reference.aic6, "012");
                 Vec::new()
             },
         )
@@ -7180,8 +7374,8 @@ enabled = false
         let reloaded = load_curated_metadata(&medication_directory).expect("rilettura");
 
         assert_eq!(reloaded.medication_leaflets.len(), 1);
-        assert_eq!(reloaded.medication_leaflets[0].codice_sis, "123");
-        assert_eq!(reloaded.medication_leaflets[0].aic6, "456");
+        assert_eq!(reloaded.medication_leaflets[0].codice_sis, "789");
+        assert_eq!(reloaded.medication_leaflets[0].aic6, "012");
         assert!(reloaded.medication_leaflet_exclusions.is_empty());
         assert_eq!(saved.metadata.medications.len(), 2);
         assert!(saved.status.contains("verifica FI/RCP"));

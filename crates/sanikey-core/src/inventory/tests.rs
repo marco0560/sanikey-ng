@@ -349,6 +349,7 @@ fn include_patterns_recover_excluded_files_before_hashing() {
     fs::write(source.join("Nested/OTHER.TMP"), b"excluded").expect("pattern case-insensitive");
 
     let inventory = scan_document_inventory(&person).expect("inventario filtrato");
+    let excluded = super::excluded_source_files(&person).expect("file esclusi sintetici");
     let names: Vec<_> = inventory
         .iter()
         .map(|record| {
@@ -362,6 +363,14 @@ fn include_patterns_recover_excluded_files_before_hashing() {
         .collect();
 
     assert_eq!(names, ["keep.txt", "keep7.txt", "report.txt"]);
+    assert_eq!(
+        excluded,
+        [
+            source.join("Help/manual.txt"),
+            source.join("Nested/OTHER.TMP"),
+            source.join("scratch.tmp")
+        ]
+    );
 }
 
 #[test]
