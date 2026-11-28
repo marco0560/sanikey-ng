@@ -1112,6 +1112,7 @@ mod tests {
     };
     use serde_json::{Value, json};
     use std::fs;
+    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -2616,6 +2617,46 @@ mod tests {
         ]));
         assert_eq!(result.status, 0);
         assert!(result.stdout.contains("paziente=patient-a studi_dicom=0"));
+    }
+
+    #[test]
+    fn process_dicom_nonverbose_lists_source_containers_and_omits_loose_files() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let documents = temp.0.join("patients/patient-a/documents");
+        let archive = documents.join("records.zip");
+        let file = fs::File::create(&archive).expect("archivio sintetico");
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("readme.txt", zip::write::SimpleFileOptions::default())
+            .expect("membro sintetico");
+        writer
+            .write_all(b"No DICOM here")
+            .expect("contenuto sintetico");
+        writer.finish().expect("archivio completo");
+        fs::write(documents.join("loose.dcm"), b"not a DICOM file")
+            .expect("file sciolto sintetico");
+
+        let result = execute(&args(&[
+            "process-dicom",
+            config_path.to_str().expect("config UTF-8"),
+            "--no-progress",
+        ]));
+
+        assert_eq!(result.status, 0, "{}", result.stdout);
+        let row = format!(
+            "patient-a\tarchive\tnessuno studio DICOM\t{}",
+            archive
+                .strip_prefix(std::env::current_dir().expect("cwd"))
+                .unwrap_or(&archive)
+                .display()
+        );
+        assert!(
+            result.stdout.lines().any(|line| line == row),
+            "{}",
+            result.stdout
+        );
+        assert!(!result.stdout.contains("loose.dcm"), "{}", result.stdout);
     }
 
     #[test]

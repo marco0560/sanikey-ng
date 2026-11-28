@@ -58,6 +58,17 @@ fn series_slug_matches_python_invalid_run_replacement() {
     assert_eq!(slug("///"), "osservazione");
 }
 
+#[test]
+fn numeric_cell_text_uses_python_float_display_thresholds() {
+    assert_eq!(super::python_float_text(70.0), "70.0");
+    assert_eq!(super::python_float_text(0.0001), "0.0001");
+    assert_eq!(super::python_float_text(0.00001), "1e-05");
+    assert_eq!(super::python_float_text(1e15), "1000000000000000.0");
+    assert_eq!(super::python_float_text(1e16), "1e+16");
+    assert_eq!(super::python_float_text(f64::NAN), "nan");
+    assert_eq!(super::python_float_text(f64::INFINITY), "inf");
+}
+
 fn write_python_observation_outputs(
     metadata: &Path,
     documents: &Path,
@@ -545,6 +556,41 @@ fn supports_xlsx_spreadsheets() {
     let result = import_observations(&metadata, &documents).expect("lettura XLSX");
     assert_eq!(result.points[0].observation_date, "2026-01-02");
     assert_eq!(result.points[0].numeric_value, Some(70.5));
+}
+
+#[test]
+fn xlsx_text_values_match_python_float_and_boolean_rendering() {
+    let directory = TestDirectory::new();
+    let (metadata, documents) = directory.roots();
+    write_xlsx_with_sheets(
+        &documents.join("input.xlsx"),
+        &[(
+            "Data",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Data</t></is></c><c r="B1" t="inlineStr"><is><t>Numero</t></is></c><c r="C1" t="inlineStr"><is><t>Flag</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>2026-02-03</t></is></c><c r="B2"><v>70</v></c><c r="C2" t="b"><v>1</v></c></row></sheetData></worksheet>"#,
+        )],
+    );
+    fs::write(
+        metadata.join("observation_imports.toml"),
+        "[[series]]\nid='numero'\nname='Numero'\nvalue_type='text'\n[[series]]\nid='flag'\nname='Flag'\nvalue_type='text'\n[[source]]\npath='input.xlsx'\n[[source.extract]]\nseries_id='numero'\n[source.extract.columns]\ndate='Data'\ntext_value='Numero'\n[[source.extract]]\nseries_id='flag'\n[source.extract.columns]\ndate='Data'\ntext_value='Flag'\n",
+    )
+    .unwrap();
+
+    let result = import_observations(&metadata, &documents).expect("importazione XLSX");
+
+    assert_eq!(result.points.len(), 2);
+    assert_eq!(result.points[0].text_value.as_deref(), Some("True"));
+    assert_eq!(result.points[1].text_value.as_deref(), Some("70.0"));
+}
+
+#[test]
+fn csv_text_values_keep_quotes_that_python_csv_keeps_literal() {
+    let manifest = "[[series]]\nid='testo'\nname='Testo'\nvalue_type='text'\n[[source]]\npath='input.csv'\nseries_id='testo'\n[source.columns]\ndate='Data'\ntext_value='Valore'\n";
+    let (_directory, metadata, documents) = setup("Data,Valore\n2026-02-03,ha\"llo\n", manifest);
+
+    let result = import_observations(&metadata, &documents).expect("importazione CSV");
+
+    assert_eq!(result.points.len(), 1);
+    assert_eq!(result.points[0].text_value.as_deref(), Some("ha\"llo"));
 }
 
 #[test]

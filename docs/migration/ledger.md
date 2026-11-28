@@ -1,5 +1,19 @@
 # Registro di avanzamento
 
+## Verifiche Linux successive — 2026-11-28
+
+Il frontend offline ha superato un test Chrome host su dati sintetici; un
+documento DOC legacy sintetico ha prodotto lo stesso testo nelle build Python e
+Rust. Il riepilogo CLI DICOM coincide con Python sulla fixture descritta nella
+[ricevuta](verification/2026-11-28-linux-parity-comparison.md). L'importazione
+osservazioni è stata allineata per la rappresentazione testuale di numeri e
+booleani XLSX e per casi di virgolette CSV. La GUI invalida la precedente
+conferma USB all'avvio di una nuova build. La verifica fisica USB e la prova
+interattiva nativa della GUI restano aperte.
+Il primo gate si è fermato su rilievi Clippy della CLI; corretti i rilievi,
+`cargo xtask check` con Rust 1.98.1 è passato (450 test core passati e tre
+ignorati, 46 CLI, 73 desktop; ulteriori test e doctest del workspace passati).
+
 ## Ripresa Linux — 2026-11-28
 
 La CLI riporta i contatori di staging della baseline ed espone una revisione

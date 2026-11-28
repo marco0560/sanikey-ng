@@ -78,6 +78,12 @@ componenti sono stati scaricati e verificati separatamente.
 - I sette asset testuali del frontend Python e Rust confrontati direttamente
   coincidono byte per byte; i 6 test Python `test_frontend.py` sono passati.
   Questo confronto non qualifica tutte le interazioni nel browser.
+- Il test Rust `chromium_opens_offline_pages_and_exercises_chart_flows`,
+  normalmente ignorato, è passato con Google Chrome headless sull'host e dati
+  sintetici: verifica apertura locale, ricerca e flussi del grafico. Nel
+  sandbox Chrome non riusciva a creare prima la directory utente e poi i socket;
+  la prova riuscita è stata eseguita fuori sandbox con directory XDG temporanee.
+  Non è una prova su USB fisica né copre tutte le interazioni del frontend.
 - La revisione AIFA CLI è stata esercitata con uno pseudo-terminale e una
   ricerca sintetica: selezione del secondo candidato e uscita senza salvare.
   In assenza di terminale, il report su una fixture sintetica corrisponde a
@@ -87,6 +93,20 @@ componenti sono stati scaricati e verificati separatamente.
   con quelli Python. Sono presenti anche test sintetici dell'inventario 7z
   nativo. L'inventario RAR richiede `7zz`, `7z` o `unrar`. I risultati non
   dimostrano la compatibilità di tutti i file di questi formati.
+- Per un `.doc` sintetico chiamato `synthetic.final.doc`, generato con
+  LibreOffice sull'host con profilo XDG temporaneo, le build Python e Rust
+  hanno prodotto lo stesso testo non vuoto e nessun avviso nelle rispettive
+  cache. Anche il resoconto di `extract-text --verbose` coincide. I tentativi
+  nel sandbox non riuscivano a convertire il file; la prova copre un solo DOC.
+- `process-dicom` non verboso è stato confrontato con Python su una fixture
+  comune con ZIP annidati, un DICOM valido, un DICOM sciolto e un archivio
+  vuoto: l'output coincide (`diff -u` exit 0). La prova non copre tutti i
+  formati contenitore o supporti clinici.
+- Con un DICOM illeggibile in uno ZIP sintetico, la riga DICOM non verbosa
+  Rust coincide con Python e riporta `ok`. In modalità verbosa, invece, Rust
+  espone un avviso sui metadati illeggibili che non compare nel riepilogo
+  verboso Python: la differenza resta da valutare; `ok` non dimostra che il
+  membro sia un DICOM valido.
 - Il controllo in sola lettura `lsblk -dno TRAN,RM,TYPE` ha elencato soltanto
   dischi SATA e NVMe, senza dispositivi USB fisici; non è stata quindi eseguita
   una copia su supporto USB reale.
@@ -116,8 +136,7 @@ Decisione G2 approvata il 2026-11-28: Rust rifiuta `background_opacity = NaN`,
 che la baseline accetta; la differenza è un'eccezione deliberata alla
 compatibilità stretta con Python.
 La CLI implementa i comandi della baseline, ma restano differenze da risolvere
-o qualificare: il formato Office `.doc` non ancora confrontato direttamente;
-navigazione AIFA da terminale diversa; semantica di interruzione e errore delle
+o qualificare: navigazione AIFA da terminale diversa; semantica di interruzione e errore delle
 strategie USB e percorsi diagnostici di `scan-documents`. I test non qualificano tutte le
 opzioni o il trasferimento su dispositivo fisico.
 La strategia Rust `python` copia e verifica prima di rimuovere gli obsoleti;

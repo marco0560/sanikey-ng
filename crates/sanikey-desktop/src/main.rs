@@ -700,6 +700,9 @@ impl DesktopApp {
         self.usb_image = None;
         #[cfg(target_os = "linux")]
         {
+            self.usb_target = None;
+            self.usb_volume = None;
+            self.confirm_usb_target = false;
             self.usb_copy = None;
         }
         self.status =
@@ -6138,6 +6141,53 @@ enabled = false
         assert_eq!(action[1]["event"], "succeeded");
         assert!(!log.contains("patient-a"));
         assert!(!log.contains("output-is-a-file"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn starting_a_new_build_invalidates_the_previous_usb_confirmation() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let blocked_output = directory.0.join("output-is-a-file");
+        fs::write(&blocked_output, "fixture sintetica").expect("conflitto output sintetico");
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+        app.selections[0].local_build = blocked_output;
+        app.usb_image = Some(sanikey_core::usb_image::UsbImageResult {
+            root: directory.0.join("previous-image"),
+            manifest: directory.0.join("previous-image/manifest.json"),
+            patients: 1,
+            files: 1,
+            bytes: 1,
+        });
+        app.usb_target = Some(directory.0.join("previous-volume"));
+        app.usb_volume = Some(sanikey_core::linux_volume::LinuxVolumeInfo {
+            mount_target: Some(directory.0.clone()),
+            filesystem: Some("exfat".to_owned()),
+            uuid: Some("SYNTHETIC-UUID".to_owned()),
+            available_bytes: 4096,
+        });
+        app.confirm_usb_target = true;
+        app.usb_copy = Some(sanikey_core::usb_copy::UsbCopyResult {
+            root: directory.0.join("previous-volume/SaniKey"),
+            copied_files: 1,
+            reused_files: 0,
+            removed_files: 0,
+            bytes_copied: 1,
+        });
+
+        app.start_build();
+
+        assert!(app.usb_image.is_none());
+        assert!(app.usb_target.is_none());
+        assert!(app.usb_volume.is_none());
+        assert!(!app.confirm_usb_target);
+        assert!(app.usb_copy.is_none());
+        app.worker_handle
+            .take()
+            .expect("worker build avviato")
+            .join()
+            .expect("worker build terminato");
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Implementazione dei comandi CLI e delle relative operazioni.
 
 use super::*;
+use sanikey_core::containers::ContainerStagingResult;
+use sanikey_core::dicom::DicomStudy;
 use sanikey_core::operation::CancellationToken;
 use sanikey_core::usb_copy::{UsbCopyStrategy, mirror_validated_usb_image_with_strategy};
 use sanikey_core::usb_image::UsbImageResult;
@@ -1323,8 +1325,8 @@ pub(super) fn execute_process_dicom(args: &[String]) -> CommandResult {
             Ok(documents) => documents,
             Err(error) => return CommandResult::operation_error(error.message()),
         };
-        let (documents, staging_summary) = if no_stage {
-            (source_documents.clone(), None)
+        let (documents, staging, staging_summary) = if no_stage {
+            (source_documents.clone(), None, None)
         } else {
             match stage_container_documents(person, &source_documents) {
                 Ok(staging) => {
@@ -1340,11 +1342,13 @@ pub(super) fn execute_process_dicom(args: &[String]) -> CommandResult {
                         staging.documents.len()
                     );
                     let mut documents = source_documents.clone();
-                    documents.extend(staging.documents);
-                    for warning in staging.warning_messages {
-                        output.push_str(&format!("AVVISO: {warning}\n"));
+                    documents.extend(staging.documents.iter().cloned());
+                    if verbose {
+                        for warning in &staging.warning_messages {
+                            output.push_str(&format!("AVVISO: {warning}\n"));
+                        }
                     }
-                    (documents, Some(summary))
+                    (documents, Some(staging), Some(summary))
                 }
                 Err(error) => return CommandResult::operation_error(error.message()),
             }
@@ -1381,18 +1385,196 @@ pub(super) fn execute_process_dicom(args: &[String]) -> CommandResult {
                 }
             }
         } else {
-            for study in studies {
+            output.push_str(&format_process_dicom_human(
+                &person.id,
+                &source_documents,
+                &studies,
+                staging.as_ref(),
+            ));
+        }
+    }
+    CommandResult::success(output, String::new())
+}
+
+fn format_process_dicom_human(
+    patient_id: &str,
+    source_documents: &[sanikey_core::metadata::DocumentRecord],
+    studies: &[DicomStudy],
+    staging: Option<&ContainerStagingResult>,
+) -> String {
+    const CONTAINER_SUFFIXES: [&str; 6] = [".7z", ".img", ".iso", ".rar", ".tar.xz", ".zip"];
+    const STUDY_KINDS: [&str; 3] = ["dicom_study", "dicomdir_study", "dicom_file"];
+
+    let containers = source_documents
+        .iter()
+        .filter(|document| {
+            let name = document
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            CONTAINER_SUFFIXES
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        })
+        .collect::<Vec<_>>();
+    let mut output = String::new();
+    let mut matched_warnings = std::collections::HashSet::new();
+    let mut descendants = std::collections::HashMap::new();
+    if let Some(staging) = staging {
+        let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
+        for member in &staging.members {
+            if ["archive", "dicom_img", "dicom_iso"].contains(&member.kind.as_str()) {
+                children
+                    .entry(member.container_id.as_str())
+                    .or_default()
+                    .push(member.document_id.as_str());
+            }
+        }
+        for container in &containers {
+            let mut pending = vec![container.document_id.as_str()];
+            let mut seen = std::collections::HashSet::new();
+            while let Some(current) = pending.pop() {
+                if !seen.insert(current) {
+                    continue;
+                }
+                pending.extend(children.get(current).into_iter().flatten().copied());
+            }
+            descendants.insert(container.document_id.as_str(), seen);
+        }
+    }
+
+    for container in containers {
+        let support = studies
+            .iter()
+            .find(|study| study.support_path == container.path);
+        let matching_warning_indexes = staging
+            .map(|staging| {
+                staging
+                    .warning_messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, warning)| {
+                        warning.contains(&container.path.to_string_lossy().to_string())
+                    })
+                    .map(|(index, _)| index)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        matched_warnings.extend(matching_warning_indexes.iter().copied());
+        let mut warnings = support
+            .map(|study| study.warnings.clone())
+            .unwrap_or_default();
+        if let Some(staging) = staging {
+            warnings.extend(
+                matching_warning_indexes
+                    .iter()
+                    .filter_map(|index| staging.warning_messages.get(*index).cloned()),
+            );
+        }
+        let mut count = 0usize;
+        for study in studies
+            .iter()
+            .filter(|study| STUDY_KINDS.contains(&study.support_kind.as_str()))
+        {
+            let attributable = if let Some(staging) = staging {
+                let paths = if study.support_paths.is_empty() {
+                    std::slice::from_ref(&study.support_path)
+                } else {
+                    &study.support_paths
+                };
+                let owners = paths.iter().filter_map(|path| {
+                    let path_text = path.to_string_lossy();
+                    staging
+                        .members
+                        .iter()
+                        .find(|member| member.path == path_text)
+                        .map(|member| member.container_id.as_str())
+                        .or_else(|| {
+                            staging.documents.iter().find_map(|document| {
+                                let belongs = path.starts_with(document.path.parent()?);
+                                if belongs {
+                                    document.container_id.as_deref()
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                });
+                let container_descendants = descendants
+                    .get(container.document_id.as_str())
+                    .expect("discendenti del contenitore calcolati");
+                owners
+                    .into_iter()
+                    .any(|owner| container_descendants.contains(owner))
+            } else {
+                study.support_path == container.path
+            };
+            if attributable {
+                count += 1;
+            }
+        }
+        let result = if !warnings.is_empty() {
+            format!(
+                "problema: {}",
+                warnings
+                    .iter()
+                    .map(|warning| single_line_text(&relative_text(warning)))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        } else if count == 0 {
+            "nessuno studio DICOM".to_owned()
+        } else if count == 1 {
+            "ok".to_owned()
+        } else {
+            format!("piu studi DICOM: {count}")
+        };
+        let support_kind = if support.is_some() || count > 0 {
+            let name = container
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            if name.ends_with(".tar.xz") {
+                "dicom_tar_xz"
+            } else if name.ends_with(".7z") {
+                "dicom_7z"
+            } else if name.ends_with(".img") {
+                "dicom_img"
+            } else if name.ends_with(".iso") {
+                "dicom_iso"
+            } else if name.ends_with(".rar") {
+                "dicom_rar"
+            } else {
+                "dicom_zip"
+            }
+        } else {
+            container.kind.as_str()
+        };
+        output.push_str(&format!(
+            "{patient_id}\t{}\t{result}\t{}\n",
+            support_kind,
+            display_path(&container.path)
+        ));
+    }
+    if let Some(staging) = staging {
+        for (index, warning) in staging.warning_messages.iter().enumerate() {
+            if !matched_warnings.contains(&index) {
                 output.push_str(&format!(
-                    "{}\t{}\t{}\t{}\n",
-                    study.patient_id,
-                    study.support_kind,
-                    study.instance_count,
-                    display_path(&study.support_path)
+                    "{patient_id}\tstaging\tproblema: {}\n",
+                    single_line_text(&relative_text(warning))
                 ));
             }
         }
     }
-    CommandResult::success(output, String::new())
+    output
+}
+
+fn single_line_text(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandResult {
@@ -2254,5 +2436,97 @@ pub(super) fn execute_validate_usb(args: &[String]) -> CommandResult {
             stderr: String::new(),
             status: 1,
         },
+    }
+}
+
+#[cfg(test)]
+mod process_dicom_human_tests {
+    use super::format_process_dicom_human;
+    use sanikey_core::containers::{ContainerStagingResult, StagedContainerMember};
+    use sanikey_core::dicom::DicomStudy;
+    use sanikey_core::metadata::DocumentRecord;
+    use std::path::PathBuf;
+
+    fn document(id: &str, path: &str, kind: &str, container_id: Option<&str>) -> DocumentRecord {
+        DocumentRecord {
+            document_id: id.to_owned(),
+            patient_id: "patient-a".to_owned(),
+            path: PathBuf::from(path),
+            title: path.to_owned(),
+            category: "documenti_personali".to_owned(),
+            kind: kind.to_owned(),
+            sha256: id.to_owned(),
+            date: None,
+            series: None,
+            tags: Vec::new(),
+            origin: if container_id.is_some() {
+                "container"
+            } else {
+                "source"
+            }
+            .to_owned(),
+            container_id: container_id.map(str::to_owned),
+            internal_path: None,
+        }
+    }
+
+    #[test]
+    fn nested_studies_are_attributed_to_the_source_container() {
+        let root = document("root-id", "/repo/docs/outer.zip", "archive", None);
+        let nested = document(
+            "nested-id",
+            "/repo/staging/nested.zip",
+            "archive",
+            Some("root-id"),
+        );
+        let staged_instance = "/repo/staging/nested/scan.dcm";
+        let staging = ContainerStagingResult {
+            documents: vec![nested],
+            members: vec![
+                StagedContainerMember {
+                    container_id: "root-id".to_owned(),
+                    document_id: "nested-id".to_owned(),
+                    internal_path: "nested.zip".to_owned(),
+                    path: "/repo/staging/nested.zip".to_owned(),
+                    kind: "archive".to_owned(),
+                    sha256: "nested-hash".to_owned(),
+                    size: 1,
+                    mtime_ns: 0,
+                },
+                StagedContainerMember {
+                    container_id: "nested-id".to_owned(),
+                    document_id: "instance-id".to_owned(),
+                    internal_path: "scan.dcm".to_owned(),
+                    path: staged_instance.to_owned(),
+                    kind: "dicom_file".to_owned(),
+                    sha256: "instance-hash".to_owned(),
+                    size: 1,
+                    mtime_ns: 0,
+                },
+            ],
+            warning_messages: Vec::new(),
+            manifest: PathBuf::from("/repo/staging/manifest.json"),
+            nested_containers: Vec::new(),
+        };
+        let study = DicomStudy {
+            study_id: "study-id".to_owned(),
+            patient_id: "patient-a".to_owned(),
+            support_path: PathBuf::from("/repo/docs/outer.zip"),
+            support_kind: "dicom_study".to_owned(),
+            extracted_path: None,
+            viewer_paths: Vec::new(),
+            html_viewer_path: None,
+            warnings: Vec::new(),
+            study_instance_uid: Some("1.2.3".to_owned()),
+            study_date: None,
+            study_description: None,
+            instance_count: 1,
+            support_paths: vec![PathBuf::from(staged_instance)],
+        };
+
+        let output = format_process_dicom_human("patient-a", &[root], &[study], Some(&staging));
+
+        assert!(output.contains("patient-a\tdicom_zip\tok\t/repo/docs/outer.zip"));
+        assert!(!output.contains("dicom_study"));
     }
 }

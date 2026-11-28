@@ -1075,7 +1075,9 @@ fn parse_csv(text: &str) -> Result<Vec<Vec<Cell>>, OperationError> {
                         field.push('"');
                         chars.next();
                     }
-                    '"' => quoted = !quoted,
+                    '"' if quoted => quoted = false,
+                    '"' if field.is_empty() => quoted = true,
+                    '"' => field.push('"'),
                     ',' if !quoted => {
                         row.push(csv_cell(std::mem::take(&mut field)));
                     }
@@ -1092,9 +1094,6 @@ fn parse_csv(text: &str) -> Result<Vec<Vec<Cell>>, OperationError> {
                     }
                     _ => field.push(ch),
                 }
-            }
-            if quoted {
-                return Err(config_error("CSV osservazioni con virgolette non chiuse"));
             }
             if !field.is_empty() || !row.is_empty() {
                 row.push(csv_cell(field));
@@ -2218,9 +2217,9 @@ fn cell_text(cell: &Cell) -> Option<String> {
         || match cell {
             Cell::Empty => None,
             Cell::Text(value) => Some(value.trim().to_owned()),
-            Cell::Number(value) => Some(value.to_string()),
+            Cell::Number(value) => Some(python_float_text(*value)),
             Cell::Date(value) => Some(value.clone()),
-            Cell::Boolean(value) => Some(value.to_string()),
+            Cell::Boolean(value) => Some(if *value { "True" } else { "False" }.to_owned()),
         },
         |result| {
             TraceValue::record(&[
@@ -2229,6 +2228,36 @@ fn cell_text(cell: &Cell) -> Option<String> {
             ])
         },
     )
+}
+
+fn python_float_text(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".to_owned();
+    }
+    if value == f64::INFINITY {
+        return "inf".to_owned();
+    }
+    if value == f64::NEG_INFINITY {
+        return "-inf".to_owned();
+    }
+    let absolute = value.abs();
+    if value != 0.0 && (absolute < 1e-4 || absolute >= 1e16) {
+        let scientific = format!("{value:e}");
+        let (mantissa, exponent) = scientific
+            .split_once('e')
+            .expect("formattazione scientifica contiene e");
+        let exponent = exponent
+            .parse::<i32>()
+            .expect("esponente scientifico valido");
+        let sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs());
+    }
+    let text = value.to_string();
+    if value.fract() == 0.0 {
+        format!("{text}.0")
+    } else {
+        text
+    }
 }
 fn slug(value: &str) -> String {
     trace_observation_call(
