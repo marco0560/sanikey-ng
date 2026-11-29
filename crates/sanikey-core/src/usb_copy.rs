@@ -1033,18 +1033,48 @@ fn mirror_directory_inner(
 
 #[cfg(target_os = "linux")]
 fn rsync_executable() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|directory| directory.join("rsync"))
-        .find(|candidate| {
-            fs::metadata(candidate).is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            })
-        })
+    let search_directories = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .unwrap_or_default();
+    trace_usb_call!(
+        "usb_copy::rsync_executable",
+        [TraceField::new(
+            "path_search_directories",
+            TraceValue::Data(Value::Array(
+                search_directories
+                    .iter()
+                    .map(|directory| TraceValue::path(directory).to_json())
+                    .collect(),
+            )),
+        )],
+        search_directories
+            .iter()
+            .map(|directory| directory.join("rsync"))
+            .find(|candidate| {
+                fs::metadata(candidate).is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                })
+            }),
+        |result: &Option<PathBuf>| {
+            TraceValue::Data(json!({
+                "available": result.is_some(),
+                "executable": result.as_deref().map(|path| TraceValue::path(path).to_json()),
+            }))
+        }
+    )
 }
 
 #[cfg(not(target_os = "linux"))]
 fn rsync_executable() -> Option<PathBuf> {
-    None
+    trace_usb_call!(
+        "usb_copy::rsync_executable",
+        [],
+        None::<PathBuf>,
+        |result: &Option<PathBuf>| TraceValue::Data(json!({
+            "available": result.is_some(),
+            "reason": "unsupported_platform",
+        }))
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -1702,37 +1732,58 @@ fn ensure_target_disjoint_from_config(
     source: &Path,
     target: &Path,
 ) -> Result<(), OperationError> {
-    let target = resolve_path(target)?;
-    let source = fs::canonicalize(source)
-        .map_err(|cause| filesystem_error("immagine sorgente non leggibile", source, cause))?;
-    let mut protected = vec![config.path.clone()];
-    if let Some(config_directory) = config.path.parent() {
-        protected.push(config_directory.to_path_buf());
-    }
-    for person in &config.people {
-        protected.push(person.source_documents.clone());
-        protected.push(person.metadata_directory.clone());
-        protected.push(person.local_build.clone());
-    }
-    for path in protected {
-        let resolved = resolve_path(&path)?;
-        if paths_overlap(&target, &resolved) {
-            return Err(usb_error(format!(
-                "destinazione USB sovrapposta a un percorso protetto: {}",
-                path.display()
-            )));
-        }
-    }
-    if paths_overlap(&target, &source) {
-        return Err(usb_error(
-            "destinazione USB sovrapposta all'immagine sorgente",
-        ));
-    }
-    Ok(())
+    trace_usb_call!(
+        "usb_copy::ensure_target_disjoint_from_config",
+        [
+            TraceField::new("config", trace_sensitive_text(&format!("{config:#?}"))),
+            TraceField::new("config_paths", trace_config_paths(config)),
+            TraceField::new("source", TraceValue::path(source)),
+            TraceField::new("target", TraceValue::path(target)),
+        ],
+        {
+            let target = resolve_path(target)?;
+            let source = fs::canonicalize(source).map_err(|cause| {
+                filesystem_error("immagine sorgente non leggibile", source, cause)
+            })?;
+            let mut protected = vec![config.path.clone()];
+            if let Some(config_directory) = config.path.parent() {
+                protected.push(config_directory.to_path_buf());
+            }
+            for person in &config.people {
+                protected.push(person.source_documents.clone());
+                protected.push(person.metadata_directory.clone());
+                protected.push(person.local_build.clone());
+            }
+            for path in protected {
+                let resolved = resolve_path(&path)?;
+                if paths_overlap(&target, &resolved) {
+                    return Err(usb_error(format!(
+                        "destinazione USB sovrapposta a un percorso protetto: {}",
+                        path.display()
+                    )));
+                }
+            }
+            if paths_overlap(&target, &source) {
+                return Err(usb_error(
+                    "destinazione USB sovrapposta all'immagine sorgente",
+                ));
+            }
+            Ok(())
+        },
+        trace_result_debug
+    )
 }
 
 fn paths_overlap(left: &Path, right: &Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+    trace_usb_call!(
+        "usb_copy::paths_overlap",
+        [
+            TraceField::new("left", TraceValue::path(left)),
+            TraceField::new("right", TraceValue::path(right)),
+        ],
+        left.starts_with(right) || right.starts_with(left),
+        |result: &bool| TraceValue::data(*result)
+    )
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, OperationError> {

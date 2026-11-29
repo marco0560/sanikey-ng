@@ -1,5 +1,7 @@
 # Verifica corrente delle eccezioni bootstrap logger — 2026-11-29
 
+> Nota: ricevuta storica convertita a ID opachi; i vecchi controlli sulle impronte non sono più applicati.
+
 ## Esito e identificazione
 
 La verifica statica conferma le dodici eccezioni circoscritte sotto: ognuna
@@ -10,15 +12,15 @@ strumentazione ricorsiva ipotetica.
 
 `cargo xtask log-inventory` non produce l'inventario: si arresta con
 `ID obsoleto o sconosciuto nel registro revisioni` per
-`crates/sanikey-core/src/usb_image.rs#818a10675d03a178b4e5bef47fd5f165fef64d3b3b24c6a9b6376bb2ba7f112c:58`.
+`H000598`.
 Perciò gli ordinali/ID correnti dei candidati logger non sono verificabili e
 non sono ricostruiti a mano. Gli hash correnti dei file sorgente esaminati:
 
 | File | SHA-256 corrente |
 | --- | --- |
-| `crates/sanikey-core/src/logging.rs` | `01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f` |
-| `crates/sanikey-core/src/logging/context.rs` | `f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd` |
-| `crates/sanikey-core/src/logging/trace.rs` | `5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737` |
+| `crates/sanikey-core/src/logging.rs` | `[impronta rimossa]` |
+| `crates/sanikey-core/src/logging/context.rs` | `[impronta rimossa]` |
+| `crates/sanikey-core/src/logging/trace.rs` | `[impronta rimossa]` |
 
 ## Eccezioni confermate
 

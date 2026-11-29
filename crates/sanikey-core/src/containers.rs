@@ -682,18 +682,37 @@ fn extract_7z_external_fallback(
     seven_zip: &Path,
     rust_error: &str,
 ) -> Result<(), String> {
-    let listing = run_archive_process_output(
-        "7z_rust_fallback_listing",
-        seven_zip,
-        &["l", "-slt", "-p-"],
-        source,
+    trace_container_call!(
+        "containers::extract_7z_external_fallback",
+        [
+            TraceField::new("source", TraceValue::path(source)),
+            TraceField::new("target", TraceValue::path(target)),
+            TraceField::new("program", TraceValue::path(seven_zip)),
+            TraceField::new("rust_error", trace_sensitive_text(rust_error)),
+            TraceField::new(
+                "archive_password",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+            TraceField::new(
+                "member_contents",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+        ],
+        {
+            let listing = run_archive_process_output(
+                "7z_rust_fallback_listing",
+                seven_zip,
+                &["l", "-slt", "-p-"],
+                source,
+            )
+            .map_err(|cause| cause.to_string())?;
+            if !listing.status.success() {
+                return Err(format!("estrazione 7z Rust non riuscita: {rust_error}"));
+            }
+            let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
+            extract_listed_members(seven_zip, source, target, &names, true, None)
+        }
     )
-    .map_err(|cause| cause.to_string())?;
-    if !listing.status.success() {
-        return Err(format!("estrazione 7z Rust non riuscita: {rust_error}"));
-    }
-    let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
-    extract_listed_members(seven_zip, source, target, &names, true, None)
 }
 
 fn extract_tar_xz(source: &Path, target: &Path) -> Result<(), String> {
@@ -800,34 +819,53 @@ fn extract_rar_impl(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn extract_rar_with_program(source: &Path, target: &Path, unrar: &Path) -> Result<(), String> {
-    let validation = run_archive_process_status("rar_validation", unrar, &["t", "-p-"], source)
-        .map_err(|cause| cause.to_string())?;
-    if !validation.success() {
-        return Err("verifica del contenitore RAR non riuscita".to_owned());
-    }
-    let listing = run_archive_process_output("rar_listing", unrar, &["lb", "-p-"], source)
-        .map_err(|cause| cause.to_string())?;
-    if !listing.status.success() {
-        return Err("elenco RAR non riuscito".to_owned());
-    }
-    let names = String::from_utf8_lossy(&listing.stdout);
-    for name in names
-        .lines()
-        .filter(|name| !name.is_empty() && !name.ends_with('/') && !name.ends_with('\\'))
-    {
-        let normalized = name.trim_end_matches(['\r', '/']);
-        let relative = safe_member_path(target, normalized)?;
-        let output = create_member(&relative)?;
-        extract_process_to_file(
-            Command::new(unrar)
-                .args(["p", "-inul", "-idq", "-p-"])
-                .arg(source)
-                .arg(name),
-            output,
-            None,
-        )?;
-    }
-    Ok(())
+    trace_container_call!(
+        "containers::extract_rar_with_program",
+        [
+            TraceField::new("source", TraceValue::path(source)),
+            TraceField::new("target", TraceValue::path(target)),
+            TraceField::new("program", TraceValue::path(unrar)),
+            TraceField::new(
+                "archive_password",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+            TraceField::new(
+                "member_contents",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+        ],
+        {
+            let validation =
+                run_archive_process_status("rar_validation", unrar, &["t", "-p-"], source)
+                    .map_err(|cause| cause.to_string())?;
+            if !validation.success() {
+                return Err("verifica del contenitore RAR non riuscita".to_owned());
+            }
+            let listing = run_archive_process_output("rar_listing", unrar, &["lb", "-p-"], source)
+                .map_err(|cause| cause.to_string())?;
+            if !listing.status.success() {
+                return Err("elenco RAR non riuscito".to_owned());
+            }
+            let names = String::from_utf8_lossy(&listing.stdout);
+            for name in names
+                .lines()
+                .filter(|name| !name.is_empty() && !name.ends_with('/') && !name.ends_with('\\'))
+            {
+                let normalized = name.trim_end_matches(['\r', '/']);
+                let relative = safe_member_path(target, normalized)?;
+                let output = create_member(&relative)?;
+                extract_process_to_file(
+                    Command::new(unrar)
+                        .args(["p", "-inul", "-idq", "-p-"])
+                        .arg(source)
+                        .arg(name),
+                    output,
+                    None,
+                )?;
+            }
+            Ok(())
+        }
+    )
 }
 
 fn extract_disk_image(source: &Path, target: &Path) -> Result<(), String> {
@@ -877,46 +915,75 @@ fn extract_disk_image_with_programs(
     seven_zip: Option<PathBuf>,
     find_bsdtar: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<(), String> {
-    if let Some(seven_zip) = seven_zip {
-        let listing =
-            run_disk_image_listing("7z_primary", &seven_zip, &["l", "-slt", "-p-"], source)
+    trace_container_call!(
+        "containers::extract_disk_image_with_programs",
+        [
+            TraceField::new("source", TraceValue::path(source)),
+            TraceField::new("target", TraceValue::path(target)),
+            TraceField::new(
+                "seven_zip_program",
+                seven_zip
+                    .as_deref()
+                    .map(TraceValue::path)
+                    .unwrap_or(TraceValue::data("unavailable"))
+            ),
+            TraceField::new(
+                "bsdtar_discovery",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+            TraceField::new(
+                "archive_password",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+            TraceField::new(
+                "member_contents",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+        ],
+        {
+            if let Some(seven_zip) = seven_zip {
+                let listing =
+                    run_disk_image_listing("7z_primary", &seven_zip, &["l", "-slt", "-p-"], source)
+                        .map_err(|cause| cause.to_string())?;
+                if listing.status.success() {
+                    let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
+                    if extract_listed_members(
+                        &seven_zip,
+                        source,
+                        target,
+                        &names,
+                        true,
+                        Some(Duration::from_secs(300)),
+                    )
+                    .is_ok()
+                    {
+                        return Ok(());
+                    }
+                    clear_directory_contents(target).map_err(|cause| cause.to_string())?;
+                }
+            }
+
+            let bsdtar = find_bsdtar().ok_or_else(|| {
+                "comandi 7z e bsdtar non disponibili o immagine non leggibile".to_owned()
+            })?;
+            let listing = run_disk_image_listing("bsdtar_fallback", &bsdtar, &["-tf"], source)
                 .map_err(|cause| cause.to_string())?;
-        if listing.status.success() {
-            let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
-            if extract_listed_members(
-                &seven_zip,
+            if !listing.status.success() {
+                return Err("elenco dell'immagine con bsdtar non riuscito".to_owned());
+            }
+            let names: Vec<_> = String::from_utf8_lossy(&listing.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            extract_listed_members(
+                &bsdtar,
                 source,
                 target,
                 &names,
-                true,
+                false,
                 Some(Duration::from_secs(300)),
             )
-            .is_ok()
-            {
-                return Ok(());
-            }
-            clear_directory_contents(target).map_err(|cause| cause.to_string())?;
         }
-    }
-
-    let bsdtar = find_bsdtar()
-        .ok_or_else(|| "comandi 7z e bsdtar non disponibili o immagine non leggibile".to_owned())?;
-    let listing = run_disk_image_listing("bsdtar_fallback", &bsdtar, &["-tf"], source)
-        .map_err(|cause| cause.to_string())?;
-    if !listing.status.success() {
-        return Err("elenco dell'immagine con bsdtar non riuscito".to_owned());
-    }
-    let names: Vec<_> = String::from_utf8_lossy(&listing.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    extract_listed_members(
-        &bsdtar,
-        source,
-        target,
-        &names,
-        false,
-        Some(Duration::from_secs(300)),
     )
 }
 

@@ -1,10 +1,11 @@
 //! Presentation text and its classification for diagnostic capture.
 
 use sanikey_core::logging::{
-    Component, DisplayControl, Session, TraceField, TraceOmission, TraceValue,
-    redact_secret_assignments, trace_current, trace_sensitive_text,
+    Component, DisplayControl, Session, TraceField, TraceOmission, TraceValue, trace_current,
+    trace_sensitive_text,
 };
 use serde_json::Value;
+use std::cell::OnceCell;
 
 /// Classification supplied by the producer of displayed text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,26 +28,28 @@ pub(crate) struct PresentedText<'a> {
     text: &'a str,
     classification: Classification,
     trace_projection: Option<Value>,
+    classified_text: OnceCell<Value>,
 }
 
 /// Separates the displayed text from its classified log representation.
 impl<'a> PresentedText<'a> {
     pub(crate) fn new(text: &'a str, classification: Classification) -> Self {
+        let value = Self {
+            text,
+            classification,
+            trace_projection: None,
+            classified_text: OnceCell::new(),
+        };
         let trace = trace_current(
             Component::Desktop,
             "desktop::presentation::PresentedText::new",
             || {
                 vec![
                     TraceField::new("classification", TraceValue::data(classification.name())),
-                    TraceField::new("text", trace_classified_text(text, classification)),
+                    TraceField::new("text", value.trace_text()),
                 ]
             },
         );
-        let value = Self {
-            text,
-            classification,
-            trace_projection: None,
-        };
         if let Some(trace) = trace {
             let _ = trace.finish(TraceValue::record(&[
                 TraceField::new(
@@ -65,6 +68,7 @@ impl<'a> PresentedText<'a> {
             text,
             classification: Classification::Projection,
             trace_projection: Some(projection.to_json()),
+            classified_text: OnceCell::new(),
         };
         let trace = trace_current(
             Component::Desktop,
@@ -133,7 +137,7 @@ impl<'a> PresentedText<'a> {
         } else {
             match self.classification {
                 Classification::Public | Classification::Private | Classification::Unclassified => {
-                    Some(redact_secret_assignments(self.text))
+                    diagnostic_projection_text(self.classified_text())
                 }
                 Classification::Secret => None,
                 Classification::Projection => None,
@@ -142,7 +146,7 @@ impl<'a> PresentedText<'a> {
         if let Some(trace) = trace {
             let result = value
                 .as_deref()
-                .map(trace_sensitive_text)
+                .map(|_| self.trace_text())
                 .unwrap_or_else(|| {
                     if self.trace_projection.is_some() {
                         TraceValue::Omitted(TraceOmission::UnsupportedType)
@@ -184,7 +188,11 @@ impl<'a> PresentedText<'a> {
                 ]
             },
         );
-        let diagnostic = self.diagnostic();
+        let diagnostic = if session.is_some() || trace.is_some() {
+            self.diagnostic()
+        } else {
+            None
+        };
         if let Some(session) = session {
             let result = if self.trace_projection.is_some() && diagnostic.is_none() {
                 session.record_displayed_text_unsupported(control)
@@ -209,7 +217,7 @@ impl<'a> PresentedText<'a> {
                                 TraceValue::Secret
                             }
                         },
-                        trace_sensitive_text,
+                        |_| self.trace_text(),
                     ),
                 ),
                 TraceField::new("capture_failed", TraceValue::data(*failed)),
@@ -220,9 +228,14 @@ impl<'a> PresentedText<'a> {
 
     fn trace_text(&self) -> TraceValue {
         self.trace_projection.as_ref().map_or_else(
-            || trace_classified_text(self.text, self.classification),
+            || classified_projection(self.classified_text()),
             classified_projection,
         )
+    }
+
+    fn classified_text(&self) -> &Value {
+        self.classified_text
+            .get_or_init(|| trace_classified_text(self.text, self.classification).to_json())
     }
 }
 
@@ -401,6 +414,26 @@ mod tests {
         assert!(diagnostic.contains("Titolo sintetico"));
         assert!(diagnostic.contains("secret_omitted"));
         assert!(!diagnostic.contains("SECRET-SYNTHETIC-DO-NOT-LOG"));
+    }
+
+    #[test]
+    fn classified_text_projection_is_cached_and_retains_its_redaction_tag() {
+        let source = "Titolo sintetico\napi_key = \"SECRET-CACHED-SYNTHETIC\"";
+        let text = PresentedText::new(source, Classification::Unclassified);
+
+        assert!(text.classified_text.get().is_none());
+        let first = text.classified_text();
+        let second = text.classified_text();
+        assert!(std::ptr::eq(first, second));
+        assert_eq!(
+            first["value"]["format"],
+            "text_redacted_known_secret_assignments"
+        );
+        assert_eq!(text.displayed(), source);
+        assert_eq!(
+            text.diagnostic().as_deref(),
+            Some("Titolo sintetico\napi_key = [secret_omitted]")
+        );
     }
 
     #[test]

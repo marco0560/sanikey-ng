@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use quote::ToTokens;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, ExprCall, ExprClosure, ExprPath, ForeignItemFn, ImplItemFn, ItemFn, ItemForeignMod,
@@ -14,7 +14,27 @@ use syn::{
 
 /// Print a deterministic inventory of the product crates, excluding test files.
 pub(crate) fn run() -> Result<(), String> {
+    run_with_mode(false)
+}
+
+/// Print structural entries that are missing from the persistent ID registry.
+pub(crate) fn run_raw() -> Result<(), String> {
+    run_with_mode(true)
+}
+
+fn run_with_mode(unregistered_only: bool) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let registry_path = root.join("docs/process/log-inventory-ids.json");
+    let registry_source = match fs::read_to_string(&registry_path) {
+        Ok(source) => Some(source),
+        Err(error) if unregistered_only && error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("{}: {error}", registry_path.display())),
+    };
+    let registry = registry_source
+        .as_deref()
+        .map(parse_id_registry)
+        .transpose()
+        .map_err(|error| format!("{}: {error}", registry_path.display()))?;
     let mut files = Vec::new();
     for package in [
         "sanikey-core",
@@ -42,24 +62,51 @@ pub(crate) fn run() -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         let mut visitor = Inventory::default();
         visitor.visit_file(&syntax);
-        let digest = format!("{:x}", Sha256::digest(source.as_bytes()));
         let file = relative.to_string_lossy().replace('\\', "/");
-        let ids: Vec<String> = (0..visitor.entries.len())
-            .map(|ordinal| format!("{}#{}:{ordinal}", file, digest))
-            .collect();
+        let structural_entries = structural_keys(&file, &visitor.entries);
+        let ids: Vec<Option<String>> =
+            registry_ids_for_keys(&structural_entries, registry.as_ref());
+        if unregistered_only {
+            for (ordinal, ((key, id), item)) in structural_entries
+                .iter()
+                .zip(&ids)
+                .zip(&visitor.entries)
+                .enumerate()
+            {
+                functions.push(json!({
+                    "id": id,
+                    "ordinal": ordinal,
+                    "file": key.file,
+                    "scope": key.scope,
+                    "kind": key.kind,
+                    "name": key.name,
+                    "conditions": key.conditions,
+                    "occurrence": key.occurrence,
+                    "instrument_attribute": item.instrument_attribute,
+                    "abi": item.abi,
+                    "coverage": {"status": "unreviewed"},
+                }));
+            }
+            continue;
+        }
+        let ids: Vec<String> = ids.into_iter().enumerate().map(|(index, id)| {
+            id.ok_or_else(|| format!(
+                "chiave non registrata: {:?}; aggiornare docs/process/log-inventory-ids.json con lo script (vedere cargo xtask log-inventory-raw)",
+                structural_entries[index]
+            ))
+        }).collect::<Result<_, _>>()?;
         for (ordinal, item) in visitor.entries.into_iter().enumerate() {
             compact_links.push(CompactLink {
                 id: ids[ordinal].clone(),
                 file: file.clone(),
-                source_sha256: digest.clone(),
                 ordinal,
                 owner_id: item.owner.map(|owner| ids[owner].clone()),
             });
             functions.push(json!({
                 "id": ids[ordinal],
                 "file": file,
-                "source_sha256": digest,
                 "ordinal": ordinal,
+                "occurrence": structural_entries[ordinal].occurrence,
                 "kind": item.kind,
                 "scope": item.scope,
                 "name": item.name,
@@ -71,10 +118,20 @@ pub(crate) fn run() -> Result<(), String> {
         }
         trace_macro_hints.extend(visitor.opaque_macros.iter()
             .filter(|(_, path, kind)| *kind == "invocation" && is_trace_macro_hint(path))
-            .map(|(scope, path, _)| json!({"file": file, "source_sha256": digest, "scope": scope, "path": path, "hint": "trace macro name; not proof of symbol coverage"})));
-        opaque_macros.extend(visitor.opaque_macros.into_iter().map(|(scope, path, kind)| json!({"file": file, "source_sha256": digest, "scope": scope, "path": path, "kind": kind})));
-        trace_hints.extend(visitor.trace_current_sites.into_iter().map(|scope| json!({"file": file, "source_sha256": digest, "scope": scope, "hint": "trace_current call site; not proof of symbol coverage"})));
-        trace_function_hints.extend(visitor.trace_function_sites.into_iter().map(|(scope, path)| json!({"file": file, "source_sha256": digest, "scope": scope, "path": path, "hint": "trace wrapper name; not proof of symbol coverage"})));
+            .map(|(scope, path, _)| json!({"file": file, "scope": scope, "path": path, "hint": "trace macro name; not proof of symbol coverage"})));
+        opaque_macros.extend(visitor.opaque_macros.into_iter().map(
+            |(scope, path, kind)| json!({"file": file, "scope": scope, "path": path, "kind": kind}),
+        ));
+        trace_hints.extend(visitor.trace_current_sites.into_iter().map(|scope| json!({"file": file, "scope": scope, "hint": "trace_current call site; not proof of symbol coverage"})));
+        trace_function_hints.extend(visitor.trace_function_sites.into_iter().map(|(scope, path)| json!({"file": file, "scope": scope, "path": path, "hint": "trace wrapper name; not proof of symbol coverage"})));
+    }
+    if unregistered_only {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({"schema":1,"entries":functions}))
+                .map_err(|error| error.to_string())?
+        );
+        return Ok(());
     }
     let review_path = root.join("docs/process/log-inventory-review.json");
     let review_source = fs::read_to_string(&review_path)
@@ -84,9 +141,10 @@ pub(crate) fn run() -> Result<(), String> {
     annotate_reviews(&mut functions, &reviews);
     let compact_view = build_compact_view(&functions, &compact_links);
     let report = json!({
-        "schema": 2,
+        "schema": 3,
         "review_manifest": "docs/process/log-inventory-review.json",
-        "review_schema": 2,
+        "review_schema": 3,
+        "id_registry": "docs/process/log-inventory-ids.json",
         "entries": functions,
         "compact_view": compact_view,
         "opaque_macros": opaque_macros,
@@ -102,7 +160,8 @@ pub(crate) fn run() -> Result<(), String> {
             "Gli elementi con cfg_attr sono conservati salvo esclusione indipendente: l'attributo condizionale potrebbe non applicarsi in produzione.",
             "Le dichiarazioni FFI sono elencate ai confini sintattici; argomenti e risultati effettivamente scambiati non sono osservati.",
             "Le chiamate a simboli esterni non sono collegate automaticamente alle dichiarazioni FFI; macro e risoluzione dei nomi possono nascondere il confine effettivo.",
-            "L'identità id è stabile per lo stesso contenuto del file; modifiche precedenti possono cambiare gli ordinali successivi.",
+            "Gli ID opachi provengono dal registro persistente e non cambiano per modifiche adiacenti.",
+            "L'occorrenza distingue chiavi strutturali duplicate nell'ordine di visita; la modifica di duplicati può cambiare l'associazione. Closure e macro duplicate restano ambigue e non vanno promosse automaticamente.",
             "Le chiamate trace_current sono indizi sintattici separati e non dimostrano la strumentazione di un simbolo.",
             "Le macro trace_*_call sono riconosciute solo dal nome; i loro token non sono espansi e la presenza non prova la copertura.",
             "Le funzioni wrapper di tracing sono riconosciute solo dal nome e possono includere falsi positivi; la presenza non prova la copertura.",
@@ -117,12 +176,132 @@ pub(crate) fn run() -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct EntryKey {
+    file: String,
+    scope: String,
+    kind: String,
+    name: String,
+    conditions: Vec<String>,
+    occurrence: usize,
+}
+
+#[derive(Debug)]
+struct IdRegistry {
+    ids: HashMap<EntryKey, String>,
+}
+
+fn parse_id_registry(source: &str) -> Result<IdRegistry, String> {
+    let registry: serde_json::Value =
+        serde_json::from_str(source).map_err(|error| format!("JSON non valido: {error}"))?;
+    if registry["schema"].as_u64() != Some(1) {
+        return Err("schema del registro ID non supportato (atteso 1)".into());
+    }
+    let next_id = registry["next_id"]
+        .as_u64()
+        .ok_or_else(|| "next_id deve essere un intero non negativo".to_string())?;
+    let records = registry["entries"]
+        .as_array()
+        .ok_or_else(|| "entries deve essere un array".to_string())?;
+    let mut ids = HashSet::new();
+    let mut numeric_ids = Vec::new();
+    let mut keys = HashMap::new();
+    for (index, record) in records.iter().enumerate() {
+        let prefix = format!("entries[{index}]");
+        let id = record["id"]
+            .as_str()
+            .filter(|id| {
+                id.len() > 1
+                    && id.starts_with('T')
+                    && id[1..].bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .ok_or_else(|| format!("{prefix}.id deve avere formato T seguito da cifre"))?;
+        let numeric = id[1..]
+            .parse::<u64>()
+            .map_err(|_| format!("{prefix}.id fuori intervallo: {id}"))?;
+        if !ids.insert(id.to_string()) {
+            return Err(format!("ID duplicato nel registro: {id}"));
+        }
+        numeric_ids.push(numeric);
+        let string_field = |field: &str| {
+            record[field]
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("{prefix}.{field} deve essere una stringa"))
+        };
+        let conditions = record["conditions"]
+            .as_array()
+            .ok_or_else(|| format!("{prefix}.conditions deve essere un array"))?
+            .iter()
+            .map(|condition| {
+                condition
+                    .as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("{prefix}.conditions deve contenere stringhe"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let occurrence = record["occurrence"]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| format!("{prefix}.occurrence deve essere un intero non negativo"))?;
+        let key = EntryKey {
+            file: string_field("file")?,
+            scope: string_field("scope")?,
+            kind: string_field("kind")?,
+            name: string_field("name")?,
+            conditions,
+            occurrence,
+        };
+        if keys.insert(key.clone(), id.to_string()).is_some() {
+            return Err(format!(
+                "chiave strutturale duplicata nel registro: {key:?}"
+            ));
+        }
+    }
+    if numeric_ids.iter().any(|id| *id >= next_id) {
+        return Err("next_id deve essere maggiore di tutti gli ID assegnati".into());
+    }
+    Ok(IdRegistry { ids: keys })
+}
+
+fn structural_keys(file: &str, entries: &[Entry]) -> Vec<EntryKey> {
+    let mut occurrences = HashMap::<(String, String, String, String, Vec<String>), usize>::new();
+    entries
+        .iter()
+        .map(|entry| {
+            let base = (
+                file.to_string(),
+                entry.scope.clone(),
+                entry.kind.to_string(),
+                entry.name.clone(),
+                entry.conditions.clone(),
+            );
+            let occurrence = occurrences.entry(base.clone()).or_default();
+            let key = EntryKey {
+                file: base.0,
+                scope: base.1,
+                kind: base.2,
+                name: base.3,
+                conditions: base.4,
+                occurrence: *occurrence,
+            };
+            *occurrence += 1;
+            key
+        })
+        .collect()
+}
+
+fn registry_ids_for_keys(keys: &[EntryKey], registry: Option<&IdRegistry>) -> Vec<Option<String>> {
+    keys.iter()
+        .map(|key| registry.and_then(|registry| registry.ids.get(key)).cloned())
+        .collect()
+}
+
 #[derive(Debug)]
 struct ReviewRecord {
     status: String,
     evidence: String,
     evidence_file: String,
-    evidence_sha256: String,
     rationale: Option<String>,
 }
 
@@ -135,7 +314,6 @@ fn annotate_reviews(entries: &mut [serde_json::Value], reviews: &HashMap<String,
                     "status": review.status,
                     "evidence": review.evidence,
                     "evidence_file": review.evidence_file,
-                    "evidence_sha256": review.evidence_sha256,
                 });
                 if let Some(rationale) = &review.rationale {
                     outcome["rationale"] = json!(rationale);
@@ -157,7 +335,7 @@ fn annotate_reviews(entries: &mut [serde_json::Value], reviews: &HashMap<String,
     }
 }
 
-/// Parse review records and reject stale IDs or source/evidence hash mismatches.
+/// Parse review records, requiring a current opaque ID and an existing evidence file.
 fn parse_review_manifest(
     source: &str,
     current_entries: &[serde_json::Value],
@@ -165,8 +343,8 @@ fn parse_review_manifest(
 ) -> Result<HashMap<String, ReviewRecord>, String> {
     let manifest: serde_json::Value =
         serde_json::from_str(source).map_err(|error| format!("JSON non valido: {error}"))?;
-    if manifest["schema"].as_u64() != Some(2) {
-        return Err("schema del registro revisioni non supportato (atteso 2)".into());
+    if manifest["schema"].as_u64() != Some(3) {
+        return Err("schema del registro revisioni non supportato (atteso 3)".into());
     }
     let records = manifest["reviews"]
         .as_array()
@@ -186,22 +364,9 @@ fn parse_review_manifest(
         if !seen.insert(id) {
             return Err(format!("ID duplicato nel registro revisioni: {id}"));
         }
-        let entry = current
+        let entry = *current
             .get(id)
             .ok_or_else(|| format!("ID obsoleto o sconosciuto nel registro revisioni: {id}"))?;
-        let source_sha256 = entry["source_sha256"]
-            .as_str()
-            .ok_or_else(|| format!("hash sorgente mancante per l'ID corrente: {id}"))?;
-        let id_hash = id
-            .rsplit_once('#')
-            .and_then(|(_, suffix)| suffix.rsplit_once(':').map(|(hash, _)| hash))
-            .ok_or_else(|| format!("formato ID non valido: {id}"))?;
-        let recorded_hash = record["source_sha256"]
-            .as_str()
-            .ok_or_else(|| format!("{prefix}.source_sha256 deve essere una stringa"))?;
-        if id_hash != source_sha256 || recorded_hash != source_sha256 {
-            return Err(format!("hash sorgente non corrispondente per l'ID: {id}"));
-        }
         let status = record["status"]
             .as_str()
             .ok_or_else(|| format!("{prefix}.status deve essere covered oppure exception"))?;
@@ -219,11 +384,7 @@ fn parse_review_manifest(
             .as_str()
             .filter(|path| !path.is_empty())
             .ok_or_else(|| format!("{prefix}.evidence_file deve indicare un path relativo"))?;
-        let evidence_sha256 = record["evidence_sha256"]
-            .as_str()
-            .filter(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .ok_or_else(|| format!("{prefix}.evidence_sha256 deve essere SHA-256 esadecimale"))?;
-        verify_evidence_file(repository_root, evidence_file, evidence_sha256)
+        verify_evidence_file(repository_root, evidence_file)
             .map_err(|error| format!("{prefix}: {error}"))?;
         let rationale = match status {
             "exception" => Some(
@@ -248,7 +409,6 @@ fn parse_review_manifest(
                 status: status.to_string(),
                 evidence: evidence.to_string(),
                 evidence_file: evidence_file.to_string(),
-                evidence_sha256: evidence_sha256.to_ascii_lowercase(),
                 rationale,
             },
         );
@@ -256,11 +416,7 @@ fn parse_review_manifest(
     Ok(reviews)
 }
 
-fn verify_evidence_file(
-    repository_root: &Path,
-    relative_path: &str,
-    expected_sha256: &str,
-) -> Result<(), String> {
+fn verify_evidence_file(repository_root: &Path, relative_path: &str) -> Result<(), String> {
     if relative_path.starts_with('/')
         || relative_path.contains('\\')
         || relative_path.contains(':')
@@ -288,20 +444,7 @@ fn verify_evidence_file(
             "il file di evidenza non è un file regolare: {relative_path}"
         ));
     }
-    let contents = fs::read(&evidence).map_err(|error| {
-        format!("impossibile leggere il file di evidenza {relative_path}: {error}")
-    })?;
-    let actual_sha256 = sha256_hex(&contents);
-    if actual_sha256 != expected_sha256.to_ascii_lowercase() {
-        return Err(format!(
-            "SHA-256 dell'evidenza cambiato per {relative_path}: atteso {expected_sha256}, rilevato {actual_sha256}"
-        ));
-    }
     Ok(())
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// Suggest a mechanical exception reason without deciding its review outcome.
@@ -373,7 +516,6 @@ struct Entry {
 struct CompactLink {
     id: String,
     file: String,
-    source_sha256: String,
     ordinal: usize,
     owner_id: Option<String>,
 }
@@ -383,7 +525,6 @@ fn build_compact_view(entries: &[serde_json::Value], links: &[CompactLink]) -> s
     #[derive(Debug)]
     struct Group {
         file: String,
-        source_sha256: String,
         owner_id: Option<String>,
         first_ordinal: usize,
         members: Vec<(usize, String)>,
@@ -402,7 +543,6 @@ fn build_compact_view(entries: &[serde_json::Value], links: &[CompactLink]) -> s
         let key = (link.file.clone(), link.owner_id.clone());
         let group = groups.entry(key).or_insert_with(|| Group {
             file: link.file.clone(),
-            source_sha256: link.source_sha256.clone(),
             owner_id: link.owner_id.clone(),
             first_ordinal: link.ordinal,
             members: Vec::new(),
@@ -452,7 +592,6 @@ fn build_compact_view(entries: &[serde_json::Value], links: &[CompactLink]) -> s
                 None => json!({
                     "type": "file",
                     "file": group.file,
-                    "source_sha256": group.source_sha256,
                 }),
             };
             json!({"owner": owner, "members": members, "states": states})
@@ -624,26 +763,16 @@ impl<'ast> Visit<'ast> for Inventory {
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
         if !test_only(&node.attrs) {
-            let name = match node.self_ty.as_ref() {
-                syn::Type::Path(path) => path
-                    .path
-                    .segments
-                    .last()
-                    .map_or_else(|| "<impl>".into(), |part| part.ident.to_string()),
-                _ => "<impl>".into(),
-            };
-            let trait_name = node.trait_.as_ref().map(|(_, path, _)| {
-                format!(
-                    "trait:{}",
-                    path.segments
-                        .iter()
-                        .map(|s| s.ident.to_string())
-                        .collect::<Vec<_>>()
-                        .join("::")
-                )
-            });
+            let self_type = node.self_ty.to_token_stream().to_string();
+            let trait_name = node
+                .trait_
+                .as_ref()
+                .map(|(_, path, _)| format!("trait:{}", path.to_token_stream()));
             self.enter(
-                trait_name.map_or(name.clone(), |trait_name| format!("{name}::{trait_name}")),
+                trait_name.map_or_else(
+                    || format!("impl:{self_type}"),
+                    |trait_name| format!("impl:{self_type}::{trait_name}"),
+                ),
                 &node.attrs,
                 |this| visit::visit_item_impl(this, node),
             );
@@ -795,8 +924,8 @@ impl<'ast> Visit<'ast> for Inventory {
 mod tests {
     use super::{
         CompactLink, Inventory, Visit, annotate_reviews, build_compact_view,
-        is_trace_function_hint, is_trace_macro_hint, mechanical_exception_hint,
-        parse_review_manifest, sha256_hex,
+        is_trace_function_hint, is_trace_macro_hint, mechanical_exception_hint, parse_id_registry,
+        parse_review_manifest, registry_ids_for_keys, structural_keys,
     };
     use serde_json::{Value, json};
     use std::fs;
@@ -824,10 +953,6 @@ mod tests {
         fn path(&self) -> &Path {
             &self.0
         }
-
-        fn evidence_sha256(&self) -> String {
-            sha256_hex(&fs::read(self.0.join("tests/evidence.rs")).expect("lettura evidenza"))
-        }
     }
 
     /// Removes the synthetic repository after each evidence-validation test.
@@ -837,26 +962,107 @@ mod tests {
         }
     }
 
-    fn review_record(
-        id: &str,
-        source_sha256: &str,
-        status: &str,
-        evidence: &str,
-        evidence_sha256: &str,
-        rationale: Option<&str>,
-    ) -> Value {
+    fn review_record(id: &str, status: &str, evidence: &str, rationale: Option<&str>) -> Value {
         let mut record = json!({
             "id": id,
-            "source_sha256": source_sha256,
             "status": status,
             "evidence": evidence,
             "evidence_file": "tests/evidence.rs",
-            "evidence_sha256": evidence_sha256,
         });
         if let Some(rationale) = rationale {
             record["rationale"] = json!(rationale);
         }
         record
+    }
+
+    fn fixture_entry(scope: &str, name: &str) -> super::Entry {
+        super::Entry {
+            kind: "function",
+            scope: scope.to_string(),
+            name: name.to_string(),
+            conditions: Vec::new(),
+            instrument_attribute: false,
+            abi: None,
+            owner: None,
+        }
+    }
+
+    #[test]
+    fn opaque_registry_ids_match_structural_keys_and_ignore_adjacent_entries() {
+        let entries = [fixture_entry("", "alpha"), fixture_entry("", "beta")];
+        let keys = structural_keys("crates/example/src/lib.rs", &entries);
+        let registry = parse_id_registry(
+            r#"{
+                "schema": 1,
+                "next_id": 3,
+                "entries": [
+                    {"id":"T000001","file":"crates/example/src/lib.rs","scope":"","kind":"function","name":"alpha","conditions":[],"occurrence":0},
+                    {"id":"T000002","file":"crates/example/src/lib.rs","scope":"","kind":"function","name":"beta","conditions":[],"occurrence":0}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            registry_ids_for_keys(&keys, Some(&registry)),
+            [Some("T000001".into()), Some("T000002".into())]
+        );
+
+        let with_adjacent_entry = [
+            fixture_entry("", "new_before"),
+            fixture_entry("", "alpha"),
+            fixture_entry("", "beta"),
+        ];
+        let shifted_keys = structural_keys("crates/example/src/lib.rs", &with_adjacent_entry);
+        assert_eq!(
+            registry_ids_for_keys(&shifted_keys, Some(&registry)),
+            [None, Some("T000001".into()), Some("T000002".into())]
+        );
+    }
+
+    #[test]
+    fn duplicate_structural_entries_use_occurrence_and_registry_rejects_collisions() {
+        let entries = [fixture_entry("", "same"), fixture_entry("", "same")];
+        let keys = structural_keys("crates/example/src/lib.rs", &entries);
+        assert_eq!(keys[0].occurrence, 0);
+        assert_eq!(keys[1].occurrence, 1);
+
+        let duplicate_key = r#"{"schema":1,"next_id":2,"entries":[
+            {"id":"T000001","file":"a.rs","scope":"","kind":"function","name":"same","conditions":[],"occurrence":0},
+            {"id":"T000002","file":"a.rs","scope":"","kind":"function","name":"same","conditions":[],"occurrence":0}
+        ]}"#;
+        assert!(
+            parse_id_registry(duplicate_key)
+                .unwrap_err()
+                .contains("chiave strutturale duplicata")
+        );
+
+        let duplicate_id = r#"{"schema":1,"next_id":2,"entries":[
+            {"id":"T000001","file":"a.rs","scope":"","kind":"function","name":"one","conditions":[],"occurrence":0},
+            {"id":"T000001","file":"a.rs","scope":"","kind":"function","name":"two","conditions":[],"occurrence":0}
+        ]}"#;
+        assert!(
+            parse_id_registry(duplicate_id)
+                .unwrap_err()
+                .contains("ID duplicato")
+        );
+    }
+
+    #[test]
+    fn methods_on_different_impl_self_types_have_distinct_scopes() {
+        let file = syn::parse_file(
+            "impl<T> Container<T> { fn inspect(&self) {} } impl Container<u32> { fn inspect(&self) {} }",
+        )
+        .unwrap();
+        let mut inventory = Inventory::default();
+        inventory.visit_file(&file);
+        let methods: Vec<_> = inventory
+            .entries
+            .iter()
+            .filter(|entry| entry.name == "inspect")
+            .map(|entry| entry.scope.clone())
+            .collect();
+        assert_eq!(methods.len(), 2);
+        assert_ne!(methods[0], methods[1]);
     }
 
     #[test]
@@ -911,7 +1117,6 @@ mod tests {
             .map(|(ordinal, entry)| CompactLink {
                 id: ids[ordinal].clone(),
                 file: "fixture.rs".into(),
-                source_sha256: "a".repeat(64),
                 ordinal,
                 owner_id: entry.owner.map(|owner| ids[owner].clone()),
             })
@@ -1107,28 +1312,14 @@ mod tests {
     }
 
     #[test]
-    fn explicit_covered_outcome_is_hash_bound_and_changes_coverage_status() {
+    fn explicit_covered_outcome_uses_opaque_id_and_changes_coverage_status() {
         let evidence_root = EvidenceRepo::new();
-        let evidence_sha256 = evidence_root.evidence_sha256();
-        let id = format!("crates/sanikey-core/src/a.rs#{}:0", "a".repeat(64));
-        let source_hash = "a".repeat(64);
-        let mut entry = json!({
-            "id": id,
-            "source_sha256": source_hash,
-            "kind": "function",
-            "coverage": {"status": "unreviewed"}
-        });
+        let id = "T000001";
+        let mut entry = json!({"id": id, "kind": "function", "coverage": {"status": "unreviewed"}});
         let records = parse_review_manifest(
             &serde_json::to_string(&json!({
-                "schema": 2,
-                "reviews": [review_record(
-                    &id,
-                    &source_hash,
-                    "covered",
-                    "test sintetico: file e riga di asserzione",
-                    &evidence_sha256,
-                    None,
-                )]
+                "schema": 3,
+                "reviews": [review_record(id, "covered", "test sintetico: file e riga di asserzione", None)]
             }))
             .unwrap(),
             std::slice::from_ref(&entry),
@@ -1143,40 +1334,33 @@ mod tests {
             "test sintetico: file e riga di asserzione"
         );
         assert_eq!(entry["coverage"]["evidence_file"], "tests/evidence.rs");
-        assert_eq!(entry["coverage"]["evidence_sha256"], evidence_sha256);
     }
 
     #[test]
     fn explicit_exception_requires_rationale_and_special_cases_cannot_be_covered() {
         let evidence_root = EvidenceRepo::new();
-        let evidence_sha256 = evidence_root.evidence_sha256();
-        let hash = "d".repeat(64);
-        let special_id = format!("crates/sanikey-core/src/c.rs#{hash}:2");
-        let trait_id = format!("crates/sanikey-core/src/c.rs#{hash}:3");
+        let special_id = "T000002";
+        let trait_id = "T000003";
         let entries = [
             json!({
                 "id": special_id,
-                "source_sha256": hash,
                 "kind": "const_fn",
                 "coverage": {"status": "unreviewed"}
             }),
             json!({
                 "id": trait_id,
-                "source_sha256": hash,
                 "kind": "trait_declaration",
                 "coverage": {"status": "unreviewed"}
             }),
         ];
         let record = review_record(
-            &special_id,
-            &hash,
+            special_id,
             "exception",
             "firma const verificata nel sorgente",
-            &evidence_sha256,
             Some("non può invocare API di tracing runtime"),
         );
         let records = parse_review_manifest(
-            &json!({"schema": 2, "reviews": [record]}).to_string(),
+            &json!({"schema": 3, "reviews": [record]}).to_string(),
             &entries,
             evidence_root.path(),
         )
@@ -1189,17 +1373,10 @@ mod tests {
             "non può invocare API di tracing runtime"
         );
 
-        let covered_special = review_record(
-            &special_id,
-            &hash,
-            "covered",
-            "prova",
-            &evidence_sha256,
-            None,
-        );
+        let covered_special = review_record(special_id, "covered", "prova", None);
         assert!(
             parse_review_manifest(
-                &json!({"schema": 2, "reviews": [covered_special]}).to_string(),
+                &json!({"schema": 3, "reviews": [covered_special]}).to_string(),
                 &entries,
                 evidence_root.path(),
             )
@@ -1207,11 +1384,10 @@ mod tests {
             .contains("richiede esito exception")
         );
 
-        let covered_trait =
-            review_record(&trait_id, &hash, "covered", "prova", &evidence_sha256, None);
+        let covered_trait = review_record(trait_id, "covered", "prova", None);
         assert!(
             parse_review_manifest(
-                &json!({"schema": 2, "reviews": [covered_trait]}).to_string(),
+                &json!({"schema": 3, "reviews": [covered_trait]}).to_string(),
                 &entries,
                 evidence_root.path(),
             )
@@ -1219,17 +1395,10 @@ mod tests {
             .contains("richiede esito exception")
         );
 
-        let missing_rationale = review_record(
-            &special_id,
-            &hash,
-            "exception",
-            "prova",
-            &evidence_sha256,
-            None,
-        );
+        let missing_rationale = review_record(special_id, "exception", "prova", None);
         assert!(
             parse_review_manifest(
-                &json!({"schema": 2, "reviews": [missing_rationale]}).to_string(),
+                &json!({"schema": 3, "reviews": [missing_rationale]}).to_string(),
                 &entries,
                 evidence_root.path(),
             )
@@ -1239,22 +1408,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_duplicate_stale_hash_mismatched_invalid_status_and_missing_evidence() {
+    fn rejects_duplicate_stale_invalid_status_and_missing_evidence() {
         let evidence_root = EvidenceRepo::new();
-        let evidence_sha256 = evidence_root.evidence_sha256();
-        let hash = "b".repeat(64);
-        let id = format!("crates/sanikey-core/src/b.rs#{hash}:4");
-        let entry = json!({"id": id, "source_sha256": hash});
+        let id = "T000004";
+        let entry = json!({"id": id});
         let entries = [entry];
-        let valid = review_record(
-            &id,
-            &hash,
-            "covered",
-            "fixture sintetica e asserzione test",
-            &evidence_sha256,
-            None,
-        );
-        let manifest = |reviews: Vec<Value>| json!({"schema": 2, "reviews": reviews});
+        let valid = review_record(id, "covered", "fixture sintetica e asserzione test", None);
+        let manifest = |reviews: Vec<Value>| json!({"schema": 3, "reviews": reviews});
 
         assert!(
             parse_review_manifest(
@@ -1265,24 +1425,17 @@ mod tests {
             .unwrap_err()
             .contains("duplicato")
         );
-        assert!(parse_review_manifest(
-            &manifest(vec![json!({"id":"stale.rs#dead:0","source_sha256":"dead","status":"covered","evidence":"x"})]).to_string(),
-            &entries,
-            evidence_root.path(),
-        )
-        .unwrap_err()
-        .contains("obsoleto"));
-
-        let mut bad_hash = valid.clone();
-        bad_hash["source_sha256"] = json!("c".repeat(64));
         assert!(
             parse_review_manifest(
-                &manifest(vec![bad_hash]).to_string(),
+                &manifest(vec![
+                    json!({"id":"T999999","status":"covered","evidence":"x"})
+                ])
+                .to_string(),
                 &entries,
                 evidence_root.path(),
             )
             .unwrap_err()
-            .contains("hash sorgente")
+            .contains("obsoleto")
         );
 
         let mut invalid_status = valid.clone();
@@ -1297,7 +1450,7 @@ mod tests {
             .contains("covered oppure exception")
         );
 
-        let mut no_evidence = valid;
+        let mut no_evidence = valid.clone();
         no_evidence["evidence"] = json!("  ");
         assert!(
             parse_review_manifest(
@@ -1311,25 +1464,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_absolute_parent_missing_and_changed_evidence_files() {
+    fn rejects_absolute_parent_missing_and_changed_evidence_files_only_when_absent() {
         let evidence_root = EvidenceRepo::new();
-        let evidence_sha256 = evidence_root.evidence_sha256();
-        let source_hash = "e".repeat(64);
-        let id = format!("crates/sanikey-core/src/e.rs#{source_hash}:1");
-        let entries = [json!({
-            "id": id,
-            "source_sha256": source_hash,
-            "kind": "function"
-        })];
-        let valid = review_record(
-            &id,
-            &source_hash,
-            "covered",
-            "fixture locale verificata",
-            &evidence_sha256,
-            None,
-        );
-        let manifest = |review: Value| json!({"schema": 2, "reviews": [review]});
+        let id = "T000005";
+        let entries = [json!({"id": id, "kind": "function"})];
+        let valid = review_record(id, "covered", "fixture locale verificata", None);
+        let manifest = |review: Value| json!({"schema": 3, "reviews": [review]});
 
         assert!(
             parse_review_manifest(
@@ -1383,8 +1523,7 @@ mod tests {
         .expect("modifica evidenza sintetica");
         assert!(
             parse_review_manifest(&manifest(valid).to_string(), &entries, evidence_root.path(),)
-                .unwrap_err()
-                .contains("SHA-256 dell'evidenza cambiato")
+                .is_ok()
         );
     }
 

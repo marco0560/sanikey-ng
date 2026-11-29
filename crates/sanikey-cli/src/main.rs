@@ -46,15 +46,29 @@ const BUILD_PATIENT_HELP: &str = "Uso: sanikey build-patient <persona> [-c|--con
 const BUILD_ALL_HELP: &str = "Uso: sanikey build-all [config.toml] [-m|--mode full|incremental|validation] [-O|--force-pdf-ocr] [-q|--no-progress] [-r|--repo-root <directory>]\n\nEsegue la pipeline di build locale per tutte le persone abilitate.\n";
 
 thread_local! {
-    static CLI_REDACTION_ARGS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static CLI_REDACTION: RefCell<Option<CliRedactionClassification>> = const { RefCell::new(None) };
 }
 
-struct CliRedactionContext(Option<Vec<String>>);
+#[derive(Clone, Default)]
+struct CliRedactionClassification {
+    secret_values: Vec<String>,
+    secret_options: Vec<String>,
+    classified_options: Vec<String>,
+    classified_assignments: Vec<String>,
+    redacted_arguments: std::collections::HashMap<String, String>,
+}
 
-/// Installs the current command arguments for nested trace redaction.
+struct CliRedactionContext(Option<CliRedactionClassification>);
+
+/// Installs the current command's classified secrets for nested trace redaction.
 impl CliRedactionContext {
+    #[cfg(test)]
     fn enter(args: &[String]) -> Self {
-        let previous = CLI_REDACTION_ARGS.with(|current| current.replace(Some(args.to_vec())));
+        Self::enter_classification(classify_cli_secrets(args))
+    }
+
+    fn enter_classification(classification: CliRedactionClassification) -> Self {
+        let previous = CLI_REDACTION.with(|current| current.replace(Some(classification)));
         Self(previous)
     }
 }
@@ -62,7 +76,7 @@ impl CliRedactionContext {
 /// Restores the previous redaction context when the command exits or unwinds.
 impl Drop for CliRedactionContext {
     fn drop(&mut self) {
-        CLI_REDACTION_ARGS.with(|current| {
+        CLI_REDACTION.with(|current| {
             current.replace(self.0.take());
         });
     }
@@ -423,16 +437,21 @@ fn execute_command(
     args: &[String],
     report_progress_notice: &mut impl FnMut(&str),
 ) -> CommandResult {
+    let mut classified_arguments = None;
     let trace = trace_current(Component::Cli, "cli::execute_command", || {
+        let (redacted_args, classification) = classify_cli_arguments(args);
+        classified_arguments = Some(classification);
         vec![
-            TraceField::new("args", TraceValue::data(redact_cli_arguments(args))),
+            TraceField::new("args", TraceValue::data(redacted_args)),
             TraceField::new(
                 "report_progress_notice",
                 TraceValue::Omitted(TraceOmission::UnsupportedType),
             ),
         ]
     });
-    let _redaction_context = trace.as_ref().map(|_| CliRedactionContext::enter(args));
+    let _redaction_context = trace.as_ref().map(|_| {
+        CliRedactionContext::enter_classification(classified_arguments.unwrap_or_default())
+    });
     let result = match args {
         [] => CommandResult::success(format!("{HELP}{EXTRA_COMMAND_HELP}"), String::new()),
         [flag] if flag == "--help" || flag == "-h" => {
@@ -524,6 +543,33 @@ fn trace_cli_call<T>(
 
 /// Redacts recognized secret assignments and option values from CLI arguments.
 pub(crate) fn redact_cli_arguments(args: &[String]) -> Vec<String> {
+    CLI_REDACTION.with(|current| {
+        let mut active = current.borrow_mut();
+        match active.as_mut() {
+            Some(classification) => {
+                classify_additional_cli_arguments(args, classification);
+                redact_cli_arguments_with_classification(args, classification)
+            }
+            None => {
+                let classification = classify_cli_secrets(args);
+                redact_cli_arguments_with_classification(args, &classification)
+            }
+        }
+    })
+}
+
+fn classify_cli_arguments(args: &[String]) -> (Vec<String>, CliRedactionClassification) {
+    let classification = classify_cli_secrets(args);
+    (
+        redact_cli_arguments_with_classification(args, &classification),
+        classification,
+    )
+}
+
+fn redact_cli_arguments_with_classification(
+    args: &[String],
+    classification: &CliRedactionClassification,
+) -> Vec<String> {
     let mut redacted = Vec::with_capacity(args.len());
     let mut redact_next_value = false;
     for argument in args {
@@ -531,38 +577,115 @@ pub(crate) fn redact_cli_arguments(args: &[String]) -> Vec<String> {
             redacted.push("[secret_omitted]".to_owned());
             continue;
         }
-        let probe = format!("{argument}=synthetic");
-        redact_next_value = !argument.contains(['=', ':'])
-            && argument.starts_with('-')
-            && redact_secret_assignments(&probe).contains("[secret_omitted]");
-        redacted.push(redact_secret_assignments(argument));
+        redact_next_value = classification
+            .secret_options
+            .iter()
+            .any(|option| option == argument);
+        let preclassified = classification
+            .redacted_arguments
+            .get(argument)
+            .map_or(argument.as_str(), String::as_str);
+        redacted.push(redact_known_cli_secrets(
+            preclassified,
+            &classification.secret_values,
+        ));
     }
     redacted
 }
 
 /// Redacts secrets identified by the CLI arguments from a textual result.
 pub(crate) fn redact_cli_text(text: &str, args: &[String]) -> String {
-    let mut redacted = redact_secret_assignments(text);
+    CLI_REDACTION.with(|current| {
+        let mut active = current.borrow_mut();
+        match active.as_mut() {
+            Some(classification) => {
+                classify_additional_cli_arguments(args, classification);
+                redact_cli_text_with_secrets(text, &classification.secret_values)
+            }
+            None => {
+                let classification = classify_cli_secrets(args);
+                redact_cli_text_with_secrets(text, &classification.secret_values)
+            }
+        }
+    })
+}
+
+fn classify_cli_secrets(args: &[String]) -> CliRedactionClassification {
+    let mut classification = CliRedactionClassification::default();
+    classify_additional_cli_arguments(args, &mut classification);
+    classification
+}
+
+fn classify_additional_cli_arguments(
+    args: &[String],
+    classification: &mut CliRedactionClassification,
+) {
     let mut index = 0;
     while index < args.len() {
         let argument = &args[index];
-        let probe = format!("{argument}=synthetic");
-        let is_secret_option = !argument.contains(['=', ':'])
-            && argument.starts_with('-')
-            && redact_secret_assignments(&probe).contains("[secret_omitted]");
+        classification
+            .redacted_arguments
+            .entry(argument.clone())
+            .or_insert_with(|| redact_secret_assignments(argument));
+        let is_option = !argument.contains(['=', ':']) && argument.starts_with('-');
+        let known_option = is_option
+            && classification
+                .classified_options
+                .iter()
+                .any(|known| known == argument);
+        let is_secret_option = if known_option {
+            classification
+                .secret_options
+                .iter()
+                .any(|option| option == argument)
+        } else if is_option {
+            let probe = format!("{argument}=synthetic");
+            let is_secret = redact_secret_assignments(&probe).contains("[secret_omitted]");
+            classification.classified_options.push(argument.clone());
+            if is_secret {
+                classification.secret_options.push(argument.clone());
+            }
+            is_secret
+        } else {
+            false
+        };
         let secret = if is_secret_option {
             let value = args.get(index + 1).map(String::as_str);
             index += 2;
             value
         } else {
             index += 1;
-            secret_assignment_value(argument)
+            if argument.contains(['=', ':'])
+                && !classification.classified_assignments.contains(argument)
+            {
+                classification.classified_assignments.push(argument.clone());
+                secret_assignment_value(argument)
+            } else {
+                None
+            }
         };
-        if let Some(secret) = secret.filter(|secret| !secret.is_empty()) {
-            redacted = redacted.replace(secret, "[secret_omitted]");
+        if let Some(secret) = secret.filter(|secret| !secret.is_empty())
+            && !classification
+                .secret_values
+                .iter()
+                .any(|known| known == secret)
+        {
+            classification.secret_values.push(secret.to_owned());
         }
     }
-    redacted
+}
+
+fn redact_cli_text_with_secrets(text: &str, secrets: &[String]) -> String {
+    redact_known_cli_secrets(&redact_secret_assignments(text), secrets)
+}
+
+fn redact_known_cli_secrets(text: &str, secrets: &[String]) -> String {
+    secrets
+        .iter()
+        .filter(|secret| !secret.is_empty())
+        .fold(text.to_owned(), |redacted, secret| {
+            redacted.replace(secret, "[secret_omitted]")
+        })
 }
 
 fn secret_assignment_value(argument: &str) -> Option<&str> {
@@ -1293,10 +1416,10 @@ fn trace_text(value: &str) -> TraceValue {
 }
 
 fn trace_cli_text(value: &str) -> String {
-    CLI_REDACTION_ARGS.with(|current| {
-        current.borrow().as_deref().map_or_else(
+    CLI_REDACTION.with(|current| {
+        current.borrow().as_ref().map_or_else(
             || redact_secret_assignments(value),
-            |args| redact_cli_text(value, args),
+            |classification| redact_cli_text_with_secrets(value, &classification.secret_values),
         )
     })
 }
@@ -1938,6 +2061,98 @@ mod tests {
             super::redact_cli_text("errore: abc=def", &args(&["--api-key=abc=def"])),
             "errore: [secret_omitted]"
         );
+    }
+
+    #[test]
+    fn cli_scoped_secret_classification_is_reused_and_restored_when_nested() {
+        let outer_secret = "OUTER-SCOPED-SECRET-SYNTHETIC";
+        let outer_args = args(&[
+            "scan-documents",
+            "--api-key",
+            outer_secret,
+            "--patient",
+            "visible-person",
+        ]);
+        let _outer = super::CliRedactionContext::enter(&outer_args);
+
+        assert_eq!(
+            super::redact_cli_text(&format!("errore: {outer_secret}; visible-person"), &[],),
+            "errore: [secret_omitted]; visible-person"
+        );
+        assert_eq!(
+            super::redact_cli_arguments(&args(&[outer_secret, "visible-person"])),
+            ["[secret_omitted]", "visible-person"]
+        );
+
+        let inner_secret = "INNER-SCOPED-SECRET-SYNTHETIC";
+        {
+            let _inner = super::CliRedactionContext::enter(&args(&["--token", inner_secret]));
+            let redacted =
+                super::redact_cli_text(&format!("outer={outer_secret}; inner={inner_secret}"), &[]);
+            assert!(redacted.contains(outer_secret));
+            assert!(!redacted.contains(inner_secret));
+        }
+
+        let restored =
+            super::redact_cli_text(&format!("outer={outer_secret}; inner={inner_secret}"), &[]);
+        assert!(!restored.contains(outer_secret));
+        assert!(restored.contains(inner_secret));
+    }
+
+    #[test]
+    fn cli_scoped_redaction_classifies_new_options_from_each_argument_vector() {
+        let _context = super::CliRedactionContext::enter(&args(&["info"]));
+        let password = "NEW-PASSWORD-SECRET-SYNTHETIC";
+        let password_args = args(&["--password", password, "--patient", "visible-person"]);
+
+        assert_eq!(
+            super::redact_cli_arguments(&password_args),
+            [
+                "--password",
+                "[secret_omitted]",
+                "--patient",
+                "visible-person"
+            ]
+        );
+        let repeated_password = "REPEATED-PASSWORD-SECRET-SYNTHETIC";
+        assert_eq!(
+            super::redact_cli_arguments(&args(&["--password", repeated_password])),
+            ["--password", "[secret_omitted]"]
+        );
+
+        let token = "NEW-TOKEN-SECRET-SYNTHETIC";
+        let redacted = super::redact_cli_text(
+            &format!("errore: {token}; {password}; visible-person"),
+            &args(&["--token", token, "--patient", "visible-person"]),
+        );
+        assert!(!redacted.contains(token));
+        assert!(!redacted.contains(password));
+        assert!(redacted.contains("visible-person"));
+
+        super::CLI_REDACTION.with(|current| {
+            let active = current.borrow();
+            let classification = active.as_ref().expect("contesto CLI attivo");
+            assert!(
+                classification
+                    .classified_options
+                    .iter()
+                    .any(|option| option == "--password")
+            );
+            assert!(
+                classification
+                    .classified_options
+                    .iter()
+                    .any(|option| option == "--token")
+            );
+            assert_eq!(
+                classification
+                    .classified_options
+                    .iter()
+                    .filter(|option| *option == "--password")
+                    .count(),
+                1
+            );
+        });
     }
 
     #[test]

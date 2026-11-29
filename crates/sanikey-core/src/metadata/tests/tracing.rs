@@ -19,7 +19,9 @@ use crate::metadata::load::{
     load_curated_metadata_with_import_layout, observation_import_layouts_match,
 };
 use crate::metadata::trace_metadata_result;
-use crate::metadata::{load_curated_metadata, prepare_people_metadata};
+use crate::metadata::{
+    load_curated_metadata, load_curated_metadata_with_current_imports, prepare_people_metadata,
+};
 use crate::observation_imports::ObservationImportLayout;
 use crate::operation::{ErrorCode, OperationError};
 use std::fs;
@@ -70,6 +72,53 @@ api_key = "SYNTHETIC-SECRET-DO-NOT-LOG"
     assert!(log.contains("\"secret_omitted\""));
     assert!(log.contains("\"encoding\":\"utf8\""));
     assert!(log.contains(&directory.path().display().to_string()));
+}
+
+#[test]
+fn public_metadata_loaders_trace_correlated_outer_boundaries() {
+    let directory = TestDirectory::new();
+    let source_documents = directory.path().join("source-documents");
+    fs::create_dir(&source_documents).expect("directory documenti sintetica");
+    let log_directory = directory.path().join("logs");
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&log_directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+
+    let (ordinary, current) = session
+        .scoped(|| {
+            let ordinary = load_curated_metadata(directory.path())?;
+            let current =
+                load_curated_metadata_with_current_imports(directory.path(), &source_documents)?;
+            Ok::<_, crate::operation::OperationError>((ordinary, current))
+        })
+        .expect("caricamenti sintetici validi");
+    assert_eq!(ordinary, current);
+    session.finish(Component::Core).expect("chiusura sessione");
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
+        .collect::<Vec<_>>();
+    for function in [
+        "metadata::load_curated_metadata",
+        "metadata::load_curated_metadata_with_current_imports",
+        "metadata::load_curated_metadata_with_import_layout",
+    ] {
+        let entries = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect::<Vec<_>>();
+        assert!(!entries.is_empty(), "ingresso span mancante: {function}");
+        for entry in entries {
+            assert!(
+                records.iter().any(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                }),
+                "uscita correlata mancante: {function}"
+            );
+        }
+    }
 }
 
 #[test]

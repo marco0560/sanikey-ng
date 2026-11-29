@@ -16,7 +16,8 @@ use super::{mirror_validated_txt_image_on_linux_volume, source_directory_bytes};
 use super::{
     CopyMode, UsbCopyStrategy, absolute_path, empty_result, ensure_target_disjoint_from_config,
     mirror_directory, mirror_directory_with_strategy, mirror_validated_txt_image, normalize,
-    reject_symlink_image_root, resolve_path, trace_error, trace_usb_copy_value, usb_error,
+    paths_overlap, reject_symlink_image_root, resolve_path, rsync_executable, trace_error,
+    trace_usb_copy_value, usb_error,
 };
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
@@ -1613,6 +1614,52 @@ fn config_protected_target_and_symlink_alias_are_rejected_without_writes() {
         fs::read(source.join("source.txt")).unwrap(),
         b"source sentinel"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn synthetic_trace_records_rsync_discovery_and_private_target_checks() {
+    use crate::logging::{Component, Level, Session};
+
+    let temp = TestDirectory::new();
+    let source = temp.0.join("private-source-image");
+    fs::create_dir_all(&source).expect("sorgente sintetica");
+    let mut patient = person(&temp.0);
+    patient.id = "SYNTHETIC-PRIVATE-PERSON-ID".to_owned();
+    patient.display_name = "api_key=synthetic-usb-config-secret".to_owned();
+    fs::create_dir_all(&patient.metadata_directory).expect("metadati sintetici");
+    let mut config = accounts_config(&patient);
+    config.path = temp.0.join("private-config/accounts.toml");
+    let safe_target = temp.0.join("usb-target");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("trace-private-target-checks"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let (rsync, overlap, safe, protected) = session.scoped(|| {
+        (
+            rsync_executable(),
+            paths_overlap(&safe_target, &patient.metadata_directory),
+            ensure_target_disjoint_from_config(&config, &source, &safe_target),
+            ensure_target_disjoint_from_config(&config, &source, &patient.metadata_directory),
+        )
+    });
+    assert!(rsync.is_none_or(|path| path.is_absolute()));
+    assert!(!overlap);
+    assert!(safe.is_ok());
+    assert!(protected.is_err());
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(log.contains("usb_copy::rsync_executable"));
+    assert!(log.contains("usb_copy::paths_overlap"));
+    assert!(log.contains("usb_copy::ensure_target_disjoint_from_config"));
+    assert!(log.contains("SYNTHETIC-PRIVATE-PERSON-ID"));
+    assert!(log.contains("private-source-image"));
+    assert!(log.contains("secret_omitted"));
+    assert!(!log.contains("synthetic-usb-config-secret"));
 }
 
 #[cfg(target_os = "linux")]

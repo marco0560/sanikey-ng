@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 const PINNED_TOOLCHAIN: &str = "1.99.1";
-const HELP: &str = "Uso: cargo xtask <comando>\n\nComandi disponibili:\n  check             Esegue il gate locale completo\n  compare           Confronta originali, SQLite, JSON, testo o frontend\n  log-inventory     Elenca funzioni e chiusure Rust per la diagnostica\n  verify-toolchain  Verifica la toolchain Rust fissata\n";
+const HELP: &str = "Uso: cargo xtask <comando>\n\nComandi disponibili:\n  check                 Esegue il gate locale completo\n  compare               Confronta originali, SQLite, JSON, testo o frontend\n  log-inventory         Elenca funzioni e chiusure Rust per la diagnostica\n  log-inventory-raw     Elenca le chiavi strutturali e gli ID esistenti per il registro\n  verify-toolchain      Verifica la toolchain Rust fissata\n";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -39,6 +39,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("xtask: inventario non riuscito: {message}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("log-inventory-raw") if args.next().is_none() => match log_inventory::run_raw() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("xtask: inventario raw non riuscito: {message}");
                 ExitCode::FAILURE
             }
         },

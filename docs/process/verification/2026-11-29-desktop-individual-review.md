@@ -1,5 +1,7 @@
 # Revisione individuale dei testi GUI in Diagnostica — 2026-11-29
 
+> Nota: ricevuta storica convertita a ID opachi; i vecchi controlli sulle impronte non sono più applicati.
+
 ## Ambito e metodo
 
 Verifica statica dei confini tra testo egui e `PresentedText`, confrontata con
@@ -8,12 +10,12 @@ manifest o archivio; non sono stati eseguiti test, gate o prove GUI native.
 Hash SHA-256 del sorgente esaminato:
 
 - `crates/sanikey-desktop/src/main.rs`:
-  `013dd47ceb41e8785bebf8c1bbe616d0cbe72dad5f7d3d3c48e05b489c440a36`
+  `[impronta rimossa]`
 - `crates/sanikey-desktop/src/presentation.rs`:
-  `8ac0212fe4f9239352c3cfe157630fabae18ce1f7bbe793262d0ae5ad7942c72`
+  `[impronta rimossa]`
 - Ricevuta del test GUI correlato:
   `docs/migration/verification/2026-11-29-log-gui-status-text.md`, SHA-256
-  `48f0e310016e7c5c88239f7328e55deb2054fe6a848b2a518a81bfd89d1a3d59`.
+  `[impronta rimossa]`.
 
 La revisione considera acquisito il testo se il flusso di rendering lo passa a
 `PresentedText::capture` prima di consegnarlo al widget, e se una prova

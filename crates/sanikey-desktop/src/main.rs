@@ -854,20 +854,44 @@ impl Default for DesktopApp {
 /// Gestisce il profilo di sessione e gli eventi di preflight e build.
 impl DesktopApp {
     fn set_status_with_trace_projection(&mut self, display: String, projection: TraceValue) {
+        let trace = trace_current(
+            Component::Desktop,
+            "desktop::DesktopApp::set_status_with_trace_projection",
+            || vec![TraceField::new("display", projection.clone())],
+        );
         self.status = display.clone();
         self.status_trace = Some(ClassifiedStatus {
             display,
             trace_projection: projection.to_json(),
         });
+        if let Some(trace) = trace {
+            let _ = trace.finish(self.trace_status_text());
+        }
     }
 
     fn invalidate_status_trace_if_changed(&mut self) {
+        let trace = trace_current(
+            Component::Desktop,
+            "desktop::DesktopApp::invalidate_status_trace_if_changed",
+            || {
+                vec![
+                    TraceField::new("status", self.trace_status_text()),
+                    TraceField::new(
+                        "projection_present",
+                        TraceValue::data(self.status_trace.is_some()),
+                    ),
+                ]
+            },
+        );
         if self
             .status_trace
             .as_ref()
             .is_some_and(|trace| trace.display != self.status)
         {
             self.status_trace = None;
+        }
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::data(self.status_trace.is_some()));
         }
     }
 
@@ -1230,12 +1254,22 @@ impl DesktopApp {
         medication_index: usize,
         decision: AifaDecision,
     ) {
+        trace_desktop_call!("desktop::DesktopApp::start_aifa_decision", fields [
+            "person_index" => TraceValue::data(person_index),
+            "medication_index" => TraceValue::data(medication_index),
+            "decision_kind" => TraceValue::data(match &decision { AifaDecision::Confirm(_) => "confirm", AifaDecision::MarkNotApplicable => "mark_not_applicable" }),
+            "candidate" => match &decision {
+                AifaDecision::Confirm(candidate) => trace_aifa_candidate(candidate),
+                AifaDecision::MarkNotApplicable => TraceValue::data(()),
+            },
+        ], || {
         self.start_aifa_decision_with_probe(
             person_index,
             medication_index,
             decision,
             probe_leaflet_documents,
-        );
+        )
+        })
     }
 
     fn start_aifa_candidate_confirmation(
@@ -1244,12 +1278,18 @@ impl DesktopApp {
         medication_index: usize,
         candidate: Box<AifaCandidate>,
     ) {
+        trace_desktop_call!("desktop::DesktopApp::start_aifa_candidate_confirmation", fields [
+            "person_index" => TraceValue::data(person_index),
+            "medication_index" => TraceValue::data(medication_index),
+            "candidate" => trace_aifa_candidate(&candidate),
+        ], || {
         self.start_aifa_candidate_confirmation_with_probe(
             person_index,
             medication_index,
             candidate,
             probe_leaflet_documents,
-        );
+        )
+        })
     }
 
     fn start_aifa_candidate_confirmation_with_probe(
@@ -1259,6 +1299,12 @@ impl DesktopApp {
         candidate: Box<AifaCandidate>,
         probe: impl FnOnce(&MedicationLeaflet) -> Vec<LeafletDownloadFailure> + Send + 'static,
     ) {
+        trace_desktop_call!("desktop::DesktopApp::start_aifa_candidate_confirmation_with_probe", fields [
+            "person_index" => TraceValue::data(person_index),
+            "medication_index" => TraceValue::data(medication_index),
+            "candidate" => trace_aifa_candidate(&candidate),
+            "probe_callback" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        ], || {
         record_ui_action(
             self.log_session.as_ref(),
             &mut self.log_failure,
@@ -1275,6 +1321,7 @@ impl DesktopApp {
             AifaDecision::Confirm(candidate),
             probe,
         );
+        })
     }
 
     fn start_aifa_decision_with_probe(
@@ -1284,11 +1331,15 @@ impl DesktopApp {
         decision: AifaDecision,
         probe: impl FnOnce(&MedicationLeaflet) -> Vec<LeafletDownloadFailure> + Send + 'static,
     ) {
-        trace_desktop_call!("desktop::DesktopApp::start_aifa_decision", fields [
+        trace_desktop_call!("desktop::DesktopApp::start_aifa_decision_with_probe", fields [
             "person_index" => TraceValue::data(person_index),
             "medication_index" => TraceValue::data(medication_index),
             "decision_kind" => TraceValue::data(match &decision { AifaDecision::Confirm(_) => "confirm", AifaDecision::MarkNotApplicable => "mark_not_applicable" }),
-            "candidate_details" => TraceValue::data("captured by PresentedText"),
+            "candidate" => match &decision {
+                AifaDecision::Confirm(candidate) => trace_aifa_candidate(candidate),
+                AifaDecision::MarkNotApplicable => TraceValue::data(()),
+            },
+            "probe_callback" => TraceValue::Omitted(TraceOmission::UnsupportedType),
         ], || {
         let Some(people) = self.aifa_people.as_ref() else {
             return;
@@ -1404,6 +1455,11 @@ impl DesktopApp {
 
     #[cfg(target_os = "linux")]
     fn choose_usb_target_with_picker(&mut self, picker: impl FnOnce() -> Option<PathBuf>) {
+        trace_desktop_call!("desktop::DesktopApp::choose_usb_target_with_picker", fields [
+            "target_selected_before_call" => TraceValue::data(self.usb_target.is_some()),
+            "picker_callback" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+            "native_dialog" => trace_egui_boundary(),
+        ], || {
         record_ui_action(
             self.log_session.as_ref(),
             &mut self.log_failure,
@@ -1435,6 +1491,7 @@ impl DesktopApp {
         self.usb_volume = None;
         self.confirm_usb_target = false;
         self.usb_copy = None;
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -1785,6 +1842,12 @@ impl DesktopApp {
     }
 
     fn begin_shutdown(&mut self) {
+        trace_desktop_call!("desktop::DesktopApp::begin_shutdown", fields [
+            "already_requested" => TraceValue::data(self.shutdown_requested_at.is_some()),
+            "worker_active" => TraceValue::data(self.worker_handle.is_some()),
+            "cancellation_available" => TraceValue::data(self.cancellation.is_some()),
+            "log_active" => TraceValue::data(self.log_session.is_some()),
+        ], || {
         if self.shutdown_requested_at.is_some() {
             return;
         }
@@ -1800,9 +1863,16 @@ impl DesktopApp {
         self.status =
             "Chiusura in attesa: annullamento richiesto al worker; attendo il completamento."
                 .to_owned();
+        })
     }
 
     fn force_incomplete_shutdown(&mut self, context: &egui::Context) {
+        trace_desktop_call!("desktop::DesktopApp::force_incomplete_shutdown", fields [
+            "native_window" => trace_egui_boundary(),
+            "marker_write_failed" => TraceValue::data(self.shutdown_marker_write_failed),
+            "worker_active" => TraceValue::data(self.worker_handle.is_some()),
+            "log_active" => TraceValue::data(self.log_session.is_some()),
+        ], || {
         if self.shutdown_marker_write_failed {
             self.shutdown_incomplete = true;
             self.status = "Chiusura autorizzata senza aggiornamento completo del log.".to_owned();
@@ -1827,6 +1897,7 @@ impl DesktopApp {
         });
         self.status = "Chiusura forzata; l'operazione attiva potrebbe non aver completato i propri artefatti.".to_owned();
         context.send_viewport_cmd(egui::ViewportCommand::Close);
+        })
     }
 }
 
@@ -1959,7 +2030,7 @@ impl AifaCandidateCategory {
 fn candidates_for_review(
     search: &AifaCandidateSearch,
 ) -> impl Iterator<Item = (AifaCandidateCategory, usize, &AifaCandidate)> {
-    trace_desktop_call!("desktop::candidates_for_review", fields ["search" => trace_desktop_debug(search)], || {
+    trace_desktop_call!("desktop::candidates_for_review", fields ["search" => trace_aifa_search(search)], || {
         search
             .exact
             .iter()
@@ -1979,8 +2050,26 @@ fn selected_aifa_candidate(
     search: &AifaCandidateSearch,
     selected_index: usize,
 ) -> Option<&AifaCandidate> {
-    candidates_for_review(search)
-        .find_map(|(_, index, candidate)| (index == selected_index).then_some(candidate))
+    trace_desktop_call!("desktop::selected_aifa_candidate", fields [
+        "search" => trace_aifa_search(search),
+        "selected_index" => TraceValue::data(selected_index),
+        "exact_count" => TraceValue::data(search.exact.len()),
+        "review_count" => TraceValue::data(search.review.len()),
+    ], output |result: &Option<&AifaCandidate>| TraceValue::record(&[
+        TraceField::new("selected", TraceValue::data(result.is_some())),
+        TraceField::new("candidate", result.map_or_else(
+            || TraceValue::data(()),
+            trace_aifa_candidate,
+        )),
+    ]), || {
+    if selected_index < search.exact.len() {
+        search.exact.get(selected_index)
+    } else {
+        search
+            .review
+            .get(selected_index.saturating_sub(search.exact.len()))
+    }
+    })
 }
 
 fn show_aifa_candidate(
@@ -2368,6 +2457,14 @@ fn choose_folder_with_picker(
     control: DisplayControl,
     picker: &mut impl FnMut() -> Option<PathBuf>,
 ) {
+    trace_desktop_call!("desktop::choose_folder_with_picker", fields [
+        "ui" => trace_egui_boundary(),
+        "control" => trace_desktop_debug(&control),
+        "label_text" => TraceValue::data("captured by PresentedText"),
+        "private_path" => trace_desktop_path(path),
+        "native_dialog" => trace_egui_boundary(),
+        "picker_callback" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+    ], || {
     let label_text = PresentedText::new(label_text, Classification::Public);
     let label =
         ui.label(label_text.capture(session, log_failure, control.with_part(DisplayPart::Label)));
@@ -2402,6 +2499,7 @@ fn choose_folder_with_picker(
         }
     });
     PresentedText::new(&text, Classification::Private).capture(session, log_failure, control);
+    })
 }
 
 fn add_responsive_path_edit(
@@ -5362,6 +5460,132 @@ mod tests {
         assert!(contents.contains("secret_omitted"));
         assert!(!contents.contains("synthetic-view-secret"));
         assert!(!contents.contains("\"outcome\":\"unfinished\""));
+    }
+
+    #[test]
+    fn trace_session_covers_aifa_picker_selection_and_shutdown_boundaries() {
+        use sanikey_core::logging::{Component, Level, Session};
+
+        let directory = TestDirectory::new();
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory.0, Component::Desktop, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let candidate = AifaCandidate {
+            title: "CANDIDATE-PRIVATE-SYNTHETIC".into(),
+            codice_sis: "123".into(),
+            aic6: "456".into(),
+            active_ingredients: Vec::new(),
+            form: None,
+            strength: None,
+            company: Some("api_key=SECRET-AIFA-SYNTHETIC".into()),
+            atc: Vec::new(),
+            routes: Vec::new(),
+            packages: Vec::new(),
+            mismatches: Vec::new(),
+        };
+        let search = AifaCandidateSearch {
+            exact: vec![candidate.clone()],
+            ..AifaCandidateSearch::default()
+        };
+        let mut app = DesktopApp {
+            log_session: Some(session.clone()),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+
+        session.scoped(|| {
+            app.set_status_with_trace_projection(
+                "stato-sintetico".into(),
+                super::TraceValue::data("stato-sintetico"),
+            );
+            app.invalidate_status_trace_if_changed();
+            assert!(selected_aifa_candidate(&search, 0).is_some());
+            app.start_aifa_decision(0, 0, AifaDecision::MarkNotApplicable);
+            app.start_aifa_candidate_confirmation(0, 0, Box::new(candidate.clone()));
+            app.start_aifa_candidate_confirmation_with_probe(0, 0, Box::new(candidate), |_| {
+                Vec::new()
+            });
+            #[cfg(target_os = "linux")]
+            app.choose_usb_target_with_picker(|| None);
+            #[cfg(target_os = "linux")]
+            assert_eq!(
+                DesktopApp::invoke_usb_target_picker(|| {
+                    Some(PathBuf::from(
+                        "/synthetic/target/api_key=SECRET-PICKER-SYNTHETIC",
+                    ))
+                }),
+                Some(PathBuf::from(
+                    "/synthetic/target/api_key=SECRET-PICKER-SYNTHETIC",
+                ))
+            );
+
+            let mut displayed_path = PathBuf::from("/synthetic/folder");
+            let mut log_failure = false;
+            let mut picker = || None;
+            let mut render = |ui: &mut egui::Ui| {
+                choose_folder_with_picker(
+                    ui,
+                    "Documenti sintetici",
+                    &mut displayed_path,
+                    Some(&session),
+                    &mut log_failure,
+                    DisplayControl::new("synthetic_folder"),
+                    &mut picker,
+                );
+            };
+            click_ui_button(&context, "Scegli…", &mut render);
+            assert!(!log_failure);
+            app.begin_shutdown();
+            app.force_incomplete_shutdown(&context);
+        });
+
+        drop(app);
+        drop(session);
+        let log = fs::read_to_string(path).expect("log Trace sintetico");
+        let records = log
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
+            .collect::<Vec<_>>();
+        for function in [
+            "desktop::DesktopApp::set_status_with_trace_projection",
+            "desktop::DesktopApp::invalidate_status_trace_if_changed",
+            "desktop::selected_aifa_candidate",
+            "desktop::DesktopApp::start_aifa_decision",
+            "desktop::DesktopApp::start_aifa_decision_with_probe",
+            "desktop::DesktopApp::start_aifa_candidate_confirmation",
+            "desktop::DesktopApp::start_aifa_candidate_confirmation_with_probe",
+            "desktop::choose_folder_with_picker",
+            "desktop::DesktopApp::begin_shutdown",
+            "desktop::DesktopApp::force_incomplete_shutdown",
+        ] {
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .unwrap_or_else(|| panic!("ingresso span mancante: {function}"));
+            assert!(
+                records.iter().any(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                }),
+                "uscita correlata mancante: {function}"
+            );
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let function = "desktop::DesktopApp::choose_usb_target_with_picker";
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .expect("ingresso span picker USB");
+            assert!(records.iter().any(|record| {
+                record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+            }));
+        }
+        assert!(log.contains("\"kind\":\"omitted\""));
+        assert!(log.contains("\"reason\":\"external_component\""));
+        assert!(log.contains("CANDIDATE-PRIVATE-SYNTHETIC"));
+        assert!(log.contains("secret_omitted"));
+        assert!(!log.contains("SECRET-AIFA-SYNTHETIC"));
+        assert!(!log.contains("SECRET-PICKER-SYNTHETIC"));
     }
 
     #[test]

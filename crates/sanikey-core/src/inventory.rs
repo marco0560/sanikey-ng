@@ -67,10 +67,12 @@ fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
     )
 }
 
+/// Projects inventory results into classified trace values.
 trait TraceInventoryReturn {
     fn trace_projection(&self) -> Value;
 }
 
+/// Projects successful results and classified operation errors.
 impl<T: std::fmt::Debug> TraceInventoryReturn for Result<T, OperationError> {
     fn trace_projection(&self) -> Value {
         trace_operation_result(self)
@@ -98,18 +100,21 @@ fn trace_operation_error(error: &OperationError) -> Value {
     })
 }
 
+/// Projects grouped inventory documents.
 impl TraceInventoryReturn for BTreeMap<String, Vec<DocumentRecord>> {
     fn trace_projection(&self) -> Value {
         trace_debug_return(self)
     }
 }
 
+/// Projects an inventory error without exposing identified secrets.
 impl TraceInventoryReturn for OperationError {
     fn trace_projection(&self) -> Value {
         trace_operation_error(self)
     }
 }
 
+/// Projects a boolean inventory decision.
 impl TraceInventoryReturn for bool {
     fn trace_projection(&self) -> Value {
         trace_debug_return(self)

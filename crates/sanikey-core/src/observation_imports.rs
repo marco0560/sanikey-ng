@@ -1,8 +1,8 @@
 //! Import tabellare delle osservazioni longitudinali.
 
 use crate::logging::{
-    Component, TraceField, TraceValue, trace_current, trace_sensitive_text, trace_toml_table,
-    trace_toml_value,
+    Component, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    trace_sensitive_text, trace_toml_table, trace_toml_value,
 };
 use crate::metadata::{ObservationPoint, ObservationSeries};
 use crate::operation::{ErrorCode, OperationError};
@@ -108,7 +108,8 @@ fn trace_error_message_from_cell(
     if !trace_contains_secret(&source_projection.to_json()) {
         return trace_sensitive_text(message);
     }
-    let Some(secret_text) = cell_text(source_cell).filter(|value| !value.is_empty()) else {
+    let Some(secret_text) = cell_text(source_cell, source_column).filter(|value| !value.is_empty())
+    else {
         return TraceValue::Secret;
     };
     let mut parts = Vec::new();
@@ -249,7 +250,9 @@ fn trace_omission(reason: &'static str) -> TraceValue {
 fn trace_cell(field: &str, cell: Option<&Cell>) -> TraceValue {
     let value = match cell {
         None | Some(Cell::Empty) => Value::String(String::new()),
-        Some(Cell::Text(value) | Cell::Date(value)) => Value::String(value.clone()),
+        Some(Cell::Text(value) | Cell::Date(value)) => {
+            Value::String(redact_secret_assignments(value))
+        }
         Some(Cell::Number(value)) => Value::Float(*value),
         Some(Cell::Boolean(value)) => Value::Boolean(*value),
     };
@@ -265,6 +268,29 @@ fn trace_source_value(source_column: Option<&str>, cell: Option<&Cell>) -> Trace
         (None, _) => trace_unmapped_cells_omission(),
         (Some(_), None) => TraceValue::data(serde_json::Value::Null),
     }
+}
+
+fn trace_source_value_classified(
+    source_column: Option<&str>,
+    cell: Option<&Cell>,
+    column_is_secret: Option<bool>,
+) -> TraceValue {
+    let (Some(column), Some(column_is_secret)) = (source_column, column_is_secret) else {
+        return trace_unmapped_cells_omission();
+    };
+    TraceValue::record(&[
+        TraceField::new("source_column", trace_sensitive_text(column)),
+        TraceField::new(
+            "value",
+            if cell.is_none() {
+                TraceValue::data(serde_json::Value::Null)
+            } else if column_is_secret {
+                TraceValue::Secret
+            } else {
+                trace_cell("value", cell)
+            },
+        ),
+    ])
 }
 
 fn trace_contains_secret(value: &serde_json::Value) -> bool {
@@ -632,32 +658,44 @@ fn manifest_source_references(
     root: &Table,
     manifest_path: &Path,
 ) -> Result<Vec<String>, OperationError> {
-    let mut references = Vec::new();
-    for (index, source_value) in array(root, "source", manifest_path)?.iter().enumerate() {
-        let source = table(source_value, manifest_path, "source", index)?;
-        let source_path = required_string(source, "path", manifest_path, index)?;
-        let default_reference =
-            optional_string(source, "source_reference", manifest_path)?.unwrap_or(source_path);
-        match source.get("extract") {
-            None => references.push(default_reference),
-            Some(Value::Array(extracts)) => {
-                for extract in extracts {
-                    let extract = table(extract, manifest_path, "source.extract", index)?;
-                    references.push(
-                        optional_string(extract, "source_reference", manifest_path)?
-                            .unwrap_or_else(|| default_reference.clone()),
-                    );
+    trace_observation_call(
+        "observation_imports::manifest_source_references",
+        || {
+            vec![
+                TraceField::new("root", trace_toml_table(root)),
+                TraceField::new("manifest_path", TraceValue::path(manifest_path)),
+            ]
+        },
+        || {
+            let mut references = Vec::new();
+            for (index, source_value) in array(root, "source", manifest_path)?.iter().enumerate() {
+                let source = table(source_value, manifest_path, "source", index)?;
+                let source_path = required_string(source, "path", manifest_path, index)?;
+                let default_reference = optional_string(source, "source_reference", manifest_path)?
+                    .unwrap_or(source_path);
+                match source.get("extract") {
+                    None => references.push(default_reference),
+                    Some(Value::Array(extracts)) => {
+                        for extract in extracts {
+                            let extract = table(extract, manifest_path, "source.extract", index)?;
+                            references.push(
+                                optional_string(extract, "source_reference", manifest_path)?
+                                    .unwrap_or_else(|| default_reference.clone()),
+                            );
+                        }
+                    }
+                    Some(_) => {
+                        return Err(config_error(format!(
+                            "{}: source {index} campo extract deve essere un array",
+                            manifest_path.display()
+                        )));
+                    }
                 }
             }
-            Some(_) => {
-                return Err(config_error(format!(
-                    "{}: source {index} campo extract deve essere un array",
-                    manifest_path.display()
-                )));
-            }
-        }
-    }
-    Ok(references)
+            Ok(references)
+        },
+        trace_operation_result,
+    )
 }
 
 pub(crate) fn current_observation_import_layout(
@@ -1252,68 +1290,113 @@ fn worksheet_rows_with_absolute_coordinates(
     end: Option<(u32, u32)>,
     rows: Vec<Vec<Cell>>,
 ) -> Result<Vec<Vec<Cell>>, OperationError> {
-    let (Some((start_row, start_column)), Some((end_row, end_column))) = (start, end) else {
-        if start.is_none() && end.is_none() && rows.is_empty() {
-            return Ok(rows);
-        }
-        return Err(config_error("coordinate worksheet incoerenti"));
-    };
-    if start_row > end_row || start_column > end_column {
-        return Err(config_error("coordinate worksheet incoerenti"));
-    }
+    let rows = std::cell::RefCell::new(Some(rows));
+    trace_observation_call(
+        "observation_imports::worksheet_rows_with_absolute_coordinates",
+        || {
+            let rows = rows.borrow();
+            let rows = rows
+                .as_ref()
+                .expect("righe disponibili prima della lettura");
+            vec![
+                TraceField::new("start", TraceValue::data(serde_json::json!(start))),
+                TraceField::new("end", TraceValue::data(serde_json::json!(end))),
+                TraceField::new("row_count", TraceValue::data(rows.len() as u64)),
+                TraceField::new(
+                    "row_lengths",
+                    TraceValue::data(rows.iter().map(Vec::len).collect::<Vec<_>>()),
+                ),
+                TraceField::new(
+                    "cell_values",
+                    trace_omission("source_column_provenance_unavailable"),
+                ),
+            ]
+        },
+        || {
+            let rows = rows
+                .borrow_mut()
+                .take()
+                .expect("righe disponibili per la ricostruzione");
+            let (Some((start_row, start_column)), Some((end_row, end_column))) = (start, end)
+            else {
+                if start.is_none() && end.is_none() && rows.is_empty() {
+                    return Ok(rows);
+                }
+                return Err(config_error("coordinate worksheet incoerenti"));
+            };
+            if start_row > end_row || start_column > end_column {
+                return Err(config_error("coordinate worksheet incoerenti"));
+            }
 
-    let row_extent = end_row
-        .checked_sub(start_row)
-        .and_then(|extent| extent.checked_add(1))
-        .ok_or_else(|| config_error("altezza worksheet non rappresentabile"))?;
-    let column_extent = end_column
-        .checked_sub(start_column)
-        .and_then(|extent| extent.checked_add(1))
-        .ok_or_else(|| config_error("larghezza worksheet non rappresentabile"))?;
-    let row_count = usize::try_from(row_extent)
-        .map_err(|_| config_error("altezza worksheet non rappresentabile"))?;
-    let column_count = usize::try_from(column_extent)
-        .map_err(|_| config_error("larghezza worksheet non rappresentabile"))?;
-    let total_rows = usize::try_from(
-        end_row
-            .checked_add(1)
-            .ok_or_else(|| config_error("indice riga worksheet non rappresentabile"))?,
-    )
-    .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
-    let total_columns = usize::try_from(
-        end_column
-            .checked_add(1)
-            .ok_or_else(|| config_error("indice colonna worksheet non rappresentabile"))?,
-    )
-    .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
-    total_rows
-        .checked_mul(total_columns)
-        .ok_or_else(|| config_error("dimensione worksheet non rappresentabile"))?;
-    if rows.len() != row_count || rows.iter().any(|row| row.len() != column_count) {
-        return Err(config_error(
-            "dimensioni worksheet incoerenti con le coordinate",
-        ));
-    }
+            let row_extent = end_row
+                .checked_sub(start_row)
+                .and_then(|extent| extent.checked_add(1))
+                .ok_or_else(|| config_error("altezza worksheet non rappresentabile"))?;
+            let column_extent = end_column
+                .checked_sub(start_column)
+                .and_then(|extent| extent.checked_add(1))
+                .ok_or_else(|| config_error("larghezza worksheet non rappresentabile"))?;
+            let row_count = usize::try_from(row_extent)
+                .map_err(|_| config_error("altezza worksheet non rappresentabile"))?;
+            let column_count = usize::try_from(column_extent)
+                .map_err(|_| config_error("larghezza worksheet non rappresentabile"))?;
+            let total_rows = usize::try_from(
+                end_row
+                    .checked_add(1)
+                    .ok_or_else(|| config_error("indice riga worksheet non rappresentabile"))?,
+            )
+            .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
+            let total_columns = usize::try_from(
+                end_column
+                    .checked_add(1)
+                    .ok_or_else(|| config_error("indice colonna worksheet non rappresentabile"))?,
+            )
+            .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
+            total_rows
+                .checked_mul(total_columns)
+                .ok_or_else(|| config_error("dimensione worksheet non rappresentabile"))?;
+            if rows.len() != row_count || rows.iter().any(|row| row.len() != column_count) {
+                return Err(config_error(
+                    "dimensioni worksheet incoerenti con le coordinate",
+                ));
+            }
 
-    let start_row = usize::try_from(start_row)
-        .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
-    let start_column = usize::try_from(start_column)
-        .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
-    let mut expanded = Vec::new();
-    expanded
-        .try_reserve_exact(total_rows)
-        .map_err(|_| config_error("memoria insufficiente per ricostruire le righe worksheet"))?;
-    expanded.extend(std::iter::repeat_with(Vec::new).take(start_row));
-    for mut row in rows {
-        let mut absolute_row = Vec::new();
-        absolute_row.try_reserve_exact(start_column).map_err(|_| {
-            config_error("memoria insufficiente per ricostruire le colonne worksheet")
-        })?;
-        absolute_row.resize(start_column, Cell::Empty);
-        absolute_row.append(&mut row);
-        expanded.push(absolute_row);
-    }
-    Ok(expanded)
+            let start_row = usize::try_from(start_row)
+                .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
+            let start_column = usize::try_from(start_column)
+                .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
+            let mut expanded = Vec::new();
+            expanded.try_reserve_exact(total_rows).map_err(|_| {
+                config_error("memoria insufficiente per ricostruire le righe worksheet")
+            })?;
+            expanded.extend(std::iter::repeat_with(Vec::new).take(start_row));
+            for mut row in rows {
+                let mut absolute_row = Vec::new();
+                absolute_row.try_reserve_exact(start_column).map_err(|_| {
+                    config_error("memoria insufficiente per ricostruire le colonne worksheet")
+                })?;
+                absolute_row.resize(start_column, Cell::Empty);
+                absolute_row.append(&mut row);
+                expanded.push(absolute_row);
+            }
+            Ok(expanded)
+        },
+        |result| match result {
+            Ok(rows) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new("row_count", TraceValue::data(rows.len() as u64)),
+                TraceField::new(
+                    "row_lengths",
+                    TraceValue::data(rows.iter().map(Vec::len).collect::<Vec<_>>()),
+                ),
+                TraceField::new(
+                    "cell_values",
+                    trace_omission("source_column_provenance_unavailable"),
+                ),
+            ]),
+            Err(error) => trace_error(error),
+        },
+    )
 }
 
 fn cell_from_calamine(value: &Data) -> Cell {
@@ -1484,7 +1567,7 @@ fn headers_from_rows(rows: &[Vec<Cell>], header_rows: &[usize]) -> Vec<String> {
                     .map(|column| {
                         let value = raw
                             .and_then(|row| row.get(column))
-                            .and_then(cell_text)
+                            .and_then(|cell| cell_text(cell, Some("header")))
                             .unwrap_or_default();
                         if !value.is_empty() {
                             previous = value;
@@ -1572,7 +1655,7 @@ fn read_repeating_matrix(
                 let header = &rows[block_start];
                 let mut dates = Vec::new();
                 for (column, cell) in header.iter().enumerate().skip(date_start.saturating_sub(1)) {
-                    let Some(day) = cell_text(cell).and_then(|value| {
+                    let Some(day) = cell_text(cell, Some("header")).and_then(|value| {
                         day_pattern
                             .captures(&value)?
                             .get(1)?
@@ -1724,7 +1807,7 @@ fn points_from_rows(
                 .or_else(|| compound.get("value").cloned());
                 let text_value = text_cell
                     .as_ref()
-                    .and_then(cell_text)
+                    .and_then(|cell| cell_text(cell, text_source))
                     .filter(|value| !value.is_empty());
                 if numeric_value.is_none()
                     && systolic.is_none()
@@ -1737,7 +1820,8 @@ fn points_from_rows(
                 let mut note_trace = Vec::new();
                 for column in &extract.note_columns {
                     if let Some(cell) = row.get(column)
-                        && let Some(value) = cell_text(cell).filter(|value| !value.is_empty())
+                        && let Some(value) =
+                            cell_text(cell, Some(column)).filter(|value| !value.is_empty())
                     {
                         if trace.is_some() {
                             note_trace.push(trace_source_value(
@@ -1750,7 +1834,8 @@ fn points_from_rows(
                 }
                 if let Some(column) = extract.columns.get("note")
                     && let Some(cell) = row.get(column)
-                    && let Some(value) = cell_text(cell).filter(|value| !value.is_empty())
+                    && let Some(value) =
+                        cell_text(cell, Some(column)).filter(|value| !value.is_empty())
                 {
                     if trace.is_some() {
                         note_trace.push(trace_source_value(
@@ -1913,7 +1998,7 @@ fn compound_values(
             };
             let Some(raw) = row
                 .get(column)
-                .and_then(cell_text)
+                .and_then(|cell| cell_text(cell, Some(column)))
                 .filter(|value| !value.is_empty())
             else {
                 return Ok(HashMap::new());
@@ -2010,14 +2095,17 @@ fn normalize_date_inner(
                         config_error_from_cell(
                             format!(
                                 "data osservazione non valida: {}",
-                                cell_text(value).unwrap_or_default()
+                                cell_text(value, source_column).unwrap_or_default()
                             ),
                             source_column,
                             value,
                         )
                     });
             }
-            let Some(text) = value.and_then(cell_text).filter(|value| !value.is_empty()) else {
+            let Some(text) = value
+                .and_then(|cell| cell_text(cell, source_column))
+                .filter(|value| !value.is_empty())
+            else {
                 return Ok((None, None));
             };
             let year = Regex::new(r"\b(19\d{2}|20\d{2})\b")
@@ -2678,10 +2766,13 @@ fn read_text(path: &Path) -> Result<String, OperationError> {
     )
 }
 
-fn cell_text(cell: &Cell) -> Option<String> {
+fn cell_text(cell: &Cell, source_column: Option<&str>) -> Option<String> {
+    let column_is_secret = std::cell::Cell::new(None);
     trace_observation_call(
         "observation_imports::cell_text",
         || {
+            let cell_value = trace_source_value(source_column, Some(cell));
+            column_is_secret.set(Some(trace_contains_secret(&cell_value.to_json())));
             vec![
                 TraceField::new(
                     "cell_type",
@@ -2693,53 +2784,114 @@ fn cell_text(cell: &Cell) -> Option<String> {
                         Cell::Boolean(_) => "boolean",
                     }),
                 ),
-                TraceField::new("cell_value", trace_unmapped_cells_omission()),
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| trace_omission("source_column_provenance_unavailable")),
+                ),
+                TraceField::new("cell_value", cell_value),
             ]
         },
         || match cell {
             Cell::Empty => None,
             Cell::Text(value) => Some(value.trim().to_owned()),
-            Cell::Number(value) => Some(python_float_text(*value)),
+            Cell::Number(value) => Some(python_float_text(
+                *value,
+                source_column,
+                column_is_secret.get(),
+            )),
             Cell::Date(value) => Some(value.clone()),
             Cell::Boolean(value) => Some(if *value { "True" } else { "False" }.to_owned()),
         },
         |result| {
+            let output = result.as_ref().map(|value| Cell::Text(value.clone()));
             TraceValue::record(&[
                 TraceField::new("has_value", TraceValue::data(result.is_some())),
-                TraceField::new("cell_value", trace_unmapped_cells_omission()),
+                TraceField::new(
+                    "value",
+                    trace_source_value_classified(
+                        source_column,
+                        output.as_ref(),
+                        column_is_secret.get(),
+                    ),
+                ),
             ])
         },
     )
 }
 
-fn python_float_text(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".to_owned();
-    }
-    if value == f64::INFINITY {
-        return "inf".to_owned();
-    }
-    if value == f64::NEG_INFINITY {
-        return "-inf".to_owned();
-    }
-    let absolute = value.abs();
-    if value != 0.0 && (absolute < 1e-4 || absolute >= 1e16) {
-        let scientific = format!("{value:e}");
-        let (mantissa, exponent) = scientific
-            .split_once('e')
-            .expect("formattazione scientifica contiene e");
-        let exponent = exponent
-            .parse::<i32>()
-            .expect("esponente scientifico valido");
-        let sign = if exponent < 0 { '-' } else { '+' };
-        return format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs());
-    }
-    let text = value.to_string();
-    if value.fract() == 0.0 {
-        format!("{text}.0")
-    } else {
-        text
-    }
+fn python_float_text(
+    value: f64,
+    source_column: Option<&str>,
+    classified_column_is_secret: Option<bool>,
+) -> String {
+    let column_is_secret = std::cell::Cell::new(classified_column_is_secret);
+    trace_observation_call(
+        "observation_imports::python_float_text",
+        || {
+            let value = Cell::Number(value);
+            let value_projection = if let Some(is_secret) = classified_column_is_secret {
+                trace_source_value_classified(source_column, Some(&value), Some(is_secret))
+            } else {
+                let projection = trace_source_value(source_column, Some(&value));
+                column_is_secret.set(Some(trace_contains_secret(&projection.to_json())));
+                projection
+            };
+            vec![
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| trace_omission("source_column_provenance_unavailable")),
+                ),
+                TraceField::new("value", value_projection),
+            ]
+        },
+        || {
+            if value.is_nan() {
+                return "nan".to_owned();
+            }
+            if value == f64::INFINITY {
+                return "inf".to_owned();
+            }
+            if value == f64::NEG_INFINITY {
+                return "-inf".to_owned();
+            }
+            let absolute = value.abs();
+            if value != 0.0 && (absolute < 1e-4 || absolute >= 1e16) {
+                let scientific = format!("{value:e}");
+                let (mantissa, exponent) = scientific
+                    .split_once('e')
+                    .expect("formattazione scientifica contiene e");
+                let exponent = exponent
+                    .parse::<i32>()
+                    .expect("esponente scientifico valido");
+                let sign = if exponent < 0 { '-' } else { '+' };
+                return format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs());
+            }
+            let text = value.to_string();
+            if value.fract() == 0.0 {
+                format!("{text}.0")
+            } else {
+                text
+            }
+        },
+        |result| {
+            let output = Cell::Text(result.clone());
+            TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new(
+                    "formatted_value",
+                    trace_source_value_classified(
+                        source_column,
+                        Some(&output),
+                        column_is_secret.get(),
+                    ),
+                ),
+            ])
+        },
+    )
 }
 fn slug(value: &str) -> String {
     trace_observation_call(

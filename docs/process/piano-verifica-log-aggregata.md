@@ -61,19 +61,33 @@ soggetto ai limiti di classificazione `cfg` descritti sopra.
   si registra il punto osservabile, la limitazione e la prova o eccezione
   motivata. Il codice interno di una dipendenza esterna non diventa coperto per
   il solo fatto di osservarne l'interfaccia.
-- L'inventario attuale usa ID `percorso#SHA256:ordinale`: l'ordinale può
-  cambiare se si inseriscono elementi precedenti nel file. Il riesame deve
-  verificare anche tipo, nome e contesto del simbolo, non solo hash e ID. La
-  vista compatta è derivata dalle voci e conserva
-  i loro identificatori e hash: non sostituisce né aggrega via le prove
-  individuali. Se cambia la sorgente, l'identità precedente non prova la nuova
-  versione e la voce richiede revisione.
+- L'inventario usa ID opachi conservati in un registro: modificare il corpo di
+  una funzione o aggiungerne un'altra non cambia automaticamente gli ID.
+  L'identificatore collega un elemento alle prove documentate, ma non dimostra
+  che le prove siano ancora sufficienti dopo una modifica pertinente: questa
+  valutazione spetta alla revisione e ai test. La vista compatta conserva gli
+  ID e non sostituisce le prove individuali.
 
 La vista aggregata è consultabile con:
 
 ```bash
 cargo xtask log-inventory | jq '.compact_view'
 ```
+
+Quando si aggiungono elementi sorgente, aggiornare il registro con
+`python3 scripts/trace_inventory_ids.py`. Il comando assegna numeri nuovi alle
+sole chiavi non ancora registrate e non riutilizza quelli precedenti. Il
+registro mantiene percorso, contesto, tipo, nome, condizioni e occorrenza;
+una rinomina o uno spostamento richiede quindi di riconciliare esplicitamente
+la chiave se si vuole conservare l'ID. Closure, macro e altre voci identiche
+nello stesso contesto sono distinte dall'ordine relativo: inserimenti o riordini
+fra tali duplicati richiedono un controllo manuale. Nessun ID certifica che un
+test sia stato eseguito o che continui a coprire il comportamento modificato.
+
+Le ricevute storiche descrivono verifiche e criteri usati nel momento in cui
+furono scritte. La migrazione ha sostituito gli identificatori precedenti; gli
+ID storici `H` non sono attribuiti automaticamente a funzioni correnti quando
+la corrispondenza non è certa. Il registro attivo usa ID `T`.
 
 Ogni gruppo indica il simbolo proprietario, gli ID delle voci e i conteggi per
 stato; le voci prive di una funzione proprietaria sono raccolte per file. I
@@ -93,7 +107,7 @@ funzione a coperta perché il modulo o il flusso ha superato una prova.
 ### 1. Preparare il riferimento
 
 1. Leggere il piano dei log multilivello, l'inventario corrente e lo stato Git.
-2. Fissare il commit e gli hash dei sorgenti inclusi nel ciclo di revisione.
+2. Annotare il commit e le eventuali modifiche locali incluse nella revisione.
    Conservare separatamente le modifiche locali non pertinenti e non includere
    dati privati o log reali.
 3. Definire il perimetro di produzione per crate e moduli, separando codice di
@@ -110,7 +124,7 @@ motivata; nessun dato sanitario o configurazione privata entra nelle prove.
 3. Segnalare separatamente macro di tracing, `const`, generazione di codice e
    confini esterni; annotare come verificare gli argomenti e i risultati
    rappresentabili senza attribuire osservabilità a codice non strumentabile.
-4. Assegnare identificatore, hash, stato, motivazione e riferimenti alle prove
+4. Assegnare identificatore, stato, motivazione e riferimenti alle prove
    per ogni voce. Non dedurre l'implementazione dalla sola presenza di una macro
    o da un grafo statico delle chiamate.
 
@@ -160,10 +174,10 @@ restano visibili.
 ### 5. Produrre e controllare la vista compatta
 
 1. Generare la vista compatta dai record individuali, mantenendo per ogni riga
-   ID, hash, modulo, stato e riferimento alle prove o alla motivazione.
+   ID, modulo, stato e riferimento alle prove o alla motivazione.
 2. Rendere distinguibili voci verificate, pendenti, escluse ed eccezioni senza
    un totale che possa essere interpretato come copertura automatica.
-3. Riconciliare ogni riga compatta con il record sorgente e rilevare ID o hash
+3. Riconciliare ogni riga compatta con il record sorgente e rilevare ID
    mancanti, duplicati e obsoleti.
 4. Definire una sola appartenenza primaria deterministica per ogni voce;
    eventuali collegamenti secondari ai flussi non devono duplicare i conteggi.
@@ -191,8 +205,8 @@ su quella piattaforma e dalla relativa evidenza; nessuna parità è dedotta.
 
 ## Validazioni del documento e delle evidenze
 
-Per ogni ciclo, verificare consistenza degli hash contro il riferimento fissato,
-completezza dei collegamenti tra record individuali, batch e vista compatta,
+Per ogni ciclo, verificare la completezza dei collegamenti tra record individuali,
+batch e vista compatta,
 assenza di segreti o dati reali, e riproducibilità dei comandi e delle fixture.
 I test del prodotto e il gate completo restano quelli richiesti dal piano
 multilivello e da `CONTRIBUTING.md`; la presente pianificazione, da sola, non li

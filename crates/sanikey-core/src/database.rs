@@ -135,16 +135,40 @@ fn trace_sqlite_result<T, E: std::fmt::Display>(result: &Result<T, E>) -> TraceV
     }
 }
 
+fn trace_sqlite_execute_result(result: &Result<usize, rusqlite::Error>) -> TraceValue {
+    match result {
+        Ok(rows_affected) => TraceValue::Data(json!({
+            "outcome": "succeeded",
+            "rows_affected": rows_affected,
+            "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+        })),
+        Err(_) => trace_sqlite_result(result),
+    }
+}
+
 fn execute_document_insert(
     connection: &Connection,
     document: &DocumentRecord,
 ) -> Result<usize, rusqlite::Error> {
+    let trace = trace_current(
+        LogComponent::Core,
+        "database::execute_document_insert",
+        || {
+            vec![
+                TraceField::new("document", trace_document(document)),
+                TraceField::new(
+                    "sqlite_connection",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
     const STATEMENT: &str = "INSERT INTO documents (
                     id, patient_id, path, title, category, kind, sha256,
                     document_date, series, origin, container_id, internal_path
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
 
-    execute_traced_sqlite(
+    let result = execute_traced_sqlite(
         "database::sqlite::insert_document",
         connection,
         STATEMENT,
@@ -194,7 +218,11 @@ fn execute_document_insert(
                     .map(|value| value.to_json()),
             ]))
         },
-    )
+    );
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_sqlite_result(&result));
+    }
+    result
 }
 
 fn execute_problem_insert(
@@ -203,7 +231,22 @@ fn execute_problem_insert(
     title: &str,
     status: &str,
 ) -> Result<usize, rusqlite::Error> {
-    execute_traced_sqlite(
+    let trace = trace_current(
+        LogComponent::Core,
+        "database::execute_problem_insert",
+        || {
+            vec![
+                TraceField::new("id", trace_sensitive_text(id)),
+                TraceField::new("title", trace_sensitive_text(title)),
+                TraceField::new("status", trace_sensitive_text(status)),
+                TraceField::new(
+                    "sqlite_connection",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
+    let result = execute_traced_sqlite(
         "database::sqlite::insert_problem",
         connection,
         "INSERT INTO problems(id, title, status) VALUES (?1, ?2, ?3)",
@@ -215,7 +258,11 @@ fn execute_problem_insert(
                 trace_sqlite_text(status),
             ]))
         },
-    )
+    );
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_sqlite_result(&result));
+    }
+    result
 }
 
 fn execute_traced_sqlite<P: Params>(
@@ -225,7 +272,29 @@ fn execute_traced_sqlite<P: Params>(
     parameters: P,
     bindings: impl FnOnce() -> TraceValue,
 ) -> Result<usize, rusqlite::Error> {
-    run_traced_sqlite_call(
+    let trace = trace_current(
+        LogComponent::Core,
+        "database::execute_traced_sqlite",
+        || {
+            vec![
+                TraceField::new("sql_operation", TraceValue::data(function)),
+                TraceField::new("statement", trace_sensitive_text(statement)),
+                TraceField::new(
+                    "parameters",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "bindings_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "sqlite_connection",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
+    let result = run_traced_sqlite_call(
         function,
         || {
             vec![
@@ -238,22 +307,12 @@ fn execute_traced_sqlite<P: Params>(
             ]
         },
         || connection.execute(statement, parameters),
-        |result| {
-            let projected = match result {
-                Ok(rows_affected) => serde_json::json!({
-                    "outcome": "succeeded",
-                    "rows_affected": rows_affected,
-                    "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-                }),
-                Err(error) => serde_json::json!({
-                    "outcome": "failed",
-                    "error": trace_sensitive_text(&error.to_string()).to_json(),
-                    "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-                }),
-            };
-            TraceValue::Data(projected)
-        },
-    )
+        trace_sqlite_execute_result,
+    );
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_sqlite_execute_result(&result));
+    }
+    result
 }
 
 fn trace_sqlite_text(value: &str) -> serde_json::Value {

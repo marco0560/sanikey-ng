@@ -1,10 +1,12 @@
 # Riconciliazione dell'inventario Trace — 2026-11-29
 
+> Nota: ricevuta storica convertita a ID opachi; i vecchi controlli sulle impronte non sono più applicati.
+
 ## Metodo
 
 L'inventario precedente conteneva 620 revisioni legate a ID con percorso,
 SHA-256 sorgente e ordinale, nel manifest che a `7aae6e285a73a2c4a5718e382459fe3c2a7acf72`
-aveva SHA-256 `a4a4f6a0c7c7cb9335505038039d3f734cb702969f61db172f35517e76dd5112`.
+aveva SHA-256 `[impronta rimossa]`.
 Il primo `cargo xtask log-inventory` ha rifiutato il primo ID obsoleto, senza
 produrre una vista annotata. Non sono stati aggiornati gli hash delle prove
 storiche né trasferiti gli stati alle nuove voci.
@@ -45,11 +47,11 @@ File di produzione modificati e lasciati senza copertura in quello snapshot:
 
 | File | Voci correnti, tutte `unreviewed` | SHA-256 sorgente |
 | --- | ---: | --- |
-| `crates/sanikey-cli/src/commands.rs` | 296 | `96456d6c534e1600200a58f6da86b4b4fb66347d8f89214a165a173b7e9df9f5` |
-| `crates/sanikey-cli/src/main.rs` | 168 | `22f0970da3d846d9a84b2f7196d116562d9ffe2b7edf129b4ea5a1149c90fa6d` |
-| `crates/sanikey-core/src/integrity.rs` | 17 | `b77de56b644986709ee6dcca6ea0c5907aed8579474453d035e3dc86ee750170` |
-| `crates/sanikey-core/src/text_extraction.rs` | 59 | `d9c1a4bf203a6c73db60d038346da5da9f590e0b46065a613240e135c0200174` |
-| `crates/sanikey-desktop/src/main.rs` | 146 | `b31a6a81beb441ef26d2fb5431a7d3bba3e463bdb89005c948319b1b8fac6100` |
+| `crates/sanikey-cli/src/commands.rs` | 296 | `[impronta rimossa]` |
+| `crates/sanikey-cli/src/main.rs` | 168 | `[impronta rimossa]` |
+| `crates/sanikey-core/src/integrity.rs` | 17 | `[impronta rimossa]` |
+| `crates/sanikey-core/src/text_extraction.rs` | 59 | `[impronta rimossa]` |
+| `crates/sanikey-desktop/src/main.rs` | 146 | `[impronta rimossa]` |
 
 ## Verifiche e limiti
 

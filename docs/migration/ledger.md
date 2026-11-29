@@ -1,5 +1,52 @@
 # Registro di avanzamento
 
+## Ripresa del Trace e prova manuale — 2026-11-29
+
+Il lotto in corso aggiunge span ai confini CLI, DICOM, estrattori esterni e
+copia USB, e riduce alcune riclassificazioni del testo GUI e degli argomenti
+CLI. I test sintetici relativi sono distinti dalla qualifica operativa. La
+[procedura manuale del Trace](verification/2026-11-29-procedura-trace-manuale.md)
+descrive la prova GUI e CLI con dati sintetici: la parte GUI resta da eseguire.
+Il comando CLI `info` della procedura è stato eseguito con un log sintetico;
+non qualifica gli altri flussi. La prova GUI/USB fisica resta separata e non
+è stata eseguita. La tracciatura e la verifica per tutte le funzioni non sono
+ancora dimostrate; restano esplicite le omissioni quando la provenienza delle
+celle non è disponibile e le qualifiche Windows/macOS.
+La propagazione dei tag è migliorata nei punti indicati, ma non è ancora
+generale: alcune proiezioni continuano a redigere testo o strutture ai confini
+delle funzioni. I precedenti tempi di Trace non misurano questo lotto.
+L'inventario dopo il lotto conta 134 `covered`, 15 `exception` e 4.191
+`unreviewed`: include macro, closure e piattaforme non Linux e non è una
+percentuale di copertura. Otto revisioni CLI sono collegate al test aggregato
+che confronta esplicitamente i rispettivi ingressi e risultati; gli altri
+interventi non sono stati promossi automaticamente a `covered`.
+Le prove mirate comprendono 61 test CLI, i casi sintetici di generazione DICOM,
+le prove di estrattori simulati e copia USB su directory temporanee, e i test
+del modulo osservazioni. Non dimostrano il comportamento dei programmi
+esterni reali, di una chiavetta fisica o dei flussi non esercitati. La prova
+di interoperabilità DICOM con pydicom è stata saltata perché il relativo
+interprete di test non era configurato.
+`cargo xtask check` è passato dopo una correzione Clippy e il ripristino del
+conteggio di righe nella proiezione SQLite, verificato dal test mirato. Il
+superamento del gate non equivale a copertura completa del Trace.
+L'audit Codira ha individuato dieci elementi senza documentazione, corretti
+in un lotto; dopo la reindicizzazione l'audit restituisce `no_matches` per
+305 file supportati. La completezza sull'intero repository non è stabilita:
+12 asset non hanno un analyzer e gli embedding sono stati lasciati pendenti.
+
+## Identificatori opachi dell'inventario Trace — 2026-11-29
+
+Su richiesta del manutentore, l'inventario non usa più impronte dei file per
+identificare le voci o invalidare le prove. Il registro degli ID e le modalità
+di aggiornamento sono descritti nel [piano di verifica](../process/piano-verifica-log-aggregata.md).
+La conversione ha mantenuto i 4.241 elementi e gli stati precedenti: 126
+`covered`, 15 `exception` e 4.100 `unreviewed`; i 630 record storici restano
+separati. Una seconda esecuzione dello script non assegna ID aggiuntivi. Questi
+stati non attestano una nuova esecuzione dei test citati né completano il Trace.
+Il goal resta sospeso e le prove operative GUI e USB restano da eseguire.
+`cargo test -p xtask --offline` passa con 20 test; `cargo xtask check` passa
+dopo la correzione di una segnalazione Clippy nel primo tentativo.
+
 ## Sospensione del goal e commit parziale — 2026-11-29
 
 Su richiesta del manutentore il goal è sospeso e lo stato corrente è salvato

@@ -45,18 +45,55 @@ pub(super) fn refresh_aifa_reference_after_query(
     query_requested: bool,
     search_available: bool,
 ) -> bool {
-    if !query_requested || !search_available {
-        return false;
+    let trace = trace_current(
+        Component::Cli,
+        "cli::commands::refresh_aifa_reference_after_query",
+        || {
+            vec![
+                TraceField::new(
+                    "medication_id",
+                    TraceValue::data(redact_secret_assignments(medication_id)),
+                ),
+                TraceField::new("query_requested", TraceValue::data(query_requested)),
+                TraceField::new("search_available", TraceValue::data(search_available)),
+                TraceField::new(
+                    "references",
+                    TraceValue::data(redact_secret_assignments(&format!("{references:#?}"))),
+                ),
+            ]
+        },
+    );
+    let result = query_requested && search_available;
+    if result {
+        references.retain(|reference| reference.medication_id != medication_id);
     }
-    references.retain(|reference| reference.medication_id != medication_id);
-    true
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::record(&[
+            TraceField::new("result", TraceValue::data(result)),
+            TraceField::new(
+                "references",
+                TraceValue::data(redact_secret_assignments(&format!("{references:#?}"))),
+            ),
+        ]));
+    }
+    result
 }
 
 pub(super) fn automatic_aifa_candidate_choice(
     exact_candidates: usize,
     requested: Option<usize>,
 ) -> Option<usize> {
-    requested.or_else(|| (exact_candidates == 1).then_some(1))
+    trace_cli_call(
+        "cli::commands::automatic_aifa_candidate_choice",
+        || {
+            vec![
+                TraceField::new("exact_candidates", TraceValue::data(exact_candidates)),
+                TraceField::new("requested", TraceValue::data(requested)),
+            ]
+        },
+        || requested.or_else(|| (exact_candidates == 1).then_some(1)),
+        |result| TraceValue::data(*result),
+    )
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -101,7 +138,17 @@ pub(super) fn parse_aifa_review_input(
 pub(super) fn has_interactive_terminal() -> bool {
     use std::io::IsTerminal;
 
-    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+    trace_cli_call(
+        "cli::commands::has_interactive_terminal",
+        || {
+            vec![TraceField::new(
+                "terminal",
+                TraceValue::Omitted(TraceOmission::ExternalComponent),
+            )]
+        },
+        || std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+        |result| TraceValue::data(*result),
+    )
 }
 
 fn interactive_aifa_review(
@@ -356,72 +403,171 @@ fn parse_simple_config_arguments(
     allow_include_disabled: bool,
     allow_no_progress: bool,
 ) -> Result<SimpleConfigArguments, String> {
-    let mut parsed = SimpleConfigArguments::default();
-    let mut index = 0;
-    let mut positional_only = false;
-    while index < args.len() {
-        let argument = &args[index];
-        if positional_only {
-            parsed.positionals.push(argument.clone());
-        } else if argument == "--" {
-            positional_only = true;
-        } else if allow_config_option && (argument == "-c" || argument == "--config") {
-            let value = next_value(args, &mut index, argument)?;
-            if parsed.config_option.replace(PathBuf::from(value)).is_some() {
-                return Err("è consentito un solo percorso di configurazione".to_owned());
+    trace_cli_call(
+        "cli::commands::parse_simple_config_arguments",
+        || {
+            vec![
+                TraceField::new("args", TraceValue::data(redact_cli_arguments(args))),
+                TraceField::new("allow_config_option", TraceValue::data(allow_config_option)),
+                TraceField::new("allow_patient", TraceValue::data(allow_patient)),
+                TraceField::new(
+                    "allow_include_disabled",
+                    TraceValue::data(allow_include_disabled),
+                ),
+                TraceField::new("allow_no_progress", TraceValue::data(allow_no_progress)),
+            ]
+        },
+        || {
+            let mut parsed = SimpleConfigArguments::default();
+            let mut index = 0;
+            let mut positional_only = false;
+            while index < args.len() {
+                let argument = &args[index];
+                if positional_only {
+                    parsed.positionals.push(argument.clone());
+                } else if argument == "--" {
+                    positional_only = true;
+                } else if allow_config_option && (argument == "-c" || argument == "--config") {
+                    let value = next_value(args, &mut index, argument)?;
+                    if parsed.config_option.replace(PathBuf::from(value)).is_some() {
+                        return Err("è consentito un solo percorso di configurazione".to_owned());
+                    }
+                } else if allow_config_option
+                    && let Some(value) = argument.strip_prefix("--config=")
+                {
+                    ensure_value(value, "--config")?;
+                    if parsed.config_option.replace(PathBuf::from(value)).is_some() {
+                        return Err("è consentito un solo percorso di configurazione".to_owned());
+                    }
+                } else if argument == "-r" || argument == "--repo-root" {
+                    parsed.repo_root = Some(PathBuf::from(next_value(args, &mut index, argument)?));
+                } else if let Some(value) = argument.strip_prefix("--repo-root=") {
+                    ensure_value(value, "--repo-root")?;
+                    parsed.repo_root = Some(PathBuf::from(value));
+                } else if allow_patient && (argument == "-p" || argument == "--patient") {
+                    parsed.patient = Some(next_value(args, &mut index, argument)?.to_owned());
+                } else if allow_patient && let Some(value) = argument.strip_prefix("--patient=") {
+                    ensure_value(value, "--patient")?;
+                    parsed.patient = Some(value.to_owned());
+                } else if allow_include_disabled && (argument == "-a" || argument == "--all") {
+                    parsed.include_disabled = true;
+                } else if allow_no_progress && (argument == "-q" || argument == "--no-progress") {
+                    parsed.no_progress = true;
+                } else if argument.starts_with('-') {
+                    return Err(format!("opzione non riconosciuta: {argument}"));
+                } else {
+                    parsed.positionals.push(argument.clone());
+                }
+                index += 1;
             }
-        } else if allow_config_option && let Some(value) = argument.strip_prefix("--config=") {
-            ensure_value(value, "--config")?;
-            if parsed.config_option.replace(PathBuf::from(value)).is_some() {
-                return Err("è consentito un solo percorso di configurazione".to_owned());
-            }
-        } else if argument == "-r" || argument == "--repo-root" {
-            parsed.repo_root = Some(PathBuf::from(next_value(args, &mut index, argument)?));
-        } else if let Some(value) = argument.strip_prefix("--repo-root=") {
-            ensure_value(value, "--repo-root")?;
-            parsed.repo_root = Some(PathBuf::from(value));
-        } else if allow_patient && (argument == "-p" || argument == "--patient") {
-            parsed.patient = Some(next_value(args, &mut index, argument)?.to_owned());
-        } else if allow_patient && let Some(value) = argument.strip_prefix("--patient=") {
-            ensure_value(value, "--patient")?;
-            parsed.patient = Some(value.to_owned());
-        } else if allow_include_disabled && (argument == "-a" || argument == "--all") {
-            parsed.include_disabled = true;
-        } else if allow_no_progress && (argument == "-q" || argument == "--no-progress") {
-            parsed.no_progress = true;
-        } else if argument.starts_with('-') {
-            return Err(format!("opzione non riconosciuta: {argument}"));
-        } else {
-            parsed.positionals.push(argument.clone());
-        }
-        index += 1;
-    }
-    Ok(parsed)
+            Ok(parsed)
+        },
+        |result| match result {
+            Ok(parsed) => TraceValue::record(&[
+                TraceField::new(
+                    "config_option",
+                    parsed
+                        .config_option
+                        .as_deref()
+                        .map_or(TraceValue::data(None::<String>), TraceValue::path),
+                ),
+                TraceField::new(
+                    "repo_root",
+                    parsed
+                        .repo_root
+                        .as_deref()
+                        .map_or(TraceValue::data(None::<String>), TraceValue::path),
+                ),
+                TraceField::new(
+                    "patient",
+                    TraceValue::data(
+                        parsed
+                            .patient
+                            .as_deref()
+                            .map(|value| redact_cli_text(value, args)),
+                    ),
+                ),
+                TraceField::new(
+                    "include_disabled",
+                    TraceValue::data(parsed.include_disabled),
+                ),
+                TraceField::new("no_progress", TraceValue::data(parsed.no_progress)),
+                TraceField::new(
+                    "positionals",
+                    TraceValue::data(redact_cli_arguments(&parsed.positionals)),
+                ),
+            ]),
+            Err(error) => TraceValue::data(redact_cli_text(error, args)),
+        },
+    )
 }
 
 fn config_path_from_arguments(
     config_option: Option<PathBuf>,
     positional_config: Option<&str>,
 ) -> Result<PathBuf, String> {
-    match (config_option, positional_config) {
+    let trace = trace_current(
+        Component::Cli,
+        "cli::commands::config_path_from_arguments",
+        || {
+            vec![
+                TraceField::new(
+                    "config_option",
+                    config_option
+                        .as_deref()
+                        .map_or(TraceValue::data(None::<String>), TraceValue::path),
+                ),
+                TraceField::new(
+                    "positional_config",
+                    positional_config.map_or(TraceValue::data(None::<String>), |path| {
+                        TraceValue::path(Path::new(path))
+                    }),
+                ),
+            ]
+        },
+    );
+    let result = match (config_option, positional_config) {
         (Some(_), Some(_)) => Err("specificare la configurazione una sola volta".to_owned()),
         (Some(path), None) => Ok(path),
         (None, Some(path)) => Ok(PathBuf::from(path)),
         (None, None) => default_accounts_path(None).map_err(|error| error.message().to_owned()),
+    };
+    if let Some(trace) = trace {
+        let output = match &result {
+            Ok(path) => TraceValue::path(path),
+            Err(error) => TraceValue::data(redact_secret_assignments(error)),
+        };
+        let _ = trace.finish(output);
     }
+    result
 }
 
 fn display_path_from_root(path: &Path, root: Option<&Path>) -> String {
-    let Ok(current_directory) = std::env::current_dir() else {
-        return path.display().to_string();
-    };
-    let root = root.unwrap_or(&current_directory);
-    let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    absolute
-        .strip_prefix(&root)
-        .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| path.display().to_string())
+    trace_cli_call(
+        "cli::commands::display_path_from_root",
+        || {
+            vec![
+                TraceField::new("path", TraceValue::path(path)),
+                TraceField::new(
+                    "root",
+                    root.map_or(TraceValue::data(None::<String>), TraceValue::path),
+                ),
+            ]
+        },
+        || {
+            let Ok(current_directory) = std::env::current_dir() else {
+                return path.display().to_string();
+            };
+            let root = root.unwrap_or(&current_directory);
+            let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            absolute
+                .strip_prefix(&root)
+                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| path.display().to_string())
+        },
+        |result| TraceValue::data(redact_secret_assignments(result)),
+    )
 }
 
 pub(super) fn execute_extract_text(args: &[String]) -> CommandResult {
@@ -1207,125 +1353,188 @@ pub(super) fn execute_scan_documents(args: &[String]) -> CommandResult {
 }
 
 fn scan_legacy_row(document: &DocumentRecord) -> [String; 7] {
-    [
-        document.patient_id.clone(),
-        document.kind.clone(),
-        document.category.clone(),
-        document.date.clone().unwrap_or_default(),
-        document.title.clone(),
-        document.sha256.clone(),
-        document.path.display().to_string(),
-    ]
+    trace_cli_call(
+        "cli::commands::scan_legacy_row",
+        || {
+            vec![TraceField::new(
+                "document",
+                TraceValue::data(redact_secret_assignments(&format!("{document:#?}"))),
+            )]
+        },
+        || {
+            [
+                document.patient_id.clone(),
+                document.kind.clone(),
+                document.category.clone(),
+                document.date.clone().unwrap_or_default(),
+                document.title.clone(),
+                document.sha256.clone(),
+                document.path.display().to_string(),
+            ]
+        },
+        |row| {
+            TraceValue::data(
+                row.iter()
+                    .map(|value| redact_secret_assignments(value))
+                    .collect::<Vec<_>>(),
+            )
+        },
+    )
 }
 
 fn format_scan_file(rows: &[(&PersonConfig, DocumentRecord)], format: &str) -> String {
-    let mut output = String::new();
-    if format == "csv" {
-        output.push_str("paziente,tipo,categoria,data,titolo,sha256,path\n");
-        for (_, document) in rows {
-            let row = scan_legacy_row(document);
-            output.push_str(
-                &row.iter()
-                    .map(|field| format!("\"{}\"", field.replace('"', "\"\"")))
-                    .collect::<Vec<_>>()
-                    .join(","),
-            );
-            output.push('\n');
-        }
-    } else {
-        for (_, document) in rows {
-            output.push_str(&scan_legacy_row(document).join("\t"));
-            output.push('\n');
-        }
-    }
-    output
+    trace_cli_call(
+        "cli::commands::format_scan_file",
+        || {
+            vec![
+                TraceField::new(
+                    "rows",
+                    TraceValue::data(redact_secret_assignments(&format!("{rows:#?}"))),
+                ),
+                TraceField::new("format", TraceValue::data(format)),
+            ]
+        },
+        || {
+            let mut output = String::new();
+            if format == "csv" {
+                output.push_str("paziente,tipo,categoria,data,titolo,sha256,path\n");
+                for (_, document) in rows {
+                    let row = scan_legacy_row(document);
+                    output.push_str(
+                        &row.iter()
+                            .map(|field| format!("\"{}\"", field.replace('"', "\"\"")))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    output.push('\n');
+                }
+            } else {
+                for (_, document) in rows {
+                    output.push_str(&scan_legacy_row(document).join("\t"));
+                    output.push('\n');
+                }
+            }
+            output
+        },
+        |output| TraceValue::data(redact_secret_assignments(output)),
+    )
 }
 
 fn format_scan_verbose(person: &PersonConfig, documents: &[DocumentRecord]) -> String {
-    if documents.is_empty() {
-        return format!("paziente={} documenti_acquisiti=0\n", person.id);
-    }
-    let mut rows = vec![[
-        "paziente".to_owned(),
-        "tipo".to_owned(),
-        "data".to_owned(),
-        "categoria".to_owned(),
-        "sha256".to_owned(),
-        "file".to_owned(),
-    ]];
-    rows.extend(documents.iter().map(|document| {
-        [
-            document.patient_id.clone(),
-            document.kind.clone(),
-            format_scan_date(document.date.as_deref()),
-            document.category.clone(),
-            document.sha256.chars().take(12).collect(),
-            document
-                .path
-                .strip_prefix(&person.source_documents)
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| document.path.display().to_string()),
-        ]
-    }));
-    let widths = (0..6)
-        .map(|index| rows.iter().map(|row| row[index].len()).max().unwrap_or(0))
-        .collect::<Vec<_>>();
-    let mut output = format!(
-        "paziente={} documenti_acquisiti={}\n",
-        person.id,
-        documents.len()
-    );
-    for (row_index, row) in rows.iter().enumerate() {
-        for index in 0..row.len() {
-            if index > 0 {
-                output.push_str("  ");
+    trace_cli_call(
+        "cli::commands::format_scan_verbose",
+        || {
+            vec![
+                TraceField::new(
+                    "person",
+                    TraceValue::data(redact_secret_assignments(&format!("{person:#?}"))),
+                ),
+                TraceField::new(
+                    "documents",
+                    TraceValue::data(redact_secret_assignments(&format!("{documents:#?}"))),
+                ),
+            ]
+        },
+        || {
+            if documents.is_empty() {
+                return format!("paziente={} documenti_acquisiti=0\n", person.id);
             }
-            if index + 1 == row.len() {
-                output.push_str(&row[index]);
-            } else {
-                output.push_str(&format!("{:<width$}", row[index], width = widths[index]));
-            }
-        }
-        output.push('\n');
-        if row_index == 0 {
-            output.push_str(
-                &widths
-                    .iter()
-                    .enumerate()
-                    .map(|(index, width)| {
-                        if index + 1 == widths.len() {
-                            "----".to_owned()
-                        } else {
-                            "-".repeat((*width).min(20))
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("  "),
+            let mut rows = vec![[
+                "paziente".to_owned(),
+                "tipo".to_owned(),
+                "data".to_owned(),
+                "categoria".to_owned(),
+                "sha256".to_owned(),
+                "file".to_owned(),
+            ]];
+            rows.extend(documents.iter().map(|document| {
+                [
+                    document.patient_id.clone(),
+                    document.kind.clone(),
+                    format_scan_date(document.date.as_deref()),
+                    document.category.clone(),
+                    document.sha256.chars().take(12).collect(),
+                    document
+                        .path
+                        .strip_prefix(&person.source_documents)
+                        .map(|path| path.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| document.path.display().to_string()),
+                ]
+            }));
+            let widths = (0..6)
+                .map(|index| rows.iter().map(|row| row[index].len()).max().unwrap_or(0))
+                .collect::<Vec<_>>();
+            let mut output = format!(
+                "paziente={} documenti_acquisiti={}\n",
+                person.id,
+                documents.len()
             );
-            output.push('\n');
-        }
-    }
-    output
+            for (row_index, row) in rows.iter().enumerate() {
+                for index in 0..row.len() {
+                    if index > 0 {
+                        output.push_str("  ");
+                    }
+                    if index + 1 == row.len() {
+                        output.push_str(&row[index]);
+                    } else {
+                        output.push_str(&format!("{:<width$}", row[index], width = widths[index]));
+                    }
+                }
+                output.push('\n');
+                if row_index == 0 {
+                    output.push_str(
+                        &widths
+                            .iter()
+                            .enumerate()
+                            .map(|(index, width)| {
+                                if index + 1 == widths.len() {
+                                    "----".to_owned()
+                                } else {
+                                    "-".repeat((*width).min(20))
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("  "),
+                    );
+                    output.push('\n');
+                }
+            }
+            output
+        },
+        |output| TraceValue::data(redact_secret_assignments(output)),
+    )
 }
 
 fn format_scan_date(value: Option<&str>) -> String {
-    let Some(value) = value else {
-        return String::new();
-    };
-    let mut parts = value.split('-');
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(year), Some(month), Some(day), None)
-            if !year.is_empty()
-                && !month.is_empty()
-                && !day.is_empty()
-                && year.chars().all(|character| character.is_ascii_digit())
-                && month.chars().all(|character| character.is_ascii_digit())
-                && day.chars().all(|character| character.is_ascii_digit()) =>
-        {
-            format!("{day}/{month}/{year}")
-        }
-        _ => value.to_owned(),
-    }
+    trace_cli_call(
+        "cli::commands::format_scan_date",
+        || {
+            vec![TraceField::new(
+                "value",
+                TraceValue::data(value.map(redact_secret_assignments)),
+            )]
+        },
+        || {
+            let Some(value) = value else {
+                return String::new();
+            };
+            let mut parts = value.split('-');
+            match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                (Some(year), Some(month), Some(day), None)
+                    if !year.is_empty()
+                        && !month.is_empty()
+                        && !day.is_empty()
+                        && year.chars().all(|character| character.is_ascii_digit())
+                        && month.chars().all(|character| character.is_ascii_digit())
+                        && day.chars().all(|character| character.is_ascii_digit()) =>
+                {
+                    format!("{day}/{month}/{year}")
+                }
+                _ => value.to_owned(),
+            }
+        },
+        |result| TraceValue::data(redact_secret_assignments(result)),
+    )
 }
 
 pub(super) fn execute_document_integrity(args: &[String]) -> CommandResult {
@@ -1626,179 +1835,216 @@ fn format_process_dicom_human(
     studies: &[DicomStudy],
     staging: Option<&ContainerStagingResult>,
 ) -> String {
-    const CONTAINER_SUFFIXES: [&str; 6] = [".7z", ".img", ".iso", ".rar", ".tar.xz", ".zip"];
-    const STUDY_KINDS: [&str; 3] = ["dicom_study", "dicomdir_study", "dicom_file"];
+    trace_cli_call(
+        "cli::commands::format_process_dicom_human",
+        || {
+            vec![
+                TraceField::new(
+                    "patient_id",
+                    TraceValue::data(redact_secret_assignments(patient_id)),
+                ),
+                TraceField::new(
+                    "source_documents",
+                    TraceValue::data(redact_secret_assignments(&format!("{source_documents:#?}"))),
+                ),
+                TraceField::new(
+                    "studies",
+                    TraceValue::data(redact_secret_assignments(&format!("{studies:#?}"))),
+                ),
+                TraceField::new(
+                    "staging",
+                    TraceValue::data(redact_secret_assignments(&format!("{staging:#?}"))),
+                ),
+            ]
+        },
+        || {
+            const CONTAINER_SUFFIXES: [&str; 6] =
+                [".7z", ".img", ".iso", ".rar", ".tar.xz", ".zip"];
+            const STUDY_KINDS: [&str; 3] = ["dicom_study", "dicomdir_study", "dicom_file"];
 
-    let containers = source_documents
-        .iter()
-        .filter(|document| {
-            let name = document
-                .path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_ascii_lowercase();
-            CONTAINER_SUFFIXES
+            let containers = source_documents
                 .iter()
-                .any(|suffix| name.ends_with(suffix))
-        })
-        .collect::<Vec<_>>();
-    let mut output = String::new();
-    let mut matched_warnings = std::collections::HashSet::new();
-    let mut descendants = std::collections::HashMap::new();
-    if let Some(staging) = staging {
-        let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
-        for member in &staging.members {
-            if ["archive", "dicom_img", "dicom_iso"].contains(&member.kind.as_str()) {
-                children
-                    .entry(member.container_id.as_str())
-                    .or_default()
-                    .push(member.document_id.as_str());
-            }
-        }
-        for container in &containers {
-            let mut pending = vec![container.document_id.as_str()];
-            let mut seen = std::collections::HashSet::new();
-            while let Some(current) = pending.pop() {
-                if !seen.insert(current) {
-                    continue;
-                }
-                pending.extend(children.get(current).into_iter().flatten().copied());
-            }
-            descendants.insert(container.document_id.as_str(), seen);
-        }
-    }
-
-    for container in containers {
-        let support = studies
-            .iter()
-            .find(|study| study.support_path == container.path);
-        let matching_warning_indexes = staging
-            .map(|staging| {
-                staging
-                    .warning_messages
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, warning)| {
-                        warning.contains(&container.path.to_string_lossy().to_string())
-                    })
-                    .map(|(index, _)| index)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        matched_warnings.extend(matching_warning_indexes.iter().copied());
-        let mut warnings = support
-            .map(|study| study.warnings.clone())
-            .unwrap_or_default();
-        if let Some(staging) = staging {
-            warnings.extend(
-                matching_warning_indexes
-                    .iter()
-                    .filter_map(|index| staging.warning_messages.get(*index).cloned()),
-            );
-        }
-        let mut count = 0usize;
-        for study in studies
-            .iter()
-            .filter(|study| STUDY_KINDS.contains(&study.support_kind.as_str()))
-        {
-            let attributable = if let Some(staging) = staging {
-                let paths = if study.support_paths.is_empty() {
-                    std::slice::from_ref(&study.support_path)
-                } else {
-                    &study.support_paths
-                };
-                let owners = paths.iter().filter_map(|path| {
-                    let path_text = path.to_string_lossy();
-                    staging
-                        .members
+                .filter(|document| {
+                    let name = document
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    CONTAINER_SUFFIXES
                         .iter()
-                        .find(|member| member.path == path_text)
-                        .map(|member| member.container_id.as_str())
-                        .or_else(|| {
-                            staging.documents.iter().find_map(|document| {
-                                let belongs = path.starts_with(document.path.parent()?);
-                                if belongs {
-                                    document.container_id.as_deref()
-                                } else {
-                                    None
-                                }
-                            })
-                        })
-                });
-                let container_descendants = descendants
-                    .get(container.document_id.as_str())
-                    .expect("discendenti del contenitore calcolati");
-                owners
-                    .into_iter()
-                    .any(|owner| container_descendants.contains(owner))
-            } else {
-                study.support_path == container.path
-            };
-            if attributable {
-                count += 1;
+                        .any(|suffix| name.ends_with(suffix))
+                })
+                .collect::<Vec<_>>();
+            let mut output = String::new();
+            let mut matched_warnings = std::collections::HashSet::new();
+            let mut descendants = std::collections::HashMap::new();
+            if let Some(staging) = staging {
+                let mut children = std::collections::HashMap::<&str, Vec<&str>>::new();
+                for member in &staging.members {
+                    if ["archive", "dicom_img", "dicom_iso"].contains(&member.kind.as_str()) {
+                        children
+                            .entry(member.container_id.as_str())
+                            .or_default()
+                            .push(member.document_id.as_str());
+                    }
+                }
+                for container in &containers {
+                    let mut pending = vec![container.document_id.as_str()];
+                    let mut seen = std::collections::HashSet::new();
+                    while let Some(current) = pending.pop() {
+                        if !seen.insert(current) {
+                            continue;
+                        }
+                        pending.extend(children.get(current).into_iter().flatten().copied());
+                    }
+                    descendants.insert(container.document_id.as_str(), seen);
+                }
             }
-        }
-        let result = if !warnings.is_empty() {
-            format!(
-                "problema: {}",
-                warnings
+
+            for container in containers {
+                let support = studies
                     .iter()
-                    .map(|warning| single_line_text(&relative_text(warning)))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )
-        } else if count == 0 {
-            "nessuno studio DICOM".to_owned()
-        } else if count == 1 {
-            "ok".to_owned()
-        } else {
-            format!("piu studi DICOM: {count}")
-        };
-        let support_kind = if support.is_some() || count > 0 {
-            let name = container
-                .path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_ascii_lowercase();
-            if name.ends_with(".tar.xz") {
-                "dicom_tar_xz"
-            } else if name.ends_with(".7z") {
-                "dicom_7z"
-            } else if name.ends_with(".img") {
-                "dicom_img"
-            } else if name.ends_with(".iso") {
-                "dicom_iso"
-            } else if name.ends_with(".rar") {
-                "dicom_rar"
-            } else {
-                "dicom_zip"
-            }
-        } else {
-            container.kind.as_str()
-        };
-        output.push_str(&format!(
-            "{patient_id}\t{}\t{result}\t{}\n",
-            support_kind,
-            display_path(&container.path)
-        ));
-    }
-    if let Some(staging) = staging {
-        for (index, warning) in staging.warning_messages.iter().enumerate() {
-            if !matched_warnings.contains(&index) {
+                    .find(|study| study.support_path == container.path);
+                let matching_warning_indexes = staging
+                    .map(|staging| {
+                        staging
+                            .warning_messages
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, warning)| {
+                                warning.contains(&container.path.to_string_lossy().to_string())
+                            })
+                            .map(|(index, _)| index)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                matched_warnings.extend(matching_warning_indexes.iter().copied());
+                let mut warnings = support
+                    .map(|study| study.warnings.clone())
+                    .unwrap_or_default();
+                if let Some(staging) = staging {
+                    warnings.extend(
+                        matching_warning_indexes
+                            .iter()
+                            .filter_map(|index| staging.warning_messages.get(*index).cloned()),
+                    );
+                }
+                let mut count = 0usize;
+                for study in studies
+                    .iter()
+                    .filter(|study| STUDY_KINDS.contains(&study.support_kind.as_str()))
+                {
+                    let attributable = if let Some(staging) = staging {
+                        let paths = if study.support_paths.is_empty() {
+                            std::slice::from_ref(&study.support_path)
+                        } else {
+                            &study.support_paths
+                        };
+                        let owners = paths.iter().filter_map(|path| {
+                            let path_text = path.to_string_lossy();
+                            staging
+                                .members
+                                .iter()
+                                .find(|member| member.path == path_text)
+                                .map(|member| member.container_id.as_str())
+                                .or_else(|| {
+                                    staging.documents.iter().find_map(|document| {
+                                        let belongs = path.starts_with(document.path.parent()?);
+                                        if belongs {
+                                            document.container_id.as_deref()
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                        });
+                        let container_descendants = descendants
+                            .get(container.document_id.as_str())
+                            .expect("discendenti del contenitore calcolati");
+                        owners
+                            .into_iter()
+                            .any(|owner| container_descendants.contains(owner))
+                    } else {
+                        study.support_path == container.path
+                    };
+                    if attributable {
+                        count += 1;
+                    }
+                }
+                let result = if !warnings.is_empty() {
+                    format!(
+                        "problema: {}",
+                        warnings
+                            .iter()
+                            .map(|warning| single_line_text(&relative_text(warning)))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    )
+                } else if count == 0 {
+                    "nessuno studio DICOM".to_owned()
+                } else if count == 1 {
+                    "ok".to_owned()
+                } else {
+                    format!("piu studi DICOM: {count}")
+                };
+                let support_kind = if support.is_some() || count > 0 {
+                    let name = container
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    if name.ends_with(".tar.xz") {
+                        "dicom_tar_xz"
+                    } else if name.ends_with(".7z") {
+                        "dicom_7z"
+                    } else if name.ends_with(".img") {
+                        "dicom_img"
+                    } else if name.ends_with(".iso") {
+                        "dicom_iso"
+                    } else if name.ends_with(".rar") {
+                        "dicom_rar"
+                    } else {
+                        "dicom_zip"
+                    }
+                } else {
+                    container.kind.as_str()
+                };
                 output.push_str(&format!(
-                    "{patient_id}\tstaging\tproblema: {}\n",
-                    single_line_text(&relative_text(warning))
+                    "{patient_id}\t{}\t{result}\t{}\n",
+                    support_kind,
+                    display_path(&container.path)
                 ));
             }
-        }
-    }
-    output
+            if let Some(staging) = staging {
+                for (index, warning) in staging.warning_messages.iter().enumerate() {
+                    if !matched_warnings.contains(&index) {
+                        output.push_str(&format!(
+                            "{patient_id}\tstaging\tproblema: {}\n",
+                            single_line_text(&relative_text(warning))
+                        ));
+                    }
+                }
+            }
+            output
+        },
+        |output| TraceValue::data(redact_secret_assignments(output)),
+    )
 }
 
 fn single_line_text(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
+    trace_cli_call(
+        "cli::commands::single_line_text",
+        || {
+            vec![TraceField::new(
+                "value",
+                TraceValue::data(redact_secret_assignments(value)),
+            )]
+        },
+        || value.split_whitespace().collect::<Vec<_>>().join(" "),
+        |result| TraceValue::data(redact_secret_assignments(result)),
+    )
 }
 
 pub(super) fn execute_resolve_medication_leaflets(args: &[String]) -> CommandResult {
@@ -2211,14 +2457,32 @@ fn selected_people<'a>(
     config: &'a AccountsConfig,
     patient_id: Option<&str>,
 ) -> Result<Vec<&'a PersonConfig>, String> {
-    match patient_id {
-        Some(patient_id) => config
-            .enabled_people()
-            .find(|person| person.id == patient_id)
-            .map(|person| vec![person])
-            .ok_or_else(|| format!("paziente non trovato o disabilitato: {patient_id}")),
-        None => Ok(config.enabled_people().collect()),
-    }
+    trace_cli_call(
+        "cli::commands::selected_people",
+        || {
+            vec![
+                TraceField::new(
+                    "config",
+                    TraceValue::data(redact_secret_assignments(&format!("{config:#?}"))),
+                ),
+                TraceField::new(
+                    "patient_id",
+                    TraceValue::data(patient_id.map(redact_secret_assignments)),
+                ),
+            ]
+        },
+        || match patient_id {
+            Some(patient_id) => config
+                .enabled_people()
+                .find(|person| person.id == patient_id)
+                .map(|person| vec![person])
+                .ok_or_else(|| format!("paziente non trovato o disabilitato: {patient_id}")),
+            None => Ok(config.enabled_people().collect()),
+        },
+        |result: &Result<Vec<&PersonConfig>, String>| {
+            TraceValue::data(redact_secret_assignments(&format!("{result:#?}")))
+        },
+    )
 }
 
 pub(super) fn execute_build_web(args: &[String]) -> CommandResult {
@@ -2494,14 +2758,29 @@ fn validate_usb_output_paths(config: &AccountsConfig, target: &Path) -> Result<P
 }
 
 fn temporary_usb_image_path() -> Result<PathBuf, String> {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| format!("orologio di sistema non valido: {error}"))?
-        .as_nanos();
-    Ok(std::env::temp_dir().join(format!(
-        "sanikey-cli-usb-image-{}-{timestamp}",
-        std::process::id()
-    )))
+    trace_cli_call(
+        "cli::commands::temporary_usb_image_path",
+        || {
+            vec![TraceField::new(
+                "system_clock",
+                TraceValue::Omitted(TraceOmission::ExternalComponent),
+            )]
+        },
+        || {
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|error| format!("orologio di sistema non valido: {error}"))?
+                .as_nanos();
+            Ok(std::env::temp_dir().join(format!(
+                "sanikey-cli-usb-image-{}-{timestamp}",
+                std::process::id()
+            )))
+        },
+        |result: &Result<PathBuf, String>| match result {
+            Ok(path) => TraceValue::path(path),
+            Err(error) => TraceValue::data(redact_secret_assignments(error)),
+        },
+    )
 }
 
 fn same_existing_path(left: &Path, right: &Path) -> bool {
@@ -2590,17 +2869,39 @@ fn normalized_absolute_path(path: &Path) -> PathBuf {
 }
 
 fn mirror_usb_image(source: &Path, target: &Path, strategy: UsbCopyStrategy) -> Result<(), String> {
-    let run = mirror_validated_usb_image_with_strategy(
-        source,
-        target,
-        &CancellationToken::default(),
-        strategy,
-    );
-    match run.outcome {
-        OperationOutcome::Succeeded(_) => Ok(()),
-        OperationOutcome::Failed(error) => Err(error.message().to_owned()),
-        OperationOutcome::Cancelled => Err("esportazione USB annullata".to_owned()),
-    }
+    trace_cli_call(
+        "cli::commands::mirror_usb_image",
+        || {
+            vec![
+                TraceField::new("source", TraceValue::path(source)),
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new(
+                    "strategy",
+                    TraceValue::data(match strategy {
+                        UsbCopyStrategy::Python => "python",
+                        UsbCopyStrategy::RsyncPreferred => "rsync-preferred",
+                    }),
+                ),
+            ]
+        },
+        || {
+            let run = mirror_validated_usb_image_with_strategy(
+                source,
+                target,
+                &CancellationToken::default(),
+                strategy,
+            );
+            match run.outcome {
+                OperationOutcome::Succeeded(_) => Ok(()),
+                OperationOutcome::Failed(error) => Err(error.message().to_owned()),
+                OperationOutcome::Cancelled => Err("esportazione USB annullata".to_owned()),
+            }
+        },
+        |result| match result {
+            Ok(()) => TraceValue::data("ok"),
+            Err(error) => TraceValue::data(redact_secret_assignments(error)),
+        },
+    )
 }
 
 fn mirror_physical_usb_image(
@@ -2610,33 +2911,55 @@ fn mirror_physical_usb_image(
     image_bytes: u64,
     strategy: UsbCopyStrategy,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(target).map_err(|error| {
-        format!(
-            "impossibile creare la destinazione USB {}: {error}",
-            target.display()
-        )
-    })?;
-    #[cfg(target_os = "linux")]
-    let before = sanikey_core::linux_volume::validate_linux_volume(config, target, image_bytes)
-        .map_err(|error| format!("target USB Linux non valido: {}", error.message()))?;
+    trace_cli_call(
+        "cli::commands::mirror_physical_usb_image",
+        || {
+            vec![
+                TraceField::new(
+                    "config",
+                    TraceValue::data(redact_secret_assignments(&format!("{config:#?}"))),
+                ),
+                TraceField::new("source", TraceValue::path(source)),
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("image_bytes", TraceValue::data(image_bytes)),
+                TraceField::new("strategy", TraceValue::data(format!("{strategy:?}"))),
+            ]
+        },
+        || {
+            std::fs::create_dir_all(target).map_err(|error| {
+                format!(
+                    "impossibile creare la destinazione USB {}: {error}",
+                    target.display()
+                )
+            })?;
+            #[cfg(target_os = "linux")]
+            let before =
+                sanikey_core::linux_volume::validate_linux_volume(config, target, image_bytes)
+                    .map_err(|error| format!("target USB Linux non valido: {}", error.message()))?;
 
-    mirror_usb_image(source, target, strategy)?;
-    sanikey_core::usb_image::validate_usb_image(target)
-        .map_err(|error| format!("copia USB non valida: {}", error.message()))?;
+            mirror_usb_image(source, target, strategy)?;
+            sanikey_core::usb_image::validate_usb_image(target)
+                .map_err(|error| format!("copia USB non valida: {}", error.message()))?;
 
-    #[cfg(target_os = "linux")]
-    {
-        let after = sanikey_core::linux_volume::validate_linux_volume(config, target, 0).map_err(
-            |error| format!("verifica finale volume Linux fallita: {}", error.message()),
-        )?;
-        if before.mount_target != after.mount_target
-            || before.filesystem != after.filesystem
-            || before.uuid != after.uuid
-        {
-            return Err("il volume USB Linux è cambiato durante la copia".to_owned());
-        }
-    }
-    Ok(())
+            #[cfg(target_os = "linux")]
+            {
+                let after = sanikey_core::linux_volume::validate_linux_volume(config, target, 0)
+                    .map_err(|error| {
+                        format!("verifica finale volume Linux fallita: {}", error.message())
+                    })?;
+                if before.mount_target != after.mount_target
+                    || before.filesystem != after.filesystem
+                    || before.uuid != after.uuid
+                {
+                    return Err("il volume USB Linux è cambiato durante la copia".to_owned());
+                }
+            }
+            Ok(())
+        },
+        |result: &Result<(), String>| {
+            TraceValue::data(redact_secret_assignments(&format!("{result:?}")))
+        },
+    )
 }
 
 fn assemble_and_export_usb_image(
@@ -2644,32 +2967,53 @@ fn assemble_and_export_usb_image(
     builds: &[PatientBuildResult],
     target: &Path,
 ) -> Result<UsbImageResult, String> {
-    let image_root = validate_usb_output_paths(config, target)?;
-    let strategy =
-        UsbCopyStrategy::from_config_value(&config.usb.copy_strategy).ok_or_else(|| {
-            format!(
-                "strategia di copia USB non valida: {}",
-                config.usb.copy_strategy
-            )
-        })?;
-    if !same_existing_path(&image_root, target) && paths_overlap(&image_root, target) {
-        return Err(format!(
-            "destinazione USB sovrapposta all'immagine canonica: {}",
-            target.display()
-        ));
-    }
-    let staging = temporary_usb_image_path()?;
-    let result = (|| {
-        let image = assemble_usb_image(config, builds, &staging)
-            .map_err(|error| error.message().to_owned())?;
-        mirror_usb_image(&image.root, &image_root, strategy)?;
-        if !same_existing_path(&image_root, target) {
-            mirror_physical_usb_image(config, &image.root, target, image.bytes, strategy)?;
-        }
-        Ok(image)
-    })();
-    let _ = std::fs::remove_dir_all(&staging);
-    result
+    trace_cli_call(
+        "cli::commands::assemble_and_export_usb_image",
+        || {
+            vec![
+                TraceField::new(
+                    "config",
+                    TraceValue::data(redact_secret_assignments(&format!("{config:#?}"))),
+                ),
+                TraceField::new(
+                    "builds",
+                    TraceValue::data(redact_secret_assignments(&format!("{builds:#?}"))),
+                ),
+                TraceField::new("target", TraceValue::path(target)),
+            ]
+        },
+        || {
+            let image_root = validate_usb_output_paths(config, target)?;
+            let strategy = UsbCopyStrategy::from_config_value(&config.usb.copy_strategy)
+                .ok_or_else(|| {
+                    format!(
+                        "strategia di copia USB non valida: {}",
+                        config.usb.copy_strategy
+                    )
+                })?;
+            if !same_existing_path(&image_root, target) && paths_overlap(&image_root, target) {
+                return Err(format!(
+                    "destinazione USB sovrapposta all'immagine canonica: {}",
+                    target.display()
+                ));
+            }
+            let staging = temporary_usb_image_path()?;
+            let result = (|| {
+                let image = assemble_usb_image(config, builds, &staging)
+                    .map_err(|error| error.message().to_owned())?;
+                mirror_usb_image(&image.root, &image_root, strategy)?;
+                if !same_existing_path(&image_root, target) {
+                    mirror_physical_usb_image(config, &image.root, target, image.bytes, strategy)?;
+                }
+                Ok(image)
+            })();
+            let _ = std::fs::remove_dir_all(&staging);
+            result
+        },
+        |result: &Result<UsbImageResult, String>| {
+            TraceValue::data(redact_secret_assignments(&format!("{result:#?}")))
+        },
+    )
 }
 
 pub(super) fn execute_export_usb(args: &[String]) -> CommandResult {
@@ -2829,8 +3173,15 @@ pub(super) fn execute_validate_usb(args: &[String]) -> CommandResult {
 
 #[cfg(test)]
 mod validate_usb_trace_tests {
-    use super::execute_validate_usb;
+    use super::{
+        assemble_and_export_usb_image, automatic_aifa_candidate_choice, config_path_from_arguments,
+        display_path_from_root, execute_validate_usb, format_process_dicom_human, format_scan_date,
+        format_scan_file, format_scan_verbose, has_interactive_terminal, mirror_physical_usb_image,
+        mirror_usb_image, parse_simple_config_arguments, refresh_aifa_reference_after_query,
+        scan_legacy_row, selected_people, single_line_text, temporary_usb_image_path,
+    };
     use sanikey_core::logging::{Component, Level, Session};
+    use sanikey_core::usb_copy::UsbCopyStrategy;
     use serde_json::Value;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -2838,6 +3189,7 @@ mod validate_usb_trace_tests {
 
     struct TestDirectory(PathBuf);
 
+    /// Creates a temporary directory for synthetic CLI trace tests.
     impl TestDirectory {
         fn new() -> Self {
             static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -2855,6 +3207,7 @@ mod validate_usb_trace_tests {
         }
     }
 
+    /// Removes the temporary directory after each test.
     impl Drop for TestDirectory {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
@@ -2891,6 +3244,201 @@ mod validate_usb_trace_tests {
             .find(|field| field["name"] == field_name)
             .map(|field| &field["content"])
             .expect("campo risultato")
+    }
+
+    #[test]
+    fn cli_helpers_trace_success_errors_and_redact_secret_options() {
+        let temp = TestDirectory::new();
+        let (session, path) = Session::create_in_directory_with_level(
+            &temp.path().join("helper-logs"),
+            Component::Cli,
+            Level::Trace,
+        )
+        .expect("sessione Trace sintetica");
+        session.scoped(|| {
+            let args = vec!["--patient".to_owned(), "persona-sintetica".to_owned()];
+            let parsed = parse_simple_config_arguments(&args, false, true, false, false)
+                .expect("argomenti validi");
+            assert_eq!(parsed.patient.as_deref(), Some("persona-sintetica"));
+            let invalid = vec!["--password".to_owned(), "segreto-sintetico".to_owned()];
+            assert!(parse_simple_config_arguments(&invalid, false, false, false, false).is_err());
+            assert_eq!(
+                config_path_from_arguments(Some(PathBuf::from("config-sintetica.toml")), None)
+                    .unwrap(),
+                PathBuf::from("config-sintetica.toml")
+            );
+            assert!(config_path_from_arguments(Some(PathBuf::from("a")), Some("b")).is_err());
+            assert_eq!(automatic_aifa_candidate_choice(1, None), Some(1));
+            assert!(refresh_aifa_reference_after_query(
+                &mut Vec::new(),
+                "med-sintetico",
+                true,
+                true
+            ));
+            let _terminal_available = has_interactive_terminal();
+            assert_eq!(format_scan_date(Some("2026-01-02")), "02/01/2026");
+            assert_eq!(single_line_text("dato\nsintetico"), "dato sintetico");
+            let document = super::DocumentRecord {
+                document_id: "documento-sintetico".into(),
+                patient_id: "persona-sintetica".into(),
+                path: temp.path().join("documento.pdf"),
+                title: "Titolo sintetico".into(),
+                category: "documenti".into(),
+                kind: "pdf".into(),
+                sha256: "digest-sintetico".into(),
+                date: Some("2026-01-02".into()),
+                series: None,
+                tags: vec![],
+                origin: "source".into(),
+                container_id: None,
+                internal_path: None,
+            };
+            assert_eq!(scan_legacy_row(&document)[4], "Titolo sintetico");
+            let mut secret_document = document.clone();
+            secret_document.title = "api_key=segreto-sintetico".into();
+            assert_eq!(
+                scan_legacy_row(&secret_document)[4],
+                "api_key=segreto-sintetico"
+            );
+            assert!(format_scan_file(&[], "csv").starts_with("paziente,tipo"));
+            let mut person = super::PersonConfig {
+                id: "persona-sintetica".into(),
+                display_name: "Persona".into(),
+                source_documents: temp.path().into(),
+                metadata_directory: temp.path().into(),
+                local_build: temp.path().into(),
+                usb_uuid: String::new(),
+                enabled: true,
+                ui: Default::default(),
+                search: Default::default(),
+                ingestion: Default::default(),
+            };
+            person
+                .search
+                .dictionary_data
+                .terms
+                .insert("api_key".into(), vec!["segreto-sintetico".into()]);
+            assert!(
+                format_scan_verbose(&person, std::slice::from_ref(&document))
+                    .contains("documento.pdf")
+            );
+            let _formatted_dicom =
+                format_process_dicom_human("persona-sintetica", &[document], &[], None);
+            let mut config = super::AccountsConfig {
+                config_version: 1,
+                people: vec![person],
+                path: temp.path().join("accounts.toml"),
+                ui: Default::default(),
+                search: Default::default(),
+                ingestion: Default::default(),
+                usb: Default::default(),
+            };
+            config.ui.subtitle = "api_key=segreto-sintetico".into();
+            assert_eq!(
+                selected_people(&config, Some("persona-sintetica"))
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert!(assemble_and_export_usb_image(&config, &[], temp.path()).is_err());
+            let blocked = temp.path().join("bloccato");
+            fs::write(&blocked, "fixture").unwrap();
+            assert!(
+                mirror_physical_usb_image(
+                    &config,
+                    temp.path(),
+                    &blocked,
+                    1,
+                    UsbCopyStrategy::Python
+                )
+                .is_err()
+            );
+            assert!(temporary_usb_image_path().is_ok());
+            assert!(
+                mirror_usb_image(
+                    &temp.path().join("missing"),
+                    &temp.path().join("target"),
+                    UsbCopyStrategy::Python
+                )
+                .is_err()
+            );
+            assert!(!display_path_from_root(temp.path(), None).is_empty());
+        });
+        session.finish(Component::Cli).expect("chiusura Trace");
+        let entries = records(&path);
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains("segreto-sintetico")
+        );
+        for name in [
+            "parse_simple_config_arguments",
+            "config_path_from_arguments",
+            "automatic_aifa_candidate_choice",
+            "display_path_from_root",
+            "format_scan_date",
+            "single_line_text",
+            "refresh_aifa_reference_after_query",
+            "has_interactive_terminal",
+            "temporary_usb_image_path",
+            "mirror_usb_image",
+            "scan_legacy_row",
+            "format_scan_file",
+            "format_scan_verbose",
+            "format_process_dicom_human",
+            "selected_people",
+            "assemble_and_export_usb_image",
+            "mirror_physical_usb_image",
+        ] {
+            let function = format!("cli::commands::{name}");
+            let starts: Vec<_> = entries
+                .iter()
+                .filter(|r| r["type"] == "function_enter" && r["function"] == function)
+                .collect();
+            assert!(!starts.is_empty(), "manca {function}");
+            for start in starts {
+                assert!(entries.iter().any(|r| r["type"] == "function_exit"
+                    && r["call_id"] == start["call_id"]
+                    && r["duration_ms"].is_number()
+                    && !r["result"].is_null()));
+            }
+        }
+        for (name, expected_argument, expected_result) in [
+            (
+                "parse_simple_config_arguments",
+                "persona-sintetica",
+                "persona-sintetica",
+            ),
+            (
+                "config_path_from_arguments",
+                "config-sintetica.toml",
+                "config-sintetica.toml",
+            ),
+            ("automatic_aifa_candidate_choice", "exact_candidates", "1"),
+            ("format_scan_date", "2026-01-02", "02/01/2026"),
+            ("single_line_text", "dato", "dato sintetico"),
+            ("scan_legacy_row", "Titolo sintetico", "Titolo sintetico"),
+            ("format_scan_file", "csv", "paziente,tipo"),
+            ("format_scan_verbose", "persona-sintetica", "documento.pdf"),
+        ] {
+            let function = format!("cli::commands::{name}");
+            let start = entries
+                .iter()
+                .find(|r| {
+                    r["type"] == "function_enter"
+                        && r["function"] == function
+                        && r["arguments"].to_string().contains(expected_argument)
+                })
+                .expect("ingresso sintetico atteso");
+            let end = entries
+                .iter()
+                .find(|r| r["type"] == "function_exit" && r["call_id"] == start["call_id"])
+                .expect("uscita correlata");
+            assert!(
+                end["result"].to_string().contains(expected_result),
+                "risultato inatteso per {function}"
+            );
+        }
     }
 
     #[test]

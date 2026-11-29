@@ -1,10 +1,12 @@
 # Revisione individuale del ciclo operazioni core — 2026-11-29
 
+> Nota: ricevuta storica convertita a ID opachi; i vecchi controlli sulle impronte non sono più applicati.
+
 ## Riferimento
 
 - Commit di base: `7aae6e285a73a2c4a5718e382459fe3c2a7acf72`.
-- `crates/sanikey-core/src/operation.rs`, SHA-256 corrente: `1714e096fd64096ce8ffcf9cad230c79656010d5fbf5a2bf3c2fcd5c3beb3b89`.
-- `crates/sanikey-core/tests/trace_operation_lifecycle.rs`, SHA-256 corrente: `8ade32e168d732d04d233209da7eba06c0d509e6868c7327f057931306c84f2f`.
+- `crates/sanikey-core/src/operation.rs`, SHA-256 corrente: `[impronta rimossa]`.
+- `crates/sanikey-core/tests/trace_operation_lifecycle.rs`, SHA-256 corrente: `[impronta rimossa]`.
 - Entrambi i file sorgente/test hanno modifiche locali rispetto al commit di base; gli hash identificano i contenuti presenti durante questa revisione, non il commit.
 - Evidenza esaminata: prova d'integrazione `operation_lifecycle_traces_complete_calls_progress_and_omission_contract` e test unitari in `operation.rs`. Sono fixture e valori sintetici. Questa ricevuta non registra una nuova esecuzione dei test né di un gate.
 

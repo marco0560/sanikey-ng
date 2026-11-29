@@ -1202,6 +1202,75 @@ fn media_generates_a_dicomdir_for_a_support_without_an_index() {
 }
 
 #[test]
+fn synthetic_trace_covers_generated_media_index_and_viewer_rewrite() {
+    let temp = TempDir::new();
+    let source_root = temp.path().join("api_key=synthetic-dicom-secret/source");
+    let source_instance = source_root.join("images/IM000001.dcm");
+    fs::create_dir_all(source_instance.parent().unwrap()).unwrap();
+    dicom_image(&source_instance);
+    let destination = temp.path().join("media");
+    fs::create_dir_all(destination.join("viewer")).unwrap();
+    fs::write(
+        destination.join("viewer/index.html"),
+        "<a href='../images/IM000001.dcm'>immagine</a>",
+    )
+    .unwrap();
+    let mut warnings = Vec::new();
+
+    let (file_ids, log, records) = traced(&temp, || {
+        let file_ids = super::generate_dicom_media_index(
+            std::slice::from_ref(&source_instance),
+            &source_root,
+            &destination,
+            "synthetic-media-id",
+            &mut warnings,
+        )
+        .expect("indice DICOM sintetico generato");
+        super::rewrite_viewer_dicom_links(
+            &destination.join("viewer/index.html"),
+            Path::new("viewer/index.html"),
+            &file_ids,
+            &mut warnings,
+        );
+        file_ids
+    });
+
+    assert_eq!(file_ids.len(), 1);
+    assert!(destination.join("DICOMDIR").is_file());
+    assert!(
+        fs::read_to_string(destination.join("viewer/index.html"))
+            .unwrap()
+            .contains("../PT000001/ST000001/SE000001/IM000001")
+    );
+    assert!(!log.contains("synthetic-dicom-secret"));
+    assert!(log.contains("synthetic-media-id"));
+    for (function, expected_calls) in [
+        ("dicom::generate_dicom_media_index", 1),
+        ("dicom::rewrite_viewer_dicom_links", 1),
+        ("dicom::relative_path_url", 2),
+    ] {
+        let enters = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect::<Vec<_>>();
+        let exits = records
+            .iter()
+            .filter(|record| record["type"] == "function_exit" && record["function"] == function)
+            .collect::<Vec<_>>();
+        assert_eq!(enters.len(), expected_calls, "ingressi di {function}");
+        assert_eq!(exits.len(), expected_calls, "uscite di {function}");
+        for enter in enters {
+            let exit = exits
+                .iter()
+                .find(|exit| exit["call_id"] == enter["call_id"])
+                .expect("uscita correlata");
+            assert!(exit["duration_ms"].is_number());
+            assert!(!exit["result"].is_null());
+        }
+    }
+}
+
+#[test]
 fn media_generation_deduplicates_repeated_sop_instance_uids() {
     let temp = TempDir::new();
     let support = document(
@@ -2489,6 +2558,82 @@ fn synthetic_trace_records_complete_dicom_helper_calls() {
             "return":true,
             "output":{"preamble_marker":[68,73,67,77], "is_dicom":true}
         })
+    );
+
+    let (required, required_log, required_records) = traced(&temp, || {
+        super::pydicom_rejects_missing_key("STUDY", "StudyDate")
+    });
+    assert!(required);
+    let (enter, exit) = function_span(&required_records, "dicom::pydicom_rejects_missing_key");
+    assert_eq!(enter["arguments"][0]["name"], "record_type");
+    assert_eq!(
+        enter["arguments"][0]["content"],
+        trace_sensitive_text("STUDY").to_json()
+    );
+    assert_eq!(enter["arguments"][1]["name"], "attribute");
+    assert_eq!(
+        enter["arguments"][1]["content"],
+        trace_sensitive_text("StudyDate").to_json()
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        TraceValue::data(true).to_json()
+    );
+    assert!(!required_log.contains("synthetic-rule-secret"));
+    let (secret_rule, secret_rule_log, secret_rule_records) = traced(&temp, || {
+        super::pydicom_rejects_missing_key("api_key=synthetic-rule-secret", "StudyDate")
+    });
+    assert!(!secret_rule);
+    assert!(!secret_rule_log.contains("synthetic-rule-secret"));
+    let (enter, _) = function_span(&secret_rule_records, "dicom::pydicom_rejects_missing_key");
+    assert_eq!(
+        enter["arguments"][0]["content"],
+        trace_sensitive_text("api_key=synthetic-rule-secret").to_json()
+    );
+
+    let warning = "STUDY FILEID: Type 1 key StudyDate is missing in the instance; written empty";
+    let (fallback, warning_log, warning_records) = traced(&temp, || {
+        super::dcmnorm_warning_requires_pydicom_fallback(warning)
+    });
+    assert_eq!(fallback, Some(true));
+    let (enter, exit) = function_span(
+        &warning_records,
+        "dicom::dcmnorm_warning_requires_pydicom_fallback",
+    );
+    assert_eq!(enter["arguments"][0]["name"], "warning");
+    assert_eq!(
+        enter["arguments"][0]["content"],
+        trace_sensitive_text(warning).to_json()
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        crate::logging::trace_json_value(&serde_json::json!(Some(true))).to_json()
+    );
+    assert!(!warning_log.contains("synthetic-warning-secret"));
+
+    let source_root = temp.path().join("api_key=synthetic-root-join-secret");
+    let relative = Path::new("images/instance.dcm");
+    let expected_path = source_root.join(relative);
+    let (joined, join_log, join_records) =
+        traced(&temp, || super::source_root_join(&source_root, relative));
+    assert_eq!(joined.as_deref(), Some(expected_path.as_path()));
+    let (enter, exit) = function_span(&join_records, "dicom::source_root_join");
+    assert_eq!(enter["arguments"][0]["content"]["kind"], "secret_omitted");
+    assert_path_content(&enter["arguments"][1]["content"], relative);
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        TraceValue::path(&expected_path).to_json()
+    );
+    assert!(!join_log.contains("synthetic-root-join-secret"));
+
+    let traversal = Path::new("../outside.dcm");
+    let (rejected, _, rejected_records) =
+        traced(&temp, || super::source_root_join(&source_root, traversal));
+    assert_eq!(rejected, None);
+    let (_, exit) = function_span(&rejected_records, "dicom::source_root_join");
+    assert_eq!(
+        exit["result"]["value"]["output"],
+        TraceValue::Data(Value::Null).to_json()
     );
 }
 

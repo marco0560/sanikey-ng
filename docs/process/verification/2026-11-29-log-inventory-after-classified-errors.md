@@ -1,10 +1,12 @@
 # Riconciliazione inventario Trace dopo gli errori classificati — 2026-11-29
 
+> Nota: ricevuta storica convertita a ID opachi; i vecchi controlli sulle impronte non sono più applicati.
+
 ## Riferimento e conservazione
 
 Snapshot del working tree basato sul commit `7aae6e285a73a2c4a5718e382459fe3c2a7acf72`, dopo la stabilizzazione delle modifiche Rust e le correzioni Clippy comunicate dal manutentore. Questa ricevuta registra un solo ciclo di riconciliazione: una generazione neutra per gli ID correnti e una generazione annotata finale, entrambe sugli stessi hash sorgente.
 
-Il manifest prima del ciclo aveva SHA-256 `b95619fd1e7c4ade5a5852e3763a34afc52499e993c508f591d2b120213b7f52` e 450 review. Ho generato l'inventario corrente con `reviews` temporaneamente vuoto, ripristinando il manifest originale byte per byte prima del confronto. Ho mantenuto le review soltanto se ID e hash sorgente corrispondono alla voce corrente e l'hash SHA-256 del file di evidenza corrisponde al manifest.
+Il manifest prima del ciclo aveva SHA-256 `[impronta rimossa]` e 450 review. Ho generato l'inventario corrente con `reviews` temporaneamente vuoto, ripristinando il manifest originale byte per byte prima del confronto. Ho mantenuto le review soltanto se ID e hash sorgente corrispondono alla voce corrente e l'hash SHA-256 del file di evidenza corrisponde al manifest.
 
 Sono state conservate 282 review esatte: 281 `covered` e 1 `exception`. Ho archiviato 168 record non più validi: 150 `covered` e 18 `exception`. Tutti i 168 ID sorgente non sono presenti nell'inventario corrente; in 165 casi è cambiato anche il file di evidenza. Non ho attribuito questi stati ai nuovi ID/hash, che restano `unreviewed`.
 
@@ -12,8 +14,8 @@ L'archivio storico precedente conteneva 196 record. Ho aggiunto i 168 record con
 
 Hash finali:
 
-- Manifest attivo: SHA-256 `dda1904eb80ac8e1ebdd474f0e87c774b777a2a328a4279f506609b00592b854`.
-- Archivio storico: SHA-256 `6d85687f1e19b99270c9f7f93e2583242ba6ec7d3270dde9fbdc5e363ac46b5c`.
+- Manifest attivo: SHA-256 `[impronta rimossa]`.
+- Archivio storico: SHA-256 `[impronta rimossa]`.
 
 ## Inventario generato
 

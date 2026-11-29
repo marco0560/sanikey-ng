@@ -580,6 +580,7 @@ fn container_trace_records_archive_boundary_and_keeps_events_terse() {
 fn member_stream_trace_records_transfer_count_and_sanitized_io_errors() {
     struct FailingReader;
 
+    /// Simulates an I/O failure while reading an archive member.
     impl std::io::Read for FailingReader {
         fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
             Err(std::io::Error::other("api_key=synthetic-copy-secret"))
@@ -1301,6 +1302,116 @@ fn seven_zip_and_rar_process_boundaries_trace_capture_and_omissions() {
     assert!(!events_log.contains("function_enter"));
     assert!(!events_log.contains("synthetic unrar listing stderr"));
     assert!(!events_log.contains("Synthetic RAR member"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_container_helpers_trace_arguments_results_and_boundaries() {
+    let directory = TestDirectory::new();
+    let seven_zip = fake_executable(
+        directory.path(),
+        "7z-trace",
+        "#!/bin/sh\nif [ \"$1\" = l ]; then printf 'header\\n----------\\nPath = report.txt\\n'; exit 0; fi\nif [ \"$1\" = x ]; then printf 'Synthetic member'; exit 0; fi\nexit 64\n",
+    );
+    let unrar = fake_executable(
+        directory.path(),
+        "unrar-trace",
+        "#!/bin/sh\ncase \"$1\" in\nt) exit 0 ;;\nlb) printf 'report.txt\\n'; exit 0 ;;\np) printf 'Synthetic member'; exit 0 ;;\nesac\nexit 64\n",
+    );
+    let source = directory.path().join("synthetic-container.img");
+    fs::write(&source, b"synthetic container marker").expect("contenitore sintetico");
+    let targets = ["seven", "rar", "image"].map(|name| directory.path().join(name));
+    for target in &targets {
+        fs::create_dir_all(target).expect("target sintetico");
+    }
+
+    let trace_directory = directory.path().join("external-helper-trace");
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&trace_directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let outcomes = session.scoped(|| {
+        let seven = extract_7z_external_fallback(
+            &source,
+            &targets[0],
+            &seven_zip,
+            "api_key=synthetic-rust-error-secret",
+        );
+        let rar = extract_rar_with_program(&source, &targets[1], &unrar);
+        let image =
+            extract_disk_image_with_programs(&source, &targets[2], Some(seven_zip.clone()), || {
+                None
+            });
+        (seven, rar, image)
+    });
+    assert!(outcomes.0.is_ok());
+    assert!(outcomes.1.is_ok());
+    assert!(outcomes.2.is_ok());
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(!log.contains("synthetic-rust-error-secret"));
+    for (function, program) in [
+        (
+            "containers::extract_7z_external_fallback",
+            seven_zip.as_path(),
+        ),
+        ("containers::extract_rar_with_program", unrar.as_path()),
+        (
+            "containers::extract_disk_image_with_programs",
+            seven_zip.as_path(),
+        ),
+    ] {
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON"))
+            .collect();
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .expect("ingresso helper tracciato");
+        let arguments = entry["arguments"].as_array().expect("argomenti trace");
+        let named = |name: &str| {
+            arguments
+                .iter()
+                .find(|argument| argument["name"] == name)
+                .unwrap_or_else(|| panic!("argomento {name} mancante per {function}"))
+        };
+        assert_eq!(
+            named("source")["content"]["value"]["value"],
+            source.to_string_lossy().as_ref()
+        );
+        let program_field = if function == "containers::extract_disk_image_with_programs" {
+            "seven_zip_program"
+        } else {
+            "program"
+        };
+        assert_eq!(
+            named(program_field)
+                .get("content")
+                .and_then(|value| value.get("value"))
+                .and_then(|value| value.get("value")),
+            Some(&json!(program.to_string_lossy().as_ref()))
+        );
+        assert_eq!(
+            named("archive_password")["content"]["reason"],
+            "external_component"
+        );
+        assert_eq!(
+            named("member_contents")["content"]["reason"],
+            "external_component"
+        );
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == entry["call_id"]
+            })
+            .expect("uscita helper correlata");
+        assert_eq!(exit["outcome"], "returned");
+        assert_eq!(exit["result"]["value"], "succeeded");
+    }
+    assert!(log.contains("secret_omitted"));
 }
 
 #[test]

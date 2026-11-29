@@ -31,19 +31,31 @@ pub fn load_curated_metadata(
     metadata_dir: impl AsRef<Path>,
 ) -> Result<CuratedMetadata, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
-    let observations_dir = metadata_dir.join("observations");
-    validate_coexisting_observation_layouts(metadata_dir)?;
-    let import_layout = if observations_dir.join("import_state.toml").is_file() {
-        Some(ObservationImportLayout::PythonBaseline)
-    } else if observations_dir
-        .join("imported/import_state.toml")
-        .is_file()
-    {
-        Some(ObservationImportLayout::RustIsolated)
-    } else {
-        None
-    };
-    load_curated_metadata_with_import_layout(metadata_dir, import_layout)
+    trace_metadata_call(
+        "metadata::load_curated_metadata",
+        || {
+            vec![TraceField::new(
+                "metadata_dir",
+                TraceValue::path(metadata_dir),
+            )]
+        },
+        || {
+            let observations_dir = metadata_dir.join("observations");
+            validate_coexisting_observation_layouts(metadata_dir)?;
+            let import_layout = if observations_dir.join("import_state.toml").is_file() {
+                Some(ObservationImportLayout::PythonBaseline)
+            } else if observations_dir
+                .join("imported/import_state.toml")
+                .is_file()
+            {
+                Some(ObservationImportLayout::RustIsolated)
+            } else {
+                None
+            };
+            load_curated_metadata_with_import_layout(metadata_dir, import_layout)
+        },
+        trace_metadata_result,
+    )
 }
 
 /// Carica metadati curati e osservazioni importate verificando la freschezza
@@ -58,9 +70,25 @@ pub fn load_curated_metadata_with_current_imports(
     source_documents_dir: impl AsRef<Path>,
 ) -> Result<CuratedMetadata, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
-    let import_layout =
-        current_observation_import_layout(metadata_dir, source_documents_dir.as_ref())?;
-    load_curated_metadata_with_import_layout(metadata_dir, import_layout)
+    let source_documents_dir = source_documents_dir.as_ref();
+    trace_metadata_call(
+        "metadata::load_curated_metadata_with_current_imports",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir),
+                ),
+            ]
+        },
+        || {
+            let import_layout =
+                current_observation_import_layout(metadata_dir, source_documents_dir)?;
+            load_curated_metadata_with_import_layout(metadata_dir, import_layout)
+        },
+        trace_metadata_result,
+    )
 }
 
 pub(crate) fn observation_import_layouts_match(
@@ -150,7 +178,7 @@ pub(crate) fn load_curated_metadata_with_import_layout(
 ) -> Result<CuratedMetadata, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
     trace_metadata_call(
-        "metadata::load_curated_metadata",
+        "metadata::load_curated_metadata_with_import_layout",
         || {
             vec![TraceField::new(
                 "metadata_dir",

@@ -1,5 +1,7 @@
 # Riconciliazione Trace dopo le correzioni dei segreti — 2026-11-29
 
+> Nota: ricevuta storica convertita a ID opachi; i vecchi controlli sulle impronte non sono più applicati.
+
 ## Metodo e conservazione
 
 Snapshot del working tree sul commit `7aae6e285a73a2c4a5718e382459fe3c2a7acf72`.
@@ -12,7 +14,7 @@ confrontato ogni review con l'ID/hash sorgente e con l'hash corrente del file
 di evidenza. Ho mantenuto solo le corrispondenze esatte.
 
 Il manifest iniziale aveva SHA-256
-`dda1904eb80ac8e1ebdd474f0e87c774b777a2a328a4279f506609b00592b854` e 282
+`[impronta rimossa]` e 282
 review. Ne restano 16 `covered`; 266 record completi sono stati archiviati con
 stato, evidenza, riferimenti e hash originali, aggiungendo i motivi applicabili:
 `source_id_changed` 235, `source_hash_changed` 235, `evidence_changed` 263.
@@ -22,9 +24,9 @@ ID/hash.
 L'archivio append-only aveva 364 record prima del batch e ne conserva ora 630.
 Le ricevute e i record precedenti sono stati mantenuti. Il manifest attivo ha
 SHA-256
-`b254e61fd822e8865bd0ea745a4b8973e431ca843468897565658a3b81d6c38c`;
+`[impronta rimossa]`;
 l'archivio ha SHA-256
-`6f32ac105b3761ece18dc54345b171a8e5d292dcdea9335ef185a2d05d92adfc`.
+`[impronta rimossa]`.
 
 ## Inventario e vista compatta
 

@@ -60,13 +60,16 @@ fn series_slug_matches_python_invalid_run_replacement() {
 
 #[test]
 fn numeric_cell_text_uses_python_float_display_thresholds() {
-    assert_eq!(super::python_float_text(70.0), "70.0");
-    assert_eq!(super::python_float_text(0.0001), "0.0001");
-    assert_eq!(super::python_float_text(0.00001), "1e-05");
-    assert_eq!(super::python_float_text(1e15), "1000000000000000.0");
-    assert_eq!(super::python_float_text(1e16), "1e+16");
-    assert_eq!(super::python_float_text(f64::NAN), "nan");
-    assert_eq!(super::python_float_text(f64::INFINITY), "inf");
+    assert_eq!(super::python_float_text(70.0, None, None), "70.0");
+    assert_eq!(super::python_float_text(0.0001, None, None), "0.0001");
+    assert_eq!(super::python_float_text(0.00001, None, None), "1e-05");
+    assert_eq!(
+        super::python_float_text(1e15, None, None),
+        "1000000000000000.0"
+    );
+    assert_eq!(super::python_float_text(1e16, None, None), "1e+16");
+    assert_eq!(super::python_float_text(f64::NAN, None, None), "nan");
+    assert_eq!(super::python_float_text(f64::INFINITY, None, None), "inf");
 }
 
 fn write_python_observation_outputs(
@@ -1139,6 +1142,74 @@ fn synthetic_trace_records_complete_observation_import_helper_spans() {
         expected_text("\"api_key=[secret_omitted]\""),
     );
 
+    let mut extract = Table::new();
+    extract.insert(
+        "source_reference".into(),
+        TomlValue::String("estratto sintetico".into()),
+    );
+    let mut source = Table::new();
+    source.insert("path".into(), TomlValue::String("misure.csv".into()));
+    source.insert(
+        "source_reference".into(),
+        TomlValue::String("riferimento sintetico".into()),
+    );
+    source.insert(
+        "extract".into(),
+        TomlValue::Array(vec![TomlValue::Table(extract)]),
+    );
+    let mut manifest = Table::new();
+    manifest.insert(
+        "source".into(),
+        TomlValue::Array(vec![TomlValue::Table(source)]),
+    );
+    manifest.insert(
+        "api_key".into(),
+        TomlValue::String("synthetic-manifest-secret-62".into()),
+    );
+    let manifest_path = Path::new("/synthetic/observation_imports.toml");
+    let (references, manifest_log, manifest_records) =
+        traced(|| super::manifest_source_references(&manifest, manifest_path));
+    let references = references.expect("riferimento sintetico estratto");
+    assert_eq!(references, ["estratto sintetico"]);
+    assert!(manifest_log.contains("secret_omitted"));
+    assert!(!manifest_log.contains("synthetic-manifest-secret-62"));
+    let (manifest_entry, manifest_exit) = function_span(
+        &manifest_records,
+        "observation_imports::manifest_source_references",
+    );
+    assert_eq!(
+        manifest_entry["arguments"],
+        json!([
+            expected_argument("root", super::trace_toml_table(&manifest).to_json()),
+            expected_argument(
+                "manifest_path",
+                crate::logging::TraceValue::path(manifest_path).to_json()
+            )
+        ])
+    );
+    assert_eq!(
+        manifest_exit["result"],
+        expected_text(&format!("{references:#?}"))
+    );
+
+    let mut malformed_manifest = Table::new();
+    malformed_manifest.insert(
+        "source".into(),
+        TomlValue::Array(vec![TomlValue::String("malformato".into())]),
+    );
+    let (malformed_result, _, malformed_records) =
+        traced(|| super::manifest_source_references(&malformed_manifest, manifest_path));
+    let malformed_error = malformed_result.expect_err("riga source sintetica invalida");
+    assert_eq!(malformed_error.code().as_str(), "configuration");
+    let (_, malformed_exit) = function_span(
+        &malformed_records,
+        "observation_imports::manifest_source_references",
+    );
+    assert_eq!(
+        malformed_exit["result"],
+        super::trace_operation_result(&Err::<Vec<String>, _>(malformed_error)).to_json()
+    );
+
     let date_cell = Cell::Date("2026-05-06".into());
     let (date, _, date_records) = traced(|| super::date_value(&date_cell, Some("Data")));
     assert_eq!(date.as_deref(), Some("2026-05-06"));
@@ -1165,25 +1236,127 @@ fn synthetic_trace_records_complete_observation_import_helper_spans() {
     );
 
     let private_cell = Cell::Text("nota sintetica non registrata".into());
-    let (cell, _, cell_records) = traced(|| super::cell_text(&private_cell));
+    let (cell, _, cell_records) = traced(|| super::cell_text(&private_cell, Some("Peso")));
     assert_eq!(cell.as_deref(), Some("nota sintetica non registrata"));
     assert_span(
         &cell_records,
         "observation_imports::cell_text",
         json!([
             expected_argument("cell_type", expected_data(json!("text"))),
+            expected_argument("source_column", expected_text("Peso")),
             expected_argument(
                 "cell_value",
-                expected_omission("source_column_provenance_unavailable")
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("Peso")),
+                    expected_argument(
+                        "value",
+                        expected_data(
+                            json!({"Peso":{"type":"string", "value":"nota sintetica non registrata"}})
+                        )
+                    )
+                ]))
             )
         ]),
         expected_data(json!([
             expected_argument("has_value", expected_data(json!(true))),
             expected_argument(
-                "cell_value",
-                expected_omission("source_column_provenance_unavailable")
+                "value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("Peso")),
+                    expected_argument(
+                        "value",
+                        expected_data(
+                            json!({"value":{"type":"string", "value":"nota sintetica non registrata"}})
+                        )
+                    )
+                ]))
             )
         ])),
+    );
+
+    let secret_cell = Cell::Text("synthetic-cell-secret-16".into());
+    let (secret_text, secret_cell_log, secret_cell_records) =
+        traced(|| super::cell_text(&secret_cell, Some("api_key")));
+    assert_eq!(secret_text.as_deref(), Some("synthetic-cell-secret-16"));
+    assert!(!secret_cell_log.contains("synthetic-cell-secret-16"));
+    assert_span(
+        &secret_cell_records,
+        "observation_imports::cell_text",
+        json!([
+            expected_argument("cell_type", expected_data(json!("text"))),
+            expected_argument("source_column", expected_text("api_key")),
+            expected_argument(
+                "cell_value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("api_key")),
+                    expected_argument(
+                        "value",
+                        expected_data(json!({"api_key":{"kind":"secret_omitted"}}))
+                    )
+                ]))
+            )
+        ]),
+        expected_data(json!([
+            expected_argument("has_value", expected_data(json!(true))),
+            expected_argument(
+                "value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("api_key")),
+                    expected_argument("value", json!({"kind":"secret_omitted"}))
+                ]))
+            )
+        ])),
+    );
+
+    let embedded_secret = Cell::Text("api_key=synthetic-inline-secret-24".into());
+    let (embedded_text, embedded_log, embedded_records) =
+        traced(|| super::cell_text(&embedded_secret, Some("Nota")));
+    assert_eq!(
+        embedded_text.as_deref(),
+        Some("api_key=synthetic-inline-secret-24")
+    );
+    assert!(!embedded_log.contains("synthetic-inline-secret-24"));
+    assert_span(
+        &embedded_records,
+        "observation_imports::cell_text",
+        json!([
+            expected_argument("cell_type", expected_data(json!("text"))),
+            expected_argument("source_column", expected_text("Nota")),
+            expected_argument(
+                "cell_value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("Nota")),
+                    expected_argument(
+                        "value",
+                        expected_data(
+                            json!({"Nota":{"type":"string", "value":"api_key=[secret_omitted]"}})
+                        )
+                    )
+                ]))
+            )
+        ]),
+        expected_data(json!([
+            expected_argument("has_value", expected_data(json!(true))),
+            expected_argument(
+                "value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("Nota")),
+                    expected_argument(
+                        "value",
+                        expected_data(
+                            json!({"value":{"type":"string", "value":"api_key=[secret_omitted]"}})
+                        )
+                    )
+                ]))
+            )
+        ])),
+    );
+    assert_eq!(
+        super::trace_source_value_classified(Some("Peso"), None, Some(false)).to_json(),
+        expected_data(json!([
+            expected_argument("source_column", expected_text("Peso")),
+            expected_argument("value", expected_data(json!(null)))
+        ]))
     );
 
     let mut settings = Table::new();
@@ -1317,6 +1490,152 @@ fn synthetic_trace_records_complete_observation_import_helper_spans() {
             expected_argument("index", expected_data(json!(4)))
         ]),
         expected_text("false"),
+    );
+
+    let private_value = 719284.6;
+    let (formatted, float_log, float_records) =
+        traced(|| super::python_float_text(private_value, Some("Peso"), None));
+    assert_eq!(formatted, "719284.6");
+    assert!(float_log.contains("719284.6"));
+    assert_span(
+        &float_records,
+        "observation_imports::python_float_text",
+        json!([
+            expected_argument("source_column", expected_text("Peso")),
+            expected_argument(
+                "value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("Peso")),
+                    expected_argument(
+                        "value",
+                        expected_data(json!({"Peso":{"type":"float", "value":"719284.6"}}))
+                    )
+                ]))
+            )
+        ]),
+        expected_data(json!([
+            expected_argument("state", expected_data(json!("ok"))),
+            expected_argument(
+                "formatted_value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("Peso")),
+                    expected_argument(
+                        "value",
+                        expected_data(json!({"value":{"type":"string", "value":"719284.6"}}))
+                    )
+                ]))
+            )
+        ])),
+    );
+    for (value, encoded_value, formatted_value) in [
+        (f64::NAN, "NaN", "nan"),
+        (f64::INFINITY, "inf", "inf"),
+        (f64::NEG_INFINITY, "-inf", "-inf"),
+    ] {
+        let (formatted, _, records) =
+            traced(|| super::python_float_text(value, Some("Peso"), None));
+        assert_eq!(formatted, formatted_value);
+        assert_span(
+            &records,
+            "observation_imports::python_float_text",
+            json!([
+                expected_argument("source_column", expected_text("Peso")),
+                expected_argument(
+                    "value",
+                    expected_data(json!([
+                        expected_argument("source_column", expected_text("Peso")),
+                        expected_argument(
+                            "value",
+                            expected_data(json!({"Peso":{"type":"float", "value":encoded_value}}))
+                        )
+                    ]))
+                )
+            ]),
+            expected_data(json!([
+                expected_argument("state", expected_data(json!("ok"))),
+                expected_argument(
+                    "formatted_value",
+                    expected_data(json!([
+                        expected_argument("source_column", expected_text("Peso")),
+                        expected_argument(
+                            "value",
+                            expected_data(
+                                json!({"value":{"type":"string", "value":formatted_value}})
+                            )
+                        )
+                    ]))
+                ),
+            ])),
+        );
+    }
+    let (secret_formatted, secret_float_log, secret_float_records) =
+        traced(|| super::python_float_text(719284.6, Some("api_key"), None));
+    assert_eq!(secret_formatted, "719284.6");
+    assert!(!secret_float_log.contains("719284.6"));
+    assert_span(
+        &secret_float_records,
+        "observation_imports::python_float_text",
+        json!([
+            expected_argument("source_column", expected_text("api_key")),
+            expected_argument(
+                "value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("api_key")),
+                    expected_argument(
+                        "value",
+                        expected_data(json!({"api_key":{"kind":"secret_omitted"}}))
+                    )
+                ]))
+            )
+        ]),
+        expected_data(json!([
+            expected_argument("state", expected_data(json!("ok"))),
+            expected_argument(
+                "formatted_value",
+                expected_data(json!([
+                    expected_argument("source_column", expected_text("api_key")),
+                    expected_argument("value", json!({"kind":"secret_omitted"}))
+                ]))
+            )
+        ])),
+    );
+
+    let worksheet_value = "synthetic-observation-cell-95";
+    let worksheet_secret = "api_key=synthetic-observation-token-95";
+    let worksheet_rows = vec![vec![
+        Cell::Text(worksheet_value.to_owned()),
+        Cell::Text(worksheet_secret.to_owned()),
+    ]];
+    let (expanded, worksheet_log, worksheet_records) = traced(|| {
+        super::worksheet_rows_with_absolute_coordinates(Some((1, 1)), Some((1, 2)), worksheet_rows)
+    });
+    let expanded = expanded.expect("coordinate sintetiche valide");
+    assert_eq!(expanded.len(), 2);
+    assert_eq!(expanded[1].len(), 3);
+    assert!(!worksheet_log.contains(worksheet_value));
+    assert!(!worksheet_log.contains("synthetic-observation-token-95"));
+    assert_span(
+        &worksheet_records,
+        "observation_imports::worksheet_rows_with_absolute_coordinates",
+        json!([
+            expected_argument("start", expected_data(json!([1, 1]))),
+            expected_argument("end", expected_data(json!([1, 2]))),
+            expected_argument("row_count", expected_data(json!(1))),
+            expected_argument("row_lengths", expected_data(json!([2]))),
+            expected_argument(
+                "cell_values",
+                expected_omission("source_column_provenance_unavailable")
+            )
+        ]),
+        expected_data(json!([
+            expected_argument("state", expected_data(json!("ok"))),
+            expected_argument("row_count", expected_data(json!(2))),
+            expected_argument("row_lengths", expected_data(json!([0, 3]))),
+            expected_argument(
+                "cell_values",
+                expected_omission("source_column_provenance_unavailable")
+            )
+        ])),
     );
 }
 

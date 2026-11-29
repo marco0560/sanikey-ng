@@ -1,1148 +1,914 @@
 {
-  "schema": 2,
+  "schema": 3,
   "reviews": [
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:107",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000655",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `leaflet_dates_and_cached_documents_trace_inputs_results_and_children`: build root e manifest path esatti, date valide restituite e durata/ID verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `leaflet_dates_and_cached_documents_trace_inputs_results_and_children`: build root e manifest path esatti, date valide restituite e durata/ID verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:109",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000657",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: manifest path e contenuto sintetico esatti, date risultanti e parent/ID correlati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: manifest path e contenuto sintetico esatti, date risultanti e parent/ID correlati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:112",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000660",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: root e medication ID esatti, entrambi i path PDF in cache nel risultato.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: root e medication ID esatti, entrambi i path PDF in cache nel risultato.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:114",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000662",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input identico al wrapper e gli stessi path risultanti, con ID figlio correlato.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input identico al wrapper e gli stessi path risultanti, con ID figlio correlato.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:116",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000664",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure`: argomenti root/reference/options, risultato dei due documenti scaricati e caso di errore fetch preservato; una uscita per ID e durata. Rete sostituita da callback sintetica.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure`: argomenti root/reference/options, risultato dei due documenti scaricati e caso di errore fetch preservato; una uscita per ID e durata. Rete sostituita da callback sintetica.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:118",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000666",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: span figlia, root e references esatti e risultato proiettato per successo e fallimento.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: span figlia, root e references esatti e risultato proiettato per successo e fallimento.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:120",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000668",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: URL FI/RCP e input reference confrontati, esiti sintetici controllati e correlazione/durata della chiamata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: URL FI/RCP e input reference confrontati, esiti sintetici controllati e correlazione/durata della chiamata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:122",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000670",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: argomenti uguali al wrapper, risultato e ID correlato verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: argomenti uguali al wrapper, risultato e ID correlato verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:124",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000672",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: reference e tipo FI/RCP verificati; URL sintetico atteso nel risultato e span figlia correlata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: reference e tipo FI/RCP verificati; URL sintetico atteso nel risultato e span figlia correlata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:136",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000684",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: path e byte PDF sintetici in ingresso, file scritto e risultato di successo verificati nella span.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: path e byte PDF sintetici in ingresso, file scritto e risultato di successo verificati nella span.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:138",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000686",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input del wrapper replicato e risultato correlato verificato.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input del wrapper replicato e risultato correlato verificato.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:140",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000688",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: manifest path e date di download attese in ingresso, risultato di scrittura e ID verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: manifest path e date di download attese in ingresso, risultato di scrittura e ID verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:142",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000690",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input identico al wrapper e risultato/uscita correlati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input identico al wrapper e risultato/uscita correlati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:152",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000700",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls`: medication e query esatte; closure fetch omessa e trasporto esterno indicato; risultato exact/review e correlazione root verificati. Nessun servizio AIFA.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls`: medication e query esatte; closure fetch omessa e trasporto esterno indicato; risultato exact/review e correlazione root verificati. Nessun servizio AIFA.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:154",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000702",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: argomenti confrontati, query codificata verificata nella chiamata figlia `encode_query`, risultato ricerca e relazione col parent verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: argomenti confrontati, query codificata verificata nella chiamata figlia `encode_query`, risultato ricerca e relazione col parent verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:156",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000704",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: payload JSON sintetico esatto e candidati proiettati attesi nel risultato.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: payload JSON sintetico esatto e candidati proiettati attesi nel risultato.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:158",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000706",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input payload e risultato identici a quelli attesi, correlati al wrapper.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input payload e risultato identici a quelli attesi, correlati al wrapper.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:160",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000708",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `safe_aifa_string_parser_helpers_trace_exact_inputs_and_results`: input JSON e stringa normalizzata attesi, risultato Trace e ID univoco; helper richiede durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `safe_aifa_string_parser_helpers_trace_exact_inputs_and_results`: input JSON e stringa normalizzata attesi, risultato Trace e ID univoco; helper richiede durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:162",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000710",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: stringa con spazi iniziali/finali e risultato trim esatto.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: stringa con spazi iniziali/finali e risultato trim esatto.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:164",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000712",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: array misto con valori vuoti/non-stringa e risultato `['FI', 'RCP']` esatto.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: array misto con valori vuoti/non-stringa e risultato `['FI', 'RCP']` esatto.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:166",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000714",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `synthetic_candidate_scoring_traces_exact_and_review_candidates_individually`: elenco in input e ordine exact/review in uscita confrontati; input, ID e durata verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `synthetic_candidate_scoring_traces_exact_and_review_candidates_individually`: elenco in input e ordine exact/review in uscita confrontati; input, ID e durata verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:168",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000716",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: candidato exact e review e medication in input; rispettivamente mismatch vuoti e tre mismatch attesi, span correlate.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: candidato exact e review e medication in input; rispettivamente mismatch vuoti e tre mismatch attesi, span correlate.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:170",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000718",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: candidato e medication confrontati; risultati `true` per esatto e `false` per non corrispondente, con span figlie correlate.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: candidato e medication confrontati; risultati `true` per esatto e `false` per non corrispondente, con span figlie correlate.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:172",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000720",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: stringa esatta, componenti attivi risultanti e parent span verificati per entrambi i candidati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: stringa esatta, componenti attivi risultanti e parent span verificati per entrambi i candidati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:174",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000722",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: candidato review con mismatch e medication esatti, risultato `true` e correlazione parent/figlie.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: candidato review con mismatch e medication esatti, risultato `true` e correlazione parent/figlie.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:176",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000724",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: entrambi i nomi in input e risultato `true`; normalization figlia verificata separatamente.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: entrambi i nomi in input e risultato `true`; normalization figlia verificata separatamente.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:178",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000726",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: due invocazioni con stesso input, due ID distinti, un’unica uscita ciascuna, durata e testo normalizzato atteso.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: due invocazioni con stesso input, due ID distinti, un’unica uscita ciascuna, durata e testo normalizzato atteso.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:180",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000728",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: `compresse` in input e stem `compress` in uscita, span correlata e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: `compresse` in input e stem `compress` in uscita, span correlata e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:182",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000730",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: `20 mg` in input e firma `[['20', 'mg']]` in uscita, span correlata e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: `20 mg` in input e firma `[['20', 'mg']]` in uscita, span correlata e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:184",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000732",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: query con spazi, simboli e percento esatta, encoding URL atteso e span figlia con ID/durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: query con spazi, simboli e percento esatta, encoding URL atteso e span figlia con ID/durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:45",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000593",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `safe_synthetic_confirmation_and_persistence_trace_complete_calls`: argomenti medication/candidate e riferimento prodotto confrontati con i valori attesi; span radice, ID, risultato e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `safe_synthetic_confirmation_and_persistence_trace_complete_calls`: argomenti medication/candidate e riferimento prodotto confrontati con i valori attesi; span radice, ID, risultato e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:47",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000595",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: span figlia correlata, gli stessi argomenti esatti e risultato reference atteso.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: span figlia correlata, gli stessi argomenti esatti e risultato reference atteso.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:49",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000597",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input medication esatto e fingerprint atteso nel risultato correlato.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input medication esatto e fingerprint atteso nel risultato correlato.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:51",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000599",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input e fingerprint verificati nella span figlia della conferma.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input e fingerprint verificati nella span figlia della conferma.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:53",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000601",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: directory, lista reference ed esclusioni esatte; path di output atteso, ID correlato e durata. Fixture filesystem temporanea sintetica.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: directory, lista reference ed esclusioni esatte; path di output atteso, ID correlato e durata. Fixture filesystem temporanea sintetica.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:55",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000603",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: argomenti e path risultante confrontati; relazione figlia verificata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: argomenti e path risultante confrontati; relazione figlia verificata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:58",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000606",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `safe_synthetic_confirmation_and_persistence_trace_complete_calls`: sei argomenti (directory, medication ID, fingerprint atteso, reference/esclusione attese, decisione) confrontati; risultato aggiornato, ID e durata verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `safe_synthetic_confirmation_and_persistence_trace_complete_calls`: sei argomenti (directory, medication ID, fingerprint atteso, reference/esclusione attese, decisione) confrontati; risultato aggiornato, ID e durata verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:66",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000614",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: directory, references ed exclusions esatti e path risultante confrontato.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: directory, references ed exclusions esatti e path risultante confrontato.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:68",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000616",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: gli stessi argomenti e path, con parent e uscita correlati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: gli stessi argomenti e path, con parent e uscita correlati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:75",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000623",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: directory, target e contenuto TOML esatti; risultato `()` e correlazione col writer.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: directory, target e contenuto TOML esatti; risultato `()` e correlazione col writer.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:77",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000625",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: stessi input, risultato e relazione parent/figlio verificati.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: stessi input, risultato e relazione parent/figlio verificati.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:79",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000627",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: directory in input, risultato temporaneo confrontato col contratto del path e handle esplicitamente omesso come componente esterno.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: directory in input, risultato temporaneo confrontato col contratto del path e handle esplicitamente omesso come componente esterno.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:81",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000629",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: input esatto, path temporaneo e omissione dell’handle verificati; uscita correlata.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: input esatto, path temporaneo e omissione dell’handle verificati; uscita correlata.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:85",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000633",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `aifa_client_constructors_have_nested_trace_spans_and_representable_results`: ingresso e uscita correlata, durata numerica, parent `new` annidato e risultato che rappresenta endpoint/configurazione e omissione del trasporto.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `aifa_client_constructors_have_nested_trace_spans_and_representable_results`: ingresso e uscita correlata, durata numerica, parent `new` annidato e risultato che rappresenta endpoint/configurazione e omissione del trasporto.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:87",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000635",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: costruzione diretta e annidata; ID distinti, argomenti rappresentati e risultato controllato per endpoint e componente omesso.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: costruzione diretta e annidata; ID distinti, argomenti rappresentati e risultato controllato per endpoint e componente omesso.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:93",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000641",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; `aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network`: URL sintetico esatto, esito `unavailable` e payload nullo; `assert_trace_span` richiede uscita correlata e durata. URL con schema non supportato, nessuna connessione.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md `aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without_network`: URL sintetico esatto, esito `unavailable` e payload nullo; `assert_trace_span` richiede uscita correlata e durata. URL con schema non supportato, nessuna connessione.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/aifa.rs#a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e:95",
-      "source_sha256": "a038188acdf27ce270905b3d43e16db820bc0bc4032fc4baea60b8a82e7d658e",
+      "id": "T000643",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md sha256=dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1; Stesso test: URL e callback seam distinti, span figlia e risultato di errore sintetico controllato; callback non rappresentabile omessa. `aifa_json_request_errors_trace_http_status_and_transport_without_network` controlla inoltre risposte HTTP 503 e errore transport sintetico.",
-      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md",
-      "evidence_sha256": "dcf427634522291599d9f7e80fff1602916de00c2d808e1da18e25cdb24084e1"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-aifa-individual-review.md Stesso test: URL e callback seam distinti, span figlia e risultato di errore sintetico controllato; callback non rappresentabile omessa. `aifa_json_request_errors_trace_http_status_and_transport_without_network` controlla inoltre risposte HTTP 503 e errore transport sintetico.",
+      "evidence_file": "docs/process/verification/2026-11-29-aifa-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/build.rs#65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d:36",
-      "source_sha256": "65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d",
+      "id": "T000770",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Tre documenti con ID ripetuto: confronta lista e proiezione dei percorsi prima e dopo, conservando il primo duplicato. Non copre ogni criterio o combinazione di duplicati.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Tre documenti con ID ripetuto: confronta lista e proiezione dei percorsi prima e dopo, conservando il primo duplicato. Non copre ogni criterio o combinazione di duplicati.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/build.rs#65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d:65",
-      "source_sha256": "65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d",
+      "id": "T000799",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Documento sintetico e avvisi specificati; risultato `ExtractedText` confrontato esattamente. Non copre altri tipi di warning o pagine.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Documento sintetico e avvisi specificati; risultato `ExtractedText` confrontato esattamente. Non copre altri tipi di warning o pagine.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/build.rs#65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d:73",
-      "source_sha256": "65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d",
+      "id": "T000807",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Percorso sintetico e mappa JSON valida attesi esattamente. Non verifica qui cache mancante, illeggibile o malformata.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Percorso sintetico e mappa JSON valida attesi esattamente. Non verifica qui cache mancante, illeggibile o malformata.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/build.rs#65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d:75",
-      "source_sha256": "65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d",
+      "id": "T000809",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Voce valida e documento corrispondente; il risultato estratto è confrontato esattamente. I rifiuti per identità non corrispondente non sono asseriti in questo test Trace.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Voce valida e documento corrispondente; il risultato estratto è confrontato esattamente. I rifiuti per identità non corrispondente non sono asseriti in questo test Trace.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/build.rs#65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d:77",
-      "source_sha256": "65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d",
+      "id": "T000811",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Campi della voce cache e testo/pagine sintetici confrontati esattamente. È un solo schema e un singolo documento valido.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Campi della voce cache e testo/pagine sintetici confrontati esattamente. È un solo schema e un singolo documento valido.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/build.rs#65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d:81",
-      "source_sha256": "65b3efe100c1200a5a9d4bc3938b978a2f9452b560c0038cf589fa8cd444101d",
+      "id": "T000815",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Identità confrontata campo per campo per un solo documento sintetico. Non copre varianti di origine, contenitore o percorso.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Identità confrontata campo per campo per un solo documento sintetico. Non copre varianti di origine, contenitore o percorso.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/database.rs#732949e6326dc6a85690a0fcc0de664b775a60b214a8220b7d017efd63811f92:41",
-      "source_sha256": "732949e6326dc6a85690a0fcc0de664b775a60b214a8220b7d017efd63811f92",
+      "id": "T001240",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Verificata con metadati, documenti, studi DICOM e testo estratto vuoti; il risultato contiene zero conteggi e il database sintetico esiste. Non prova il popolamento con record né errori SQLite.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Verificata con metadati, documenti, studi DICOM e testo estratto vuoti; il risultato contiene zero conteggi e il database sintetico esiste. Non prova il popolamento con record né errori SQLite.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/database.rs#732949e6326dc6a85690a0fcc0de664b775a60b214a8220b7d017efd63811f92:43",
-      "source_sha256": "732949e6326dc6a85690a0fcc0de664b775a60b214a8220b7d017efd63811f92",
+      "id": "T001242",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md sha256=f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b; Stessi input/output e parentage verificati attraverso il wrapper. Il runtime SQLite interno è esplicitamente omesso come componente esterno.",
-      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md",
-      "evidence_sha256": "f0db1db284ae7b28640864049f1c01c8fc2aa580b48ec31506176d48d922257b"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-build-individual-review.md Stessi input/output e parentage verificati attraverso il wrapper. Il runtime SQLite interno è esplicitamente omesso come componente esterno.",
+      "evidence_file": "docs/process/verification/2026-11-29-build-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:100",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001366",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test confronta il path sintetico `.EXE` e il risultato `true`, con call ID/durata.. Limiti: Un'estensione e un esito positivi; non l'intero insieme di estensioni/piattaforme.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test confronta il path sintetico `.EXE` e il risultato `true`, con call ID/durata.. Limiti: Un'estensione e un esito positivi; non l'intero insieme di estensioni/piattaforme.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:102",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001368",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_validates_dicomdir_image_references_and_rejections` confronta path, root e omissione della sequenza binaria con gli esiti validi, traversal e target mancante; il helper controlla call ID/durata.. Limiti: Tre fixture sintetiche; non valida DICOMDIR reali o ogni tipo di record.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_validates_dicomdir_image_references_and_rejections` confronta path, root e omissione della sequenza binaria con gli esiti validi, traversal e target mancante; il helper controlla call ID/durata.. Limiti: Tre fixture sintetiche; non valida DICOMDIR reali o ogni tipo di record.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:104",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001370",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Il test d'integrazione media confronta source, target, omissione dei byte e risultato con dimensione copiata. `copy_file_missing_source_traces_warning_and_failure_result` verifica il ramo fallito e l'avviso; entrambi controllano correlazione e durata.. Limiti: File sintetici, senza race o errori di scrittura del target forzati.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Il test d'integrazione media confronta source, target, omissione dei byte e risultato con dimensione copiata. `copy_file_missing_source_traces_warning_and_failure_result` verifica il ramo fallito e l'avviso; entrambi controllano correlazione e durata.. Limiti: File sintetici, senza race o errori di scrittura del target forzati.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:106",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001372",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_directory_reset_and_manifest_success_and_failure` confronta il percorso e l'esito `ok`; il test degli errori media controlla anche esito fallito e span figlia.. Limiti: Un reset riuscito di directory e un errore di filesystem sintetico; non tutti i tipi filesystem.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_directory_reset_and_manifest_success_and_failure` confronta il percorso e l'esito `ok`; il test degli errori media controlla anche esito fallito e span figlia.. Limiti: Un reset riuscito di directory e un errore di filesystem sintetico; non tutti i tipi filesystem.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:108",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001374",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: I test manifest/media controllano message, path e dettagli I/O rappresentabili con errore proiettato; verificano legame parent/child, call ID e durata.. Limiti: Errori I/O indotti dal filesystem locale sintetico; non ogni `ErrorKind` o piattaforma.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: I test manifest/media controllano message, path e dettagli I/O rappresentabili con errore proiettato; verificano legame parent/child, call ID e durata.. Limiti: Errori I/O indotti dal filesystem locale sintetico; non ogni `ErrorKind` o piattaforma.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:111",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001377",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Il test reset/manifest confronta percorso, valore, byte JSON serializzati e lunghezza proiettata nel successo; nel fallimento confronta input, codice/messaggio e omissione della lunghezza.. Limiti: Valori JSON sintetici e directory locale; nessun errore di serializzazione del `serde_json::Value`.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Il test reset/manifest confronta percorso, valore, byte JSON serializzati e lunghezza proiettata nel successo; nel fallimento confronta input, codice/messaggio e omissione della lunghezza.. Limiti: Valori JSON sintetici e directory locale; nessun errore di serializzazione del `serde_json::Value`.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:113",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001379",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `short_digest_and_preview_html_trace_inputs_outputs_and_correlation` confronta proiezione input e digest atteso per UTF-8 e byte non UTF-8, con ID/durata.. Limiti: Due input fissati; non prova collisioni o ogni dimensione.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `short_digest_and_preview_html_trace_inputs_outputs_and_correlation` confronta proiezione input e digest atteso per UTF-8 e byte non UTF-8, con ID/durata.. Limiti: Due input fissati; non prova collisioni o ogni dimensione.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:116",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001382",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test confronta la lista immagini in ingresso e l'HTML proiettato, oltre a contenuti essenziali e call ID/durata.. Limiti: Un solo data URI sintetico; non è una qualifica del browser.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test confronta la lista immagini in ingresso e l'HTML proiettato, oltre a contenuti essenziali e call ID/durata.. Limiti: Un solo data URI sintetico; non è una qualifica del browser.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:118",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001384",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `coalesce_trace_captures_merged_values_and_append_unique_calls` confronta lista iniziale e studio risultante, campi aggregati e call ID/durata.. Limiti: Due studi sintetici con lo stesso ID; non tutte le collisioni o combinazioni di campi.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `coalesce_trace_captures_merged_values_and_append_unique_calls` confronta lista iniziale e studio risultante, campi aggregati e call ID/durata.. Limiti: Due studi sintetici con lo stesso ID; non tutte le collisioni o combinazioni di campi.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:120",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001386",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test verifica input target/source e lunghezze per tre invocazioni, output e conteggi, parent/child, call ID e durata.. Limiti: Tre liste sintetiche; non prova ogni tipo `T` o dimensione.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test verifica input target/source e lunghezze per tre invocazioni, output e conteggi, parent/child, call ID e durata.. Limiti: Tre liste sintetiche; non prova ogni tipo `T` o dimensione.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:18",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001284",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_catalog_arguments_grouping_fallback_and_span` confronta persona, percorsi e documenti in ingresso e l'intera lista risultante; verifica ID correlato e durata tramite `function_span`. `synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters` verifica inoltre le relazioni parent/child e il catalogo con viewer sintetici.. Limiti: Non copre tutte le combinazioni di tag, contenitori o errori di filesystem/parser.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_catalog_arguments_grouping_fallback_and_span` confronta persona, percorsi e documenti in ingresso e l'intera lista risultante; verifica ID correlato e durata tramite `function_span`. `synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters` verifica inoltre le relazioni parent/child e il catalogo con viewer sintetici.. Limiti: Non copre tutte le combinazioni di tag, contenitori o errori di filesystem/parser.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:20",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001286",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_dicom_boundaries_and_events_omit_private_details` confronta argomenti, media risultanti e correlazione; `synthetic_trace_projects_media_operation_errors_and_correlates_children` verifica gli argomenti e l'errore proiettato/redatto. `trace_dicom_media::dicom_media_copy_traces_paths_result_call_ids_duration_and_binary_omission` controlla inoltre copia, output e byte sintetici preservati.. Limiti: Non qualifica supporti clinici, USB, decoder o ogni variante di generazione DICOMDIR.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_dicom_boundaries_and_events_omit_private_details` confronta argomenti, media risultanti e correlazione; `synthetic_trace_projects_media_operation_errors_and_correlates_children` verifica gli argomenti e l'errore proiettato/redatto. `trace_dicom_media::dicom_media_copy_traces_paths_result_call_ids_duration_and_binary_omission` controlla inoltre copia, output e byte sintetici preservati.. Limiti: Non qualifica supporti clinici, USB, decoder o ogni variante di generazione DICOMDIR.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:51",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001317",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Il test dei confini DICOM confronta tutti gli argomenti e le anteprime prodotte; il test d'errore verifica la proiezione fallita; `trace_redacts_secret_in_preview_warning_without_changing_the_warning` controlla che l'avviso applicativo resti invariato mentre Trace redige il percorso.. Limiti: Immagini e warning sono sintetici; non qualifica decoder DICOM o resa diagnostica.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Il test dei confini DICOM confronta tutti gli argomenti e le anteprime prodotte; il test d'errore verifica la proiezione fallita; `trace_redacts_secret_in_preview_warning_without_changing_the_warning` controlla che l'avviso applicativo resti invariato mentre Trace redige il percorso.. Limiti: Immagini e warning sono sintetici; non qualifica decoder DICOM o resa diagnostica.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:53",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001319",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters` confronta il `DocumentRecord` in ingresso e il booleano risultante, con call ID correlato e durata controllati dal helper.. Limiti: Un supporto e i relativi casi sintetici del test; non è un inventario esaustivo dei formati.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters` confronta il `DocumentRecord` in ingresso e il booleano risultante, con call ID correlato e durata controllati dal helper.. Limiti: Un supporto e i relativi casi sintetici del test; non è un inventario esaustivo dei formati.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:55",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001321",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_catalog_arguments_grouping_fallback_and_span` confronta documento e warning in ingresso e lo studio fallback in uscita; il helper verifica correlazione e durata.. Limiti: Un caso sintetico di metadati illeggibili.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_catalog_arguments_grouping_fallback_and_span` confronta documento e warning in ingresso e lo studio fallback in uscita; il helper verifica correlazione e durata.. Limiti: Un caso sintetico di metadati illeggibili.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:57",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001323",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` confronta percorso, omissione esplicita del dataset esterno e limite di lettura, oltre ai metadati risultanti; `read_dicom_metadata_trace_redacts_secret_dataset_text` verifica la redazione del testo classificato.. Limiti: Non forza ogni errore parser, tag assente o encoding di dataset.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` confronta percorso, omissione esplicita del dataset esterno e limite di lettura, oltre ai metadati risultanti; `read_dicom_metadata_trace_redacts_secret_dataset_text` verifica la redazione del testo classificato.. Limiti: Non forza ogni errore parser, tag assente o encoding di dataset.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:61",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001327",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_terse` individua la span per ciascun tag, controlla il tag, l'omissione dell'oggetto esterno, il valore atteso, parent/call ID, esito e durata.. Limiti: Quattro tag su una fixture DICOMDIR riuscita; l'oggetto non è serializzato né verificato byte per byte.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_terse` individua la span per ciascun tag, controlla il tag, l'omissione dell'oggetto esterno, il valore atteso, parent/call ID, esito e durata.. Limiti: Quattro tag su una fixture DICOMDIR riuscita; l'oggetto non è serializzato né verificato byte per byte.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:63",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001329",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` confronta input e risultato proiettati e verifica call ID/durata.. Limiti: Un valore data invalido classificato; non prova la matrice delle date valide e invalide.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` confronta input e risultato proiettati e verifica call ID/durata.. Limiti: Un valore data invalido classificato; non prova la matrice delle date valide e invalide.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:65",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001331",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test confronta patient ID e UID con l'hash SHA-256 atteso e la proiezione risultante; call ID/durata sono controllati dal helper.. Limiti: Un solo patient ID e UID sintetici.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test confronta patient ID e UID con l'hash SHA-256 atteso e la proiezione risultante; call ID/durata sono controllati dal helper.. Limiti: Un solo patient ID e UID sintetici.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:67",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001333",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test confronta percorso e container ID con la directory di staging attesa, compresi call ID/durata.. Limiti: Un solo percorso sintetico; non copre ogni forma non canonica o path non UTF-8.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test confronta percorso e container ID con la directory di staging attesa, compresi call ID/durata.. Limiti: Un solo percorso sintetico; non copre ogni forma non canonica o path non UTF-8.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:69",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001335",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters` confronta persona, percorsi e root; verifica viewer HTML scelto, viewer compatibili, ID e parent/child.. Limiti: La fixture include viewer IHE, fallback, viewer esterno ed escluso; non esaurisce tutte le regole e le gerarchie.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters` confronta persona, percorsi e root; verifica viewer HTML scelto, viewer compatibili, ID e parent/child.. Limiti: La fixture include viewer IHE, fallback, viewer esterno ed escluso; non esaurisce tutte le regole e le gerarchie.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:71",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001337",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test controlla percorso e contenuto sintetico per viewer offline/esterno e i booleani; il caso file assente controlla omissione del contenuto, argomento e risultato. Il helper verifica call ID/durata.. Limiti: Sonda le stringhe esterne incluse nella fixture; non prova tutte le varianti JavaScript o errori di lettura.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test controlla percorso e contenuto sintetico per viewer offline/esterno e i booleani; il caso file assente controlla omissione del contenuto, argomento e risultato. Il helper verifica call ID/durata.. Limiti: Sonda le stringhe esterne incluse nella fixture; non prova tutte le varianti JavaScript o errori di lettura.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:77",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001343",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Il test dei viewer confronta `directory`, lista iniziale e percorsi raccolti; `collect_files_trace_records_file_as_directory_read_error` confronta argomenti e output senza aggiunte.. Limiti: Fixture directory/file sintetiche, senza errori concorrenti durante la traversata.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Il test dei viewer confronta `directory`, lista iniziale e percorsi raccolti; `collect_files_trace_records_file_as_directory_read_error` confronta argomenti e output senza aggiunte.. Limiti: Fixture directory/file sintetiche, senza errori concorrenti durante la traversata.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:81",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001347",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Il test directory come file verifica root, directory, lunghezza iniziale, errore e output invariato; il test dei viewer confronta percorsi aggiunti nelle directory attraversate. Il helper verifica call ID/durata.. Limiti: Non forza fallimenti di `DirEntry::file_type` o errori transitori.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Il test directory come file verifica root, directory, lunghezza iniziale, errore e output invariato; il test dei viewer confronta percorsi aggiunti nelle directory attraversate. Il helper verifica call ID/durata.. Limiti: Non forza fallimenti di `DirEntry::file_type` o errori transitori.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:89",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001355",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` verifica il marker valido; `is_dicom_instance_path_traces_success_missing_and_invalid_markers` verifica path, output e correlazione per marker valido/errato, file assente e buffer corto.. Limiti: Nessun path non UTF-8 e nessun errore di seek/lettura distinto da file assente o corto.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` verifica il marker valido; `is_dicom_instance_path_traces_success_missing_and_invalid_markers` verifica path, output e correlazione per marker valido/errato, file assente e buffer corto.. Limiti: Nessun path non UTF-8 e nessun errore di seek/lettura distinto da file assente o corto.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:94",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001360",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Il test dei viewer confronta per ciascun percorso path/root ed esito atteso, collegando le span a `discover_viewers`; il helper controlla durata e correlazione.. Limiti: Cinque path sintetici e una regola glob; non tutte le regole di esclusione.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Il test dei viewer confronta per ciascun percorso path/root ed esito atteso, collegando le span a `discover_viewers`; il helper controlla durata e correlazione.. Limiti: Cinque path sintetici e una regola glob; non tutte le regole di esclusione.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:96",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001362",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` verifica root e path IHE con priorità attesa, call ID e durata.. Limiti: Un solo ranking.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: `synthetic_trace_records_complete_dicom_helper_calls` verifica root e path IHE con priorità attesa, call ID e durata.. Limiti: Un solo ranking.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/dicom.rs#92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47:98",
-      "source_sha256": "92e68f546434a1d2440243097ead0ead346bd88d0d9fbd3edd1936d06b0fae47",
+      "id": "T001364",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md sha256=1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65; caso e asserzioni: Lo stesso test verifica i nomi e la classificazione secret degli argomenti percorso, l'omissione intenzionale del risultato e call ID/durata.. Limiti: L'omissione è il contratto Trace osservato; non è prova di serializzazione del percorso.",
-      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md",
-      "evidence_sha256": "1bfd3b7fe5142a8c3f1c2f3703f0330516f41a292a3f091c3412a9b74b768d65"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-dicom-individual-review.md caso e asserzioni: Lo stesso test verifica i nomi e la classificazione secret degli argomenti percorso, l'omissione intenzionale del risultato e call ID/durata.. Limiti: L'omissione è il contratto Trace osservato; non è prova di serializzazione del percorso.",
+      "evidence_file": "docs/process/verification/2026-11-29-dicom-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:13",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001581",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `synthetic_trace_records_person_projection_arguments_result_and_duration` confronta proiezione completa in ingresso e uscita; include campi persona/UI/ricerca/ingestione e percorso. Non prova ogni combinazione possibile dei campi.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `synthetic_trace_records_person_projection_arguments_result_and_duration` confronta proiezione completa in ingresso e uscita; include campi persona/UI/ricerca/ingestione e percorso. Non prova ogni combinazione possibile dei campi.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:17",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001585",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `synthetic_trace_records_frontend_result_success_and_redacted_error` confronta i percorsi del successo e la proiezione dell'errore, inclusa la redazione; il helper verifica call ID, durata ed esito di ritorno per entrambi. Non copre tutte le categorie o provenienze d'errore.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `synthetic_trace_records_frontend_result_success_and_redacted_error` confronta i percorsi del successo e la proiezione dell'errore, inclusa la redazione; il helper verifica call ID, durata ed esito di ritorno per entrambi. Non copre tutte le categorie o provenienze d'errore.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:22",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001590",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted` confronta gli esiti successo/errore, il valore generico omesso nel successo e il messaggio classificato nell'errore; verifica call ID correlato e durata. Non copre tutte le categorie di errore.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `synthetic_trace_records_operation_result_and_marks_generic_success_value_omitted` confronta gli esiti successo/errore, il valore generico omesso nel successo e il messaggio classificato nell'errore; verifica call ID correlato e durata. Non copre tutte le categorie di errore.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:27",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001595",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `trace_frontend_build::frontend_build_traces_complete_person_paths_and_observed_image_bytes` confronta input persona e risultato con tutti i percorsi attesi, nonché call ID e durata; controlla il file indice e i byte sintetici dello sfondo copiato. `failed_frontend_build_trace_preserves_error_code_and_redacted_message` verifica anche il ramo di fallimento e la redazione. La prova integrata non esercita tutti i rami di scrittura né qualifica browser o chiamate reali.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `trace_frontend_build::frontend_build_traces_complete_person_paths_and_observed_image_bytes` confronta input persona e risultato con tutti i percorsi attesi, nonché call ID e durata; controlla il file indice e i byte sintetici dello sfondo copiato. `failed_frontend_build_trace_preserves_error_code_and_redacted_message` verifica anche il ramo di fallimento e la redazione. La prova integrata non esercita tutti i rami di scrittura né qualifica browser o chiamate reali.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:29",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001597",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `synthetic_trace_records_complete_render_and_escape_calls` confronta template e sostituzioni (con valore classificato) con l'output; verifica call ID/durata e che il segreto sintetico non compaia nel log. Il caso non esaurisce combinazioni di template e sostituzioni.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `synthetic_trace_records_complete_render_and_escape_calls` confronta template e sostituzioni (con valore classificato) con l'output; verifica call ID/durata e che il segreto sintetico non compaia nel log. Il caso non esaurisce combinazioni di template e sostituzioni.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:31",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001599",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; Lo stesso test confronta input e output di escape per caratteri HTML sintetici e verifica call ID/durata e redazione del valore classificato. Non è una prova esaustiva di tutte le stringhe Unicode.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md Lo stesso test confronta input e output di escape per caratteri HTML sintetici e verifica call ID/durata e redazione del valore classificato. Non è una prova esaustiva di tutte le stringhe Unicode.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:33",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001601",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `synthetic_trace_records_complete_frontend_file_operation_calls` confronta percorso, esito riuscito, call ID e durata, e controlla la directory creata. `failed_frontend_build_trace_preserves_error_code_and_redacted_message` controlla l'esito fallito annidato quando il percorso è bloccato da un file.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `synthetic_trace_records_complete_frontend_file_operation_calls` confronta percorso, esito riuscito, call ID e durata, e controlla la directory creata. `failed_frontend_build_trace_preserves_error_code_and_redacted_message` controlla l'esito fallito annidato quando il percorso è bloccato da un file.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:35",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001603",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; Il test delle operazioni file confronta percorso e testo classificato con l'esito riuscito, verifica i contenuti scritti e call ID/durata. Non forza un errore di scrittura.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md Il test delle operazioni file confronta percorso e testo classificato con l'esito riuscito, verifica i contenuti scritti e call ID/durata. Non forza un errore di scrittura.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:37",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001605",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; Il test delle operazioni file confronta percorso e byte sintetici con l'esito riuscito, verifica il file e call ID/durata. Non forza un errore di scrittura.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md Il test delle operazioni file confronta percorso e byte sintetici con l'esito riuscito, verifica il file e call ID/durata. Non forza un errore di scrittura.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:39",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001607",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; `synthetic_trace_records_frontend_text_and_binary_bytes` confronta proiezioni UTF-8, binarie non valide e contenuto classificato, inclusa l'omissione del segreto; il helper verifica call ID e durata per ogni invocazione verificata.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md `synthetic_trace_records_frontend_text_and_binary_bytes` confronta proiezioni UTF-8, binarie non valide e contenuto classificato, inclusa l'omissione del segreto; il helper verifica call ID e durata per ogni invocazione verificata.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:43",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001611",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; Il test delle operazioni file confronta sorgente/destinazione, dimensione e contenuto osservato dopo la copia, call ID/durata; verifica inoltre errore di copia e omissione del contenuto destinazione quando la copia fallisce. Il contenuto è letto dopo `fs::copy`: un writer concorrente potrebbe modificarlo prima della lettura. La prova integrata verifica anche la copia dello sfondo.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md Il test delle operazioni file confronta sorgente/destinazione, dimensione e contenuto osservato dopo la copia, call ID/durata; verifica inoltre errore di copia e omissione del contenuto destinazione quando la copia fallisce. Il contenuto è letto dopo `fs::copy`: un writer concorrente potrebbe modificarlo prima della lettura. La prova integrata verifica anche la copia dello sfondo.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/frontend.rs#022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c:49",
-      "source_sha256": "022eaf202afa517e1a4b56c075080ce86cd182f2665906f21d808cfbaba8a49c",
+      "id": "T001617",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md sha256=00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096; Il test delle operazioni file confronta contesto, percorso redatto, tipo e messaggio sintetici dell'errore I/O, risultato proiettato, call ID e durata. Copre `NotFound`, non tutte le varianti `std::io::Error`.",
-      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md",
-      "evidence_sha256": "00cae86e952ca58344688ccd95b218f2d6acbd96e1baad5d892cb351e1e47096"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-frontend-individual-review.md Il test delle operazioni file confronta contesto, percorso redatto, tipo e messaggio sintetici dell'errore I/O, risultato proiettato, call ID e durata. Copre `NotFound`, non tutte le varianti `std::io::Error`.",
+      "evidence_file": "docs/process/verification/2026-11-29-frontend-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:0",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001803",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; findmnt_command_builds_exact_argv_and_traces_quoted_target_without_execution verifica target, programma e argv in ingresso, risultato command in uscita; assert_correlated_spans controlla call_id, uscita e durata. Nessun processo esterno è eseguito.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md findmnt_command_builds_exact_argv_and_traces_quoted_target_without_execution verifica target, programma e argv in ingresso, risultato command in uscita; assert_correlated_spans controlla call_id, uscita e durata. Nessun processo esterno è eseguito.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:16",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001819",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; inspect_seam_traces_complete_and_missing_findmnt_metadata e inspect_seam_traces_statvfs_permission_error_without_running_findmnt verificano target, proiezione statvfs e risultati metadata/error; i callback esterni sono omessi esplicitamente; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md inspect_seam_traces_complete_and_missing_findmnt_metadata e inspect_seam_traces_statvfs_permission_error_without_running_findmnt verificano target, proiezione statvfs e risultati metadata/error; i callback esterni sono omessi esplicitamente; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:30",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001833",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; statvfs_projection_traces_success_and_permission_error verifica i casi Ok e PERM, risultato proiettato e argomento/risultato nelle span; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md statvfs_projection_traces_success_and_permission_error verifica i casi Ok e PERM, risultato proiettato e argomento/risultato nelle span; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:36",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001839",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; synthetic_statvfs_fields_and_available_space_calculation_are_traced verifica input sintetici, preferenza f_frsize/fallback f_bsize e byte calcolati; linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica overflow fallito; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md synthetic_statvfs_fields_and_available_space_calculation_are_traced verifica input sintetici, preferenza f_frsize/fallback f_bsize e byte calcolati; linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica overflow fallito; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:42",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001845",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements verificano target, error/result e output filesystem locale; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md validates_missing_target_and_traces_nested_directory_error e validates_local_temporary_filesystem_without_usb_requirements verificano target, error/result e output filesystem locale; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:48",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001851",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced verificano ingressi e risultati di policy UUID/filesystem/spazio, inclusi errori; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results e volume_validation_boundaries_and_missing_findmnt_keys_are_traced verificano ingressi e risultati di policy UUID/filesystem/spazio, inclusi errori; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:58",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001861",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica configurazioni UUID globale/persona, enforcement e risultati; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica configurazioni UUID globale/persona, enforcement e risultati; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:66",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001869",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica target /media, /run/media, locale e risultati booleani; assert_correlated_spans controlla call_id, uscita e durata. Symlink e errore canonicalization restano fuori.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md synthetic_volume_policy_spans_cover_uuid_paths_and_validation_results verifica target /media, /run/media, locale e risultati booleani; assert_correlated_spans controlla call_id, uscita e durata. Symlink e errore canonicalization restano fuori.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:7",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001810",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; synthetic_statvfs_fields_and_available_space_calculation_are_traced e validates_missing_target_and_traces_nested_directory_error verificano argomento target e risultati success/error; assert_correlated_spans controlla call_id, uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md synthetic_statvfs_fields_and_available_space_calculation_are_traced e validates_missing_target_and_traces_nested_directory_error verificano argomento target e risultati success/error; assert_correlated_spans controlla call_id, uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:71",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001874",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; findmnt_trace_records_exit_streams_and_spawn_errors verifica target/argv e risultato metadata o fallimento per exit e spawn; assert_correlated_spans controlla call_id, uscita e durata. Il processo esterno è osservato solo al confine.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md findmnt_trace_records_exit_streams_and_spawn_errors verifica target/argv e risultato metadata o fallimento per exit e spawn; assert_correlated_spans controlla call_id, uscita e durata. Il processo esterno è osservato solo al confine.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:77",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001880",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; parses_findmnt_json_fields_and_missing_values verifica input JSON e risultati valid/empty/non-JSON; assert_correlated_spans controlla call_id, uscita e durata. Tipi malformati non elencati restano fuori.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md parses_findmnt_json_fields_and_missing_values verifica input JSON e risultati valid/empty/non-JSON; assert_correlated_spans controlla call_id, uscita e durata. Tipi malformati non elencati restano fuori.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:84",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001887",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; findmnt_payload_projection_traces_json_text_and_non_utf8 verifica payload JSON/testo/byte, proiezioni d’uscita correlate ai call_id e omissione non UTF-8; assert_correlated_spans controlla uscita e durata.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md findmnt_payload_projection_traces_json_text_and_non_utf8 verifica payload JSON/testo/byte, proiezioni d’uscita correlate ai call_id e omissione non UTF-8; assert_correlated_spans controlla uscita e durata.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/linux_volume.rs#066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c:90",
-      "source_sha256": "066c37dd077e3a7d577fd2267985ab2966480c075046c2156d97bd31e399033c",
+      "id": "T001893",
       "status": "covered",
-      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md sha256=3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445; linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica messaggio/codice USB in ingresso e risultato, incluso errore statvfs nella prova seam; assert_correlated_spans controlla call_id, uscita e durata. Non copre ogni testo dinamico.",
-      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md",
-      "evidence_sha256": "3be3d4c20e900b10c151c7cb2fa2ff844316a09d56d7b8bf38389b8a6db5a445"
+      "evidence": "docs/process/verification/2026-11-29-linux-volume-individual-review.md linux_volume_error_and_non_utf8_trace_branches_are_correlated verifica messaggio/codice USB in ingresso e risultato, incluso errore statvfs nella prova seam; assert_correlated_spans controlla call_id, uscita e durata. Non copre ogni testo dinamico.",
+      "evidence_file": "docs/process/verification/2026-11-29-linux-volume-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging.rs#01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f:0",
-      "source_sha256": "01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f",
+      "id": "T002022",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_sha256=01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f). `trace_call` e `TraceSpan::write_exit` chiamano questo helper per comporre i record; un wrapper che usa lo stesso tracer lo richiamerebbe mentre costruisce il proprio record.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_). `trace_call` e `TraceSpan::write_exit` chiamano questo helper per comporre i record; un wrapper che usa lo stesso tracer lo richiamerebbe mentre costruisce il proprio record.",
       "rationale": "Riaprire solo quando: Timestamp da sorgente indipendente dal tracer, oppure nessun uso nel wire Trace; provare timestamp enter/exit e assenza di ricorsione.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging.rs#01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f:22",
-      "source_sha256": "01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f",
+      "id": "T002044",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_sha256=01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f). `trace_call` e `TraceSpan::write_exit` serializzano `component` tramite questo metodo. È `const`, e il wrapper richiamerebbe la stessa conversione per produrre i record Trace.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_). `trace_call` e `TraceSpan::write_exit` serializzano `component` tramite questo metodo. È `const`, e il wrapper richiamerebbe la stessa conversione per produrre i record Trace.",
       "rationale": "Riaprire solo quando: Wire Trace con identificatore fornito da percorso non strumentato e decisione API esplicita sulla proprietà `const`; provare entrata/uscita e valori stabili.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging.rs#01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f:54",
-      "source_sha256": "01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f",
+      "id": "T002076",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_sha256=01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f). Scrive le entry e le exit Trace; il wrapper `trace_current` deve passare da `trace_call`, che torna a questo writer.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_). Scrive le entry e le exit Trace; il wrapper `trace_current` deve passare da `trace_call`, che torna a questo writer.",
       "rationale": "Riaprire solo quando: Sink/guardia di bootstrap indipendente e prova di una sola coppia enter/exit con correlazione annidata.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging.rs#01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f:58",
-      "source_sha256": "01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f",
+      "id": "T002080",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_sha256=01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f). La span del wrapper rimane attiva quando il corpo applica `Close`, che rifiuta attività attive.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_). La span del wrapper rimane attiva quando il corpo applica `Close`, che rifiuta attività attive.",
       "rationale": "Riaprire solo quando: Exit Trace completata prima del close irreversibile, oppure sink indipendente; provare close riuscito e rifiuto degli eventi successivi.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging.rs#01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f:78",
-      "source_sha256": "01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f",
+      "id": "T002100",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_sha256=01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f). Il wrapper avvia un'attività che la transizione `Close` dello stesso metodo rifiuta.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_). Il wrapper avvia un'attività che la transizione `Close` dello stesso metodo rifiuta.",
       "rationale": "Riaprire solo quando: Riaprire insieme a `Session::finish`, con soluzione per l'attività attiva e prova di chiusura terminale.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging.rs#01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f:79",
-      "source_sha256": "01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f",
+      "id": "T002101",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_sha256=01faab103745f5069ae86ea6e67031f12d1ac6f3afedeee1f55fe7cd0de0ed4f). È il sink serializzato chiamato da `write_active_record`; la sua strumentazione rientrerebbe nello stesso writer.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging.rs (source_). È il sink serializzato chiamato da `write_active_record`; la sua strumentazione rientrerebbe nello stesso writer.",
       "rationale": "Riaprire solo quando: Entry/exit che non usano questo writer e prova di assenza di ricorsione, deadlock e riordinamento.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/context.rs#f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd:10",
-      "source_sha256": "f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd",
+      "id": "T001907",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/context.rs (source_sha256=f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd). `trace_call` lo interroga durante la costruzione dell'entry; avvolgerlo riavvia quel percorso.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/context.rs (source_). `trace_call` lo interroga durante la costruzione dell'entry; avvolgerlo riavvia quel percorso.",
       "rationale": "Riaprire solo quando: Lettura dell'ID fuori dal percorso strumentato; provare correlazione in scope annidati e worker.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/context.rs#f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd:6",
-      "source_sha256": "f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd",
+      "id": "T001903",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/context.rs (source_sha256=f0e9a4de8be9b9163175d9dfedef872dd76d93ec1c4425850aeeada2b1b080cd). `trace_current` lo chiama per ottenere la sessione prima di poter registrare la propria span.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/context.rs (source_). `trace_current` lo chiama per ottenere la sessione prima di poter registrare la propria span.",
       "rationale": "Riaprire solo quando: Risoluzione tramite primitivo non strumentato o soppressione esplicita; provare nesting, unwind e livello Events.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:106",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T002017",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). Strumentare il drop crea una span temporanea il cui drop richiama lo stesso distruttore.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). Strumentare il drop crea una span temporanea il cui drop richiama lo stesso distruttore.",
       "rationale": "Riaprire solo quando: Cleanup che non crea/distrugge un'altra span; provare unwind, una sola uscita unfinished e assenza di panic.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:70",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T001981",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). `trace_call` serializza ogni campo con questo metodo e `TraceSpan::finish` serializza il risultato.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). `trace_call` serializza ogni campo con questo metodo e `TraceSpan::finish` serializza il risultato.",
       "rationale": "Riaprire solo quando: Encoder Trace indipendente; provare classificazione, redazione, path non Unicode e corrispondenza enter/exit.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:74",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T001985",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). `TraceValue::to_json` usa il metodo per codificare gli argomenti `Omitted`; è parte della serializzazione del payload usata dall'entry Trace. È `const` e non può ricevere tracing runtime mantenendo il contratto.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). `TraceValue::to_json` usa il metodo per codificare gli argomenti `Omitted`; è parte della serializzazione del payload usata dall'entry Trace. È `const` e non può ricevere tracing runtime mantenendo il contratto.",
       "rationale": "Riaprire solo quando: Encoder dell'omissione indipendente e decisione API sulla proprietà `const`; provare reason code stabile e serializzazione di entry/exit senza rientro.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:84",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T001995",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). È `pub const fn`; non può chiamare tracing runtime conservando firma e proprietà `const`, ed è il costruttore dei campi passati al tracer.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). È `pub const fn`; non può chiamare tracing runtime conservando firma e proprietà `const`, ed è il costruttore dei campi passati al tracer.",
       "rationale": "Riaprire solo quando: Verificare i consumatori const e introdurre un'API runtime separata o una modifica compatibile prima di rimuovere l'eccezione.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:85",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T001996",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). È l'entrypoint stesso e usa risoluzione contesto, controllo livello e `trace_call`.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). È l'entrypoint stesso e usa risoluzione contesto, controllo livello e `trace_call`.",
       "rationale": "Riaprire solo quando: Entry point di bootstrap indipendente; provare livello disabilitato, errori di scrittura e nesting senza auto-rientro.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:93",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T002004",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). `trace_current` lo consulta prima di decidere se creare la span.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). `trace_current` lo consulta prima di decidere se creare la span.",
       "rationale": "Riaprire solo quando: Lettura livello da primitivo non strumentato; provare entrambi i livelli e mancata costruzione degli argomenti in Events.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/logging/trace.rs#5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737:94",
-      "source_sha256": "5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737",
+      "id": "T002005",
       "status": "exception",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md sha256=4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269; verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_sha256=5b2567882eb598bd0bcce5e03a81eac92365c9d6910c9d3c006a197282c69737). È la primitiva che `trace_current` usa per scrivere la span.",
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md verifica puntuale del sorgente a crates/sanikey-core/src/logging/trace.rs (source_). È la primitiva che `trace_current` usa per scrivere la span.",
       "rationale": "Riaprire solo quando: Writer di bootstrap distinto; provare parent ID, link worker, durata ed errori senza duplicati.",
-      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md",
-      "evidence_sha256": "4df2fc96732d1295457cbb606d21302486cce27ac4d1872720b0759f3f32e269"
+      "evidence_file": "docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md"
     },
     {
-      "id": "crates/sanikey-core/src/metadata/parse/observations.rs#c5897dad093453cf2bddce367266f2e34d1039376a90882cd0767fbea5c6219c:0",
-      "source_sha256": "c5897dad093453cf2bddce367266f2e34d1039376a90882cd0767fbea5c6219c",
+      "id": "T002241",
       "status": "covered",
       "evidence": "metadata::tests::trace_observations::observation_parsers_trace_complete_inputs_results_call_ids_and_durations confronta argomenti e risultati sintetici completi, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_observations.rs",
-      "evidence_sha256": "d30ccaf7e57a4a80886a8b38db0c113db480d9a9488c63cddfb031b2e00b82a2"
+      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_observations.rs"
     },
     {
-      "id": "crates/sanikey-core/src/metadata/parse/observations.rs#c5897dad093453cf2bddce367266f2e34d1039376a90882cd0767fbea5c6219c:2",
-      "source_sha256": "c5897dad093453cf2bddce367266f2e34d1039376a90882cd0767fbea5c6219c",
+      "id": "T002243",
       "status": "covered",
       "evidence": "metadata::tests::trace_observations::observation_parsers_trace_complete_inputs_results_call_ids_and_durations confronta argomenti e risultati sintetici completi, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_observations.rs",
-      "evidence_sha256": "d30ccaf7e57a4a80886a8b38db0c113db480d9a9488c63cddfb031b2e00b82a2"
+      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_observations.rs"
     },
     {
-      "id": "crates/sanikey-core/src/metadata/parse/timeline.rs#4b133f26531d918c12f1d25cbb99b2aebac272825ab9cf1e71f5a44a5f908574:0",
-      "source_sha256": "4b133f26531d918c12f1d25cbb99b2aebac272825ab9cf1e71f5a44a5f908574",
+      "id": "T002245",
       "status": "covered",
       "evidence": "metadata::tests::trace_timeline::timeline_parsers_trace_complete_inputs_results_ids_durations_and_secret_omissions confronta input e risultati dei casi sintetici, call_id, durata e omissione del segreto.",
-      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_timeline.rs",
-      "evidence_sha256": "41374629060d0aebc067ec6d47da686da7d82b1f868e78463cf276ae17c8115c"
+      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_timeline.rs"
     },
     {
-      "id": "crates/sanikey-core/src/metadata/parse/timeline.rs#4b133f26531d918c12f1d25cbb99b2aebac272825ab9cf1e71f5a44a5f908574:3",
-      "source_sha256": "4b133f26531d918c12f1d25cbb99b2aebac272825ab9cf1e71f5a44a5f908574",
+      "id": "T002248",
       "status": "covered",
       "evidence": "metadata::tests::trace_timeline::timeline_parsers_trace_complete_inputs_results_ids_durations_and_secret_omissions confronta input e risultati dei casi sintetici, call_id, durata e omissione del segreto.",
-      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_timeline.rs",
-      "evidence_sha256": "41374629060d0aebc067ec6d47da686da7d82b1f868e78463cf276ae17c8115c"
+      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_timeline.rs"
     },
     {
-      "id": "crates/sanikey-core/src/metadata/parse/timeline.rs#4b133f26531d918c12f1d25cbb99b2aebac272825ab9cf1e71f5a44a5f908574:9",
-      "source_sha256": "4b133f26531d918c12f1d25cbb99b2aebac272825ab9cf1e71f5a44a5f908574",
+      "id": "T002254",
       "status": "covered",
       "evidence": "metadata::tests::trace_timeline::timeline_parsers_trace_complete_inputs_results_ids_durations_and_secret_omissions confronta input e risultati dei casi sintetici, call_id, durata e omissione del segreto.",
-      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_timeline.rs",
-      "evidence_sha256": "41374629060d0aebc067ec6d47da686da7d82b1f868e78463cf276ae17c8115c"
+      "evidence_file": "crates/sanikey-core/src/metadata/tests/trace_timeline.rs"
     },
     {
-      "id": "crates/sanikey-core/src/operation.rs#1714e096fd64096ce8ffcf9cad230c79656010d5fbf5a2bf3c2fcd5c3beb3b89:45",
-      "source_sha256": "1714e096fd64096ce8ffcf9cad230c79656010d5fbf5a2bf3c2fcd5c3beb3b89",
+      "id": "T002924",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-operation-individual-review.md sha256=ab405086c505514b39bd0cba284e6e7fa6cb0256f568c73551d480e8fb585894; operation_lifecycle_traces_complete_calls_progress_and_omission_contract confronta argomento Processing, risultato, call_id e duration_ms per le due span osservate. Test sintetico esaminato, non rieseguito in questa review.",
-      "evidence_file": "docs/process/verification/2026-11-29-operation-individual-review.md",
-      "evidence_sha256": "ab405086c505514b39bd0cba284e6e7fa6cb0256f568c73551d480e8fb585894"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-operation-individual-review.md operation_lifecycle_traces_complete_calls_progress_and_omission_contract confronta argomento Processing, risultato, call_id e duration_ms per le due span osservate. Test sintetico esaminato, non rieseguito in questa review.",
+      "evidence_file": "docs/process/verification/2026-11-29-operation-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/operation.rs#1714e096fd64096ce8ffcf9cad230c79656010d5fbf5a2bf3c2fcd5c3beb3b89:49",
-      "source_sha256": "1714e096fd64096ce8ffcf9cad230c79656010d5fbf5a2bf3c2fcd5c3beb3b89",
+      "id": "T002928",
       "status": "covered",
-      "evidence": "Ricevuta docs/process/verification/2026-11-29-operation-individual-review.md sha256=ab405086c505514b39bd0cba284e6e7fa6cb0256f568c73551d480e8fb585894; operation_lifecycle_traces_complete_calls_progress_and_omission_contract confronta argomenti, risultato, call_id e duration_ms per due successi sintetici, legacy omission e risultato proiettato. Test sintetico esaminato, non rieseguito in questa review.",
-      "evidence_file": "docs/process/verification/2026-11-29-operation-individual-review.md",
-      "evidence_sha256": "ab405086c505514b39bd0cba284e6e7fa6cb0256f568c73551d480e8fb585894"
+      "evidence": "Ricevuta docs/process/verification/2026-11-29-operation-individual-review.md operation_lifecycle_traces_complete_calls_progress_and_omission_contract confronta argomenti, risultato, call_id e duration_ms per due successi sintetici, legacy omission e risultato proiettato. Test sintetico esaminato, non rieseguito in questa review.",
+      "evidence_file": "docs/process/verification/2026-11-29-operation-individual-review.md"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_reports.rs#c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135:18",
-      "source_sha256": "c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135",
+      "id": "T002957",
       "status": "covered",
       "evidence": "parameter_reports::tests::synthetic_trace_records_complete_parameter_report_projections confronta argomenti e risultato di json_cell, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs",
-      "evidence_sha256": "653cb2a95c480cf8a71aaa1b3ee7e9ef185edf8ad9ac225a52740e8a010949d9"
+      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_reports.rs#c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135:20",
-      "source_sha256": "c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135",
+      "id": "T002959",
       "status": "covered",
       "evidence": "parameter_reports::tests::synthetic_trace_records_complete_parameter_report_projections confronta argomenti e risultato di render_table_row, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs",
-      "evidence_sha256": "653cb2a95c480cf8a71aaa1b3ee7e9ef185edf8ad9ac225a52740e8a010949d9"
+      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_reports.rs#c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135:22",
-      "source_sha256": "c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135",
+      "id": "T002961",
       "status": "covered",
       "evidence": "parameter_reports::tests::synthetic_trace_records_complete_parameter_report_projections confronta argomenti e risultato di candidate_value, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs",
-      "evidence_sha256": "653cb2a95c480cf8a71aaa1b3ee7e9ef185edf8ad9ac225a52740e8a010949d9"
+      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_reports.rs#c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135:24",
-      "source_sha256": "c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135",
+      "id": "T002963",
       "status": "covered",
       "evidence": "parameter_reports::tests::synthetic_trace_records_complete_parameter_report_projections confronta argomenti e risultato di group_value, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs",
-      "evidence_sha256": "653cb2a95c480cf8a71aaa1b3ee7e9ef185edf8ad9ac225a52740e8a010949d9"
+      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_reports.rs#c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135:26",
-      "source_sha256": "c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135",
+      "id": "T002965",
       "status": "covered",
       "evidence": "parameter_reports::tests::synthetic_trace_records_complete_parameter_report_projections confronta argomenti e risultato di series_value, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs",
-      "evidence_sha256": "653cb2a95c480cf8a71aaa1b3ee7e9ef185edf8ad9ac225a52740e8a010949d9"
+      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_reports.rs#c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135:28",
-      "source_sha256": "c1dd85ce4d1c0986b297e7279fbfb97adfba66d3869c868945ec55e87800a135",
+      "id": "T002967",
       "status": "covered",
       "evidence": "parameter_reports::tests::synthetic_trace_records_complete_parameter_report_projections confronta argomenti e risultato di point_value, call_id e durata.",
-      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs",
-      "evidence_sha256": "653cb2a95c480cf8a71aaa1b3ee7e9ef185edf8ad9ac225a52740e8a010949d9"
+      "evidence_file": "crates/sanikey-core/src/parameter_reports/tests.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_slices.rs#4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130:36",
-      "source_sha256": "4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130",
+      "id": "T003090",
       "status": "covered",
       "evidence": "parameter_discovery_trace_batch_exercises_each_candidate_parser_and_validation_error osserva candidate_from_line come span figlia della discovery diretta sintetica: argomenti presenti, label hb nel risultato, call_id, outcome e durata verificati. Gli argomenti e il candidato completo non sono confrontati campo per campo; un solo ramo/parser sintetico.",
-      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs",
-      "evidence_sha256": "ab5e067abbf0eea8326c7ce7a20a08afc784accb6a589543d84f70eb60958e53"
+      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_slices.rs#4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130:38",
-      "source_sha256": "4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130",
+      "id": "T003092",
       "status": "covered",
       "evidence": "Il batch Trace verifica candidate_from_stacked_cells nel caso PLT: span figlia, label plt (piastrine), call_id, outcome e durata; controlla anche finish_table_candidate figlia correlata. Payload argomenti non confrontato campo per campo; un solo layout sintetico.",
-      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs",
-      "evidence_sha256": "ab5e067abbf0eea8326c7ce7a20a08afc784accb6a589543d84f70eb60958e53"
+      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_slices.rs#4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130:40",
-      "source_sha256": "4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130",
+      "id": "T003094",
       "status": "covered",
       "evidence": "Il batch Trace verifica candidate_from_reference_table_cells nel caso glicemia basale: span figlia, label glicemia basale, call_id, outcome e durata; controlla anche finish_table_candidate figlia correlata. Payload argomenti non confrontato campo per campo; un solo layout sintetico.",
-      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs",
-      "evidence_sha256": "ab5e067abbf0eea8326c7ce7a20a08afc784accb6a589543d84f70eb60958e53"
+      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_slices.rs#4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130:42",
-      "source_sha256": "4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130",
+      "id": "T003096",
       "status": "covered",
       "evidence": "Il batch Trace verifica candidate_from_annotated_result nel caso creatinina: span figlia, label creatinina, call_id, outcome e durata; controlla anche finish_table_candidate figlia correlata. Payload argomenti non confrontato campo per campo; un solo layout sintetico.",
-      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs",
-      "evidence_sha256": "ab5e067abbf0eea8326c7ce7a20a08afc784accb6a589543d84f70eb60958e53"
+      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs"
     },
     {
-      "id": "crates/sanikey-core/src/parameter_slices.rs#4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130:44",
-      "source_sha256": "4e0d01d54a6cd2f856789ac0d3106e15d1aaac0d693bea1a79d4d12e66907130",
+      "id": "T003098",
       "status": "covered",
       "evidence": "Il batch Trace verifica candidate_from_annotated_value_description nel caso Hb glicata: span figlia, label hb glicata (hba1c), call_id, outcome e durata; controlla anche finish_table_candidate figlia correlata. Payload argomenti non confrontato campo per campo; un solo layout sintetico.",
-      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs",
-      "evidence_sha256": "ab5e067abbf0eea8326c7ce7a20a08afc784accb6a589543d84f70eb60958e53"
+      "evidence_file": "crates/sanikey-core/tests/trace_parameter_discovery.rs"
+    },
+    {
+      "id": "T000008",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per automatic_aifa_candidate_choice; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000057",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per parse_simple_config_arguments; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000059",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per config_path_from_arguments; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000140",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per scan_legacy_row; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000141",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per format_scan_file; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000144",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per format_scan_verbose; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000155",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per format_scan_date; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
+    },
+    {
+      "id": "T000201",
+      "status": "covered",
+      "evidence": "Il test sintetico aggregato cli_helpers_trace_success_errors_and_redact_secret_options controlla ingresso e risultato rappresentabili, uscita correlata e durata per single_line_text; verifica inoltre che il segreto identificato non appaia nel log. I casi non esercitati restano non qualificati.",
+      "evidence_file": "crates/sanikey-cli/src/commands.rs"
     }
   ]
 }

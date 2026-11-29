@@ -974,6 +974,11 @@ fn empty_extraction(document: &DocumentRecord, warnings: Vec<String>) -> Extract
 }
 
 fn unsupported_binary_warning(document: &DocumentRecord) -> Option<String> {
+    trace_build_call!(
+        "build::unsupported_binary_warning",
+        ["document_kind" => &document.kind],
+        paths ["document_path" => &document.path],
+        || {
     if document.kind != "binary" {
         return None;
     }
@@ -986,6 +991,8 @@ fn unsupported_binary_warning(document: &DocumentRecord) -> Option<String> {
             |value| format!(".{}", value.to_ascii_lowercase()),
         );
     Some(format!("estrazione testo non supportata per {suffix}"))
+        }
+    )
 }
 
 fn read_extraction_cache(path: &Path) -> BTreeMap<String, Value> {
@@ -1107,6 +1114,11 @@ fn extraction_cache_entry(document: &DocumentRecord, extracted: &ExtractedText) 
 }
 
 fn direct_text_extraction_version(document: &DocumentRecord) -> Option<u64> {
+    trace_build_call!(
+        "build::direct_text_extraction_version",
+        [],
+        paths ["document_path" => &document.path],
+        || {
     let filename = document
         .path
         .file_name()?
@@ -1120,6 +1132,8 @@ fn direct_text_extraction_version(document: &DocumentRecord) -> Option<u64> {
         .iter()
         .any(|suffix| filename.ends_with(suffix));
     changed_format.then_some(DIRECT_TEXT_EXTRACTION_VERSION)
+        }
+    )
 }
 
 fn cache_identity(document: &DocumentRecord) -> Vec<(String, Value)> {
