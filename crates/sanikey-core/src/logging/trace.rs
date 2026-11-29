@@ -23,6 +23,7 @@ thread_local! {
 /// written at the trace level. Known secrets must use `Secret`; that variant
 /// accepts no secret value. A secret embedded in arbitrary `Data` cannot be
 /// identified automatically.
+#[derive(Clone)]
 pub enum TraceValue {
     /// A value representable without truncation as JSON.
     Data(Value),
@@ -104,11 +105,13 @@ pub fn trace_sensitive_text(value: &str) -> TraceValue {
     )
 }
 
-/// Redacts recognizable secret assignments from a text representation.
+/// Redacts recognizable secret assignments and URL user information from text.
 #[must_use]
 pub fn redact_secret_assignments(value: &str) -> String {
-    let xml_redacted = redact_xml_secret_values(value);
-    let value = xml_redacted.as_str();
+    let url_redacted = redact_url_userinfo(value);
+    let xml_redacted = redact_xml_secret_values(&url_redacted);
+    let query_redacted = redact_url_query_secrets(&xml_redacted);
+    let value = query_redacted.as_str();
     let bytes = value.as_bytes();
     let mut ranges = Vec::new();
     let mut index = 0;
@@ -195,9 +198,154 @@ pub fn redact_secret_assignments(value: &str) -> String {
     }
     let mut redacted = value.to_owned();
     for range in ranges.into_iter().rev() {
+        let removed = &value[range.clone()];
+        let marker = if removed.contains("\\n") || removed.chars().any(char::is_whitespace) {
+            "[secret_omitted][context_may_be_omitted]"
+        } else {
+            "[secret_omitted]"
+        };
+        redacted.replace_range(range, marker);
+    }
+    redacted
+}
+
+fn redact_url_userinfo(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0;
+    while cursor + 1 < bytes.len() {
+        let authority_start = if bytes[cursor..].starts_with(b"//") {
+            cursor + 2
+        } else if bytes[cursor] == b':' {
+            let mut start = cursor;
+            while start > 0 && is_uri_scheme_byte(bytes[start - 1]) {
+                start -= 1;
+            }
+            if start == cursor
+                || !bytes[start].is_ascii_alphabetic()
+                || (start > 0 && is_uri_scheme_byte(bytes[start - 1]))
+            {
+                cursor += 1;
+                continue;
+            }
+            let Some(authority_start) = uri_authority_start_after_slashes(bytes, cursor + 1) else {
+                cursor += 1;
+                continue;
+            };
+            authority_start
+        } else {
+            cursor += 1;
+            continue;
+        };
+        let authority_end = (authority_start..bytes.len())
+            .find(|index| {
+                matches!(
+                    bytes[*index],
+                    b'/' | b'?' | b'#' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b'<' | b'>'
+                )
+            })
+            .unwrap_or(bytes.len());
+        if let Some(at) = bytes[authority_start..authority_end]
+            .iter()
+            .rposition(|byte| *byte == b'@')
+            .map(|offset| authority_start + offset)
+            && at > authority_start
+        {
+            ranges.push(authority_start..at);
+            cursor = at + 1;
+        } else {
+            cursor = authority_end.max(cursor + 1);
+        }
+    }
+    let mut redacted = value.to_owned();
+    for range in ranges.into_iter().rev() {
         redacted.replace_range(range, "[secret_omitted]");
     }
     redacted
+}
+
+fn redact_url_query_secrets(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor] != b'?' {
+            cursor += 1;
+            continue;
+        }
+        let query_end = (cursor + 1..bytes.len())
+            .find(|index| {
+                matches!(
+                    bytes[*index],
+                    b'#' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b'<' | b'>'
+                )
+            })
+            .unwrap_or(bytes.len());
+        let mut parameter_start = cursor + 1;
+        while parameter_start < query_end {
+            let parameter_end = (parameter_start..query_end)
+                .find(|index| bytes[*index] == b'&')
+                .unwrap_or(query_end);
+            if let Some(equals) =
+                (parameter_start..parameter_end).find(|index| bytes[*index] == b'=')
+                && decode_url_query_key(&bytes[parameter_start..equals])
+                    .as_deref()
+                    .is_some_and(is_secret_key)
+            {
+                ranges.push(equals + 1..parameter_end);
+            }
+            parameter_start = parameter_end + 1;
+        }
+        cursor = query_end.max(cursor + 1);
+    }
+    let mut redacted = value.to_owned();
+    for range in ranges.into_iter().rev() {
+        redacted.replace_range(range, "[secret_omitted]");
+    }
+    redacted
+}
+
+fn decode_url_query_key(key: &[u8]) -> Option<String> {
+    let mut decoded = Vec::with_capacity(key.len());
+    let mut cursor = 0;
+    while cursor < key.len() {
+        if key[cursor] == b'%' {
+            let high = *key.get(cursor + 1)?;
+            let low = *key.get(cursor + 2)?;
+            decoded.push(hex_digit(high)? << 4 | hex_digit(low)?);
+            cursor += 3;
+        } else {
+            decoded.push(key[cursor]);
+            cursor += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn uri_authority_start_after_slashes(bytes: &[u8], mut cursor: usize) -> Option<usize> {
+    for _ in 0..2 {
+        if bytes.get(cursor) == Some(&b'/') {
+            cursor += 1;
+        } else if bytes.get(cursor..cursor + 2) == Some(b"\\/") {
+            cursor += 2;
+        } else {
+            return None;
+        }
+    }
+    Some(cursor)
+}
+
+fn is_uri_scheme_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')
 }
 
 fn redact_xml_secret_values(value: &str) -> String {
@@ -452,8 +600,8 @@ impl TraceValue {
 
     /// Represents a path without losing platform-native non-Unicode data.
     ///
-    /// If the lossy display form contains a recognized secret assignment, the
-    /// path is omitted instead of storing either the secret or an altered path.
+    /// If the lossy display form contains recognized secret material, the path
+    /// is omitted instead of storing either the secret or an altered path.
     #[must_use]
     pub fn path(path: &Path) -> Self {
         let display = path.display().to_string();
@@ -872,6 +1020,22 @@ mod tests {
                 .to_string()
                 .contains("SECRET-PATH-SYNTHETIC")
         );
+
+        let url_credentials = TraceValue::path(Path::new(
+            "https://synthetic-user:URL-PATH-SECRET-SYNTHETIC@example.invalid/config.toml",
+        ));
+        assert_eq!(url_credentials.to_json()["kind"], "secret_omitted");
+        assert!(
+            !url_credentials
+                .to_json()
+                .to_string()
+                .contains("URL-PATH-SECRET-SYNTHETIC")
+        );
+
+        let percent_encoded = TraceValue::path(Path::new(
+            "https://synthetic-user:URL%2dPATH%2dSECRET%2dSYNTHETIC@example.invalid/config.toml",
+        ));
+        assert_eq!(percent_encoded.to_json()["kind"], "secret_omitted");
     }
 
     #[cfg(unix)]
@@ -887,6 +1051,21 @@ mod tests {
         let encoded = TraceValue::path(&path).to_json();
         assert_eq!(encoded["kind"], "secret_omitted");
         assert!(!encoded.to_string().contains("SECRET-NON-UNICODE"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_path_with_url_userinfo_secret_is_omitted() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        use std::path::PathBuf;
+
+        let path = PathBuf::from(OsString::from_vec(
+            b"/synthetic/https://synthetic-user:URL-NON-UTF8-SECRET@example.invalid/\xff".to_vec(),
+        ));
+        let encoded = TraceValue::path(&path).to_json();
+        assert_eq!(encoded["kind"], "secret_omitted");
+        assert!(!encoded.to_string().contains("URL-NON-UTF8-SECRET"));
     }
 
     #[test]
@@ -935,6 +1114,7 @@ refresh_token = "secret-token-value"
                 "API-Key": "secret-api-key-value",
                 "ordinary": "private-but-not-secret-value",
                 "instructions": "token = secret-embedded-value; nota conservata",
+                "endpoint": "https://synthetic-user:JSON-URL-SECRET-SYNTHETIC@example.invalid/api",
                 "credentials": [{"refresh_token": "secret-token-value"}],
             },
         });
@@ -947,6 +1127,8 @@ refresh_token = "secret-token-value"
         assert!(!encoded.contains("secret-api-key-value"));
         assert!(!encoded.contains("secret-token-value"));
         assert!(!encoded.contains("secret-embedded-value"));
+        assert!(!encoded.contains("JSON-URL-SECRET-SYNTHETIC"));
+        assert!(encoded.contains("[secret_omitted]@example.invalid"));
     }
 
     #[test]
@@ -1001,6 +1183,83 @@ refresh_token = "secret-token-value"
     }
 
     #[test]
+    fn text_redaction_removes_url_userinfo_and_preserves_safe_urls() {
+        for (input, secret) in [
+            (
+                "config non valida: https://synthetic-user:URL-TEXT-SECRET-SYNTHETIC@example.invalid/config.toml",
+                "URL-TEXT-SECRET-SYNTHETIC",
+            ),
+            (
+                "errore: https://synthetic-user:URL%2dENCODED%2dSECRET%2dSYNTHETIC@example.invalid/path",
+                "URL%2dENCODED%2dSECRET%2dSYNTHETIC",
+            ),
+            (
+                r#"{"endpoint":"https:\/\/synthetic-user:JSON-ESCAPED-URL-SECRET@example.invalid/api"}"#,
+                "JSON-ESCAPED-URL-SECRET",
+            ),
+            (
+                "smb://synthetic-user:URL-SECRET-SYNTHETIC@server.invalid/share",
+                "URL-SECRET-SYNTHETIC",
+            ),
+            (
+                "//synthetic-user:URL-SECRET-SYNTHETIC@server.invalid/share",
+                "URL-SECRET-SYNTHETIC",
+            ),
+        ] {
+            let redacted = redact_secret_assignments(input);
+            assert!(!redacted.contains(secret), "credential remains: {redacted}");
+            assert!(redacted.contains("[secret_omitted]@"));
+            assert!(redacted.contains("example.invalid") || redacted.contains("server.invalid"));
+        }
+        assert_eq!(
+            redact_secret_assignments("https://example.invalid/path?q=ordinary"),
+            "https://example.invalid/path?q=ordinary"
+        );
+    }
+
+    #[test]
+    fn url_query_redaction_decodes_mixed_percent_encoded_secret_keys() {
+        use std::path::Path;
+
+        let secret = "URL-QUERY-SECRET-SYNTHETIC";
+        let input = format!(
+            "errore: https://example.invalid/data?%61pi%5Fkey={secret}&label=persona-sintetica#riepilogo; dettagli conservati"
+        );
+        let redacted = redact_secret_assignments(&input);
+        assert!(!redacted.contains(secret));
+        assert!(
+            redacted.contains("?%61pi%5Fkey=[secret_omitted]&label=persona-sintetica#riepilogo")
+        );
+        assert!(redacted.contains("dettagli conservati"));
+
+        let encoded = trace_json_value(&json!({
+            "endpoint": format!(
+                "https://example.invalid/api?%61%70i%5fkey={secret}&lang=it"
+            ),
+            "display_name": "persona sintetica",
+        }))
+        .to_json()
+        .to_string();
+        assert!(!encoded.contains(secret));
+        assert!(encoded.contains("%61%70i%5fkey=[secret_omitted]&lang=it"));
+        assert!(encoded.contains("persona sintetica"));
+
+        let path = TraceValue::path(Path::new(&format!(
+            "https://example.invalid/api?api%5Fkey={secret}&lang=it"
+        )));
+        assert_eq!(path.to_json()["kind"], "secret_omitted");
+        assert!(!path.to_json().to_string().contains(secret));
+
+        let safe_path = TraceValue::path(Path::new(
+            "https://example.invalid/api?label=persona-sintetica&lang=it",
+        ));
+        assert_eq!(
+            safe_path.to_json()["value"]["value"],
+            "https://example.invalid/api?label=persona-sintetica&lang=it"
+        );
+    }
+
+    #[test]
     fn text_redaction_decodes_json_unicode_escapes_in_secret_keys() {
         let input = r#"{"api\u005fkey":"synthetic-api-secret","ordinary":"private-value","pass\u0077ord":"synthetic-password-secret","private_note":"private-note-value"}"#;
 
@@ -1036,6 +1295,21 @@ refresh_token = "secret-token-value"
         assert!(redacted.contains("private-pattern-synthetic"));
         assert!(redacted.contains("include_patterns"));
         assert!(!redacted.contains("synthetic-redactor-secret"));
+    }
+
+    #[test]
+    fn debug_escaped_newline_omits_following_text_when_secret_extent_is_ambiguous() {
+        let input = format!("{:?}", "password=synthetic-secret\nnota clinica privata");
+        let redacted = redact_secret_assignments(&input);
+        assert!(!redacted.contains("synthetic-secret"));
+        assert!(redacted.contains("[secret_omitted]"));
+        assert!(redacted.contains("[context_may_be_omitted]"));
+        assert!(!redacted.contains("nota clinica privata"));
+
+        let literal = format!("{:?}", r"password=synthetic-secret\npart-of-secret");
+        let redacted_literal = redact_secret_assignments(&literal);
+        assert!(!redacted_literal.contains("synthetic-secret"));
+        assert!(!redacted_literal.contains("part-of-secret"));
     }
 
     #[test]

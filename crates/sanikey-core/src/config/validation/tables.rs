@@ -1,8 +1,8 @@
 //! TOML table validation and configuration errors.
 
 use super::super::trace::{
-    trace_config_call, trace_optional_toml_value, trace_sensitive_text, trace_table_result,
-    trace_toml_table, trace_toml_table_result_ref,
+    trace_config_call, trace_operation_result, trace_optional_toml_value, trace_sensitive_text,
+    trace_table_result, trace_toml_table, trace_toml_table_result_ref,
 };
 use super::optional_string;
 use crate::operation::{ErrorCode, OperationError};
@@ -62,7 +62,7 @@ pub(in crate::config) fn reject_unknown(
     allowed: &[&str],
     context: &str,
 ) -> Result<(), OperationError> {
-    trace_config_call!("config::validation::reject_unknown", ["allowed" => allowed, "context" => &context], paths [], fields ["table" => trace_toml_table(table)], || {
+    trace_config_call!("config::validation::reject_unknown", ["allowed" => allowed, "context" => &context], paths [], fields ["table" => trace_toml_table(table)], result_trace trace_operation_result, || {
     let mut unknown: Vec<_> = table
         .keys()
         .filter(|key| !allowed.contains(&key.as_str()))
@@ -85,7 +85,7 @@ pub(in crate::config) fn required_string(
     field: &str,
     context: &str,
 ) -> Result<String, OperationError> {
-    trace_config_call!("config::validation::required_string", ["field" => &field, "context" => &context], paths [], fields ["table" => trace_toml_table(table)], || {
+    trace_config_call!("config::validation::required_string", ["field" => &field, "context" => &context], paths [], fields ["table" => trace_toml_table(table)], result_trace trace_operation_result, || {
         optional_string(table, field, context, None)?.ok_or_else(|| {
             error(format!("{context} campo {field} deve essere una stringa non vuota"))
         })

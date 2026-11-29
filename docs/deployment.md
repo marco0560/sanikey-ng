@@ -52,6 +52,30 @@ dati sanitari, percorsi e altri dati privati, incluso testo non classificabile.
 I segreti identificati sono esclusi; un segreto inserito in un campo generico
 non è distinguibile con certezza da altri dati.
 
+In Traccia, gli argomenti CLI sono redatti quando il nome dell'opzione o della
+chiave identifica un segreto noto; sono gestite sia le assegnazioni
+(`--api-key=...`) sia il valore nel token successivo (`--api-key ...`). Gli
+eventuali output o errori che ripetono questi valori vengono redatti usando gli
+argomenti della chiamata. Un valore senza un indicatore riconoscibile, o non
+collegabile agli argomenti osservati, non può essere identificato
+automaticamente: il consenso richiesto per Traccia si applica anche a tale
+limite.
+
+Quando il valore di un'assegnazione testuale redatta contiene spazi o una
+sequenza `\\n`, non è sempre
+possibile distinguere il contenuto del segreto dal contesto successivo o da
+una riga escapata. La redazione può quindi omettere anche contesto e aggiunge
+`[context_may_be_omitted]` nel log; questa segnalazione non indica che il
+contesto sia sicuramente stato perso.
+
+Nel testo e nei percorsi tracciati, l'userinfo di URL riconoscibili, per
+esempio `https://utente:password@host`, viene omesso; la stessa regola copre
+gli slash escapati nel testo JSON e l'userinfo percent-encoded. Il valore usato
+dall'applicazione e il testo mostrato restano invariati. Non sono identificabili
+automaticamente credenziali prive di una struttura o chiave riconoscibile.
+Le chiavi dei parametri URL riconosciute come segrete vengono classificate
+anche quando contengono percent-encoding; il loro valore viene oscurato.
+
 Nella CLI, parsing delle opzioni di registrazione, verifica del consenso e
 apertura della sessione sono bootstrap precedenti al contesto di log. Gli
 errori di sintassi delle opzioni terminano senza creare un log; se la directory
@@ -92,6 +116,10 @@ directory home dell'utente se
 La CLI consente una directory diversa con `--log-dir`: sceglierla fuori dalle
 aree esportate e dalle directory versionate. Ogni sessione crea un file nuovo
 `*.sanikey-log.jsonl`, che il repository ignora anche fuori da `logs/`.
+La Traccia può crescere molto con testi e dati binari rappresentabili: verificare
+lo spazio disponibile nella directory scelta prima di sessioni estese. La
+[misura sintetica](migration/verification/2026-11-29-log-build-measure.md)
+mostra un solo caso e non predice la dimensione delle altre sessioni.
 
 Su Unix la creazione richiede permessi 0700 per nuove directory e 0600 per
 nuovi file, ulteriormente limitati dalla umask. Una directory finale già

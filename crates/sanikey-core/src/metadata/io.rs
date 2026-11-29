@@ -2,9 +2,7 @@
 
 use super::value::{require_table, value_error};
 use super::{trace_metadata_call, trace_metadata_result};
-use crate::logging::{
-    TraceField, TraceOmission, TraceValue, trace_sensitive_text, trace_toml_table,
-};
+use crate::logging::{TraceField, TraceOmission, TraceValue, trace_toml_table};
 use crate::operation::OperationError;
 use std::fs;
 use std::path::Path;
@@ -38,7 +36,7 @@ pub(super) fn load_toml(path: &Path) -> Result<Table, OperationError> {
             Ok(table) => trace_toml_table(table),
             Err(error) => TraceValue::record(&[
                 TraceField::new("code", TraceValue::data(error.code().as_str())),
-                TraceField::new("message", trace_sensitive_text(error.message())),
+                TraceField::new("message", error.trace_message_projection()),
             ]),
         },
     )

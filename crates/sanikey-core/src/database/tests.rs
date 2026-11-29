@@ -1,6 +1,6 @@
 //! Fixture sintetiche per la persistenza del database.
 
-use super::{build_database, database_path};
+use super::{DatabaseTraceOutput, build_database, database_path, execute_problem_insert};
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::dicom::DicomStudy;
 use crate::logging::{Component, Level, Session};
@@ -8,6 +8,7 @@ use crate::metadata::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, Observation, ObservationPoint,
     ObservationSeries, Procedure, TherapyEpisode, TimelineEvent,
 };
+use crate::operation::{ErrorCode, OperationError};
 use crate::pdf::ExtractedText;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -574,20 +575,39 @@ fn database_trace_records_sqlite_inputs_and_marks_runtime_boundary() {
         let (session, log_path) =
             Session::create_in_directory_with_level(&logs, Component::Core, level)
                 .expect("sessione sintetica");
-        let result = session.scoped(|| {
-            build_database(
+        let (result, duplicate_problem) = session.scoped(|| {
+            let result = build_database(
                 &config,
                 std::slice::from_ref(&document),
                 &metadata,
                 std::slice::from_ref(&study),
                 std::slice::from_ref(&extracted),
-            )
+            );
+            let constraint_database = Connection::open_in_memory().expect("SQLite sintetico");
+            constraint_database
+                .execute_batch(
+                    "CREATE TABLE problems(id TEXT PRIMARY KEY, title TEXT, status TEXT);
+                     INSERT INTO problems(id, title, status) VALUES ('problem-duplicate', 'seed', 'active');",
+                )
+                .expect("vincolo sintetico");
+            let duplicate_problem = execute_problem_insert(
+                &constraint_database,
+                "problem-duplicate",
+                "synthetic duplicate",
+                "active",
+            );
+            (result, duplicate_problem)
         });
         assert!(result.is_ok());
+        assert!(duplicate_problem.is_err(), "errore UNIQUE sintetico");
         drop(session);
 
         let log = fs::read_to_string(log_path).expect("log sintetico");
         if level == Level::Trace {
+            let records: Vec<Value> = log
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("record JSON Trace"))
+                .collect();
             assert!(log.contains("database::build_database"));
             assert!(log.contains("database::insert_documents"));
             assert!(log.contains("database::build_database_impl"));
@@ -603,6 +623,200 @@ fn database_trace_records_sqlite_inputs_and_marks_runtime_boundary() {
             assert!(log.contains("external_component"));
             assert!(log.contains("Synthetic private extracted text"));
             assert!(log.contains("1.2.826.0.1.3680043.10.543.1"));
+            for function in [
+                "database::sqlite::open",
+                "database::sqlite::pragma_update",
+                "database::sqlite::transaction_begin",
+                "database::sqlite::execute_schema",
+                "database::sqlite::insert_document",
+                "database::sqlite::last_insert_rowid",
+                "database::sqlite::insert_document_text",
+                "database::sqlite::insert_document_fts",
+                "database::sqlite::insert_problem",
+                "database::sqlite::insert_medication",
+                "database::sqlite::insert_therapy",
+                "database::sqlite::insert_procedure",
+                "database::sqlite::insert_observation",
+                "database::sqlite::insert_observation_series",
+                "database::sqlite::insert_observation_point",
+                "database::sqlite::insert_timeline_event",
+                "database::sqlite::insert_dicom_study",
+                "database::sqlite::transaction_commit",
+            ] {
+                let entries: Vec<_> = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_enter" && record["function"] == function
+                    })
+                    .collect();
+                let expected_entries = if function == "database::sqlite::insert_problem" {
+                    2
+                } else {
+                    1
+                };
+                assert_eq!(
+                    entries.len(),
+                    expected_entries,
+                    "span SQLite attesa: {function}"
+                );
+                let call_id = entries[0]["call_id"].as_u64().expect("call_id SQLite");
+                let exits: Vec<_> = records
+                    .iter()
+                    .filter(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == function
+                            && record["call_id"] == call_id
+                    })
+                    .collect();
+                assert_eq!(exits.len(), 1, "uscita SQLite correlata: {function}");
+                assert_eq!(exits[0]["outcome"], "returned", "esito: {function}");
+                assert_eq!(
+                    exits[0]["result"]["value"]["sqlite_runtime"]["reason"], "external_component",
+                    "omissione runtime esplicita: {function}"
+                );
+            }
+            let problem_results: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "database::sqlite::insert_problem"
+                })
+                .collect();
+            assert_eq!(problem_results.len(), 2);
+            assert!(problem_results.iter().any(|record| {
+                record["result"]["value"]["outcome"] == "failed"
+                    && record["result"]["value"]["error"]
+                        .to_string()
+                        .contains("UNIQUE constraint failed")
+            }));
+            let function = "database::sqlite::insert_document";
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                })
+                .collect();
+            assert_eq!(entries.len(), 1, "una span per INSERT sintetico");
+            let bindings = entries[0]["arguments"]
+                .as_array()
+                .expect("argomenti INSERT")
+                .iter()
+                .find(|argument| argument["name"] == "input")
+                .expect("input SQL registrato");
+            let statement = entries[0]["arguments"]
+                .as_array()
+                .expect("argomenti INSERT")
+                .iter()
+                .find(|argument| argument["name"] == "statement")
+                .expect("statement SQL registrato");
+            assert!(
+                statement["content"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains("INSERT INTO documents")
+            );
+            assert_eq!(bindings["content"]["value"].as_array().unwrap().len(), 12);
+            assert_eq!(
+                bindings["content"]["value"][0]["value"]["value"],
+                document.document_id
+            );
+            let input_for = |function: &str| {
+                records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_enter" && record["function"] == function
+                    })
+                    .expect("span SQL sintetica")["arguments"]
+                    .as_array()
+                    .expect("argomenti SQL")
+                    .iter()
+                    .find(|argument| argument["name"] == "input")
+                    .expect("input SQL")["content"]["value"]
+                    .clone()
+            };
+            for (function, expected_len) in [
+                ("database::sqlite::insert_problem", 3),
+                ("database::sqlite::insert_medication", 5),
+                ("database::sqlite::insert_therapy", 8),
+                ("database::sqlite::insert_procedure", 4),
+                ("database::sqlite::insert_observation", 4),
+                ("database::sqlite::insert_observation_series", 11),
+                ("database::sqlite::insert_observation_point", 32),
+                ("database::sqlite::insert_timeline_event", 6),
+                ("database::sqlite::insert_dicom_study", 11),
+                ("database::sqlite::insert_document_text", 2),
+                ("database::sqlite::insert_document_fts", 5),
+            ] {
+                assert_eq!(
+                    input_for(function).as_array().expect("binding SQL").len(),
+                    expected_len,
+                    "numero binding proiettati: {function}"
+                );
+            }
+            assert!(input_for("database::sqlite::insert_therapy")[2].is_null());
+            assert_eq!(
+                input_for("database::sqlite::insert_therapy")[6]["value"]["value"],
+                "risveglio,cena"
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_observation_series")[5],
+                1,
+                "il booleano coincide con il parametro intero persistito"
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_observation_series")[6]["value"]["value"],
+                "Hb,HGB"
+            );
+            assert!(input_for("database::sqlite::insert_observation_series")[4].is_null());
+            assert_eq!(
+                input_for("database::sqlite::insert_observation_point")
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                32
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_observation_point")[5],
+                13.7
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_dicom_study")[5],
+                0,
+                "conteggio viewer effettivo"
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_dicom_study")[10],
+                2,
+                "conteggio istanze effettivo"
+            );
+            assert!(input_for("database::sqlite::insert_dicom_study")[4].is_null());
+            assert_eq!(
+                input_for("database::sqlite::insert_dicom_study")[2]["value"]["value"],
+                study.support_path.to_string_lossy().as_ref()
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_document_fts")[3]["value"]["value"],
+                "laboratorio"
+            );
+            assert_eq!(
+                input_for("database::sqlite::insert_document_text")[1]["value"]["value"],
+                "Synthetic private extracted text"
+            );
+            let call_id = entries[0]["call_id"].as_u64().expect("call_id SQL");
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "uscita SQL correlata");
+            assert_eq!(exits[0]["result"]["value"]["rows_affected"], 1);
+            assert_eq!(
+                exits[0]["result"]["value"]["sqlite_runtime"]["reason"],
+                "external_component"
+            );
             #[cfg(unix)]
             {
                 assert!(log.contains("unix_bytes"));
@@ -662,6 +876,28 @@ fn database_trace_redacts_known_secret_assignments_and_preserves_stored_text() {
     assert!(log.contains("secret_omitted"));
     assert!(log.contains("database::build_database_impl"));
     assert!(log.contains("database::insert_documents_impl"));
+}
+
+#[test]
+fn database_trace_preserves_explicit_secret_error_projection() {
+    let secret = "SYNTHETIC-DATABASE-SECRET-ERROR";
+    let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+    let result: Result<(), OperationError> = Err(error.clone());
+
+    let projected_error = error.trace_value().to_json();
+    let projected_result = result.trace_value().to_json();
+
+    assert_eq!(error.message(), secret);
+    assert_eq!(
+        projected_error["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+    assert_eq!(
+        projected_result["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+    assert!(!projected_error.to_string().contains(secret));
+    assert!(!projected_result.to_string().contains(secret));
 }
 
 #[test]

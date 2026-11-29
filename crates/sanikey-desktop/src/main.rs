@@ -244,6 +244,375 @@ fn trace_aifa_people_result(result: &Result<Vec<AifaPersonReview>, String>) -> T
     ])
 }
 
+fn trace_desktop_texts(values: &[String]) -> TraceValue {
+    TraceValue::data(
+        values
+            .iter()
+            .map(|value| trace_desktop_text(value).to_json())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn trace_build_result(result: &PatientBuildResult) -> TraceValue {
+    TraceValue::record(&[
+        TraceField::new("patient_id", trace_desktop_text(&result.patient_id)),
+        TraceField::new("build_root", trace_desktop_path(&result.build_root)),
+        TraceField::new(
+            "counts",
+            TraceValue::record(&[
+                TraceField::new("documents", TraceValue::data(result.counts.documents)),
+                TraceField::new(
+                    "derived_documents",
+                    TraceValue::data(result.counts.derived_documents),
+                ),
+                TraceField::new(
+                    "dicom_instances",
+                    TraceValue::data(result.counts.dicom_instances),
+                ),
+                TraceField::new(
+                    "total_records",
+                    TraceValue::data(result.counts.total_records),
+                ),
+                TraceField::new(
+                    "extracted_documents",
+                    TraceValue::data(result.counts.extracted_documents),
+                ),
+                TraceField::new(
+                    "cached_documents",
+                    TraceValue::data(result.counts.cached_documents),
+                ),
+            ]),
+        ),
+        TraceField::new("duplicates", TraceValue::data(result.duplicates)),
+        TraceField::new("warnings", TraceValue::data(result.warnings)),
+        TraceField::new(
+            "warning_messages",
+            trace_desktop_texts(&result.warning_messages),
+        ),
+        TraceField::new("database", trace_desktop_path(&result.database)),
+        TraceField::new("manifest", trace_desktop_path(&result.manifest)),
+        TraceField::new("checksums", trace_desktop_path(&result.checksums)),
+        TraceField::new("report", trace_desktop_path(&result.report)),
+    ])
+}
+
+fn trace_aifa_candidate(candidate: &AifaCandidate) -> TraceValue {
+    TraceValue::record(&[
+        TraceField::new("title", trace_desktop_text(&candidate.title)),
+        TraceField::new("codice_sis", trace_desktop_text(&candidate.codice_sis)),
+        TraceField::new("aic6", trace_desktop_text(&candidate.aic6)),
+        TraceField::new(
+            "active_ingredients",
+            TraceValue::data(
+                candidate
+                    .active_ingredients
+                    .iter()
+                    .map(|value| trace_desktop_text(value).to_json())
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        TraceField::new(
+            "form",
+            candidate
+                .form
+                .as_deref()
+                .map_or(TraceValue::data(()), trace_desktop_text),
+        ),
+        TraceField::new(
+            "strength",
+            candidate
+                .strength
+                .as_deref()
+                .map_or(TraceValue::data(()), trace_desktop_text),
+        ),
+        TraceField::new(
+            "company",
+            candidate
+                .company
+                .as_deref()
+                .map_or(TraceValue::data(()), trace_desktop_text),
+        ),
+        TraceField::new(
+            "atc",
+            TraceValue::data(
+                candidate
+                    .atc
+                    .iter()
+                    .map(|value| trace_desktop_text(value).to_json())
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        TraceField::new(
+            "routes",
+            TraceValue::data(
+                candidate
+                    .routes
+                    .iter()
+                    .map(|value| trace_desktop_text(value).to_json())
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        TraceField::new(
+            "packages",
+            TraceValue::data(
+                candidate
+                    .packages
+                    .iter()
+                    .map(|value| trace_desktop_text(value).to_json())
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        TraceField::new(
+            "mismatches",
+            TraceValue::data(
+                candidate
+                    .mismatches
+                    .iter()
+                    .map(|value| trace_desktop_text(value).to_json())
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+    ])
+}
+
+fn trace_aifa_candidates(candidates: &[AifaCandidate]) -> TraceValue {
+    TraceValue::data(
+        candidates
+            .iter()
+            .map(|candidate| trace_aifa_candidate(candidate).to_json())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn trace_aifa_search(search: &AifaCandidateSearch) -> TraceValue {
+    TraceValue::record(&[
+        TraceField::new("exact", trace_aifa_candidates(&search.exact)),
+        TraceField::new("review", trace_aifa_candidates(&search.review)),
+        TraceField::new(
+            "all_candidates",
+            trace_aifa_candidates(&search.all_candidates),
+        ),
+    ])
+}
+
+fn trace_operation_event(event: &OperationEvent) -> TraceValue {
+    match event {
+        OperationEvent::Started { operation } => TraceValue::record(&[
+            TraceField::new("kind", TraceValue::data("started")),
+            TraceField::new("operation", trace_desktop_text(operation)),
+        ]),
+        OperationEvent::Progress {
+            phase,
+            completed,
+            total,
+        } => TraceValue::record(&[
+            TraceField::new("kind", TraceValue::data("progress")),
+            TraceField::new(
+                "phase",
+                TraceValue::data(match phase {
+                    OperationPhase::Preparing => "preparing",
+                    OperationPhase::Processing => "processing",
+                    OperationPhase::Finalizing => "finalizing",
+                }),
+            ),
+            TraceField::new("completed", TraceValue::data(*completed)),
+            TraceField::new(
+                "total",
+                total.map_or(TraceValue::data(()), TraceValue::data),
+            ),
+        ]),
+        OperationEvent::Succeeded => {
+            TraceValue::record(&[TraceField::new("kind", TraceValue::data("succeeded"))])
+        }
+        OperationEvent::Failed(error) => TraceValue::record(&[
+            TraceField::new("kind", TraceValue::data("failed")),
+            TraceField::new("error_code", TraceValue::data(error.code().as_str())),
+            TraceField::new("error_message", error.trace_message_projection()),
+        ]),
+        OperationEvent::Cancelled => {
+            TraceValue::record(&[TraceField::new("kind", TraceValue::data("cancelled"))])
+        }
+    }
+}
+
+fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
+    let payload = match event {
+        DesktopEvent::Preflight(result) => trace_review_result(result),
+        DesktopEvent::ObservationsImported(Ok(summary)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("complete")),
+            TraceField::new("people", TraceValue::data(summary.people)),
+            TraceField::new("series", TraceValue::data(summary.series)),
+            TraceField::new("points", TraceValue::data(summary.points)),
+            TraceField::new("warnings", trace_desktop_texts(&summary.warnings)),
+        ]),
+        DesktopEvent::ObservationsImported(Err(error)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("error", trace_desktop_projection(&error.trace_projection)),
+        ]),
+        DesktopEvent::AifaMetadataLoaded(result) => trace_aifa_people_result(result),
+        DesktopEvent::AifaSearchFinished {
+            person_id,
+            medication_id,
+            result,
+        } => TraceValue::record(&[
+            TraceField::new("person_id", trace_desktop_text(person_id)),
+            TraceField::new("medication_id", trace_desktop_text(medication_id)),
+            TraceField::new(
+                "result",
+                result
+                    .as_ref()
+                    .map_or(TraceValue::data(()), trace_aifa_search),
+            ),
+        ]),
+        DesktopEvent::AifaDecisionSaved {
+            person_id,
+            medication_id,
+            result: Ok(saved),
+        } => TraceValue::record(&[
+            TraceField::new("person_id", trace_desktop_text(person_id)),
+            TraceField::new("medication_id", trace_desktop_text(medication_id)),
+            TraceField::new("state", TraceValue::data("saved")),
+            TraceField::new("status", trace_desktop_text(&saved.status)),
+            TraceField::new("metadata", trace_desktop_debug(&saved.metadata)),
+        ]),
+        DesktopEvent::AifaDecisionSaved {
+            person_id,
+            medication_id,
+            result: Err(error),
+        } => TraceValue::record(&[
+            TraceField::new("person_id", trace_desktop_text(person_id)),
+            TraceField::new("medication_id", trace_desktop_text(medication_id)),
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("error", trace_desktop_text(error)),
+        ]),
+        DesktopEvent::PatientBuilt(result) => trace_build_result(result),
+        DesktopEvent::ImagePrepared(Ok(image)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("complete")),
+            TraceField::new("root", trace_desktop_path(&image.root)),
+            TraceField::new("manifest", trace_desktop_path(&image.manifest)),
+            TraceField::new("patients", TraceValue::data(image.patients)),
+            TraceField::new("files", TraceValue::data(image.files)),
+            TraceField::new("bytes", TraceValue::data(image.bytes)),
+        ]),
+        DesktopEvent::ImagePrepared(Err(error)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("error", trace_desktop_text(error)),
+        ]),
+        #[cfg(target_os = "linux")]
+        DesktopEvent::TargetInspected(Ok(volume)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("complete")),
+            TraceField::new(
+                "mount_target",
+                volume
+                    .mount_target
+                    .as_deref()
+                    .map_or(TraceValue::data(()), trace_desktop_path),
+            ),
+            TraceField::new(
+                "filesystem",
+                volume
+                    .filesystem
+                    .as_deref()
+                    .map_or(TraceValue::data(()), trace_desktop_text),
+            ),
+            TraceField::new(
+                "uuid",
+                volume
+                    .uuid
+                    .as_deref()
+                    .map_or(TraceValue::data(()), trace_desktop_text),
+            ),
+            TraceField::new("available_bytes", TraceValue::data(volume.available_bytes)),
+        ]),
+        #[cfg(target_os = "linux")]
+        DesktopEvent::TargetInspected(Err(error)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("error", trace_desktop_text(error)),
+        ]),
+        #[cfg(target_os = "linux")]
+        DesktopEvent::UsbCopied(OperationOutcome::Succeeded(result)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("succeeded")),
+            TraceField::new("root", trace_desktop_path(&result.root)),
+            TraceField::new("copied_files", TraceValue::data(result.copied_files)),
+            TraceField::new("reused_files", TraceValue::data(result.reused_files)),
+            TraceField::new("removed_files", TraceValue::data(result.removed_files)),
+            TraceField::new("bytes_copied", TraceValue::data(result.bytes_copied)),
+        ]),
+        #[cfg(target_os = "linux")]
+        DesktopEvent::UsbCopied(OperationOutcome::Cancelled) => {
+            TraceValue::record(&[TraceField::new("state", TraceValue::data("cancelled"))])
+        }
+        #[cfg(target_os = "linux")]
+        DesktopEvent::UsbCopied(OperationOutcome::Failed(error)) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("failed")),
+            TraceField::new("error_code", TraceValue::data(error.code().as_str())),
+            TraceField::new("error_message", error.trace_message_projection()),
+        ]),
+        DesktopEvent::Progress(event) => trace_operation_event(event),
+        DesktopEvent::Terminal(event) => trace_operation_event(event),
+    };
+    TraceValue::record(&[
+        TraceField::new(
+            "kind",
+            TraceValue::data(match event {
+                DesktopEvent::Preflight(_) => "preflight",
+                DesktopEvent::ObservationsImported(_) => "observations_imported",
+                DesktopEvent::AifaMetadataLoaded(_) => "aifa_metadata_loaded",
+                DesktopEvent::AifaSearchFinished { .. } => "aifa_search_finished",
+                DesktopEvent::AifaDecisionSaved { .. } => "aifa_decision_saved",
+                DesktopEvent::PatientBuilt(_) => "patient_built",
+                DesktopEvent::ImagePrepared(_) => "image_prepared",
+                #[cfg(target_os = "linux")]
+                DesktopEvent::TargetInspected(_) => "target_inspected",
+                #[cfg(target_os = "linux")]
+                DesktopEvent::UsbCopied(_) => "usb_copied",
+                DesktopEvent::Progress(_) => "progress",
+                DesktopEvent::Terminal(_) => "terminal",
+            }),
+        ),
+        TraceField::new("payload", payload),
+    ])
+}
+
+fn trace_desktop_events(events: &[DesktopEvent]) -> TraceValue {
+    TraceValue::record(
+        &events
+            .iter()
+            .map(|event| TraceField::new("event", trace_desktop_event(event)))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn trace_desktop_projection(projection: &serde_json::Value) -> TraceValue {
+    presentation::classified_projection(projection)
+}
+
+/// Joins the visible status prefix to the classified error text.
+fn status_error_projection(prefix: &str, error: TraceValue) -> TraceValue {
+    TraceValue::data(serde_json::json!({"parts": [
+        TraceValue::data(prefix).to_json(),
+        error.to_json(),
+    ]}))
+}
+
+fn trace_observation_import_result(
+    result: &Result<ObservationImportSummary, ClassifiedStatus>,
+) -> TraceValue {
+    match result {
+        Ok(summary) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("complete")),
+            TraceField::new("people", TraceValue::data(summary.people)),
+            TraceField::new("series", TraceValue::data(summary.series)),
+            TraceField::new("points", TraceValue::data(summary.points)),
+            TraceField::new("warnings", trace_desktop_texts(&summary.warnings)),
+        ]),
+        Err(error) => TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("error", trace_desktop_projection(&error.trace_projection)),
+        ]),
+    }
+}
+
 fn trace_app_summary(app: &DesktopApp) -> TraceValue {
     TraceValue::record(&[
         TraceField::new("profile_loaded", TraceValue::data(app.profile.is_some())),
@@ -308,9 +677,14 @@ struct ObservationImportSummary {
     warnings: Vec<String>,
 }
 
+struct ClassifiedStatus {
+    display: String,
+    trace_projection: serde_json::Value,
+}
+
 enum DesktopEvent {
     Preflight(Result<ReviewSummary, String>),
-    ObservationsImported(Result<ObservationImportSummary, String>),
+    ObservationsImported(Result<ObservationImportSummary, ClassifiedStatus>),
     AifaMetadataLoaded(Result<Vec<AifaPersonReview>, String>),
     AifaSearchFinished {
         person_id: String,
@@ -402,6 +776,7 @@ struct DesktopApp {
     profile: Option<AccountsProfile>,
     selections: Vec<PersonSelection>,
     status: String,
+    status_trace: Option<ClassifiedStatus>,
     receiver: Option<Receiver<DesktopEvent>>,
     cancellation: Option<CancellationToken>,
     review: Option<ReviewSummary>,
@@ -453,6 +828,7 @@ impl Default for DesktopApp {
             profile: None,
             selections: Vec::new(),
             status: "Aprire un profilo account per iniziare".to_owned(),
+            status_trace: None,
             receiver: None,
             cancellation: None,
             review: None,
@@ -477,6 +853,34 @@ impl Default for DesktopApp {
 
 /// Gestisce il profilo di sessione e gli eventi di preflight e build.
 impl DesktopApp {
+    fn set_status_with_trace_projection(&mut self, display: String, projection: TraceValue) {
+        self.status = display.clone();
+        self.status_trace = Some(ClassifiedStatus {
+            display,
+            trace_projection: projection.to_json(),
+        });
+    }
+
+    fn invalidate_status_trace_if_changed(&mut self) {
+        if self
+            .status_trace
+            .as_ref()
+            .is_some_and(|trace| trace.display != self.status)
+        {
+            self.status_trace = None;
+        }
+    }
+
+    fn trace_status_text(&self) -> TraceValue {
+        self.status_trace
+            .as_ref()
+            .filter(|trace| trace.display == self.status)
+            .map_or_else(
+                || trace_desktop_text(&self.status),
+                |trace| trace_desktop_projection(&trace.trace_projection),
+            )
+    }
+
     fn launch_operation_worker(
         &mut self,
         activity: Activity,
@@ -652,6 +1056,7 @@ impl DesktopApp {
         self.progress = None;
         self.review = None;
         self.observation_import = None;
+        self.status_trace = None;
         self.completed_people.clear();
         self.completed_builds.clear();
         self.usb_image = None;
@@ -730,6 +1135,7 @@ impl DesktopApp {
         self.receiver = Some(receiver);
         self.progress = None;
         self.observation_import = None;
+        self.status_trace = None;
         self.completed_people.clear();
         self.completed_builds.clear();
         self.usb_image = None;
@@ -1071,10 +1477,17 @@ impl DesktopApp {
     }
 
     fn receive_worker_events(&mut self) {
-        trace_desktop_call!("desktop::DesktopApp::receive_worker_events", fields [
-            "receiver_active" => TraceValue::data(self.receiver.is_some()),
-            "event_payloads" => TraceValue::Omitted(TraceOmission::UnsupportedType),
-        ], || {
+        self.invalidate_status_trace_if_changed();
+        let trace = trace_current(
+            Component::Desktop,
+            "desktop::DesktopApp::receive_worker_events",
+            || {
+                vec![TraceField::new(
+                    "receiver_active",
+                    TraceValue::data(self.receiver.is_some()),
+                )]
+            },
+        );
         let mut messages = Vec::new();
         let mut disconnected = false;
         if let Some(receiver) = &self.receiver {
@@ -1089,6 +1502,8 @@ impl DesktopApp {
                 }
             }
         }
+        let event_count = messages.len();
+        let event_payloads = trace.as_ref().map(|_| trace_desktop_events(&messages));
         for message in messages {
             match message {
                 DesktopEvent::Preflight(Ok(review)) => {
@@ -1118,7 +1533,14 @@ impl DesktopApp {
                     self.receiver = None;
                 }
                 DesktopEvent::ObservationsImported(Err(error)) => {
-                    self.status = format!("Importazione osservazioni fallita: {error}");
+                    let prefix = "Importazione osservazioni fallita: ";
+                    self.set_status_with_trace_projection(
+                        format!("{prefix}{}", error.display),
+                        status_error_projection(
+                            prefix,
+                            trace_desktop_projection(&error.trace_projection),
+                        ),
+                    );
                     self.receiver = None;
                 }
                 DesktopEvent::AifaMetadataLoaded(Ok(people)) => {
@@ -1244,10 +1666,10 @@ impl DesktopApp {
                 }
                 #[cfg(target_os = "linux")]
                 DesktopEvent::UsbCopied(OperationOutcome::Failed(error)) => {
-                    self.status = format!(
-                        "Copia USB fallita ({}): {}",
-                        error.code().as_str(),
-                        error.message()
+                    let prefix = format!("Copia USB fallita ({}): ", error.code().as_str());
+                    self.set_status_with_trace_projection(
+                        format!("{prefix}{}", error.message()),
+                        status_error_projection(&prefix, error.trace_message_projection()),
                     );
                     self.receiver = None;
                 }
@@ -1275,16 +1697,22 @@ impl DesktopApp {
                     _ => {}
                 },
                 DesktopEvent::Terminal(event) => {
-                    self.status = match event {
-                        OperationEvent::Succeeded => "Build completata.".to_owned(),
-                        OperationEvent::Cancelled => "Build annullata al punto sicuro.".to_owned(),
-                        OperationEvent::Failed(error) => format!(
-                            "Build fallita ({}): {}",
-                            error.code().as_str(),
-                            error.message()
-                        ),
-                        _ => "Evento terminale inatteso.".to_owned(),
-                    };
+                    match event {
+                        OperationEvent::Succeeded => {
+                            self.status = "Build completata.".to_owned();
+                        }
+                        OperationEvent::Cancelled => {
+                            self.status = "Build annullata al punto sicuro.".to_owned();
+                        }
+                        OperationEvent::Failed(error) => {
+                            let prefix = format!("Build fallita ({}): ", error.code().as_str());
+                            self.set_status_with_trace_projection(
+                                format!("{prefix}{}", error.message()),
+                                status_error_projection(&prefix, error.trace_message_projection()),
+                            );
+                        }
+                        _ => self.status = "Evento terminale inatteso.".to_owned(),
+                    }
                     self.receiver = None;
                     self.cancellation = None;
                 }
@@ -1295,6 +1723,7 @@ impl DesktopApp {
             self.cancellation = None;
             self.status = "Operazione interrotta senza esito; controlla gli artefatti e ripeti la build incrementale.".to_owned();
         }
+        self.invalidate_status_trace_if_changed();
         if self.receiver.is_none()
             && self
                 .worker_handle
@@ -1303,7 +1732,42 @@ impl DesktopApp {
         {
             self.join_worker();
         }
-        })
+        if let Some(trace) = trace {
+            let event_payloads = event_payloads.expect("payload creato con span Trace");
+            let result = TraceValue::record(&[
+                TraceField::new("event_count", TraceValue::data(event_count)),
+                TraceField::new("event_payloads", event_payloads),
+                TraceField::new("disconnected", TraceValue::data(disconnected)),
+                TraceField::new("status", self.trace_status_text()),
+                TraceField::new(
+                    "progress",
+                    self.progress
+                        .filter(|value| value.is_finite())
+                        .map_or(TraceValue::data(()), TraceValue::data),
+                ),
+                TraceField::new("review_loaded", TraceValue::data(self.review.is_some())),
+                TraceField::new(
+                    "aifa_people_count",
+                    TraceValue::data(self.aifa_people.as_ref().map_or(0, Vec::len)),
+                ),
+                TraceField::new(
+                    "completed_builds",
+                    TraceValue::data(self.completed_builds.len()),
+                ),
+                TraceField::new(
+                    "usb_image_ready",
+                    TraceValue::data(self.usb_image.is_some()),
+                ),
+                #[cfg(target_os = "linux")]
+                TraceField::new(
+                    "usb_volume_ready",
+                    TraceValue::data(self.usb_volume.is_some()),
+                ),
+                #[cfg(target_os = "linux")]
+                TraceField::new("usb_copy_ready", TraceValue::data(self.usb_copy.is_some())),
+            ]);
+            let _ = trace.finish(result);
+        }
     }
 
     fn join_worker(&mut self) {
@@ -1403,18 +1867,27 @@ fn review_profile(config: &AccountsConfig, root: &Path) -> Result<ReviewSummary,
 
 fn import_selected_observations(
     people: &[PersonConfig],
-) -> Result<ObservationImportSummary, String> {
-    trace_desktop_call!("desktop::import_selected_observations", fields ["people" => trace_people(people)], || {
+) -> Result<ObservationImportSummary, ClassifiedStatus> {
+    trace_desktop_call!("desktop::import_selected_observations", fields ["people" => trace_people(people)], output trace_observation_import_result, || {
     let mut summary = ObservationImportSummary::default();
     for person in people {
         let imported = import_observations(&person.metadata_directory, &person.source_documents)
             .map_err(|error| {
-                format!(
+                let display = format!(
                     "{} ({}): {}",
                     person.display_name,
                     error.code().as_str(),
                     error.message()
-                )
+                );
+                let trace_projection = TraceValue::data(serde_json::json!({"parts": [
+                    trace_desktop_text(&person.display_name).to_json(),
+                    TraceValue::data(format!(" ({}): ", error.code().as_str())).to_json(),
+                    error.trace_message_projection().to_json(),
+                ]})).to_json();
+                ClassifiedStatus {
+                    display,
+                    trace_projection,
+                }
             })?;
         summary.people += 1;
         summary.series += imported.series.len();
@@ -2344,6 +2817,7 @@ impl DesktopApp {
 /// Collega gli eventi del core ai controlli e allo stato visuale.
 impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.invalidate_status_trace_if_changed();
         let trace_session = self.log_session.clone();
         let mut render = || {
             trace_desktop_call!("desktop::eframe::App::ui", fields [
@@ -3564,12 +4038,12 @@ impl DesktopApp {
         if self.receiver.is_some() || self.cancellation.is_some() {
             if let Some(progress) = self.progress {
                 let percentage = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0) as usize);
-                PresentedText::new(&percentage, Classification::Public).capture(
+                let displayed_percentage = PresentedText::new(&percentage, Classification::Public).capture(
                     self.log_session.as_ref(),
                     &mut self.log_failure,
                     DisplayControl::new("build_progress"),
                 );
-                ui.add(egui::ProgressBar::new(progress).show_percentage());
+                ui.add(egui::ProgressBar::new(progress).text(displayed_percentage));
             } else {
                 indeterminate_progress_bar(ui);
             }
@@ -3577,7 +4051,19 @@ impl DesktopApp {
                 .request_repaint_after(std::time::Duration::from_millis(30));
         }
         ui.separator();
-        let status = PresentedText::new(&self.status, Classification::Unclassified);
+        let status = self
+            .status_trace
+            .as_ref()
+            .filter(|trace| trace.display == self.status)
+            .map_or_else(
+                || PresentedText::new(&self.status, Classification::Unclassified),
+                |trace| {
+                    PresentedText::with_trace_projection(
+                        &self.status,
+                        &trace_desktop_projection(&trace.trace_projection),
+                    )
+                },
+            );
         let displayed = status.capture(
             self.log_session.as_ref(),
             &mut self.log_failure,
@@ -3652,15 +4138,15 @@ mod tests {
     //! Test di stato, accessibilità e flussi sintetici della finestra desktop.
 
     use super::{
-        AifaCandidate, AifaCandidateSearch, AifaDecision, AifaMedicationReview, AifaPersonReview,
-        BLUE_TEXT, DesktopApp, DesktopEvent, DisplayControl, FIELD_BACKGROUND,
-        LeafletDownloadFailure, ReviewSummary, STRAW_BACKGROUND, add_responsive_path_edit,
-        build_selected_people, build_selected_people_with, choose_folder_with_picker,
-        configure_desktop_theme, desktop_visuals, import_selected_observations,
-        indeterminate_progress_segment, load_aifa_people, record_native_dialog_omission,
-        record_ui_action, review_profile, save_aifa_decision_with, selected_aifa_candidate,
-        selection_from_person, show_path, spawn_logged_worker, trace_desktop_path,
-        warning_text_color,
+        AifaCandidate, AifaCandidateSearch, AifaDecision, AifaDecisionSaved, AifaMedicationReview,
+        AifaPersonReview, BLUE_TEXT, DesktopApp, DesktopEvent, DisplayControl, FIELD_BACKGROUND,
+        LeafletDownloadFailure, ObservationImportSummary, ReviewSummary, STRAW_BACKGROUND,
+        add_responsive_path_edit, build_selected_people, build_selected_people_with,
+        choose_folder_with_picker, configure_desktop_theme, desktop_visuals,
+        import_selected_observations, indeterminate_progress_segment, load_aifa_people,
+        record_native_dialog_omission, record_ui_action, review_profile, save_aifa_decision_with,
+        selected_aifa_candidate, selection_from_person, show_path, spawn_logged_worker,
+        trace_desktop_path, warning_text_color,
     };
     use eframe::egui;
     use sanikey_core::build::{BuildCounts, BuildOptions, PatientBuildResult, build_patient};
@@ -3669,7 +4155,7 @@ mod tests {
         CuratedMetadata, Medication, MedicationLeafletExclusion, load_curated_metadata,
     };
     use sanikey_core::operation::{CancellationToken, OperationEvent};
-    use std::{fs, path::PathBuf, thread, time::SystemTime};
+    use std::{fs, path::PathBuf, sync::mpsc, thread, time::SystemTime};
 
     struct TestDirectory(PathBuf);
 
@@ -3898,17 +4384,346 @@ mod tests {
         };
         let context = egui::Context::default();
         let mut frame = eframe::Frame::_new_kittest();
-        for _ in 0..2 {
-            run_app_frame(&mut app, &context, &mut frame, Vec::new())
-                .drop_without_applying_deltas();
+
+        let first = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let first_text = first
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        first.drop_without_applying_deltas();
+        let first_log = fs::read_to_string(&log_path).expect("log del primo frame sintetico");
+        for text in first_text {
+            assert!(
+                first_log.contains(&text),
+                "testo visibile non acquisito: {text:?}"
+            );
         }
+
         app.status = "secondo messaggio sintetico".to_owned();
-        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
-        let output = fs::read_to_string(log_path).expect("log sintetico");
-        assert_eq!(output.matches("primo messaggio sintetico").count(), 1);
-        assert_eq!(output.matches("secondo messaggio sintetico").count(), 1);
-        assert!(output.contains("/profilo/sintetico"));
+        app.profile_path = "/profilo/sintetico/secondo".to_owned();
+        app.log_failure = true;
+        let second = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let second_text = second
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        second.drop_without_applying_deltas();
+        let second_log = fs::read_to_string(&log_path).expect("log del secondo frame sintetico");
+        for text in second_text {
+            assert!(
+                second_log.contains(&text),
+                "testo visibile non acquisito: {text:?}"
+            );
+        }
+        assert_eq!(second_log.matches("primo messaggio sintetico").count(), 1);
+        assert_eq!(second_log.matches("secondo messaggio sintetico").count(), 1);
+        assert!(second_log.contains("/profilo/sintetico/secondo"));
+        assert!(second_log.contains("log_failure_warning"));
+
+        app.log_failure = false;
+        let third = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let third_text = third
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        third.drop_without_applying_deltas();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        app.receiver = Some(receiver);
+        app.progress = Some(0.42);
+        let progress_text = [0.42, 0.84]
+            .into_iter()
+            .flat_map(|progress| {
+                app.progress = Some(progress);
+                let rendered = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+                let texts = rendered
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                rendered.drop_without_applying_deltas();
+                texts
+            })
+            .collect::<Vec<_>>();
+        let output = fs::read_to_string(&log_path).expect("log sintetico");
+        for text in third_text.into_iter().chain(progress_text) {
+            assert!(
+                output.contains(&text),
+                "testo visibile non acquisito: {text:?}"
+            );
+        }
+        assert!(output.contains("\"control\":\"build_progress\""));
+        assert!(output.contains("\"text\":\"42%\""));
+        assert!(output.contains("\"control\":\"log_failure_warning\""));
+        let records = output
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
+            .collect::<Vec<_>>();
+        assert!(records.iter().any(|record| {
+            record["type"] == "displayed_text_removed" && record["control"] == "log_failure_warning"
+        }));
+        assert!(
+            records
+                .iter()
+                .any(|record| { record["type"] == "displayed_text" && record["text"] == "84%" })
+        );
         assert!(!app.log_failure);
+    }
+
+    #[test]
+    fn diagnostic_batch_captures_conditional_review_aifa_errors_and_usb_text() {
+        use sanikey_core::logging::{Component, Level, Session};
+        use sanikey_core::metadata::{MedicationLeaflet, TherapyEpisode};
+
+        let directory = TestDirectory::new();
+        let (session, log_path) = Session::create_in_directory_with_level(
+            &directory.0,
+            Component::Desktop,
+            Level::Diagnostic,
+        )
+        .expect("sessione diagnostica sintetica");
+        let mut metadata = CuratedMetadata::default();
+        metadata.therapies.push(TherapyEpisode {
+            id: "therapy-synthetic".into(),
+            medication_id: "drug-synthetic".into(),
+            start_date: Some("2026-01-01".into()),
+            end_date: None,
+            dosage: Some("una dose sintetica".into()),
+            role: Some("supporto sintetico".into()),
+            schedule: vec!["mattina".into()],
+            instructions: Some("istruzione sintetica uno".into()),
+        });
+        metadata.medication_leaflets.push(MedicationLeaflet {
+            medication_id: "drug-synthetic".into(),
+            codice_sis: "SIS-SYNTHETIC".into(),
+            aic6: "123456".into(),
+            downloaded_at: Some("2026-11-01".into()),
+            source_fingerprint: None,
+        });
+        let mut app = DesktopApp {
+            log_session: Some(session.clone()),
+            status: "Stato iniziale sintetico".into(),
+            review: Some(ReviewSummary {
+                document_count: 2,
+                duplicate_groups: vec![(
+                    "Persona sintetica".into(),
+                    "digest-sintetico".into(),
+                    vec![PathBuf::from("/sintetico/documento-a.pdf")],
+                )],
+                selected_people: vec!["persona-sintetica".into()],
+            }),
+            aifa_people: Some(vec![AifaPersonReview {
+                id: "person-synthetic".into(),
+                display_name: "Persona A sintetica".into(),
+                metadata_directory: PathBuf::from("/sintetico/metadati"),
+                metadata,
+                medications: vec![AifaMedicationReview {
+                    medication: Medication {
+                        id: "drug-synthetic".into(),
+                        name: "Farmaco sintetico".into(),
+                        active_ingredient: Some("principio sintetico".into()),
+                        form: Some("compresse".into()),
+                        strength_per_unit: Some("10 mg".into()),
+                    },
+                    query: "ricerca sintetica uno".into(),
+                    search: Some(AifaCandidateSearch {
+                        exact: vec![AifaCandidate {
+                            title: "Candidato esatto sintetico".into(),
+                            codice_sis: "SIS-EXACT".into(),
+                            aic6: "111111".into(),
+                            active_ingredients: vec!["principio esatto".into()],
+                            form: Some("compresse".into()),
+                            strength: Some("10 mg".into()),
+                            company: Some("Azienda esatta sintetica".into()),
+                            atc: Vec::new(),
+                            routes: Vec::new(),
+                            packages: Vec::new(),
+                            mismatches: Vec::new(),
+                        }],
+                        review: vec![AifaCandidate {
+                            title: "Candidato da rivedere sintetico".into(),
+                            codice_sis: "SIS-REVIEW".into(),
+                            aic6: "222222".into(),
+                            active_ingredients: vec!["principio alternativo".into()],
+                            form: Some("capsule".into()),
+                            strength: Some("20 mg".into()),
+                            company: Some("Altra azienda sintetica".into()),
+                            atc: Vec::new(),
+                            routes: Vec::new(),
+                            packages: Vec::new(),
+                            mismatches: vec!["principio attivo".into()],
+                        }],
+                        ..AifaCandidateSearch::default()
+                    }),
+                    selected_candidate: Some(0),
+                    status: "Ricerca AIFA sintetica completata".into(),
+                }],
+            }]),
+            ..DesktopApp::default()
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let image_root = directory.0.join("immagine-sintetica");
+            let volume_root = directory.0.join("volume-sintetico");
+            app.completed_builds = vec![synthetic_result("person-synthetic")];
+            app.usb_image = Some(super::UsbImageResult {
+                root: image_root.clone(),
+                manifest: image_root.join("manifest.json"),
+                patients: 1,
+                files: 4,
+                bytes: 256,
+            });
+            app.usb_target = Some(volume_root.clone());
+            app.usb_volume = Some(super::LinuxVolumeInfo {
+                mount_target: Some(volume_root.clone()),
+                filesystem: Some("exfat-synthetic".into()),
+                uuid: Some("UUID-SYNTHETIC".into()),
+                available_bytes: 4096,
+            });
+            app.confirm_usb_target = true;
+            app.usb_copy = Some(super::UsbCopyResult {
+                root: volume_root.join("SaniKey"),
+                copied_files: 3,
+                reused_files: 1,
+                removed_files: 2,
+                bytes_copied: 256,
+            });
+        }
+
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let render_and_check = |app: &mut DesktopApp, frame: &mut eframe::Frame| {
+            let rendered = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 6000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(app, ui, frame),
+            );
+            let text = rendered
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            rendered.drop_without_applying_deltas();
+            let log = fs::read_to_string(&log_path).expect("log diagnostico sintetico");
+            for visible in text {
+                assert!(
+                    log.contains(&visible),
+                    "testo renderizzato non acquisito: {visible:?}"
+                );
+            }
+            log
+        };
+
+        let first_log = render_and_check(&mut app, &mut frame);
+        assert!(first_log.contains("Candidato esatto sintetico"));
+        assert!(first_log.contains("Riferimento registrato: AIFA SIS-SYNTHETIC/123456"));
+        assert!(first_log.contains("istruzione sintetica uno"));
+        assert!(first_log.contains("Rivedi i documenti duplicati"));
+        #[cfg(target_os = "linux")]
+        {
+            assert!(first_log.contains("Immagine verificata: 1 persone · 4 file · 256 byte"));
+            assert!(first_log.contains(
+                "Filesystem: exfat-synthetic · UUID: UUID-SYNTHETIC · liberi: 4096 byte"
+            ));
+            assert!(first_log.contains("Report copia: 3 copiati · 1 riutilizzati · 2 rimossi · 256 byte scritti · target validato."));
+        }
+
+        app.status = "Errore sintetico durante la revisione AIFA".into();
+        app.review
+            .as_mut()
+            .expect("riepilogo")
+            .duplicate_groups
+            .clear();
+        let medication = &mut app.aifa_people.as_mut().expect("revisione AIFA")[0].medications[0];
+        medication.query = "ricerca sintetica due".into();
+        medication.selected_candidate = Some(1);
+        medication.status = "Errore sintetico: risposta AIFA non disponibile".into();
+        let second_log = render_and_check(&mut app, &mut frame);
+        assert!(second_log.contains("principio alternativo"));
+        assert!(second_log.contains("Errore sintetico: risposta AIFA non disponibile"));
+        assert!(second_log.contains("Nessun duplicato rilevato."));
+        assert!(second_log.contains("ricerca sintetica due"));
+        app.log_failure = true;
+
+        let medication = &mut app.aifa_people.as_mut().expect("revisione AIFA")[0].medications[0];
+        medication.search = Some(AifaCandidateSearch::default());
+        medication.selected_candidate = None;
+        medication.status = "Errore sintetico: nessun candidato disponibile".into();
+        let metadata = &mut app.aifa_people.as_mut().expect("revisione AIFA")[0].metadata;
+        metadata.medication_leaflets.clear();
+        metadata
+            .medication_leaflet_exclusions
+            .push(MedicationLeafletExclusion {
+                medication_id: "drug-synthetic".into(),
+                reason: "non_aifa".into(),
+            });
+        let third_log = render_and_check(&mut app, &mut frame);
+        assert!(third_log.contains("Nessun candidato da confermare."));
+        assert!(third_log.contains("Stato registrato: non applicabile ad AIFA."));
+        assert!(
+            third_log.contains("Registrazione interrotta o incompleta; verifica il file di log.")
+        );
+
+        app.review = None;
+        app.aifa_people = None;
+        app.log_failure = false;
+        #[cfg(target_os = "linux")]
+        {
+            app.completed_builds.clear();
+            app.usb_image = None;
+            app.usb_target = None;
+            app.usb_volume = None;
+            app.usb_copy = None;
+        }
+        render_and_check(&mut app, &mut frame);
+
+        session
+            .finish(Component::Desktop)
+            .expect("chiusura sessione");
+        let records = fs::read_to_string(log_path)
+            .expect("log completo")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
+            .collect::<Vec<_>>();
+        let removed = |control: &str| {
+            records.iter().any(|record| {
+                record["type"] == "displayed_text_removed" && record["control"] == control
+            })
+        };
+        assert!(removed("duplicate_group"));
+        assert!(removed("duplicate_document"));
+        assert!(removed("aifa_candidate"));
+        assert!(removed("aifa_saved_reference"));
+        assert!(removed("aifa_no_candidates"));
+        assert!(removed("aifa_heading"));
+        assert!(removed("aifa_medication_status"));
+        assert!(removed("preflight_heading"));
+        assert!(removed("no_duplicates"));
+        assert!(removed("log_failure_warning"));
+        #[cfg(target_os = "linux")]
+        assert!(removed("usb_copy_report"));
     }
 
     #[test]
@@ -5970,6 +6785,415 @@ enabled = false
     }
 
     #[test]
+    fn trace_receive_worker_events_records_payloads_and_redacts_secrets() {
+        use sanikey_core::logging::{Component, Level, Session};
+        use sanikey_core::metadata::CuratedMetadata;
+        use sanikey_core::operation::{ErrorCode, OperationError, OperationEvent, OperationPhase};
+
+        fn trace_field<'a>(value: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+            let value = if value["name"] == "event" {
+                &value["content"]
+            } else {
+                value
+            };
+            value["value"]
+                .as_array()
+                .expect("record Trace")
+                .iter()
+                .find(|field| field["name"] == name)
+                .unwrap_or_else(|| panic!("campo Trace mancante: {name}"))
+        }
+
+        let directory = TestDirectory::new();
+        let (session, log_path) = Session::create_in_directory_with_level(
+            &directory.0.join("trace"),
+            Component::Desktop,
+            Level::Trace,
+        )
+        .expect("sessione Trace sintetica");
+        let mut build = synthetic_result("PERSON-SYNTHETIC-WORKER");
+        build.build_root = directory.0.join("build-private");
+        build.counts.documents = 3;
+        build.counts.extracted_documents = 2;
+        build.warning_messages =
+            vec!["Avviso sintetico api_key=SECRET-SYNTHETIC-WORKER".to_owned()];
+        let candidate = AifaCandidate {
+            title: "Farmaco sintetico".into(),
+            codice_sis: "SIS-SYNTHETIC".into(),
+            aic6: "123456".into(),
+            active_ingredients: vec!["principio sintetico".into()],
+            form: Some("compresse".into()),
+            strength: Some("10 mg".into()),
+            company: Some("azienda sintetica".into()),
+            atc: vec!["A00".into()],
+            routes: vec!["orale".into()],
+            packages: vec!["confezione sintetica".into()],
+            mismatches: Vec::new(),
+        };
+        let search = AifaCandidateSearch {
+            exact: vec![candidate.clone()],
+            review: Vec::new(),
+            all_candidates: vec![candidate],
+        };
+        let metadata = CuratedMetadata {
+            clinical_summary: Some("sintesi password=SECRET-SYNTHETIC-WORKER".into()),
+            ..CuratedMetadata::default()
+        };
+        let mut app = DesktopApp {
+            log_session: Some(session.clone()),
+            aifa_people: Some(vec![AifaPersonReview {
+                id: "PERSON-SYNTHETIC-WORKER".into(),
+                display_name: "Persona sintetica".into(),
+                metadata_directory: directory.0.join("metadata-private"),
+                metadata: CuratedMetadata::default(),
+                medications: vec![AifaMedicationReview {
+                    medication: Medication {
+                        id: "MED-SYNTHETIC-WORKER".into(),
+                        name: "Farmaco sintetico".into(),
+                        active_ingredient: Some("principio sintetico".into()),
+                        form: Some("compresse".into()),
+                        strength_per_unit: Some("10 mg".into()),
+                    },
+                    query: "query sintetica".into(),
+                    search: None,
+                    selected_candidate: None,
+                    status: "in attesa".into(),
+                }],
+            }]),
+            ..DesktopApp::default()
+        };
+
+        let (sender, receiver) = mpsc::channel();
+        sender
+            .send(DesktopEvent::Preflight(Ok(ReviewSummary {
+                document_count: 2,
+                duplicate_groups: vec![(
+                    "PERSON-SYNTHETIC-WORKER".into(),
+                    "documento sintetico".into(),
+                    vec![directory.0.join("duplicate-private.pdf")],
+                )],
+                selected_people: vec!["PERSON-SYNTHETIC-WORKER".into()],
+            })))
+            .expect("evento Preflight sintetico");
+        sender
+            .send(DesktopEvent::ObservationsImported(Ok(
+                ObservationImportSummary {
+                    people: 1,
+                    series: 2,
+                    points: 3,
+                    warnings: vec!["Avviso sintetico token=SECRET-SYNTHETIC-WORKER".into()],
+                },
+            )))
+            .expect("evento importazione osservazioni sintetico");
+        sender
+            .send(DesktopEvent::PatientBuilt(build))
+            .expect("evento build sintetico");
+        sender
+            .send(DesktopEvent::AifaMetadataLoaded(Ok(app
+                .aifa_people
+                .clone()
+                .expect("metadata AIFA sintetici"))))
+            .expect("evento metadata AIFA sintetici");
+        sender
+            .send(DesktopEvent::AifaSearchFinished {
+                person_id: "PERSON-SYNTHETIC-WORKER".into(),
+                medication_id: "MED-SYNTHETIC-WORKER".into(),
+                result: Some(search),
+            })
+            .expect("evento ricerca AIFA sintetico");
+        sender
+            .send(DesktopEvent::AifaDecisionSaved {
+                person_id: "PERSON-SYNTHETIC-WORKER".into(),
+                medication_id: "MED-SYNTHETIC-WORKER".into(),
+                result: Ok(AifaDecisionSaved {
+                    metadata,
+                    status: "Decisione sintetica salvata".into(),
+                }),
+            })
+            .expect("evento decisione AIFA sintetico");
+        sender
+            .send(DesktopEvent::ImagePrepared(Ok(super::UsbImageResult {
+                root: directory.0.join("image-private"),
+                manifest: directory.0.join("image-private/manifest.json"),
+                patients: 1,
+                files: 4,
+                bytes: 512,
+            })))
+            .expect("evento immagine sintetica");
+        sender
+            .send(DesktopEvent::Progress(OperationEvent::Progress {
+                phase: OperationPhase::Processing,
+                completed: 2,
+                total: Some(3),
+            }))
+            .expect("evento avanzamento sintetico");
+        sender
+            .send(DesktopEvent::Terminal(OperationEvent::Succeeded))
+            .expect("evento terminale sintetico");
+        #[cfg(target_os = "linux")]
+        {
+            sender
+                .send(DesktopEvent::TargetInspected(Ok(super::LinuxVolumeInfo {
+                    mount_target: Some(directory.0.join("mount-private")),
+                    filesystem: Some("exfat-synthetic".into()),
+                    uuid: Some("UUID-SYNTHETIC".into()),
+                    available_bytes: 2048,
+                })))
+                .expect("evento volume sintetico");
+            sender
+                .send(DesktopEvent::UsbCopied(super::OperationOutcome::Succeeded(
+                    super::UsbCopyResult {
+                        root: directory.0.join("mount-private/SaniKey"),
+                        copied_files: 3,
+                        reused_files: 1,
+                        removed_files: 2,
+                        bytes_copied: 512,
+                    },
+                )))
+                .expect("evento copia USB sintetico");
+            sender
+                .send(DesktopEvent::UsbCopied(super::OperationOutcome::Cancelled))
+                .expect("evento cancellazione USB sintetico");
+        }
+        app.receiver = Some(receiver);
+        session.scoped(|| app.receive_worker_events());
+
+        let (sender, receiver) = mpsc::channel();
+        sender
+            .send(DesktopEvent::Preflight(Err(
+                "password=SECRET-SYNTHETIC-WORKER".into(),
+            )))
+            .expect("errore Preflight sintetico");
+        sender
+            .send(DesktopEvent::ObservationsImported(Err(
+                super::ClassifiedStatus {
+                    display: "token=SECRET-SYNTHETIC-WORKER".into(),
+                    trace_projection: super::TraceValue::Secret.to_json(),
+                },
+            )))
+            .expect("errore importazione osservazioni sintetico");
+        sender
+            .send(DesktopEvent::AifaSearchFinished {
+                person_id: "PERSON-SYNTHETIC-WORKER".into(),
+                medication_id: "MED-SYNTHETIC-WORKER".into(),
+                result: None,
+            })
+            .expect("evento errore AIFA sintetico");
+        sender
+            .send(DesktopEvent::AifaDecisionSaved {
+                person_id: "PERSON-SYNTHETIC-WORKER".into(),
+                medication_id: "MED-SYNTHETIC-WORKER".into(),
+                result: Err("api_key=SECRET-SYNTHETIC-WORKER".into()),
+            })
+            .expect("evento errore salvataggio AIFA sintetico");
+        sender
+            .send(DesktopEvent::ImagePrepared(Err(
+                "password=SECRET-SYNTHETIC-WORKER".into(),
+            )))
+            .expect("errore preparazione immagine sintetica");
+        sender
+            .send(DesktopEvent::AifaMetadataLoaded(Err(
+                "token=SECRET-SYNTHETIC-WORKER".into(),
+            )))
+            .expect("errore metadata AIFA sintetici");
+        sender
+            .send(DesktopEvent::Terminal(OperationEvent::Failed(
+                OperationError::new(ErrorCode::Configuration, "token=SECRET-SYNTHETIC-WORKER"),
+            )))
+            .expect("errore build sintetico");
+        #[cfg(target_os = "linux")]
+        {
+            sender
+                .send(DesktopEvent::TargetInspected(Err(
+                    "credential=SECRET-SYNTHETIC-WORKER".into(),
+                )))
+                .expect("errore volume sintetico");
+            sender
+                .send(DesktopEvent::UsbCopied(super::OperationOutcome::Failed(
+                    OperationError::new(ErrorCode::Usb, "password=SECRET-SYNTHETIC-WORKER"),
+                )))
+                .expect("errore copia USB sintetico");
+        }
+        app.receiver = Some(receiver);
+        session.scoped(|| app.receive_worker_events());
+        session.finish(Component::Desktop).expect("chiusura Trace");
+
+        let log = fs::read_to_string(log_path).expect("log Trace eventi sintetici");
+        assert!(!log.contains("SECRET-SYNTHETIC-WORKER"));
+        assert!(log.contains("secret_omitted"));
+        let records = log
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
+            .collect::<Vec<_>>();
+        let exits = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "desktop::DesktopApp::receive_worker_events"
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(exits.len(), 2);
+        let first_result = &exits[0]["result"];
+        let event_count = trace_field(first_result, "event_count");
+        #[cfg(target_os = "linux")]
+        assert_eq!(event_count["content"]["value"], 12);
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(event_count["content"]["value"], 9);
+        let payload_field = trace_field(first_result, "event_payloads");
+        let payloads = payload_field["content"]["value"]
+            .as_array()
+            .expect("eventi rappresentati");
+        let preflight = payloads
+            .iter()
+            .find(|event| trace_field(event, "kind")["content"]["value"] == "preflight")
+            .expect("payload Preflight");
+        let preflight_payload = &trace_field(preflight, "payload")["content"];
+        assert_eq!(
+            trace_field(preflight_payload, "state")["content"]["value"],
+            "complete"
+        );
+        assert!(
+            trace_field(preflight_payload, "value")
+                .to_string()
+                .contains("document_count")
+        );
+        assert!(
+            trace_field(preflight_payload, "duplicate_paths")
+                .to_string()
+                .contains("duplicate-private.pdf")
+        );
+        let observations = payloads
+            .iter()
+            .find(|event| trace_field(event, "kind")["content"]["value"] == "observations_imported")
+            .expect("payload importazione osservazioni");
+        let observations_payload = &trace_field(observations, "payload")["content"];
+        assert_eq!(
+            trace_field(observations_payload, "points")["content"]["value"],
+            3
+        );
+        assert!(
+            trace_field(observations_payload, "warnings")
+                .to_string()
+                .contains("secret_omitted")
+        );
+        assert!(
+            payloads
+                .iter()
+                .any(|event| { trace_field(event, "kind")["content"]["value"] == "patient_built" })
+        );
+        assert!(payloads.iter().any(|event| {
+            trace_field(event, "kind")["content"]["value"] == "aifa_metadata_loaded"
+        }));
+        assert!(payloads.iter().any(|event| {
+            trace_field(event, "kind")["content"]["value"] == "aifa_search_finished"
+        }));
+        assert!(
+            payloads.iter().any(|event| {
+                trace_field(event, "kind")["content"]["value"] == "image_prepared"
+            })
+        );
+        #[cfg(target_os = "linux")]
+        {
+            assert!(payloads.iter().any(|event| {
+                trace_field(event, "kind")["content"]["value"] == "target_inspected"
+            }));
+            assert!(
+                payloads.iter().any(|event| {
+                    trace_field(event, "kind")["content"]["value"] == "usb_copied"
+                })
+            );
+            let cancelled = payloads
+                .iter()
+                .find(|event| {
+                    trace_field(event, "kind")["content"]["value"] == "usb_copied"
+                        && trace_field(event, "payload")["content"]["value"]
+                            .to_string()
+                            .contains("cancelled")
+                })
+                .expect("payload cancellazione USB");
+            assert_eq!(
+                trace_field(&trace_field(cancelled, "payload")["content"], "state")["content"]["value"],
+                "cancelled"
+            );
+        }
+        assert!(first_result.to_string().contains("PERSON-SYNTHETIC-WORKER"));
+        assert!(first_result.to_string().contains("Farmaco sintetico"));
+        assert!(first_result.to_string().contains("warning_messages"));
+        assert!(first_result.to_string().contains("UUID-SYNTHETIC"));
+        assert!(
+            exits[1]["result"]
+                .to_string()
+                .contains("aifa_decision_saved")
+        );
+        assert!(exits[1]["result"].to_string().contains("error_code"));
+        let error_events = trace_field(&exits[1]["result"], "event_payloads");
+        let error_events = error_events["content"]["value"]
+            .as_array()
+            .expect("eventi di errore rappresentati");
+        assert!(error_events.iter().any(|event| {
+            trace_field(event, "kind")["content"]["value"] == "preflight"
+                && trace_field(event, "payload")["content"]["value"]
+                    .to_string()
+                    .contains("error")
+        }));
+        assert!(error_events.iter().any(|event| {
+            trace_field(event, "kind")["content"]["value"] == "observations_imported"
+                && trace_field(event, "payload")["content"]["value"]
+                    .to_string()
+                    .contains("error")
+        }));
+        let metadata_error = error_events
+            .iter()
+            .find(|event| trace_field(event, "kind")["content"]["value"] == "aifa_metadata_loaded")
+            .expect("evento errore metadata AIFA");
+        assert!(metadata_error.to_string().contains("error"));
+
+        let (events_session, events_path) = Session::create_in_directory_with_level(
+            &directory.0.join("events"),
+            Component::Desktop,
+            Level::Events,
+        )
+        .expect("sessione Events sintetica");
+        let (sender, receiver) = mpsc::channel();
+        let mut events_app = DesktopApp {
+            log_session: Some(events_session.clone()),
+            receiver: Some(receiver),
+            ..DesktopApp::default()
+        };
+        sender
+            .send(DesktopEvent::Preflight(Ok(ReviewSummary {
+                document_count: 1,
+                duplicate_groups: Vec::new(),
+                selected_people: vec!["PRIVATE-SYNTHETIC-PERSON".into()],
+            })))
+            .expect("Preflight privato sintetico");
+        sender
+            .send(DesktopEvent::ObservationsImported(Ok(
+                ObservationImportSummary {
+                    people: 1,
+                    series: 1,
+                    points: 1,
+                    warnings: vec!["PRIVATE-SYNTHETIC-OBSERVATION".into()],
+                },
+            )))
+            .expect("osservazioni private sintetiche");
+        sender
+            .send(DesktopEvent::PatientBuilt(synthetic_result(
+                "PRIVATE-SYNTHETIC-PATIENT",
+            )))
+            .expect("evento privato sintetico");
+        events_session.scoped(|| events_app.receive_worker_events());
+        events_session
+            .finish(Component::Desktop)
+            .expect("chiusura Events");
+        let events_log = fs::read_to_string(events_path).expect("log Events sintetico");
+        assert!(!events_log.contains("PRIVATE-SYNTHETIC-PATIENT"));
+        assert!(!events_log.contains("PRIVATE-SYNTHETIC-PERSON"));
+        assert!(!events_log.contains("PRIVATE-SYNTHETIC-OBSERVATION"));
+        assert!(!events_log.contains("receive_worker_events"));
+    }
+
+    #[test]
     fn trace_records_desktop_build_operation_unit_result() {
         use sanikey_core::logging::{Component, Level, Session};
         use serde_json::Value;
@@ -6037,7 +7261,7 @@ enabled = false
         .expect("manifest osservazioni sintetico");
 
         let summary = import_selected_observations(std::slice::from_ref(&person))
-            .expect("importazione osservazioni riuscita");
+            .unwrap_or_else(|_| panic!("importazione osservazioni riuscita"));
 
         assert_eq!(summary.people, 1);
         assert_eq!(summary.series, 1);
@@ -6051,6 +7275,202 @@ enabled = false
         let build = build_patient(&person, BuildOptions::default())
             .expect("build incrementale dopo l'importazione");
         assert_eq!(build.patient_id, person.id);
+    }
+
+    #[test]
+    fn observation_import_trace_preserves_display_projection_and_event_privacy() {
+        use sanikey_core::logging::{Component, Level, Session};
+
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let person = profile.accounts().people[0].clone();
+        let source = person.source_documents.join("observations.csv");
+        let manifest = person.metadata_directory.join("observation_imports.toml");
+        fs::write(
+            &source,
+            "Data,nota,api_key\n2026-01-02,ORDINARY-SUCCESS-MARKER,SECRET-SUCCESS-MARKER\n",
+        )
+        .expect("CSV di successo sintetico");
+        fs::write(
+            &manifest,
+            "[[series]]\nid='note'
+name='Nota'
+value_type='text'
+
+[[source]]
+path='observations.csv'
+series_id='note'
+[source.columns]
+date='Data'
+text_value='nota'
+",
+        )
+        .expect("manifest di successo sintetico");
+
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&directory.0, Component::Desktop, Level::Trace)
+                .expect("sessione Trace GUI sintetica");
+        let mut app = DesktopApp {
+            log_session: Some(session.clone()),
+            ..DesktopApp::default()
+        };
+        app.import_profile(profile.source_path());
+
+        app.start_observation_import();
+        app.worker_handle
+            .take()
+            .expect("worker importazione riuscita")
+            .join()
+            .expect("worker terminato");
+        app.receive_worker_events();
+        assert!(app.status.starts_with("Importazione completata:"));
+        let success_log = fs::read_to_string(&log_path).expect("Trace dopo import riuscita");
+        assert!(success_log.contains("ORDINARY-SUCCESS-MARKER"));
+        assert!(!success_log.contains("SECRET-SUCCESS-MARKER"));
+
+        let secret = "SECRET-API-KEY-COLUMN";
+        let ordinary = "ORDINARY-ERROR-CONTEXT";
+        fs::write(
+            &source,
+            format!("Data,api_key,Nota\n2026-01-03,{secret},{ordinary}\n"),
+        )
+        .expect("CSV errore sintetico");
+        fs::write(
+            &manifest,
+            "[[series]]\nid='weight'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='observations.csv'\nseries_id='weight'\n[source.columns]\ndate='Data'\nnumeric_value='api_key'\n",
+        )
+        .expect("manifest errore sintetico");
+
+        app.start_observation_import();
+        app.worker_handle
+            .take()
+            .expect("worker importazione fallita")
+            .join()
+            .expect("worker terminato");
+        app.receive_worker_events();
+        assert!(
+            app.status.contains(secret),
+            "testo GUI originale conservato"
+        );
+
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let rendered = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let visible_text = rendered
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        rendered.drop_without_applying_deltas();
+        assert!(visible_text.iter().any(|text| text.contains(secret)));
+
+        app.status = format!("Stato successivo {ordinary}");
+        let changed = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        changed.drop_without_applying_deltas();
+        assert!(
+            app.status_trace.is_none(),
+            "proiezione invalidata sul nuovo testo"
+        );
+        session
+            .finish(Component::Desktop)
+            .expect("fine sessione Trace");
+        drop(app);
+
+        let log = fs::read_to_string(log_path).expect("log Trace finale");
+        assert!(!log.contains(secret));
+        assert!(log.contains("secret_omitted"));
+        assert!(
+            log.contains(ordinary),
+            "testo non classificato registrabile"
+        );
+        assert!(log.contains("ORDINARY-SUCCESS-MARKER"));
+
+        let (diagnostic_session, diagnostic_path) = Session::create_in_directory_with_level(
+            &directory.0,
+            Component::Desktop,
+            Level::Diagnostic,
+        )
+        .expect("sessione Diagnostic sintetica");
+        let mut diagnostic_app = DesktopApp {
+            log_session: Some(diagnostic_session.clone()),
+            ..DesktopApp::default()
+        };
+        diagnostic_app.import_profile(profile.source_path());
+        diagnostic_app.start_observation_import();
+        diagnostic_app
+            .worker_handle
+            .take()
+            .expect("worker Diagnostic sintetico")
+            .join()
+            .expect("worker Diagnostic terminato");
+        diagnostic_app.receive_worker_events();
+        assert!(diagnostic_app.status.contains(secret));
+        let expected_diagnostic_status = diagnostic_app.status.replace(secret, "[secret_omitted]");
+
+        let diagnostic_rendered =
+            run_app_frame(&mut diagnostic_app, &context, &mut frame, Vec::new());
+        let diagnostic_visible = diagnostic_rendered
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        diagnostic_rendered.drop_without_applying_deltas();
+        assert!(diagnostic_visible.iter().any(|text| text.contains(secret)));
+        diagnostic_app.status = "Stato Diagnostic successivo ORDINARY-DIAGNOSTIC-MARKER".into();
+        let diagnostic_changed =
+            run_app_frame(&mut diagnostic_app, &context, &mut frame, Vec::new());
+        diagnostic_changed.drop_without_applying_deltas();
+        assert!(diagnostic_app.status_trace.is_none());
+        diagnostic_session
+            .finish(Component::Desktop)
+            .expect("fine sessione Diagnostic");
+        drop(diagnostic_app);
+        let diagnostic_log = fs::read_to_string(diagnostic_path).expect("log Diagnostic finale");
+        assert!(!diagnostic_log.contains(secret));
+        assert!(diagnostic_log.contains("secret_omitted"));
+        assert!(diagnostic_log.contains("valore numerico osservazione non valido"));
+        assert!(diagnostic_log.contains("ORDINARY-DIAGNOSTIC-MARKER"));
+        assert!(diagnostic_log.lines().any(|line| {
+            let record: serde_json::Value = serde_json::from_str(line).expect("record Diagnostic");
+            record["type"] == "displayed_text"
+                && record["control"] == "status"
+                && record["text"] == expected_diagnostic_status
+        }));
+
+        let (events_session, events_path) = Session::create_in_directory_with_level(
+            &directory.0,
+            Component::Desktop,
+            Level::Events,
+        )
+        .expect("sessione Events sintetica");
+        let mut events_app = DesktopApp {
+            log_session: Some(events_session.clone()),
+            ..DesktopApp::default()
+        };
+        events_app.import_profile(profile.source_path());
+        events_app.start_observation_import();
+        events_app
+            .worker_handle
+            .take()
+            .expect("worker Events sintetico")
+            .join()
+            .expect("worker Events terminato");
+        events_app.receive_worker_events();
+        assert!(events_app.status.contains(secret));
+        events_session
+            .finish(Component::Desktop)
+            .expect("fine sessione Events");
+        drop(events_app);
+        let events_log = fs::read_to_string(events_path).expect("log Events finale");
+        assert!(!events_log.contains(secret));
+        assert!(!events_log.contains("ORDINARY-ERROR-CONTEXT"));
+        assert!(!events_log.contains("function_enter"));
     }
 
     #[test]
@@ -6224,6 +7644,163 @@ enabled = false
             assert!(app.status.starts_with(expected_status));
             assert!(app.receiver.is_none());
             assert!(app.cancellation.is_none());
+        }
+    }
+
+    #[test]
+    fn classified_worker_failures_keep_display_and_trace_projection_at_every_level() {
+        use sanikey_core::logging::{Component, Level, Session};
+        use sanikey_core::operation::{ErrorCode, OperationError};
+
+        fn classified_error(secret: &str, ordinary: &str) -> OperationError {
+            let message = format!("errore worker: {secret}; contesto {ordinary}");
+            let projection = super::TraceValue::data(serde_json::json!({"parts": [
+                super::TraceValue::data("errore worker: ").to_json(),
+                super::TraceValue::Secret.to_json(),
+                super::TraceValue::data(format!("; contesto {ordinary}")).to_json(),
+            ]}));
+            OperationError::new_with_trace_projection(ErrorCode::Configuration, message, projection)
+        }
+
+        fn deliver_worker_event(app: &mut DesktopApp, event: DesktopEvent) {
+            let (sender, receiver) = mpsc::channel();
+            app.receiver = Some(receiver);
+            thread::spawn(move || sender.send(event).expect("evento worker sintetico"))
+                .join()
+                .expect("worker sintetico terminato");
+            app.receive_worker_events();
+        }
+
+        fn render_texts(
+            app: &mut DesktopApp,
+            context: &egui::Context,
+            frame: &mut eframe::Frame,
+        ) -> Vec<String> {
+            let output = run_app_frame(app, context, frame, Vec::new());
+            let texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+            output.drop_without_applying_deltas();
+            texts
+        }
+
+        for level in [Level::Trace, Level::Diagnostic, Level::Events] {
+            let directory = TestDirectory::new();
+            let (session, log_path) =
+                Session::create_in_directory_with_level(&directory.0, Component::Desktop, level)
+                    .expect("sessione GUI sintetica");
+            let mut app = DesktopApp {
+                log_session: Some(session.clone()),
+                ..DesktopApp::default()
+            };
+            let context = egui::Context::default();
+            let mut frame = eframe::Frame::_new_kittest();
+
+            let build_secret = "SECRET-BUILD-WORKER-MARKER";
+            let build_ordinary = "ORDINARY-BUILD-CONTEXT";
+            deliver_worker_event(
+                &mut app,
+                DesktopEvent::Terminal(OperationEvent::Failed(classified_error(
+                    build_secret,
+                    build_ordinary,
+                ))),
+            );
+            assert!(app.status.contains(build_secret));
+            let expected_build_text = app.status.replace(build_secret, "[secret_omitted]");
+            assert!(
+                render_texts(&mut app, &context, &mut frame)
+                    .iter()
+                    .any(|text| text.contains(build_secret))
+            );
+
+            #[cfg(target_os = "linux")]
+            {
+                let usb_secret = "SECRET-USB-WORKER-MARKER";
+                let usb_ordinary = "ORDINARY-USB-CONTEXT";
+                deliver_worker_event(
+                    &mut app,
+                    DesktopEvent::UsbCopied(super::OperationOutcome::Failed(classified_error(
+                        usb_secret,
+                        usb_ordinary,
+                    ))),
+                );
+                assert!(app.status.contains(usb_secret));
+                assert!(
+                    render_texts(&mut app, &context, &mut frame)
+                        .iter()
+                        .any(|text| text.contains(usb_secret))
+                );
+            }
+
+            app.status = "Stato successivo ORDINARY-FOLLOWUP-STATUS".to_owned();
+            assert!(
+                render_texts(&mut app, &context, &mut frame)
+                    .iter()
+                    .any(|text| text.contains("ORDINARY-FOLLOWUP-STATUS"))
+            );
+            assert!(
+                app.status_trace.is_none(),
+                "override invalidato al cambio stato"
+            );
+
+            deliver_worker_event(
+                &mut app,
+                DesktopEvent::Terminal(OperationEvent::Failed(OperationError::new(
+                    ErrorCode::Configuration,
+                    "errore ordinario ORDINARY-UNCLASSIFIED-MARKER",
+                ))),
+            );
+            assert!(app.status.contains("ORDINARY-UNCLASSIFIED-MARKER"));
+            let expected_ordinary_text = app.status.clone();
+            assert!(
+                render_texts(&mut app, &context, &mut frame)
+                    .iter()
+                    .any(|text| text.contains("ORDINARY-UNCLASSIFIED-MARKER"))
+            );
+
+            session
+                .finish(Component::Desktop)
+                .expect("fine sessione GUI");
+            drop(app);
+            let log = fs::read_to_string(log_path).expect("log GUI sintetico");
+            assert!(!log.contains(build_secret));
+            assert!(!log.contains("SECRET-USB-WORKER-MARKER"));
+            if level == Level::Events {
+                assert!(!log.contains(build_ordinary));
+                assert!(!log.contains("ORDINARY-USB-CONTEXT"));
+                assert!(!log.contains("ORDINARY-UNCLASSIFIED-MARKER"));
+                assert!(!log.contains("function_enter"));
+                assert!(!log.contains("error_message"));
+            } else {
+                let displayed: Vec<serde_json::Value> = log
+                    .lines()
+                    .map(|line| serde_json::from_str(line).expect("record GUI JSON"))
+                    .filter(|record: &serde_json::Value| {
+                        record["type"] == "displayed_text" && record["control"] == "status"
+                    })
+                    .collect();
+                assert!(
+                    displayed
+                        .iter()
+                        .any(|record| record["text"] == expected_build_text)
+                );
+                assert!(
+                    displayed
+                        .iter()
+                        .any(|record| record["text"] == expected_ordinary_text)
+                );
+                assert!(log.contains("secret_omitted"));
+                assert!(log.contains(build_ordinary));
+                #[cfg(target_os = "linux")]
+                assert!(log.contains("ORDINARY-USB-CONTEXT"));
+                assert!(log.contains("ORDINARY-FOLLOWUP-STATUS"));
+                assert!(log.contains("ORDINARY-UNCLASSIFIED-MARKER"));
+            }
         }
     }
 

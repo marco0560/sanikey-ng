@@ -134,7 +134,7 @@ fn trace_error(error: &OperationError) -> TraceValue {
     TraceValue::Data(json!({
         "state": "error",
         "code": error.code().as_str(),
-        "message": trace_sensitive_text(error.message()).to_json(),
+        "message": error.trace_message_projection().to_json(),
     }))
 }
 
@@ -182,7 +182,7 @@ fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
     TraceValue::Data(json!({
         "config_path": TraceValue::path(&config.path).to_json(),
         "people": config.people.iter().map(|person| json!({
-            "id": person.id,
+            "id": trace_sensitive_text(&person.id).to_json(),
             "source_documents": TraceValue::path(&person.source_documents).to_json(),
             "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
             "local_build": TraceValue::path(&person.local_build).to_json(),
@@ -1048,6 +1048,17 @@ fn rsync_executable() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
+fn trace_exit_status(status: &std::process::ExitStatus) -> Value {
+    use std::os::unix::process::ExitStatusExt;
+
+    json!({
+        "success": status.success(),
+        "code": status.code(),
+        "signal": status.signal(),
+    })
+}
+
+#[cfg(target_os = "linux")]
 fn run_rsync_mirror(
     executable: &Path,
     source: &Path,
@@ -1056,105 +1067,219 @@ fn run_rsync_mirror(
     target_tree: &TargetTree,
     context: &mut OperationContext<'_>,
 ) -> Result<Option<UsbCopyResult>, OperationError> {
-    let mut source_digests = std::collections::BTreeMap::new();
-    let mut source_sizes = std::collections::BTreeMap::new();
-    for relative in &source_tree.files {
-        let path = source.join(relative);
-        source_digests.insert(relative.clone(), sha256_file(&path)?);
-        let size = fs::metadata(&path)
-            .map_err(|cause| filesystem_error("file immagine non leggibile", &path, cause))?
-            .len();
-        source_sizes.insert(relative.clone(), size);
-    }
-    let mut target_digests = std::collections::BTreeMap::new();
-    for relative in &target_tree.files {
-        let path = target.join(relative);
-        target_digests.insert(relative.clone(), sha256_file(&path)?);
-    }
+    trace_usb_call!(
+        "usb_copy::run_rsync_mirror",
+        [
+            TraceField::new("executable", TraceValue::path(executable)),
+            TraceField::new("source", TraceValue::path(source)),
+            TraceField::new("target", TraceValue::path(target)),
+            TraceField::new("source_tree", trace_source_tree(source_tree)),
+            TraceField::new("target_tree", trace_target_tree(target_tree)),
+            TraceField::new(
+                "operation_context_callbacks",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ],
+        {
+            let mut source_digests = std::collections::BTreeMap::new();
+            let mut source_sizes = std::collections::BTreeMap::new();
+            for relative in &source_tree.files {
+                let path = source.join(relative);
+                source_digests.insert(relative.clone(), sha256_file(&path)?);
+                let size = fs::metadata(&path)
+                    .map_err(|cause| filesystem_error("file immagine non leggibile", &path, cause))?
+                    .len();
+                source_sizes.insert(relative.clone(), size);
+            }
+            let mut target_digests = std::collections::BTreeMap::new();
+            for relative in &target_tree.files {
+                let path = target.join(relative);
+                target_digests.insert(relative.clone(), sha256_file(&path)?);
+            }
 
-    let mut source_contents = source.as_os_str().to_os_string();
-    source_contents.push("/");
-    let mut target_contents = target.as_os_str().to_os_string();
-    target_contents.push("/");
-    let mut child = Command::new(executable)
-        .arg("-a")
-        .arg("--delete")
-        .arg("--checksum")
-        .arg("--")
-        .arg(source_contents)
-        .arg(target_contents)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|cause| filesystem_error("avvio di rsync non riuscito", executable, cause))?;
-    let status = loop {
-        if context.is_cancelled() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(None);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(cause) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(filesystem_error(
-                    "attesa di rsync non riuscita",
-                    executable,
-                    cause,
+            let mut source_contents = source.as_os_str().to_os_string();
+            source_contents.push("/");
+            let mut target_contents = target.as_os_str().to_os_string();
+            target_contents.push("/");
+            let arguments = [
+                "-a".into(),
+                "--delete".into(),
+                "--checksum".into(),
+                "--".into(),
+                source_contents,
+                target_contents,
+            ];
+            let trace_process = trace_current(
+                LogComponent::Core,
+                "usb_copy::rsync_process",
+                || {
+                    vec![
+                        TraceField::new("executable", TraceValue::path(executable)),
+                        TraceField::new(
+                            "argv",
+                            TraceValue::Data(Value::Array(
+                                arguments
+                                    .iter()
+                                    .map(|argument| TraceValue::path(Path::new(argument)).to_json())
+                                    .collect(),
+                            )),
+                        ),
+                        TraceField::new(
+                            "stdin",
+                            TraceValue::Data(json!({
+                                "destination": "null",
+                                "stream": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                            })),
+                        ),
+                        TraceField::new(
+                            "stdout",
+                            TraceValue::Data(json!({
+                                "destination": "null",
+                                "stream": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                            })),
+                        ),
+                        TraceField::new(
+                            "stderr",
+                            TraceValue::Data(json!({
+                                "destination": "null",
+                                "stream": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                            })),
+                        ),
+                        TraceField::new(
+                            "process_internals",
+                            TraceValue::Omitted(TraceOmission::ExternalComponent),
+                        ),
+                    ]
+                },
+            );
+            let spawn_result = Command::new(executable)
+                .args(&arguments)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            let mut child = match spawn_result {
+                Ok(child) => child,
+                Err(cause) => {
+                    let error = filesystem_error("avvio di rsync non riuscito", executable, cause);
+                    if let Some(trace) = trace_process {
+                        let _ = trace.finish(TraceValue::Data(json!({
+                            "state": "spawn_failed",
+                            "error": trace_error(&error).to_json(),
+                        })));
+                    }
+                    return Err(error);
+                }
+            };
+            let status = loop {
+                if context.is_cancelled() {
+                    let kill_result = child.kill();
+                    let wait_result = child.wait();
+                    if let Some(trace) = trace_process {
+                        let _ = trace.finish(TraceValue::Data(json!({
+                            "state": "cancelled",
+                            "kill_succeeded": kill_result.is_ok(),
+                            "wait_status": wait_result.as_ref().ok().map(trace_exit_status),
+                            "wait_failed": wait_result.as_ref().err().map(|error| trace_sensitive_text(&error.to_string()).to_json()),
+                        })));
+                    }
+                    return Ok(None);
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                    Err(cause) => {
+                        let _ = child.kill();
+                        let wait_result = child.wait();
+                        let error =
+                            filesystem_error("attesa di rsync non riuscita", executable, cause);
+                        if let Some(trace) = trace_process {
+                            let _ = trace.finish(TraceValue::Data(json!({
+                                "state": "wait_failed",
+                                "wait_status": wait_result.as_ref().ok().map(trace_exit_status),
+                                "wait_failed": wait_result.as_ref().err().map(|error| trace_sensitive_text(&error.to_string()).to_json()),
+                                "error": trace_error(&error).to_json(),
+                            })));
+                        }
+                        return Err(error);
+                    }
+                }
+            };
+            if let Some(trace) = trace_process {
+                let _ = trace.finish(TraceValue::Data(json!({
+                    "state": "exited",
+                    "status": trace_exit_status(&status),
+                })));
+            }
+            if !status.success() {
+                return Err(usb_error(format!(
+                    "rsync non è riuscito (codice {})",
+                    status
+                        .code()
+                        .map_or_else(|| "segnale".to_owned(), |code| code.to_string())
+                )));
+            }
+
+            let mut actual_target = TargetTree::default();
+            collect_target_tree(target, target, &mut actual_target)?;
+            validate_type_collisions(source_tree, &actual_target)?;
+            let expected_files: HashSet<_> = source_tree.files.iter().collect();
+            let actual_files: HashSet<_> = actual_target.files.iter().collect();
+            let expected_directories: HashSet<_> = source_tree.directories.iter().collect();
+            let actual_directories: HashSet<_> = actual_target.directories.iter().collect();
+            if expected_files != actual_files || expected_directories != actual_directories {
+                return Err(usb_error(
+                    "rsync ha completato la copia ma l'albero USB non corrisponde alla sorgente",
                 ));
             }
-        }
-    };
-    if !status.success() {
-        return Err(usb_error(format!(
-            "rsync non è riuscito (codice {})",
-            status
-                .code()
-                .map_or_else(|| "segnale".to_owned(), |code| code.to_string())
-        )));
-    }
 
-    let mut actual_target = TargetTree::default();
-    collect_target_tree(target, target, &mut actual_target)?;
-    validate_type_collisions(source_tree, &actual_target)?;
-    let expected_files: HashSet<_> = source_tree.files.iter().collect();
-    let actual_files: HashSet<_> = actual_target.files.iter().collect();
-    let expected_directories: HashSet<_> = source_tree.directories.iter().collect();
-    let actual_directories: HashSet<_> = actual_target.directories.iter().collect();
-    if expected_files != actual_files || expected_directories != actual_directories {
-        return Err(usb_error(
-            "rsync ha completato la copia ma l'albero USB non corrisponde alla sorgente",
-        ));
-    }
-
-    let mut result = empty_result(target.to_path_buf());
-    for relative in &source_tree.files {
-        let source_path = source.join(relative);
-        let target_path = target.join(relative);
-        let expected = &source_digests[relative];
-        if sha256_file(&source_path)? != *expected || sha256_file(&target_path)? != *expected {
-            return Err(usb_error(format!(
-                "verifica SHA-256 post-copia non riuscita: {}",
-                relative.display()
-            )));
+            let mut result = empty_result(target.to_path_buf());
+            for relative in &source_tree.files {
+                let source_path = source.join(relative);
+                let target_path = target.join(relative);
+                let expected = &source_digests[relative];
+                if sha256_file(&source_path)? != *expected
+                    || sha256_file(&target_path)? != *expected
+                {
+                    return Err(usb_error(format!(
+                        "verifica SHA-256 post-copia non riuscita: {}",
+                        relative.display()
+                    )));
+                }
+                if target_digests.get(relative) == Some(expected) {
+                    result.reused_files += 1;
+                } else {
+                    result.copied_files += 1;
+                    result.bytes_copied =
+                        result.bytes_copied.saturating_add(source_sizes[relative]);
+                }
+            }
+            result.removed_files = target_tree
+                .files
+                .iter()
+                .filter(|relative| !expected_files.contains(relative))
+                .count();
+            context.report_progress(1, Some(1));
+            Ok(Some(result))
+        },
+        |result: &Result<Option<UsbCopyResult>, OperationError>| {
+            TraceValue::Data(match result {
+                Ok(Some(copy)) => json!({
+                    "state": "succeeded",
+                    "root": TraceValue::path(&copy.root).to_json(),
+                    "copied_files": copy.copied_files,
+                    "reused_files": copy.reused_files,
+                    "removed_files": copy.removed_files,
+                    "bytes_copied": copy.bytes_copied,
+                }),
+                Ok(None) => json!({"state":"cancelled"}),
+                Err(error) => json!({
+                    "state": "failed",
+                    "error": trace_error(error).to_json(),
+                }),
+            })
         }
-        if target_digests.get(relative) == Some(expected) {
-            result.reused_files += 1;
-        } else {
-            result.copied_files += 1;
-            result.bytes_copied = result.bytes_copied.saturating_add(source_sizes[relative]);
-        }
-    }
-    result.removed_files = target_tree
-        .files
-        .iter()
-        .filter(|relative| !expected_files.contains(relative))
-        .count();
-    context.report_progress(1, Some(1));
-    Ok(Some(result))
+    )
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -1,5 +1,16 @@
 //! Fixture sintetiche per il generatore del frontend offline.
 
+#[test]
+fn frontend_error_projection_keeps_explicit_secret_classification() {
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-FRONTEND-SECRET";
+    let result: Result<(), OperationError> =
+        Err(OperationError::new_secret(ErrorCode::Configuration, secret));
+    let encoded = super::trace_operation_result(&result).to_string();
+    assert!(!encoded.contains(secret));
+    assert!(encoded.contains("secret_omitted"));
+}
+
 use super::{
     APP_JS, CHART_JS, CHART_LICENSE, CHART_NAVIGATION_JS, EXTENDED_CHART_TEMPLATE, INDEX_TEMPLATE,
     MATERIAL_WEB_CSS, MATERIAL_WEB_JS, PARAMETER_CHART_JS, SANKEY_LOGO, STYLE_CSS, UI_HELPER_JS,
@@ -285,9 +296,11 @@ fn synthetic_trace_captures_frontend_inputs_outputs_and_native_paths_while_event
             assert!(contents.contains("00000000-0000-4000-8000-000000000001"));
             assert!(contents.contains("Synthetic <private> & name"));
             assert!(contents.contains("synthetic-background.bin"));
-            assert!(contents.contains("transferred_contents"));
+            assert!(contents.contains("destination_contents_after_copy"));
+            assert!(!contents.contains("transferred_contents"));
             assert!(contents.contains("bytes_copied"));
-            assert!(contents.contains("external_component"));
+            assert!(contents.contains("\"encoding\":\"bytes\""));
+            assert!(contents.contains("\"value\":[0,17,255]"));
             assert!(contents.contains("\"bytes_copied\":3"));
             assert!(contents.contains("private asset"));
             assert!(contents.contains("secret_omitted"));
@@ -531,7 +544,7 @@ fn synthetic_trace_records_complete_frontend_file_operation_calls() {
     assert_eq!(arguments[1]["name"], "contents");
     assert_eq!(
         arguments[1]["content"],
-        serde_json::json!({"kind":"omitted", "reason":"unsupported_type"})
+        serde_json::json!({"kind":"data", "value":{"encoding":"bytes", "value":[0, 255, 1]}})
     );
     assert_eq!(
         exit["result"]["value"]["output"],
@@ -540,39 +553,53 @@ fn synthetic_trace_records_complete_frontend_file_operation_calls() {
 
     let source = directory.path().join("copy-source.txt");
     let destination = directory.path().join("copy-output/copied.txt");
-    let copied_contents = b"private source fixture";
+    let copied_contents = b"private source fixture; api_key=synthetic-copy-secret; https://user:synthetic-url-secret@example.invalid/path";
+    let copied_text = std::str::from_utf8(copied_contents).expect("fixture testuale UTF-8");
+    let copied_trace = trace_sensitive_text(copied_text).to_json();
     fs::write(&source, copied_contents).expect("sorgente sintetica");
     fs::create_dir_all(destination.parent().expect("directory destinazione"))
         .expect("directory destinazione sintetica");
-    let (copy_result, _copy_log, copy_entries) =
+    let (copy_result, copy_log, copy_entries) =
         traced(&directory, || copy_file(&source, &destination));
     assert!(copy_result.is_ok());
     assert_eq!(
         fs::read(&destination).expect("copia sintetica"),
         copied_contents
     );
+    assert!(!copy_log.contains("synthetic-copy-secret"));
+    assert!(!copy_log.contains("synthetic-url-secret"));
     let (enter, exit) = function_span(&copy_entries, "frontend::copy_file");
     let arguments = enter["arguments"].as_array().expect("argomenti copy_file");
-    assert_eq!(arguments.len(), 3);
+    assert_eq!(arguments.len(), 2);
     assert_eq!(arguments[0]["name"], "source");
     assert_path_content(&arguments[0]["content"], &source);
     assert_eq!(arguments[1]["name"], "destination");
     assert_path_content(&arguments[1]["content"], &destination);
-    assert_eq!(arguments[2]["name"], "transferred_contents");
     assert_eq!(
-        arguments[2]["content"],
-        serde_json::json!({"kind":"omitted", "reason":"external_component"})
+        exit["result"]["value"],
+        serde_json::json!({
+            "copy_result":{"state":"succeeded"},
+            "bytes_copied":copied_contents.len(),
+            "destination_read_state":"read_after_copy",
+            "destination_contents_after_copy":copied_trace,
+            "destination_read_error_after_copy":null
+        })
+    );
+
+    let absent_source = directory.path().join("absent-source.bin");
+    let failed_destination = directory.path().join("copy-output/failed.bin");
+    let (copy_error, _, failed_entries) = traced(&directory, || {
+        copy_file(&absent_source, &failed_destination)
+    });
+    assert!(copy_error.is_err());
+    let (_, failed_exit) = function_span(&failed_entries, "frontend::copy_file");
+    assert_eq!(
+        failed_exit["result"]["value"]["destination_read_state"],
+        "copy_failed"
     );
     assert_eq!(
-        exit["result"]["value"]["output"],
-        serde_json::json!({
-            "kind":"data",
-            "value":{
-                "copy_result":{"state":"succeeded"},
-                "bytes_copied":copied_contents.len(),
-                "transferred_contents":{"kind":"omitted", "reason":"external_component"}
-            }
-        })
+        failed_exit["result"]["value"]["destination_contents_after_copy"],
+        serde_json::json!({"kind":"omitted", "reason":"unsupported_type"})
     );
 
     let error_path = directory.path().join("api_key=filesystem-error-secret");
@@ -844,7 +871,7 @@ fn synthetic_trace_records_operation_result_and_marks_generic_success_value_omit
 }
 
 #[test]
-fn synthetic_trace_records_frontend_bytes_and_omits_non_utf8() {
+fn synthetic_trace_records_frontend_text_and_binary_bytes() {
     use crate::logging::trace_sensitive_text;
 
     let directory = TestDirectory::new();
@@ -871,10 +898,18 @@ fn synthetic_trace_records_frontend_bytes_and_omits_non_utf8() {
     let (enter, exit) = function_span(&entries, "frontend::trace_frontend_bytes");
     assert_eq!(
         projection.to_json(),
-        serde_json::json!({"kind":"omitted", "reason":"unsupported_type"})
+        serde_json::json!({"kind":"data", "value":{"encoding":"bytes", "value":[0, 255, 97]}})
     );
     assert_eq!(enter["arguments"][0]["content"], projection.to_json());
     assert_eq!(exit["result"]["value"]["output"], projection.to_json());
+
+    let binary_with_secret = b"\xffapi_key=synthetic-binary-secret";
+    let (projection, log, _) = traced(&directory, || trace_frontend_bytes(binary_with_secret));
+    assert_eq!(
+        projection.to_json(),
+        serde_json::json!({"kind":"secret_omitted"})
+    );
+    assert!(!log.contains("synthetic-binary-secret"));
 }
 
 #[cfg(unix)]

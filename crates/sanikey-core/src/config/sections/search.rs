@@ -1,8 +1,8 @@
 //! Search section and ordered dictionary parsing.
 
 use super::super::trace::{
-    trace_config_call, trace_optional_path, trace_optional_toml_value, trace_search_result,
-    trace_toml_value,
+    trace_config_call, trace_operation_result, trace_optional_path, trace_optional_toml_value,
+    trace_search_result, trace_toml_value,
 };
 use super::super::validation::{error, optional_positive_integer, reject_unknown, table_or_empty};
 use super::super::{SearchConfig, SearchDictionary};
@@ -65,6 +65,7 @@ fn load_search_dictionary(
         ["context" => &context],
         paths [],
         fields ["path_native" => trace_optional_path(path)],
+        result_trace trace_operation_result,
         || {
     let Some(path) = path else {
         return Ok(SearchDictionary::default());
@@ -103,7 +104,7 @@ fn parse_dictionary_section(
     value: Option<&Value>,
     context: &str,
 ) -> Result<IndexMap<String, Vec<String>>, OperationError> {
-    trace_config_call!("config::parse_dictionary_section", ["context" => &context], paths [], fields ["value" => trace_optional_toml_value(value)], || {
+    trace_config_call!("config::parse_dictionary_section", ["context" => &context], paths [], fields ["value" => trace_optional_toml_value(value)], result_trace trace_operation_result, || {
     let Some(value) = value else {
         return Ok(IndexMap::new());
     };

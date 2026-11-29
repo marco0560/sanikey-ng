@@ -3,6 +3,7 @@
 use crate::config::AccountsConfig;
 use crate::logging::{
     Component as LogComponent, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    trace_sensitive_text,
 };
 use crate::operation::{ErrorCode, OperationError};
 use serde_json::json;
@@ -42,7 +43,7 @@ pub fn validate_runtime_privacy(
                 .iter()
                 .map(|person| {
                     json!({
-                        "id": person.id,
+                        "id": redact_secret_assignments(&person.id),
                         "source_documents": TraceValue::path(&person.source_documents).to_json(),
                         "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
                         "local_build": TraceValue::path(&person.local_build).to_json(),
@@ -71,10 +72,12 @@ pub fn validate_runtime_privacy(
 
     let result: Result<(), OperationError> = (|| {
         let root = fs::canonicalize(repo_root.as_ref()).map_err(|cause| {
-            privacy_error(format!(
-                "root del repository non risolvibile {}: {cause}",
-                repo_root.as_ref().display()
-            ))
+            privacy_error(&[
+                "root del repository non risolvibile ",
+                &repo_root.as_ref().display().to_string(),
+                ": ",
+                &cause.to_string(),
+            ])
         })?;
         for person in &config.people {
             for (field, path) in [
@@ -83,12 +86,15 @@ pub fn validate_runtime_privacy(
                 ("local_build", person.local_build.as_path()),
             ] {
                 let resolved = resolve_non_strict(path).map_err(|cause| {
-                    privacy_error(format!(
-                        "{}.{} non risolvibile {}: {cause}",
-                        person.id,
+                    privacy_error(&[
+                        &person.id,
+                        ".",
                         field,
-                        path.display()
-                    ))
+                        " non risolvibile ",
+                        &path.display().to_string(),
+                        ": ",
+                        &cause.to_string(),
+                    ])
                 })?;
                 let Ok(relative) = resolved.strip_prefix(&root) else {
                     continue;
@@ -99,12 +105,13 @@ pub fn validate_runtime_privacy(
                     .and_then(|component| component.as_os_str().to_str())
                     .is_some_and(|name| LOCAL_DATA_DIRS.contains(&name));
                 if !allowed {
-                    return Err(privacy_error(format!(
-                        "{}.{} punta dentro contenuto versionato del repository: {}",
-                        person.id,
+                    return Err(privacy_error(&[
+                        &person.id,
+                        ".",
                         field,
-                        resolved.display()
-                    )));
+                        " punta dentro contenuto versionato del repository: ",
+                        &resolved.display().to_string(),
+                    ]));
                 }
             }
         }
@@ -117,7 +124,7 @@ pub fn validate_runtime_privacy(
             Err(error) => json!({
                 "outcome": "failed",
                 "code": error.code().as_str(),
-                "message": error.message(),
+                "message": error.trace_message_projection().to_json(),
             }),
         };
         let _ = trace.finish(TraceValue::Data(result));
@@ -189,16 +196,21 @@ fn normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-fn privacy_error(message: impl Into<String>) -> OperationError {
-    let message = message.into();
+fn privacy_error(parts: &[&str]) -> OperationError {
+    let message = parts.concat();
+    let projection = || {
+        TraceValue::data(json!({"parts": parts.iter()
+        .map(|part| trace_sensitive_text(part).to_json()).collect::<Vec<_>>() }))
+    };
     let trace = trace_current(LogComponent::Core, "privacy::privacy_error", || {
-        vec![TraceField::new("message", TraceValue::Data(json!(message)))]
+        vec![TraceField::new("message", projection())]
     });
-    let error = OperationError::new(ErrorCode::Privacy, message);
+    let error =
+        OperationError::new_with_trace_projection(ErrorCode::Privacy, message, projection());
     if let Some(trace) = trace {
         let _ = trace.finish(TraceValue::Data(json!({
             "code": error.code().as_str(),
-            "message": error.message(),
+            "message": error.trace_message_projection().to_json(),
         })));
     }
     error

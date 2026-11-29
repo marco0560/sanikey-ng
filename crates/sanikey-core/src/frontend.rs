@@ -114,7 +114,7 @@ fn frontend_result_trace(result: &Result<FrontendResult, OperationError>) -> Tra
         Err(error) => TraceValue::Data(json!({
             "state":"failed",
             "code":error.code().as_str(),
-            "message":trace_sensitive_text(error.message()).to_json(),
+            "message":error.trace_message_projection().to_json(),
         })),
     };
     let result_argument = project_success();
@@ -139,7 +139,7 @@ fn trace_operation_result<T>(result: &Result<T, OperationError>) -> Value {
         Err(error) => json!({
             "state":"failed",
             "code":error.code().as_str(),
-            "message":trace_sensitive_text(error.message()).to_json(),
+            "message":error.trace_message_projection().to_json(),
         }),
     };
     trace_frontend_call!(
@@ -404,7 +404,15 @@ fn write_bytes(path: &Path, contents: &[u8]) -> Result<(), OperationError> {
 fn trace_frontend_bytes(contents: &[u8]) -> TraceValue {
     let project = || match std::str::from_utf8(contents) {
         Ok(text) => trace_sensitive_text(text),
-        Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        Err(_) => {
+            let lossy = String::from_utf8_lossy(contents);
+            let text = trace_sensitive_text(&lossy).to_json();
+            if text["value"]["value"] != lossy.as_ref() {
+                TraceValue::Secret
+            } else {
+                TraceValue::Data(json!({"encoding": "bytes", "value": contents}))
+            }
+        }
     };
     trace_frontend_call!(
         "frontend::trace_frontend_bytes",
@@ -419,34 +427,58 @@ fn trace_frontend_bytes(contents: &[u8]) -> TraceValue {
 }
 
 fn copy_file(source: &Path, destination: &Path) -> Result<(), OperationError> {
-    let mut copied_bytes = None;
-    trace_frontend_call!(
-        "frontend::copy_file",
-        [
+    let trace = trace_current(Component::Core, "frontend::copy_file", || {
+        vec![
             TraceField::new("source", TraceValue::path(source)),
             TraceField::new("destination", TraceValue::path(destination)),
-            TraceField::new(
-                "transferred_contents",
-                TraceValue::Omitted(TraceOmission::ExternalComponent),
+        ]
+    });
+    let copy_result = fs::copy(source, destination);
+    let bytes_copied = copy_result.as_ref().ok().copied();
+    let copy_result = copy_result.map(|_| ()).map_err(|cause| {
+        filesystem_error(
+            "impossibile copiare l'immagine di sfondo frontend",
+            destination,
+            cause,
+        )
+    });
+    // This is a read after fs::copy; a concurrent writer may change the
+    // destination between the copy and this observation. Trace therefore
+    // records the later destination contents, not the exact copied buffer.
+    let (
+        destination_read_state,
+        destination_contents_after_copy,
+        destination_read_error_after_copy,
+    ) = match (&trace, &copy_result) {
+        (Some(_), Ok(_)) => match fs::read(destination) {
+            Ok(contents) => (
+                "read_after_copy",
+                trace_frontend_bytes(&contents).to_json(),
+                Value::Null,
             ),
-        ],
-        match fs::copy(source, destination) {
-            Ok(byte_count) => {
-                copied_bytes = Some(byte_count);
-                Ok(())
-            }
-            Err(cause) => Err(filesystem_error(
-                "impossibile copiare l'immagine di sfondo frontend",
-                destination,
-                cause,
-            )),
+            Err(error) => (
+                "read_error",
+                TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+                trace_sensitive_text(&error.to_string()).to_json(),
+            ),
         },
-        |result: &Result<(), OperationError>| TraceValue::Data(json!({
-            "copy_result": trace_operation_result(result),
-            "bytes_copied": copied_bytes,
-            "transferred_contents": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-        }))
-    )
+        (Some(_), Err(_)) => (
+            "copy_failed",
+            TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+            Value::Null,
+        ),
+        (None, _) => ("disabled", Value::Null, Value::Null),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "copy_result": trace_operation_result(&copy_result),
+            "bytes_copied": bytes_copied,
+            "destination_read_state": destination_read_state,
+            "destination_contents_after_copy": destination_contents_after_copy,
+            "destination_read_error_after_copy": destination_read_error_after_copy,
+        })));
+    }
+    copy_result
 }
 
 fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> OperationError {
@@ -466,7 +498,7 @@ fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> Operat
             ErrorCode::Configuration,
             format!("{context} {}: {cause}", path.display()),
         ),
-        |result: &OperationError| trace_sensitive_text(result.message())
+        |result: &OperationError| result.trace_message_projection()
     )
 }
 

@@ -1,5 +1,16 @@
 //! Fixture sintetiche per ricerca e persistenza AIFA.
 
+#[test]
+fn aifa_error_projection_keeps_explicit_secret_classification() {
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-AIFA-SECRET";
+    let result: Result<(), OperationError> =
+        Err(OperationError::new_secret(ErrorCode::Configuration, secret));
+    let encoded = super::trace_operation_result(&result).to_json().to_string();
+    assert!(!encoded.contains(secret));
+    assert!(encoded.contains("secret_omitted"));
+}
+
 use super::{
     AifaCandidate, AifaCandidateSearch, AifaClient, ConfirmedReferenceDecision,
     confirm_aifa_candidate, create_private_temp_file, download_confirmed_leaflets_with,
@@ -650,10 +661,14 @@ fn stale_reference_conflict_traces_update_error_without_overwriting_metadata() {
         assert_child_span("aifa::update_confirmed_reference_impl", update_id);
     let impl_id = impl_entry["call_id"].as_u64().unwrap();
     assert_eq!(impl_entry["arguments"], update_entry["arguments"]);
+    assert_eq!(
+        impl_exit["result"]["value"]["result"]["value"]["state"],
+        "error"
+    );
     assert!(
-        impl_exit["result"]["value"]["result"]["value"]["value"]
-            .as_str()
-            .is_some_and(|value| value.contains("Err(") && value.contains("conflitto AIFA"))
+        impl_exit["result"]["value"]["result"]["value"]["message"]
+            .to_string()
+            .contains("conflitto AIFA")
     );
 
     let (lock_entry, lock_exit) = assert_child_span("aifa::lock_confirmed_references", impl_id);
@@ -1728,6 +1743,20 @@ fn synthetic_trace_captures_aifa_request_and_pdf_bytes_but_events_stay_terse() {
                 Err("password = synthetic-aifa-secret\nprivate network detail".into())
             });
             assert_eq!(failed.1.len(), 2);
+
+            // Uno schema non supportato termina prima di aprire una connessione:
+            // copre il confine HTTP PDF reale senza dipendere dal servizio AIFA.
+            let client = AifaClient::new();
+            assert!(
+                client
+                    .get_pdf("unsupported://example.invalid/leaflet.pdf")
+                    .is_err()
+            );
+            assert!(client
+                .get_pdf(
+                    "unsupported://example.invalid/leaflet.pdf?password=synthetic-aifa-pdf-secret"
+                )
+                .is_err());
         });
         drop(session);
 
@@ -1741,7 +1770,6 @@ fn synthetic_trace_captures_aifa_request_and_pdf_bytes_but_events_stay_terse() {
             assert!(log.contains("private payload detail"));
             assert!(log.contains("secret_omitted"));
             assert!(!log.contains("synthetic-aifa-payload-secret"));
-            assert!(!log.contains("aifa::AifaClient::get_pdf"));
             assert!(log.contains("aifa::fetch_leaflet_documents_with"));
             assert!(log.contains("downloaded"));
             let encoded_pdf = serde_json::to_string(b"%PDF-synthetic-private-leaflet")
@@ -1751,12 +1779,32 @@ fn synthetic_trace_captures_aifa_request_and_pdf_bytes_but_events_stay_terse() {
             assert!(log.contains("secret_omitted"));
             assert!(!log.contains("synthetic-aifa-secret"));
             assert!(log.contains("external_component"));
+            let records = log
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+                .collect::<Vec<_>>();
+            let (pdf_entry, pdf_exit) = assert_trace_span(&records, "aifa::AifaClient::get_pdf");
+            assert_eq!(pdf_entry["arguments"][0]["name"], "url");
+            assert!(
+                pdf_entry["arguments"][0]["content"]
+                    .to_string()
+                    .contains("unsupported://example.invalid/leaflet.pdf")
+            );
+            assert_eq!(
+                pdf_exit["result"]["value"]["result"]["value"]["state"],
+                "failed"
+            );
+            assert!(pdf_exit["result"].to_string().contains("errore di rete"));
+            assert!(log.contains("secret_omitted"));
+            assert!(!log.contains("synthetic-aifa-pdf-secret"));
         } else {
             assert!(!log.contains("function_enter"));
             assert!(!log.contains("Synthetic Private Medication"));
             assert!(!log.contains("synthetic-private-leaflet"));
             assert!(!log.contains("private network detail"));
             assert!(!log.contains("synthetic-aifa-secret"));
+            assert!(!log.contains("synthetic-aifa-pdf-secret"));
+            assert!(!log.contains("aifa::AifaClient::get_pdf"));
         }
     }
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");

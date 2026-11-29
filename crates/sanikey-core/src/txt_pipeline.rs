@@ -101,7 +101,7 @@ impl<T: std::fmt::Debug> PipelineTraceOutput for Result<T, OperationError> {
             Err(error) => TraceValue::Data(json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     }
@@ -141,13 +141,13 @@ impl PipelineTraceOutput for OperationError {
         TraceValue::Data(json!({
             "state":"error",
             "code":self.code().as_str(),
-            "message":trace_sensitive_text(self.message()).to_json(),
+            "message":self.trace_message_projection().to_json(),
         }))
     }
 }
 
 fn trace_person(person: &PersonConfig) -> TraceValue {
-    TraceValue::Data(json!({
+    sanitize_trace_value(TraceValue::Data(json!({
         "id":person.id,
         "display_name":person.display_name,
         "source_documents":TraceValue::path(&person.source_documents).to_json(),
@@ -157,11 +157,11 @@ fn trace_person(person: &PersonConfig) -> TraceValue {
         "ui":trace_debug(&person.ui).to_json(),
         "search":trace_debug(&person.search).to_json(),
         "ingestion":trace_debug(&person.ingestion).to_json(),
-    }))
+    })))
 }
 
 fn trace_document_record(record: &DocumentRecord) -> TraceValue {
-    TraceValue::Data(json!({
+    sanitize_trace_value(TraceValue::Data(json!({
         "document_id":record.document_id,
         "patient_id":record.patient_id,
         "path":TraceValue::path(&record.path).to_json(),
@@ -175,11 +175,11 @@ fn trace_document_record(record: &DocumentRecord) -> TraceValue {
         "origin":record.origin,
         "container_id":record.container_id,
         "internal_path":record.internal_path,
-    }))
+    })))
 }
 
-fn trace_document_paths(documents: &[TxtDocument]) -> Value {
-    json!(
+fn trace_document_paths(documents: &[TxtDocument]) -> TraceValue {
+    sanitize_trace_value(TraceValue::Data(json!(
         documents
             .iter()
             .map(|document| json!({
@@ -187,7 +187,7 @@ fn trace_document_paths(documents: &[TxtDocument]) -> Value {
                 "source_path": TraceValue::path(&document.record.path).to_json(),
             }))
             .collect::<Vec<_>>()
-    )
+    )))
 }
 
 struct DatabaseStage {
@@ -700,7 +700,7 @@ fn read_office_document(
                         json!({"outcome": "warning", "warning": warning})
                     }
                     Err(error) => {
-                        json!({"outcome": "failed", "code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json()})
+                        json!({"outcome": "failed", "code": error.code().as_str(), "message": error.trace_message_projection().to_json()})
                     }
                 };
                 let _ = trace.finish(TraceValue::Data(redact_trace_json(output)));
@@ -949,10 +949,7 @@ fn build_database(
         [
             TraceField::new("database_path", TraceValue::path(path)),
             TraceField::new("documents", trace_debug(documents)),
-            TraceField::new(
-                "document_paths",
-                TraceValue::Data(trace_document_paths(documents))
-            ),
+            TraceField::new("document_paths", trace_document_paths(documents)),
             TraceField::new("patient_id", TraceValue::Data(json!(patient_id))),
             TraceField::new(
                 "sqlite_engine_internals",
@@ -1227,10 +1224,7 @@ fn export_documents(
                 TraceValue::path(&person.source_documents)
             ),
             TraceField::new("documents", trace_debug(documents)),
-            TraceField::new(
-                "document_paths",
-                TraceValue::Data(trace_document_paths(documents))
-            ),
+            TraceField::new("document_paths", trace_document_paths(documents)),
         ],
         || {
             let rows: Vec<Value> = documents
@@ -1292,10 +1286,7 @@ fn build_frontend(
                 TraceValue::path(&person.source_documents)
             ),
             TraceField::new("documents", trace_debug(documents)),
-            TraceField::new(
-                "document_paths",
-                TraceValue::Data(trace_document_paths(documents))
-            ),
+            TraceField::new("document_paths", trace_document_paths(documents)),
             TraceField::new("heading", TraceValue::Data(json!(heading))),
             TraceField::new(
                 "filesystem_copy_contents",

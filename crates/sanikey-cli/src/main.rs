@@ -4,6 +4,7 @@
 
 mod commands;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -16,7 +17,7 @@ use sanikey_core::logging::{
 use sanikey_core::metadata::{
     DocumentRecord, MedicationLeaflet, MedicationLeafletExclusion, load_curated_metadata,
 };
-use sanikey_core::operation::OperationOutcome;
+use sanikey_core::operation::{OperationError, OperationOutcome};
 use sanikey_core::privacy::validate_runtime_privacy;
 use sanikey_core::{
     aifa::{
@@ -44,12 +45,58 @@ const BUILD_PATIENT_HELP: &str = "Uso: sanikey build-patient <persona> [-c|--con
 
 const BUILD_ALL_HELP: &str = "Uso: sanikey build-all [config.toml] [-m|--mode full|incremental|validation] [-O|--force-pdf-ocr] [-q|--no-progress] [-r|--repo-root <directory>]\n\nEsegue la pipeline di build locale per tutte le persone abilitate.\n";
 
-#[derive(Debug, Eq, PartialEq)]
+thread_local! {
+    static CLI_REDACTION_ARGS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+struct CliRedactionContext(Option<Vec<String>>);
+
+/// Installs the current command arguments for nested trace redaction.
+impl CliRedactionContext {
+    fn enter(args: &[String]) -> Self {
+        let previous = CLI_REDACTION_ARGS.with(|current| current.replace(Some(args.to_vec())));
+        Self(previous)
+    }
+}
+
+/// Restores the previous redaction context when the command exits or unwinds.
+impl Drop for CliRedactionContext {
+    fn drop(&mut self) {
+        CLI_REDACTION_ARGS.with(|current| {
+            current.replace(self.0.take());
+        });
+    }
+}
+
 struct CommandResult {
     stdout: String,
     stderr: String,
     status: u8,
+    trace_error_projection: Option<TraceValue>,
+    trace_stdout_projection: Option<TraceValue>,
 }
+
+/// Formats the operator-facing result without the Trace-only sidecar.
+impl std::fmt::Debug for CommandResult {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CommandResult")
+            .field("stdout", &self.stdout)
+            .field("stderr", &self.stderr)
+            .field("status", &self.status)
+            .finish()
+    }
+}
+
+/// Compares the operator-facing output and status independently of Trace metadata.
+impl PartialEq for CommandResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.stdout == other.stdout && self.stderr == other.stderr && self.status == other.status
+    }
+}
+
+/// Completes equality for operator-facing command results.
+impl Eq for CommandResult {}
 
 /// Costruisce le risposte testuali e lo status del comando CLI.
 impl CommandResult {
@@ -68,6 +115,8 @@ impl CommandResult {
                 stdout,
                 stderr,
                 status: 0,
+                trace_error_projection: None,
+                trace_stdout_projection: None,
             },
             |result| TraceValue::data(u64::from(result.status)),
         )
@@ -79,34 +128,170 @@ impl CommandResult {
             || {
                 vec![TraceField::new(
                     "message",
-                    TraceValue::data(redact_secret_assignments(message.as_ref())),
+                    TraceValue::data(trace_cli_text(message.as_ref())),
                 )]
             },
             || Self {
                 stdout: String::new(),
                 stderr: format!("sanikey: errore: {}\n", message.as_ref()),
                 status: 2,
+                trace_error_projection: None,
+                trace_stdout_projection: None,
             },
             |result| TraceValue::data(u64::from(result.status)),
         )
     }
 
-    fn operation_error(message: impl AsRef<str>) -> Self {
+    fn operation_error(message: impl CommandOperationError) -> Self {
+        let text = message.message().to_owned();
+        let trace_error_projection = message.trace_projection();
         trace_cli_call(
             "cli::CommandResult::operation_error",
             || {
                 vec![TraceField::new(
                     "message",
-                    TraceValue::data(redact_secret_assignments(message.as_ref())),
+                    trace_error_projection.as_ref().map_or_else(
+                        || TraceValue::data(trace_cli_text(&text)),
+                        TraceValue::clone,
+                    ),
                 )]
             },
             || Self {
-                stdout: format!("ERRORE: {}\n", message.as_ref()),
+                stdout: format!("ERRORE: {text}\n"),
                 stderr: String::new(),
                 status: 1,
+                trace_error_projection: trace_error_projection.clone(),
+                trace_stdout_projection: None,
             },
-            |result| TraceValue::data(u64::from(result.status)),
+            |result| {
+                if result.trace_error_projection.is_none() {
+                    return TraceValue::data(u64::from(result.status));
+                }
+                let mut fields = vec![TraceField::new(
+                    "status",
+                    TraceValue::data(u64::from(result.status)),
+                )];
+                if let Some(projection) = &result.trace_error_projection {
+                    fields.push(TraceField::new("operation_error", projection.clone()));
+                }
+                TraceValue::record(&fields)
+            },
         )
+    }
+}
+
+/// Supplies a displayed error and, when available, its classified Trace projection.
+trait CommandOperationError {
+    fn message(&self) -> &str;
+
+    fn trace_projection(&self) -> Option<TraceValue> {
+        None
+    }
+}
+
+/// Preserves the classified projection of an owned operation error.
+impl CommandOperationError for OperationError {
+    fn message(&self) -> &str {
+        OperationError::message(self)
+    }
+
+    fn trace_projection(&self) -> Option<TraceValue> {
+        Some(self.trace_message_projection())
+    }
+}
+
+/// Preserves the classified projection of a borrowed operation error.
+impl CommandOperationError for &OperationError {
+    fn message(&self) -> &str {
+        OperationError::message(self)
+    }
+
+    fn trace_projection(&self) -> Option<TraceValue> {
+        Some(self.trace_message_projection())
+    }
+}
+
+/// Uses ordinary text when no classified projection is available.
+impl CommandOperationError for String {
+    fn message(&self) -> &str {
+        self
+    }
+}
+
+/// Uses borrowed text when no classified projection is available.
+impl CommandOperationError for &str {
+    fn message(&self) -> &str {
+        self
+    }
+}
+
+/// Uses a borrowed string when no classified projection is available.
+impl CommandOperationError for &String {
+    fn message(&self) -> &str {
+        self
+    }
+}
+
+fn command_result_trace(result: &CommandResult, args: &[String]) -> TraceValue {
+    let stdout = result.trace_stdout_projection.clone().unwrap_or_else(|| {
+        match &result.trace_error_projection {
+            Some(projection) => match safe_error_message_from_projection(projection) {
+                Ok(Some(message)) => {
+                    TraceValue::data(redact_cli_text(&format!("ERRORE: {message}\n"), args))
+                }
+                Ok(None) => TraceValue::Secret,
+                Err(()) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+            },
+            None => TraceValue::data(redact_cli_text(&result.stdout, args)),
+        }
+    });
+    let mut fields = vec![
+        TraceField::new("stdout", stdout),
+        TraceField::new(
+            "stderr",
+            TraceValue::data(redact_cli_text(&result.stderr, args)),
+        ),
+        TraceField::new("status", TraceValue::data(u64::from(result.status))),
+    ];
+    if let Some(projection) = &result.trace_error_projection {
+        fields.push(TraceField::new("operation_error", projection.clone()));
+    }
+    TraceValue::record(&fields)
+}
+
+fn safe_error_message_from_projection(projection: &TraceValue) -> Result<Option<String>, ()> {
+    match projection {
+        TraceValue::Secret => Ok(None),
+        TraceValue::Omitted(_) => Err(()),
+        TraceValue::Data(value) => {
+            if let Some(parts) = value["parts"].as_array() {
+                let mut message = String::new();
+                for part in parts {
+                    match part["kind"].as_str() {
+                        Some("secret_omitted") => message.push_str("[secret_omitted]"),
+                        Some("data") => {
+                            let value = &part["value"];
+                            let text =
+                                if value["format"] == "text_redacted_known_secret_assignments" {
+                                    value["value"].as_str()
+                                } else {
+                                    value.as_str()
+                                }
+                                .ok_or(())?;
+                            message.push_str(text);
+                        }
+                        _ => return Err(()),
+                    }
+                }
+                Ok(Some(message))
+            } else if value["format"] == "text_redacted_known_secret_assignments" {
+                Ok(Some(value["value"].as_str().ok_or(())?.to_owned()))
+            } else if let Some(text) = value.as_str() {
+                Ok(Some(text.to_owned()))
+            } else {
+                Err(())
+            }
+        }
     }
 }
 
@@ -240,20 +425,14 @@ fn execute_command(
 ) -> CommandResult {
     let trace = trace_current(Component::Cli, "cli::execute_command", || {
         vec![
-            TraceField::new(
-                "args",
-                TraceValue::data(
-                    args.iter()
-                        .map(|argument| redact_secret_assignments(argument))
-                        .collect::<Vec<_>>(),
-                ),
-            ),
+            TraceField::new("args", TraceValue::data(redact_cli_arguments(args))),
             TraceField::new(
                 "report_progress_notice",
                 TraceValue::Omitted(TraceOmission::UnsupportedType),
             ),
         ]
     });
+    let _redaction_context = trace.as_ref().map(|_| CliRedactionContext::enter(args));
     let result = match args {
         [] => CommandResult::success(format!("{HELP}{EXTRA_COMMAND_HELP}"), String::new()),
         [flag] if flag == "--help" || flag == "-h" => {
@@ -264,7 +443,7 @@ fn execute_command(
         }
         [command] if command == "info" => match project_info().outcome {
             OperationOutcome::Succeeded(output) => CommandResult::success(output, String::new()),
-            OperationOutcome::Failed(error) => CommandResult::operation_error(error.message()),
+            OperationOutcome::Failed(error) => CommandResult::operation_error(error),
             OperationOutcome::Cancelled => CommandResult::operation_error("operazione annullata"),
         },
         [command, ..] if command == "build-patient" && has_help_flag(&args[1..]) => {
@@ -324,17 +503,7 @@ fn execute_command(
         [command, ..] => CommandResult::usage_error(format!("comando non supportato: {command}")),
     };
     if let Some(trace) = trace {
-        let _ = trace.finish(TraceValue::record(&[
-            TraceField::new(
-                "stdout",
-                TraceValue::data(redact_secret_assignments(&result.stdout)),
-            ),
-            TraceField::new(
-                "stderr",
-                TraceValue::data(redact_secret_assignments(&result.stderr)),
-            ),
-            TraceField::new("status", TraceValue::data(u64::from(result.status))),
-        ]));
+        let _ = trace.finish(command_result_trace(&result, args));
     }
     result
 }
@@ -351,6 +520,68 @@ fn trace_cli_call<T>(
         let _ = trace.finish(result(&value));
     }
     value
+}
+
+/// Redacts recognized secret assignments and option values from CLI arguments.
+pub(crate) fn redact_cli_arguments(args: &[String]) -> Vec<String> {
+    let mut redacted = Vec::with_capacity(args.len());
+    let mut redact_next_value = false;
+    for argument in args {
+        if std::mem::take(&mut redact_next_value) {
+            redacted.push("[secret_omitted]".to_owned());
+            continue;
+        }
+        let probe = format!("{argument}=synthetic");
+        redact_next_value = !argument.contains(['=', ':'])
+            && argument.starts_with('-')
+            && redact_secret_assignments(&probe).contains("[secret_omitted]");
+        redacted.push(redact_secret_assignments(argument));
+    }
+    redacted
+}
+
+/// Redacts secrets identified by the CLI arguments from a textual result.
+pub(crate) fn redact_cli_text(text: &str, args: &[String]) -> String {
+    let mut redacted = redact_secret_assignments(text);
+    let mut index = 0;
+    while index < args.len() {
+        let argument = &args[index];
+        let probe = format!("{argument}=synthetic");
+        let is_secret_option = !argument.contains(['=', ':'])
+            && argument.starts_with('-')
+            && redact_secret_assignments(&probe).contains("[secret_omitted]");
+        let secret = if is_secret_option {
+            let value = args.get(index + 1).map(String::as_str);
+            index += 2;
+            value
+        } else {
+            index += 1;
+            secret_assignment_value(argument)
+        };
+        if let Some(secret) = secret.filter(|secret| !secret.is_empty()) {
+            redacted = redacted.replace(secret, "[secret_omitted]");
+        }
+    }
+    redacted
+}
+
+fn secret_assignment_value(argument: &str) -> Option<&str> {
+    let value = argument.char_indices().find_map(|(index, delimiter)| {
+        if !matches!(delimiter, '=' | ':') {
+            return None;
+        }
+        let probe = format!("{}=synthetic", &argument[..index]);
+        redact_secret_assignments(&probe)
+            .contains("[secret_omitted]")
+            .then_some(&argument[index + delimiter.len_utf8()..])
+    })?;
+    let value = value.trim();
+    match value.as_bytes().first().copied() {
+        Some(quote @ (b'\'' | b'"')) if value.as_bytes().last() == Some(&quote) => {
+            value.get(1..value.len() - 1)
+        }
+        _ => Some(value),
+    }
 }
 
 fn parse_log_arguments(args: &[String]) -> Result<(LogArguments, &[String]), String> {
@@ -449,19 +680,19 @@ fn execute_build_patient(
                 Some(path) => path,
                 None => match default_accounts_path(None) {
                     Ok(path) => path,
-                    Err(error) => return CommandResult::operation_error(error.message()),
+                    Err(error) => return CommandResult::operation_error(error),
                 },
             };
             let config = match load_accounts(&config_path) {
                 Ok(config) => config,
-                Err(error) => return CommandResult::operation_error(error.message()),
+                Err(error) => return CommandResult::operation_error(error),
             };
             let repo_root = match resolved_repo_root(build_args.repo_root.as_deref()) {
                 Ok(path) => path,
                 Err(error) => return CommandResult::operation_error(error),
             };
             if let Err(error) = validate_runtime_privacy(&config, repo_root) {
-                return CommandResult::operation_error(error.message());
+                return CommandResult::operation_error(error);
             }
             let Some(person) = config
                 .enabled_people()
@@ -480,7 +711,7 @@ fn execute_build_patient(
             }
             match build_patient(person, build_options(&build_args)) {
                 Ok(result) => CommandResult::success(format_build_result(&result), String::new()),
-                Err(error) => CommandResult::operation_error(error.message()),
+                Err(error) => CommandResult::operation_error(error),
             }
         },
         |result| TraceValue::data(u64::from(result.status)),
@@ -511,19 +742,19 @@ fn execute_build_all(
                 Some(path) => path,
                 None => match default_accounts_path(None) {
                     Ok(path) => path,
-                    Err(error) => return CommandResult::operation_error(error.message()),
+                    Err(error) => return CommandResult::operation_error(error),
                 },
             };
             let config = match load_accounts(&config_path) {
                 Ok(config) => config,
-                Err(error) => return CommandResult::operation_error(error.message()),
+                Err(error) => return CommandResult::operation_error(error),
             };
             let repo_root = match resolved_repo_root(build_args.repo_root.as_deref()) {
                 Ok(path) => path,
                 Err(error) => return CommandResult::operation_error(error),
             };
             if let Err(error) = validate_runtime_privacy(&config, repo_root) {
-                return CommandResult::operation_error(error.message());
+                return CommandResult::operation_error(error);
             }
             let enabled_people: Vec<_> = config
                 .enabled_people()
@@ -543,7 +774,7 @@ fn execute_build_all(
                         .concat(),
                     String::new(),
                 ),
-                Err(error) => CommandResult::operation_error(error.message()),
+                Err(error) => CommandResult::operation_error(error),
             }
         },
         |result| TraceValue::data(u64::from(result.status)),
@@ -556,21 +787,7 @@ fn parse_build_patient_args(
     trace_cli_call(
         "cli::parse_build_patient_args",
         || {
-            let mut redact_next_value = false;
-            let traced_args = args
-                .iter()
-                .map(|argument| {
-                    if std::mem::take(&mut redact_next_value) {
-                        return "[secret_omitted]".to_owned();
-                    }
-                    if argument.starts_with('-') && !argument.contains('=') {
-                        let probe = format!("{argument}=synthetic");
-                        redact_next_value =
-                            redact_secret_assignments(&probe).contains("[secret_omitted]");
-                    }
-                    redact_secret_assignments(argument)
-                })
-                .collect::<Vec<_>>();
+            let traced_args = redact_cli_arguments(args);
             vec![
                 TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
                 TraceField::new("args", TraceValue::data(traced_args)),
@@ -638,7 +855,7 @@ fn parse_build_patient_args(
             }
             Err(error) => TraceValue::record(&[
                 TraceField::new("state", TraceValue::data("error")),
-                TraceField::new("error", trace_text(error)),
+                TraceField::new("error", trace_text(&redact_cli_text(error, args))),
             ]),
         },
     )
@@ -648,21 +865,7 @@ fn parse_build_all_args(args: &[String]) -> Result<(Option<PathBuf>, BuildArgume
     trace_cli_call(
         "cli::parse_build_all_args",
         || {
-            let mut redact_next_value = false;
-            let traced_args = args
-                .iter()
-                .map(|argument| {
-                    if std::mem::take(&mut redact_next_value) {
-                        return "[secret_omitted]".to_owned();
-                    }
-                    if argument.starts_with('-') && !argument.contains('=') {
-                        let probe = format!("{argument}=synthetic");
-                        redact_next_value =
-                            redact_secret_assignments(&probe).contains("[secret_omitted]");
-                    }
-                    redact_secret_assignments(argument)
-                })
-                .collect::<Vec<_>>();
+            let traced_args = redact_cli_arguments(args);
             vec![
                 TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
                 TraceField::new("args", TraceValue::data(traced_args)),
@@ -721,7 +924,7 @@ fn parse_build_all_args(args: &[String]) -> Result<(Option<PathBuf>, BuildArgume
             }
             Err(error) => TraceValue::record(&[
                 TraceField::new("state", TraceValue::data("error")),
-                TraceField::new("error", trace_text(error)),
+                TraceField::new("error", trace_text(&redact_cli_text(error, args))),
             ]),
         },
     )
@@ -804,21 +1007,7 @@ fn next_value<'a>(args: &'a [String], index: &mut usize, option: &str) -> Result
     trace_cli_call(
         "cli::next_value",
         || {
-            let mut redact_next_value = false;
-            let traced_args = args
-                .iter()
-                .map(|argument| {
-                    if std::mem::take(&mut redact_next_value) {
-                        return "[secret_omitted]".to_owned();
-                    }
-                    if argument.starts_with('-') && !argument.contains('=') {
-                        let probe = format!("{argument}=synthetic");
-                        redact_next_value =
-                            redact_secret_assignments(&probe).contains("[secret_omitted]");
-                    }
-                    redact_secret_assignments(argument)
-                })
-                .collect::<Vec<_>>();
+            let traced_args = redact_cli_arguments(args);
             vec![
                 TraceField::new("option", TraceValue::data(option)),
                 TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
@@ -838,7 +1027,7 @@ fn next_value<'a>(args: &'a [String], index: &mut usize, option: &str) -> Result
             Err(error) => TraceValue::record(&[
                 TraceField::new("state", TraceValue::data("error")),
                 TraceField::new("success", TraceValue::data(false)),
-                TraceField::new("error", trace_text(error)),
+                TraceField::new("error", trace_text(&redact_cli_text(error, args))),
             ]),
         },
     )
@@ -1100,7 +1289,16 @@ fn relative_text(value: &str) -> String {
 }
 
 fn trace_text(value: &str) -> TraceValue {
-    TraceValue::data(redact_secret_assignments(value))
+    TraceValue::data(trace_cli_text(value))
+}
+
+fn trace_cli_text(value: &str) -> String {
+    CLI_REDACTION_ARGS.with(|current| {
+        current.borrow().as_deref().map_or_else(
+            || redact_secret_assignments(value),
+            |args| redact_cli_text(value, args),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -1314,6 +1512,143 @@ mod tests {
                 log.contains(&format!("\"function\":\"{function}\"")),
                 "{function}"
             );
+        }
+    }
+
+    #[test]
+    fn build_cli_log_levels_preserve_database_and_redact_synthetic_credentials() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("synthetic-person", true)]);
+        let source_path = temp
+            .0
+            .join("patients/synthetic-person/documents/report.txt");
+        let assignment_secret = "CLI-BUILD-ASSIGNMENT-SECRET-SYNTHETIC";
+        let url_username = "cli-build-user-synthetic";
+        let url_password = "CLI-BUILD-URL-CREDENTIAL-SYNTHETIC";
+        fs::write(
+            &source_path,
+            format!(
+                "api_key={assignment_secret}\nhttps://{url_username}:{url_password}@example.invalid/report\n"
+            ),
+        )
+        .expect("sorgente sintetica con marker privati");
+
+        let database_path = temp
+            .0
+            .join("generated/synthetic-person/database/medical_archive.db");
+        let log_root = temp.0.join("logs");
+        fs::create_dir_all(&log_root).expect("directory log sintetica");
+
+        let mut baseline_database = None;
+        for (name, level) in [
+            ("off", None),
+            ("events", Some("events")),
+            ("diagnostic", Some("diagnostic")),
+            ("trace", Some("trace")),
+        ] {
+            let log_directory = log_root.join(name);
+            let mut command = Vec::new();
+            if let Some(level) = level {
+                command.extend(args(&[
+                    "--log-level",
+                    level,
+                    "--log-dir",
+                    log_directory.to_str().expect("log directory UTF-8"),
+                ]));
+                if matches!(level, "diagnostic" | "trace") {
+                    command.push("--confirm-sensitive-logging".to_owned());
+                }
+            }
+            command.extend(args(&[
+                "build-patient",
+                "synthetic-person",
+                "--config",
+                config_path.to_str().expect("config UTF-8"),
+                "--mode",
+                "full",
+                "--no-progress",
+            ]));
+
+            let result = execute(&command);
+            assert_eq!(result.status, 0, "livello {name}: {}", result.stderr);
+            assert!(
+                result.stdout.contains("paziente=synthetic-person stato=ok"),
+                "livello {name}: {}",
+                result.stdout
+            );
+            let database = fs::read(&database_path).expect("database build sintetica");
+            assert!(!database.is_empty(), "database vuoto al livello {name}");
+            if let Some(expected) = &baseline_database {
+                assert_eq!(
+                    &database, expected,
+                    "il database cambia al livello di log {name}"
+                );
+            } else {
+                baseline_database = Some(database);
+            }
+
+            if level.is_some() {
+                let log = read_log(&log_directory);
+                for marker in [assignment_secret, url_username, url_password] {
+                    assert!(
+                        !log.contains(marker),
+                        "marker {marker:?} presente nel log {name}"
+                    );
+                }
+                for record in log.lines() {
+                    let value: Value =
+                        serde_json::from_str(record).expect("record di log JSON valido");
+                    assert_json_has_no_secret_markers(
+                        &value,
+                        &[assignment_secret, url_username, url_password],
+                        name,
+                    );
+                }
+            }
+        }
+    }
+
+    fn assert_json_has_no_secret_markers(value: &Value, markers: &[&str], level: &str) {
+        match value {
+            Value::String(text) => {
+                for marker in markers {
+                    assert!(
+                        !text.contains(marker),
+                        "marker {marker:?} presente in stringa JSON al livello {level}"
+                    );
+                }
+            }
+            Value::Array(values) => {
+                let bytes = values
+                    .iter()
+                    .map(Value::as_u64)
+                    .collect::<Option<Vec<_>>>()
+                    .and_then(|numbers| {
+                        numbers
+                            .into_iter()
+                            .map(u8::try_from)
+                            .collect::<Result<Vec<_>, _>>()
+                            .ok()
+                    });
+                if let Some(bytes) = bytes {
+                    let decoded = String::from_utf8_lossy(&bytes);
+                    for marker in markers {
+                        assert!(
+                            !decoded.contains(marker),
+                            "marker {marker:?} presente in array JSON di byte al livello {level}"
+                        );
+                    }
+                }
+                for item in values {
+                    assert_json_has_no_secret_markers(item, markers, level);
+                }
+            }
+            Value::Object(fields) => {
+                for item in fields.values() {
+                    assert_json_has_no_secret_markers(item, markers, level);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
         }
     }
 
@@ -1539,6 +1874,361 @@ mod tests {
             call_ids.len(),
             "call_id distinti per wrapper e parser"
         );
+    }
+
+    #[test]
+    fn trace_command_boundaries_capture_arguments_results_and_parent() {
+        let temp = TestDirectory::new();
+        let (session, path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione sintetica");
+        let arguments = args(&["scan-documents", "--help"]);
+        let result = session.scoped(|| super::execute_command(&arguments, &mut |_| {}));
+        assert_eq!(result.status, 0);
+        session.finish(Component::Cli).expect("chiusura");
+        let records: Vec<Value> = fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "cli::commands::execute_scan_documents"
+            })
+            .unwrap();
+        assert_eq!(entry["arguments"][0]["content"]["value"], json!(["--help"]));
+        assert!(entry["parent_call_id"].is_number());
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+            })
+            .unwrap();
+        assert!(exit["duration_ms"].is_number());
+        assert!(exit["result"].to_string().contains("scan-documents"));
+    }
+
+    #[test]
+    fn cli_argument_redactor_handles_pairs_assignments_and_echoed_errors() {
+        let arguments = args(&[
+            "--api-key",
+            "PAIR-SECRET-SYNTHETIC",
+            "--mode=api_key=EQUAL-SECRET-SYNTHETIC",
+            "--patient",
+            "visible-person",
+        ]);
+        assert_eq!(
+            super::redact_cli_arguments(&arguments),
+            [
+                "--api-key",
+                "[secret_omitted]",
+                "--mode=api_key=[secret_omitted]",
+                "--patient",
+                "visible-person",
+            ]
+        );
+        let error = "errore: PAIR-SECRET-SYNTHETIC; EQUAL-SECRET-SYNTHETIC; visible-person";
+        let redacted = super::redact_cli_text(error, &arguments);
+        assert!(!redacted.contains("PAIR-SECRET-SYNTHETIC"));
+        assert!(!redacted.contains("EQUAL-SECRET-SYNTHETIC"));
+        assert!(redacted.contains("visible-person"));
+        assert_eq!(
+            super::redact_cli_text("errore: abc=def", &args(&["--api-key=abc=def"])),
+            "errore: [secret_omitted]"
+        );
+    }
+
+    #[test]
+    fn traced_error_echo_redacts_secret_value_from_active_cli_arguments() {
+        let temp = TestDirectory::new();
+        let secret = "ERROR-ECHO-SECRET-SYNTHETIC";
+        let arguments = args(&["--api-key", secret]);
+        let (session, path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let result = session.scoped(|| {
+            let _redaction_context = super::CliRedactionContext::enter(&arguments);
+            CommandResult::usage_error(format!("opzione rifiutata: {secret}"))
+        });
+        assert!(result.stderr.contains(secret));
+        session.finish(Component::Cli).expect("chiusura sessione");
+        let log = fs::read_to_string(path).expect("log sintetico leggibile");
+        assert!(!log.contains(secret));
+        assert!(log.contains("secret_omitted"));
+    }
+
+    #[test]
+    fn trace_help_and_error_redact_separate_secret_values_without_events_markers() {
+        let trace_dir = TestDirectory::new();
+        let secret_help = "HELP-SECRET-SYNTHETIC";
+        let help_result = execute(&args(&[
+            "--log-level=trace",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            trace_dir.0.to_str().unwrap(),
+            "scan-documents",
+            "--help",
+            "--api-key",
+            secret_help,
+        ]));
+        assert_eq!(help_result.status, 0);
+        let help_log = read_log(&trace_dir.0);
+        assert!(!help_log.contains(secret_help));
+        assert!(help_log.contains("secret_omitted"));
+
+        let error_dir = TestDirectory::new();
+        let secret_error = "ERROR-SECRET-SYNTHETIC";
+        let error_result = execute(&args(&[
+            "--log-level=trace",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            error_dir.0.to_str().unwrap(),
+            "build-patient",
+            "--api-key",
+            secret_error,
+        ]));
+        assert_eq!(error_result.status, 2);
+        let error_log = read_log(&error_dir.0);
+        assert!(!error_log.contains(secret_error));
+        assert!(error_log.contains("secret_omitted"));
+
+        let events_dir = TestDirectory::new();
+        let secret_events = "EVENTS-SECRET-SYNTHETIC";
+        let events_result = execute(&args(&[
+            "--log-level=events",
+            "--log-dir",
+            events_dir.0.to_str().unwrap(),
+            "scan-documents",
+            "--help",
+            "--api-key",
+            secret_events,
+        ]));
+        assert_eq!(events_result.status, 0);
+        let events_log = read_log(&events_dir.0);
+        assert!(!events_log.contains(secret_events));
+        assert!(!events_log.contains("secret_omitted"));
+
+        let diagnostic_dir = TestDirectory::new();
+        let secret_diagnostic = "DIAGNOSTIC-SECRET-SYNTHETIC";
+        let diagnostic_result = execute(&args(&[
+            "--log-level=diagnostic",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            diagnostic_dir.0.to_str().unwrap(),
+            "scan-documents",
+            "--help",
+            "--api-key",
+            secret_diagnostic,
+        ]));
+        assert_eq!(diagnostic_result.status, 0);
+        let diagnostic_log = read_log(&diagnostic_dir.0);
+        assert!(!diagnostic_log.contains(secret_diagnostic));
+        assert!(!diagnostic_log.contains("secret_omitted"));
+    }
+
+    #[test]
+    fn trace_redacts_url_userinfo_across_cli_and_core_config_boundaries() {
+        let directory = TestDirectory::new();
+        let credential = "URL-CLI-CORE-SECRET-SYNTHETIC";
+        let result = execute(&args(&[
+            "--log-level=trace",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            directory.0.to_str().unwrap(),
+            "validate-config",
+            &format!("https://synthetic-user:{credential}@example.invalid/config.toml"),
+        ]));
+        assert_ne!(result.status, 0);
+        let log = read_log(&directory.0);
+        assert!(!log.contains(credential));
+        assert!(log.contains("secret_omitted"));
+        assert!(log.contains("config::load_accounts"));
+        assert!(log.contains("cli::commands::execute_validate_config"));
+    }
+
+    #[test]
+    fn trace_command_help_boundaries_redact_secrets_across_flows() {
+        let temp = TestDirectory::new();
+        let (session, path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione sintetica");
+        let commands = [
+            ("extract-text", "execute_extract_text"),
+            ("discover-parameters", "execute_discover_parameters"),
+            ("build-parameter-slices", "execute_build_parameter_slices"),
+            ("build-database", "execute_build_database"),
+            ("generate-exports", "execute_generate_exports"),
+            ("validate-config", "execute_validate_config"),
+            ("list-patients", "execute_list_patients"),
+            ("scan-documents", "execute_scan_documents"),
+            ("document-integrity", "execute_document_integrity"),
+            ("import-observations", "execute_import_observations"),
+            ("process-dicom", "execute_process_dicom"),
+            (
+                "resolve-medication-leaflets",
+                "execute_resolve_medication_leaflets",
+            ),
+            ("build-web", "execute_build_web"),
+            ("export-usb", "execute_export_usb"),
+            ("validate-usb", "execute_validate_usb"),
+        ];
+        let mut results = Vec::new();
+        for (command, function) in commands {
+            let arguments = args(&[command, "--help", "api_key=SECRET-SYNTHETIC-CLI"]);
+            let result = session.scoped(|| super::execute_command(&arguments, &mut |_| {}));
+            results.push((function, result));
+        }
+        for arguments in [
+            args(&[
+                "discover-parameters",
+                "--config",
+                "/missing-synthetic-config",
+            ]),
+            args(&[
+                "resolve-medication-leaflets",
+                "-c",
+                "/missing-synthetic-config",
+                "patient",
+            ]),
+            args(&["update-archive", "-c", "/missing-synthetic-config"]),
+            args(&["deploy-usb", "--help"]),
+        ] {
+            session.scoped(|| super::execute_command(&arguments, &mut |_| {}));
+        }
+        session.finish(Component::Cli).expect("chiusura");
+        let log = fs::read_to_string(path).unwrap();
+        assert!(!log.contains("SECRET-SYNTHETIC-CLI"));
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for (function, result) in results {
+            let name = format!("cli::commands::{function}");
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == name)
+                .unwrap_or_else(|| panic!("span mancante: {name}"));
+            assert!(entry["arguments"].to_string().contains("secret_omitted"));
+            assert_eq!(entry["arguments"][0]["content"]["value"][0], "--help");
+            assert!(entry["parent_call_id"].is_number());
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                })
+                .expect("uscita correlata");
+            assert!(exit["duration_ms"].is_number());
+            assert_eq!(exit["outcome"], "returned");
+            assert_eq!(
+                exit["result"],
+                json!({"kind":"data", "value":[
+                    {"name":"stdout", "content":{"kind":"data", "value":result.stdout}},
+                    {"name":"stderr", "content":{"kind":"data", "value":result.stderr}},
+                    {"name":"status", "content":{"kind":"data", "value":result.status}},
+                ]})
+            );
+        }
+        for function in [
+            "execute_parameter_command",
+            "execute_resolve_medication_leaflets_with_aifa",
+            "execute_update_archive",
+            "execute_deploy_usb",
+        ] {
+            let name = format!("cli::commands::{function}");
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == name)
+                .unwrap_or_else(|| panic!("span mancante: {name}"));
+            assert!(
+                records
+                    .iter()
+                    .any(|record| record["type"] == "function_exit"
+                        && record["call_id"] == entry["call_id"])
+            );
+        }
+        let (events, events_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Events)
+                .expect("sessione eventi sintetica");
+        let private_args = args(&["scan-documents", "PRIVATE-SYNTHETIC-PATH"]);
+        events.scoped(|| super::execute_command(&private_args, &mut |_| {}));
+        events.finish(Component::Cli).expect("chiusura eventi");
+        let events_log = fs::read_to_string(events_path).unwrap();
+        assert!(!events_log.contains("PRIVATE-SYNTHETIC-PATH"));
+        assert!(!events_log.contains("cli::commands::execute_scan_documents"));
+    }
+
+    #[test]
+    fn trace_usb_path_safety_decisions_are_correlated_and_redact_secret_paths() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true)]);
+        let protected = temp.0.join("patients/patient-a/documents");
+        let secret_target = protected.join("api_key=SECRET-SYNTHETIC-USB");
+        let target = secret_target.to_string_lossy().into_owned();
+        let arguments = args(&[
+            "export-usb",
+            "--config",
+            config_path.to_str().expect("config UTF-8"),
+            &target,
+        ]);
+
+        let (session, path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace USB sintetica");
+        let result = session.scoped(|| super::execute_command(&arguments, &mut |_| {}));
+        let secret_option_arguments =
+            args(&["export-usb", "--api-key", "SECRET-SYNTHETIC-USB-OPTION"]);
+        let invalid =
+            session.scoped(|| super::execute_command(&secret_option_arguments, &mut |_| {}));
+        session.finish(Component::Cli).expect("chiusura trace USB");
+        assert_eq!(result.status, 1);
+        assert!(result.stdout.contains("sovrapposta a un percorso protetto"));
+        assert_eq!(invalid.status, 2);
+
+        let log = fs::read_to_string(path).expect("log Trace USB");
+        assert!(!log.contains("SECRET-SYNTHETIC-USB"));
+        assert!(!log.contains("SECRET-SYNTHETIC-USB-OPTION"));
+        assert!(log.contains("secret_omitted"));
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+            .collect();
+        for function in [
+            "cli::commands::parse_usb_target_arguments",
+            "cli::commands::validate_usb_output_paths",
+            "cli::commands::paths_overlap",
+            "cli::commands::normalized_absolute_path",
+        ] {
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .unwrap_or_else(|| panic!("span mancante: {function}"));
+            assert!(entry["parent_call_id"].is_number(), "{function}");
+            assert!(
+                records.iter().any(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                }),
+                "uscita correlata assente: {function}"
+            );
+        }
+        let overlap_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "cli::commands::validate_usb_output_paths"
+            })
+            .expect("risultato validazione USB");
+        assert!(overlap_exit["result"].to_string().contains("sovrapposta"));
+
+        let (events, events_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Events)
+                .expect("sessione Eventi USB sintetica");
+        events.scoped(|| super::execute_command(&arguments, &mut |_| {}));
+        events.finish(Component::Cli).expect("chiusura Eventi USB");
+        let events_log = fs::read_to_string(events_path).expect("log Eventi USB");
+        assert!(!events_log.contains("SECRET-SYNTHETIC-USB"));
+        assert!(!events_log.contains("cli::commands::validate_usb_output_paths"));
     }
 
     #[test]
@@ -2933,16 +3623,42 @@ mod tests {
             );
             let config_path = PathBuf::from(std::env::var_os(ROOT).expect("root test PTY"))
                 .join("config/accounts.toml");
-            let result = commands::execute_resolve_medication_leaflets_with_aifa(
-                &args(&[
-                    "--config",
-                    config_path.to_str().expect("config UTF-8"),
-                    "patient-a",
-                ]),
-                synthetic_search,
-                |_| Vec::new(),
-            );
+            let trace_directory = config_path
+                .parent()
+                .expect("directory config")
+                .join("trace");
+            let (session, trace_path) = Session::create_in_directory_with_level(
+                &trace_directory,
+                Component::Cli,
+                Level::Trace,
+            )
+            .expect("sessione Trace sintetica");
+            let result = session.scoped(|| {
+                commands::execute_resolve_medication_leaflets_with_aifa(
+                    &args(&[
+                        "--config",
+                        config_path.to_str().expect("config UTF-8"),
+                        "patient-a",
+                    ]),
+                    synthetic_search,
+                    |_| Vec::new(),
+                )
+            });
+            session.finish(Component::Cli).expect("chiusura trace");
             assert_eq!(result.status, 0, "{}{}", result.stdout, result.stderr);
+            let trace_log = fs::read_to_string(trace_path).expect("log Trace AIFA");
+            if mode == "pipe" {
+                assert!(!trace_log.contains("cli::commands::interactive_aifa_review"));
+            } else {
+                assert!(trace_log.contains("cli::commands::interactive_aifa_review"));
+                assert!(trace_log.contains("displayed_text"));
+                assert!(trace_log.contains("cli::commands::parse_aifa_review_input"));
+            }
+            assert!(!trace_log.contains("SECRET-SYNTHETIC-AIFA"));
+            if mode == "manual" {
+                assert!(trace_log.contains("cli::commands::read_aifa_manual_search_query"));
+                assert!(trace_log.contains("secret_omitted"));
+            }
             if mode == "pipe" {
                 assert!(result.stdout.contains("candidati=2"));
                 assert!(
@@ -2954,7 +3670,7 @@ mod tests {
                         .join("patients/patient-a/metadata/medication_leaflets.toml")
                         .exists()
                 );
-            } else if mode == "exit" {
+            } else if mode == "exit" || mode == "manual" {
                 assert!(result.stdout.contains("operazione interrotta"));
                 assert!(
                     !config_path
@@ -3024,7 +3740,11 @@ mod tests {
         assert!(!non_tty_metadata.join("medication_leaflets.toml").exists());
 
         #[cfg(target_os = "linux")]
-        for (mode, input) in [("select", "2\n"), ("exit", "q\n")] {
+        for (mode, input) in [
+            ("select", "2\n"),
+            ("exit", "q\n"),
+            ("manual", "s\napi_key=SECRET-SYNTHETIC-AIFA\nq\n"),
+        ] {
             let temp = TestDirectory::new();
             write_config(&temp.0, &[("patient-a", true)]);
             let metadata = temp.0.join("patients/patient-a/metadata");
@@ -3182,6 +3902,163 @@ mod tests {
         assert!(result.stdout.contains("paziente=patient-a serie=1 punti=1"));
         assert!(metadata.join("observations/imported/series.toml").is_file());
         assert!(metadata.join("observations/imported/points.toml").is_file());
+    }
+
+    #[test]
+    fn trace_import_observation_error_keeps_classification_through_cli_results() {
+        let temp = TestDirectory::new();
+        let config_path = write_config(&temp.0, &[("patient-a", true), ("patient-b", true)]);
+        let metadata = temp.0.join("patients/patient-a/metadata");
+        let documents = temp.0.join("patients/patient-a/documents");
+        fs::create_dir_all(&metadata).expect("directory metadati sintetici");
+        let secret = "synthetic-invalid-api-token-cli-5831";
+        let ordinary = "nota privata ordinaria CLI 2746";
+        fs::write(
+            metadata.join("observation_imports.toml"),
+            "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='api_key'\nnote='Nota'\n",
+        )
+        .expect("manifest import sintetico");
+        fs::write(
+            documents.join("input.csv"),
+            format!("Data,api_key,Nota\n2026-01-02,{secret},{ordinary}\n"),
+        )
+        .expect("CSV import sintetico");
+        let log_directory = temp.0.join("logs");
+
+        let result = execute(&args(&[
+            "--log-level=trace",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            log_directory.to_str().expect("log path UTF-8"),
+            "import-observations",
+            "--config",
+            config_path.to_str().expect("config path UTF-8"),
+            "patient-a",
+        ]));
+
+        assert_eq!(result.status, 1);
+        assert_eq!(
+            result.stdout,
+            format!("ERRORE: valore numerico osservazione non valido: {secret}\n")
+        );
+        assert!(result.stderr.contains("log sessione:"));
+        let log = read_log(&log_directory);
+        assert!(!log.contains(secret));
+        assert!(log.contains(ordinary));
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON Trace"))
+            .collect();
+        for function in [
+            "cli::CommandResult::operation_error",
+            "cli::commands::execute_import_observations",
+            "cli::execute_command",
+        ] {
+            let exit = records
+                .iter()
+                .find(|record| record["type"] == "function_exit" && record["function"] == function)
+                .unwrap_or_else(|| panic!("uscita Trace mancante: {function}"));
+            let result_fields = exit["result"]["value"]
+                .as_array()
+                .expect("result CLI strutturato");
+            let operation_error = result_fields
+                .iter()
+                .find(|field| field["name"] == "operation_error")
+                .expect("sidecar errore operation");
+            assert!(
+                operation_error["content"]
+                    .to_string()
+                    .contains("secret_omitted")
+            );
+            assert!(
+                operation_error["content"]
+                    .to_string()
+                    .contains("valore numerico")
+            );
+            if function != "cli::CommandResult::operation_error" {
+                let stdout = result_fields
+                    .iter()
+                    .find(|field| field["name"] == "stdout")
+                    .expect("stdout finale");
+                assert_eq!(stdout["content"]["kind"], "data");
+                assert_eq!(
+                    stdout["content"]["value"],
+                    "ERRORE: valore numerico osservazione non valido: [secret_omitted]\n"
+                );
+            }
+        }
+
+        let ordinary_metadata = temp.0.join("patients/patient-b/metadata");
+        let ordinary_documents = temp.0.join("patients/patient-b/documents");
+        fs::create_dir_all(&ordinary_metadata).expect("directory metadati ordinari");
+        fs::write(
+            ordinary_metadata.join("observation_imports.toml"),
+            "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Valore'\nnote='Nota'\n",
+        )
+        .expect("manifest import ordinario");
+        let ordinary_value = "not-a-number-ordinary-CLI";
+        fs::write(
+            ordinary_documents.join("input.csv"),
+            format!("Data,Valore,Nota\n2026-01-02,{ordinary_value},nota ordinaria 2746\n"),
+        )
+        .expect("CSV import ordinario");
+        let ordinary_baseline = execute(&args(&[
+            "import-observations",
+            "--config",
+            config_path.to_str().expect("config path UTF-8"),
+            "patient-b",
+        ]));
+        let ordinary_log_directory = temp.0.join("ordinary-logs");
+        let ordinary_result = execute(&args(&[
+            "--log-level=trace",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            ordinary_log_directory.to_str().expect("log path UTF-8"),
+            "import-observations",
+            "--config",
+            config_path.to_str().expect("config path UTF-8"),
+            "patient-b",
+        ]));
+        assert_eq!(ordinary_result.status, ordinary_baseline.status);
+        assert_eq!(ordinary_result.stdout, ordinary_baseline.stdout);
+        assert_eq!(ordinary_baseline.status, 1);
+        assert!(ordinary_result.stdout.contains(ordinary_value));
+        let ordinary_log = read_log(&ordinary_log_directory);
+        assert!(ordinary_log.contains(ordinary_value));
+        let ordinary_records: Vec<Value> = ordinary_log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON Trace ordinario"))
+            .collect();
+        let ordinary_exit = ordinary_records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit" && record["function"] == "cli::execute_command"
+            })
+            .expect("uscita comando CLI ordinario");
+        let ordinary_fields = ordinary_exit["result"]["value"]
+            .as_array()
+            .expect("result CLI ordinario");
+        let ordinary_error = ordinary_fields
+            .iter()
+            .find(|field| field["name"] == "operation_error")
+            .expect("sidecar errore ordinario");
+        assert_eq!(ordinary_error["content"]["kind"], "data");
+        assert!(
+            ordinary_error["content"]
+                .to_string()
+                .contains(ordinary_value)
+        );
+        let ordinary_stdout = ordinary_fields
+            .iter()
+            .find(|field| field["name"] == "stdout")
+            .expect("stdout ordinario");
+        assert_eq!(ordinary_stdout["content"]["kind"], "data");
+        assert!(
+            ordinary_stdout["content"]["value"]
+                .as_str()
+                .expect("testo stdout ordinario")
+                .contains(ordinary_value)
+        );
     }
 
     #[test]
@@ -3681,6 +4558,44 @@ mod tests {
         assert_eq!(all.status, 1);
         assert!(all.stdout.contains("contenuto versionato del repository"));
         assert!(!temp.0.join("generated/patient-a").exists());
+    }
+
+    #[test]
+    fn privacy_error_keeps_safe_context_and_omits_secret_through_cli_trace() {
+        use sanikey_core::logging::{Component, Level, Session};
+        let temp = TestDirectory::new();
+        let root = temp.0.join("repository");
+        let source = root.join("src/password=SYNTHETIC-CLI-PRIVACY-SECRET");
+        fs::create_dir_all(&source).expect("sorgente sintetica");
+        let config = temp.0.join("accounts.toml");
+        fs::write(&config, format!(
+            "[global]\nconfig_version = 1\n\n[[person]]\nid = \"patient-a\"\ndisplay_name = \"Persona A\"\nsource_documents = \"{}\"\nmetadata_directory = \"{}\"\nlocal_build = \"{}\"\nusb_uuid = \"SYNTHETIC-UUID\"\n",
+            source.display(), temp.0.join("metadata").display(), temp.0.join("generated").display()
+        )).expect("configurazione sintetica");
+        let (session, log_path) = Session::create_in_directory_with_level(
+            &temp.0.join("logs"),
+            Component::Cli,
+            Level::Trace,
+        )
+        .expect("sessione sintetica");
+        let result = session.scoped(|| {
+            execute(&args(&[
+                "build-patient",
+                "patient-a",
+                "--config",
+                config.to_str().unwrap(),
+                "--repo-root",
+                root.to_str().unwrap(),
+                "-q",
+            ]))
+        });
+        assert_eq!(result.status, 1);
+        assert!(result.stdout.contains("SYNTHETIC-CLI-PRIVACY-SECRET"));
+        session.finish(Component::Cli).expect("chiusura sessione");
+        let log = fs::read_to_string(log_path).expect("log sintetico");
+        assert!(!log.contains("SYNTHETIC-CLI-PRIVACY-SECRET"));
+        assert!(log.contains("contenuto versionato del repository"));
+        assert!(log.contains("secret_omitted"));
     }
 
     #[test]

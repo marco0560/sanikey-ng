@@ -1,9 +1,10 @@
 //! Presentation text and its classification for diagnostic capture.
 
 use sanikey_core::logging::{
-    Component, DisplayControl, Session, TraceField, TraceValue, redact_secret_assignments,
-    trace_current, trace_sensitive_text,
+    Component, DisplayControl, Session, TraceField, TraceOmission, TraceValue,
+    redact_secret_assignments, trace_current, trace_sensitive_text,
 };
+use serde_json::Value;
 
 /// Classification supplied by the producer of displayed text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,12 +18,15 @@ pub(crate) enum Classification {
     /// A value known to be a credential or other secret.
     #[allow(dead_code)] // Reserved for explicitly identified secret controls.
     Secret,
+    /// A message paired with an explicit safe Trace projection.
+    Projection,
 }
 
 /// Text shown to the operator with its capture classification.
 pub(crate) struct PresentedText<'a> {
     text: &'a str,
     classification: Classification,
+    trace_projection: Option<Value>,
 }
 
 /// Separates the displayed text from its classified log representation.
@@ -41,6 +45,7 @@ impl<'a> PresentedText<'a> {
         let value = Self {
             text,
             classification,
+            trace_projection: None,
         };
         if let Some(trace) = trace {
             let _ = trace.finish(TraceValue::record(&[
@@ -48,6 +53,32 @@ impl<'a> PresentedText<'a> {
                     "classification",
                     TraceValue::data(value.classification.name()),
                 ),
+                TraceField::new("text", value.trace_text()),
+            ]));
+        }
+        value
+    }
+
+    /// Keeps display text intact while using a previously classified Trace projection.
+    pub(crate) fn with_trace_projection(text: &'a str, projection: &TraceValue) -> Self {
+        let value = Self {
+            text,
+            classification: Classification::Projection,
+            trace_projection: Some(projection.to_json()),
+        };
+        let trace = trace_current(
+            Component::Desktop,
+            "desktop::presentation::PresentedText::with_trace_projection",
+            || {
+                vec![
+                    TraceField::new("classification", TraceValue::data("projection")),
+                    TraceField::new("text", value.trace_text()),
+                ]
+            },
+        );
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::record(&[
+                TraceField::new("classification", TraceValue::data("projection")),
                 TraceField::new("text", value.trace_text()),
             ]));
         }
@@ -97,20 +128,34 @@ impl<'a> PresentedText<'a> {
                 ]
             },
         );
-        let value = match self.classification {
-            Classification::Public | Classification::Private | Classification::Unclassified => {
-                Some(redact_secret_assignments(self.text))
+        let value = if let Some(projection) = &self.trace_projection {
+            diagnostic_projection_text(projection)
+        } else {
+            match self.classification {
+                Classification::Public | Classification::Private | Classification::Unclassified => {
+                    Some(redact_secret_assignments(self.text))
+                }
+                Classification::Secret => None,
+                Classification::Projection => None,
             }
-            Classification::Secret => None,
         };
         if let Some(trace) = trace {
             let result = value
                 .as_deref()
                 .map(trace_sensitive_text)
-                .unwrap_or(TraceValue::Secret);
+                .unwrap_or_else(|| {
+                    if self.trace_projection.is_some() {
+                        TraceValue::Omitted(TraceOmission::UnsupportedType)
+                    } else {
+                        TraceValue::Secret
+                    }
+                });
             let _ = trace.finish(TraceValue::record(&[
                 TraceField::new("text", result),
-                TraceField::new("secret_omitted", TraceValue::data(value.is_none())),
+                TraceField::new(
+                    "secret_omitted",
+                    TraceValue::data(value.is_none() && self.trace_projection.is_none()),
+                ),
             ]));
         }
         value
@@ -140,12 +185,15 @@ impl<'a> PresentedText<'a> {
             },
         );
         let diagnostic = self.diagnostic();
-        if let Some(session) = session
-            && session
-                .record_displayed_text(control, diagnostic.as_deref())
-                .is_err()
-        {
-            *failed = true;
+        if let Some(session) = session {
+            let result = if self.trace_projection.is_some() && diagnostic.is_none() {
+                session.record_displayed_text_unsupported(control)
+            } else {
+                session.record_displayed_text(control, diagnostic.as_deref())
+            };
+            if result.is_err() {
+                *failed = true;
+            }
         }
         let displayed = self.displayed();
         if let Some(trace) = trace {
@@ -153,9 +201,16 @@ impl<'a> PresentedText<'a> {
                 TraceField::new("displayed_text", self.trace_text()),
                 TraceField::new(
                     "diagnostic_text",
-                    diagnostic
-                        .as_deref()
-                        .map_or_else(|| TraceValue::Secret, trace_sensitive_text),
+                    diagnostic.as_deref().map_or_else(
+                        || {
+                            if self.trace_projection.is_some() {
+                                TraceValue::Omitted(TraceOmission::UnsupportedType)
+                            } else {
+                                TraceValue::Secret
+                            }
+                        },
+                        trace_sensitive_text,
+                    ),
                 ),
                 TraceField::new("capture_failed", TraceValue::data(*failed)),
             ]));
@@ -164,13 +219,53 @@ impl<'a> PresentedText<'a> {
     }
 
     fn trace_text(&self) -> TraceValue {
-        trace_classified_text(self.text, self.classification)
+        self.trace_projection.as_ref().map_or_else(
+            || trace_classified_text(self.text, self.classification),
+            classified_projection,
+        )
+    }
+}
+
+/// Restores supported classifications without treating an unknown value as secret.
+pub(crate) fn classified_projection(value: &Value) -> TraceValue {
+    match value["kind"].as_str() {
+        Some("data") => TraceValue::Data(value["value"].clone()),
+        Some("secret_omitted") => TraceValue::Secret,
+        Some("omitted") => TraceValue::Omitted(match value["reason"].as_str() {
+            Some("generated_code") => TraceOmission::GeneratedCode,
+            Some("external_component") => TraceOmission::ExternalComponent,
+            _ => TraceOmission::UnsupportedType,
+        }),
+        _ => TraceValue::Omitted(TraceOmission::UnsupportedType),
+    }
+}
+
+/// Reconstructs only known text projections, retaining classified omissions.
+fn diagnostic_projection_text(projection: &Value) -> Option<String> {
+    match projection["kind"].as_str()? {
+        "secret_omitted" => Some("[secret_omitted]".to_owned()),
+        "data" => {
+            let value = &projection["value"];
+            if let Some(parts) = value["parts"].as_array() {
+                let mut text = String::new();
+                for part in parts {
+                    text.push_str(&diagnostic_projection_text(part)?);
+                }
+                Some(text)
+            } else if value["format"] == "text_redacted_known_secret_assignments" {
+                Some(value["value"].as_str()?.to_owned())
+            } else {
+                Some(value.as_str()?.to_owned())
+            }
+        }
+        _ => None,
     }
 }
 
 fn trace_classified_text(text: &str, classification: Classification) -> TraceValue {
     match classification {
         Classification::Secret => TraceValue::Secret,
+        Classification::Projection => TraceValue::Secret,
         Classification::Public | Classification::Private | Classification::Unclassified => {
             trace_sensitive_text(text)
         }
@@ -185,13 +280,14 @@ impl Classification {
             Self::Private => "private",
             Self::Unclassified => "unclassified",
             Self::Secret => "secret",
+            Self::Projection => "projection",
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Classification, PresentedText};
+    use super::{Classification, PresentedText, TraceValue, trace_sensitive_text};
 
     #[test]
     fn private_and_unclassified_text_are_available_only_to_the_diagnostic_path() {
@@ -213,6 +309,86 @@ mod tests {
     fn static_text_is_available_for_diagnostic_capture() {
         let text = PresentedText::new("Stato", Classification::Public);
         assert_eq!(text.diagnostic().as_deref(), Some("Stato"));
+    }
+
+    #[test]
+    fn classified_projection_captures_displayed_text_with_secrets_omitted() {
+        let ordinary = "Errore operativo: documento sintetico non trovato";
+        let ordinary_projection = trace_sensitive_text(ordinary);
+        assert_eq!(
+            PresentedText::with_trace_projection(ordinary, &ordinary_projection).diagnostic(),
+            Some(ordinary.to_owned())
+        );
+
+        let secret = "SECRET-CLASSIFIED-GUI-MARKER";
+        let displayed = format!("Valore {secret} non valido");
+        let projection = TraceValue::data(serde_json::json!({"parts": [
+            trace_sensitive_text("Valore ").to_json(),
+            TraceValue::Secret.to_json(),
+            trace_sensitive_text(" non valido").to_json()
+        ]}));
+        let text = PresentedText::with_trace_projection(&displayed, &projection);
+        assert_eq!(text.displayed(), displayed);
+        assert_eq!(
+            text.diagnostic().as_deref(),
+            Some("Valore [secret_omitted] non valido")
+        );
+    }
+
+    #[test]
+    fn unsupported_projection_is_reported_as_omission_not_secret() {
+        use sanikey_core::logging::{Component, DisplayControl, Level, Session, TraceOmission};
+        use std::fs;
+        let directory = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../../.Temp")
+            .join(format!(
+                "sanikey-unrepresentable-gui-{}",
+                std::process::id()
+            ));
+        for level in [Level::Events, Level::Diagnostic, Level::Trace] {
+            let (session, path) =
+                Session::create_in_directory_with_level(&directory, Component::Desktop, level)
+                    .expect("sessione sintetica");
+            session.scoped(|| {
+                let projection = TraceValue::Omitted(TraceOmission::UnsupportedType);
+                let text = PresentedText::with_trace_projection("testo GUI sintetico", &projection);
+                let mut failed = false;
+                let control = DisplayControl::new("status");
+                text.capture(Some(&session), &mut failed, control);
+                text.capture(Some(&session), &mut failed, control);
+                PresentedText::new("segreto sintetico", Classification::Secret).capture(
+                    Some(&session),
+                    &mut failed,
+                    control,
+                );
+                PresentedText::new("stato successivo", Classification::Unclassified).capture(
+                    Some(&session),
+                    &mut failed,
+                    control,
+                );
+                assert!(!failed);
+            });
+            session.finish(Component::Desktop).expect("fine sessione");
+            let log = fs::read_to_string(path).expect("log sintetico");
+            let records: Vec<serde_json::Value> = log
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .filter(|record: &serde_json::Value| record["type"] == "displayed_text")
+                .collect();
+            assert!(!log.contains("testo GUI sintetico"));
+            assert!(!log.contains("segreto sintetico"));
+            if level == Level::Events {
+                assert!(records.is_empty());
+                assert!(!log.contains("stato successivo"));
+            } else {
+                assert_eq!(records.len(), 3);
+                assert_eq!(records[0]["omission_reason"], "unsupported_type");
+                assert_eq!(records[0]["secret_omitted"], false);
+                assert_eq!(records[1]["secret_omitted"], true);
+                assert_eq!(records[2]["text"], "stato successivo");
+            }
+        }
+        fs::remove_dir_all(directory).expect("rimozione log sintetico");
     }
 
     #[test]

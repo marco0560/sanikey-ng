@@ -5,8 +5,8 @@ use super::{
     load_parameter_rules, load_patient_parameter_rules,
 };
 use crate::config::SearchDictionary;
-use crate::logging::{Component, Level, Session};
-use crate::operation::ErrorCode;
+use crate::logging::{Component, Level, Session, TraceValue};
+use crate::operation::{ErrorCode, OperationError};
 use crate::parameter_slices::ParameterCandidate;
 use indexmap::IndexMap;
 use rust_decimal::Decimal;
@@ -538,6 +538,94 @@ fn trace_records_parameter_pipeline_and_redacts_secret_assignments() {
 }
 
 #[test]
+fn explicitly_secret_operation_errors_keep_trace_classification_and_events_scope() {
+    use super::{run_parameter_rules_body, trace_current};
+    for level in [Level::Events, Level::Trace] {
+        let directory = TestDirectory::new();
+        let log_directory = directory.0.join("logs");
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&log_directory, Component::Core, level)
+                .expect("synthetic log session");
+
+        let message = "synthetic-explicit-operation-secret";
+        let (error, ordinary_error_result) = session.scoped(|| {
+            let error = trace_parameter_rules_call!(
+                "parameter_rules::synthetic_secret_error",
+                [],
+                fields [],
+                result super::trace_operation_result,
+                || Err::<(), _>(OperationError::new_secret(
+                    ErrorCode::Configuration,
+                    message,
+                ))
+            );
+            let ordinary_error = trace_parameter_rules_call!(
+                "parameter_rules::synthetic_ordinary_error",
+                [],
+                fields [],
+                result super::trace_operation_result,
+                || Err::<(), _>(OperationError::new(
+                    ErrorCode::Configuration,
+                    "synthetic ordinary message",
+                ))
+            );
+            (error, ordinary_error)
+        });
+        let secret_error = error.as_ref().expect_err("synthetic secret error");
+        assert_eq!(secret_error.code(), ErrorCode::Configuration);
+        assert_eq!(secret_error.message(), message);
+        let ordinary_error = ordinary_error_result
+            .as_ref()
+            .expect_err("synthetic ordinary error");
+        assert_eq!(ordinary_error.code(), ErrorCode::Configuration);
+        assert_eq!(ordinary_error.message(), "synthetic ordinary message");
+
+        session.finish(Component::Core).expect("finish log session");
+        drop(session);
+        let contents = fs::read_to_string(log_path).expect("read synthetic log");
+        assert!(!contents.contains(message));
+        if level == Level::Trace {
+            let records: Vec<Value> = contents
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("trace record"))
+                .collect();
+            let (_, exit) = function_span(&records, "parameter_rules::synthetic_secret_error");
+            assert_eq!(exit["result"]["value"]["message"]["kind"], "secret_omitted");
+            let (_, exit) = function_span(&records, "parameter_rules::synthetic_ordinary_error");
+            assert_eq!(exit["result"]["value"]["state"], "error");
+            assert!(
+                exit["result"]["value"]["message"]
+                    .to_string()
+                    .contains("synthetic ordinary message")
+            );
+        } else {
+            assert!(!contents.contains("parameter_rules::synthetic_secret_error"));
+            assert!(!contents.contains("parameter_rules::synthetic_ordinary_error"));
+            assert!(!contents.contains("secret_omitted"));
+        }
+    }
+}
+
+#[test]
+fn error_projection_keeps_secret_segments_in_classified_data() {
+    let secret = "SYNTHETIC-PARAMETER-SEGMENT-SECRET";
+    let projection = TraceValue::data(serde_json::json!({"parts": [
+        TraceValue::data("contesto ordinario ").to_json(),
+        TraceValue::Secret.to_json(),
+    ]}));
+    let error = OperationError::new_with_trace_projection(
+        ErrorCode::Configuration,
+        format!("contesto ordinario {secret}"),
+        projection,
+    );
+    let result: Result<(), OperationError> = Err(error);
+    let encoded = super::trace_operation_result(&result).to_json().to_string();
+    assert!(!encoded.contains(secret));
+    assert!(encoded.contains("contesto ordinario"));
+    assert!(encoded.contains("secret_omitted"));
+}
+
+#[test]
 fn trace_redacts_secret_keys_recursively_in_parsed_parameter_toml() {
     let directory = TestDirectory::new();
     let path = directory.0.join("parameters.toml");
@@ -751,10 +839,10 @@ fn synthetic_trace_records_complete_parameter_rule_spans() {
             )
         }])
     );
+    assert_eq!(exit["result"]["value"]["code"], "configuration");
+    assert_eq!(exit["result"]["value"]["state"], "error");
     assert_eq!(
-        exit["result"],
-        expected_debug_trace(
-            "OperationError {\n    code: Configuration,\n    message: \"Configurazione sintetica api_key=[secret_omitted]\",\n}"
-        )
+        exit["result"]["value"]["message"],
+        expected_text_trace("Configurazione sintetica api_key=[secret_omitted]")
     );
 }

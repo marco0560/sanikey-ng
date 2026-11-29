@@ -35,10 +35,11 @@ impl ErrorCode {
 }
 
 /// An application failure with a machine code and an Italian user message.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct OperationError {
     code: ErrorCode,
     message: String,
+    trace_message: TraceValue,
 }
 
 /// Espone le operazioni per costruire e interrogare errori applicativi.
@@ -47,19 +48,44 @@ impl OperationError {
     #[must_use]
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         let message = message.into();
+        let trace_message = trace_sensitive_text(&message);
+        Self::new_with_trace_projection(code, message, trace_message)
+    }
+
+    /// Creates an error with an explicitly classified Trace-only message.
+    ///
+    /// The projection must not contain values classified as secret. It never
+    /// changes the message returned to callers or displayed to people.
+    #[must_use]
+    pub fn new_with_trace_projection(
+        code: ErrorCode,
+        message: impl Into<String>,
+        trace_message: TraceValue,
+    ) -> Self {
+        let message = message.into();
         let trace = trace_current(Component::Core, "operation::OperationError::new", || {
             vec![
                 TraceField::new("code", TraceValue::Data(json!(code.as_str()))),
-                TraceField::new("message", trace_sensitive_text(&message)),
+                TraceField::new("message", trace_message.clone()),
             ]
         });
-        let error = Self { code, message };
+        let error = Self {
+            code,
+            message,
+            trace_message,
+        };
         if let Some(trace) = trace {
             let _ = trace.finish(TraceValue::Data(
-                json!({"code": error.code.as_str(), "message": trace_sensitive_text(&error.message).to_json()}),
+                json!({"code": error.code.as_str(), "message": error.trace_message.to_json()}),
             ));
         }
         error
+    }
+
+    /// Creates an error whose complete message is a known secret in Trace.
+    #[must_use]
+    pub fn new_secret(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self::new_with_trace_projection(code, message, TraceValue::Secret)
     }
 
     /// Returns the machine-readable category.
@@ -78,15 +104,42 @@ impl OperationError {
                 vec![TraceField::new(
                     "self",
                     TraceValue::Data(
-                        json!({"code": self.code.as_str(), "message": trace_sensitive_text(&self.message).to_json()}),
+                        json!({"code": self.code.as_str(), "message": self.trace_message.to_json()}),
                     ),
                 )]
             },
         );
         if let Some(trace) = trace {
-            let _ = trace.finish(trace_sensitive_text(&self.message));
+            let _ = trace.finish(self.trace_message.clone());
         }
         &self.message
+    }
+
+    /// Returns the already classified Trace-only projection of the message.
+    #[must_use]
+    pub fn trace_message_projection(&self) -> TraceValue {
+        self.trace_message.clone()
+    }
+}
+
+/// Keeps Trace-only classification out of public error identity and Debug.
+impl PartialEq for OperationError {
+    fn eq(&self, other: &Self) -> bool {
+        self.code == other.code && self.message == other.message
+    }
+}
+
+/// Completes equality for the operator-facing error fields.
+impl Eq for OperationError {}
+
+/// Formats the operator-facing error fields without the Trace-only projection.
+impl fmt::Debug for OperationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OperationError")
+            .field("code", &self.code)
+            .field("message", &self.message)
+            .finish()
     }
 }
 
@@ -98,7 +151,7 @@ impl fmt::Display for OperationError {
                 TraceField::new(
                     "self",
                     TraceValue::Data(
-                        json!({"code": self.code.as_str(), "message": trace_sensitive_text(&self.message).to_json()}),
+                        json!({"code": self.code.as_str(), "message": self.trace_message.to_json()}),
                     ),
                 ),
                 TraceField::new(
@@ -174,7 +227,7 @@ fn trace_operation_events(events: &[OperationEvent]) -> Value {
                 OperationEvent::Failed(error) => json!({
                     "kind": "failed",
                     "code": error.code().as_str(),
-                    "message": trace_sensitive_text(error.message()).to_json(),
+                    "message": error.trace_message_projection().to_json(),
                 }),
                 OperationEvent::Cancelled => json!({"kind": "cancelled"}),
             })
@@ -472,7 +525,7 @@ pub fn run_operation_with_trace_result<T>(
             OperationOutcome::Failed(error) => json!({
                 "outcome": "failed",
                 "code": error.code().as_str(),
-                "message": trace_sensitive_text(error.message()).to_json(),
+                "message": error.trace_message_projection().to_json(),
                 "events": events,
             }),
             OperationOutcome::Cancelled => json!({"outcome": "cancelled", "events": events}),
@@ -501,6 +554,30 @@ mod tests {
 
     fn expected_arguments(fields: Vec<Value>) -> Value {
         Value::Array(fields)
+    }
+
+    #[test]
+    fn trace_projection_does_not_change_error_identity_or_display() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<OperationError>();
+
+        let message = "errore sintetico con valore privato";
+        let ordinary = OperationError::new(ErrorCode::Configuration, message);
+        let secret = OperationError::new_secret(ErrorCode::Configuration, message);
+        assert_eq!(ordinary, secret);
+        assert_eq!(ordinary.message(), message);
+        assert_eq!(secret.message(), message);
+        assert_eq!(ordinary.to_string(), message);
+        assert_eq!(secret.to_string(), message);
+        assert_eq!(
+            format!("{secret:?}"),
+            "OperationError { code: Configuration, message: \"errore sintetico con valore privato\" }"
+        );
+        assert_eq!(secret.clone(), secret);
+        assert_eq!(
+            secret.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
     }
 
     fn trace_records(path: &std::path::Path) -> Vec<Value> {
@@ -963,6 +1040,66 @@ mod tests {
                 }),
             )],
         );
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn trace_operation_wrappers_keep_explicit_error_projection() {
+        use crate::logging::{Component, Level, Session};
+        use std::fs;
+
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-operation-projection-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .unwrap();
+        let marker = "synthetic-unclassified-source-marker-9284";
+        let message = format!("valore numerico non valido: {marker}");
+        let projection = TraceValue::record(&[
+            TraceField::new("context", TraceValue::data("valore numerico non valido: ")),
+            TraceField::new("source_value", TraceValue::Secret),
+        ]);
+        let run = session.scoped(|| {
+            run_operation(
+                "synthetic.classified-error",
+                &CancellationToken::default(),
+                |_| {
+                    Err::<(), _>(OperationError::new_with_trace_projection(
+                        ErrorCode::Configuration,
+                        message.clone(),
+                        projection,
+                    ))
+                },
+            )
+        });
+        let OperationOutcome::Failed(error) = run.outcome else {
+            panic!("expected synthetic failure");
+        };
+        assert_eq!(error.message(), message);
+        drop(session);
+
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(!contents.contains(marker));
+        assert!(contents.contains("valore numerico non valido"));
+        assert!(contents.contains("secret_omitted"));
+        let records = trace_records(&path);
+        let operation_result = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "operation::run_operation"
+            })
+            .expect("risultato span errore");
+        assert!(
+            operation_result["result"]
+                .to_string()
+                .contains("secret_omitted")
+        );
+        assert!(!operation_result["result"].to_string().contains(marker));
         fs::remove_file(path).unwrap();
         fs::remove_dir(directory).unwrap();
     }

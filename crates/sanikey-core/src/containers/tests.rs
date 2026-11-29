@@ -1,8 +1,24 @@
 //! Fixture sintetiche per estrazione e staging dei contenitori.
 
+#[test]
+fn container_error_projection_keeps_explicit_secret_classification() {
+    use super::ContainerTraceOutput;
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-CONTAINER-SECRET";
+    let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+    let direct = error.trace_value().to_json().to_string();
+    assert!(!direct.contains(secret));
+    assert!(direct.contains("secret_omitted"));
+    let result: Result<u64, OperationError> = Err(error);
+    let encoded = result.trace_value().to_json().to_string();
+    assert!(!encoded.contains(secret));
+    assert!(encoded.contains("secret_omitted"));
+}
+
 use super::{
-    extract_process_to_file, is_container_path, parse_7z_listing, safe_member_path,
-    stage_container_documents, write_member,
+    copy_member_stream, extract_7z_external_fallback, extract_disk_image_with_programs,
+    extract_process_to_file, extract_rar_with_program, is_container_path, parse_7z_listing,
+    safe_member_path, stage_container_documents, write_member,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::inventory::scan_document_inventory;
@@ -60,6 +76,18 @@ fn person(root: &Path) -> PersonConfig {
 
 fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     zip_bytes_with_method(entries, zip::CompressionMethod::Deflated)
+}
+
+#[cfg(target_os = "linux")]
+fn fake_executable(directory: &Path, name: &str, source: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = directory.join(name);
+    fs::write(&path, source).expect("script sintetico");
+    let mut permissions = fs::metadata(&path).expect("metadata script").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).expect("permessi script");
+    path
 }
 
 fn zip_bytes_with_method(entries: &[(&str, &[u8])], method: zip::CompressionMethod) -> Vec<u8> {
@@ -244,7 +272,6 @@ fn traced_container_helpers_match_complete_arguments_results_and_omissions() {
     assert!(!log.contains("SYNTHETIC-CONTAINER-NAME"));
     assert!(!log.contains("SYNTHETIC-CONTAINER-CONTENT"));
     assert!(log.contains("secret_omitted"));
-    assert!(log.contains("external_component"));
     assert!(log.contains("unsupported_type"));
     let records: Vec<Value> = log
         .lines()
@@ -314,7 +341,7 @@ fn traced_container_helpers_match_complete_arguments_results_and_omissions() {
         ("path", expected_path_trace(&output_path)),
         (
             "member_contents",
-            json!({"kind": "omitted", "reason": "external_component"}),
+            json!({"kind": "omitted", "reason": "unsupported_type"}),
         ),
     ]);
     assert_complete_trace_calls(
@@ -546,6 +573,78 @@ fn container_trace_records_archive_boundary_and_keeps_events_terse() {
             assert!(!log.contains("Synthetic private archive member"));
             assert!(!log.contains("private-"));
         }
+    }
+}
+
+#[test]
+fn member_stream_trace_records_transfer_count_and_sanitized_io_errors() {
+    struct FailingReader;
+
+    impl std::io::Read for FailingReader {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("api_key=synthetic-copy-secret"))
+        }
+    }
+
+    let directory = TestDirectory::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let mut copied = Vec::new();
+    let mut error_output = Vec::new();
+    let (success, failure) = session.scoped(|| {
+        let success = copy_member_stream(&mut Cursor::new(b"synthetic binary member"), &mut copied);
+        let failure = copy_member_stream(&mut FailingReader, &mut error_output);
+        (success, failure)
+    });
+    assert_eq!(success.expect("copia binaria riuscita"), 23);
+    assert_eq!(copied, b"synthetic binary member");
+    assert_eq!(failure.unwrap_err().kind(), std::io::ErrorKind::Other);
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(!log.contains("synthetic-copy-secret"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON"))
+        .collect();
+    let calls: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "containers::copy_member_stream"
+        })
+        .collect();
+    assert_eq!(calls.len(), 2);
+    let exits: Vec<_> = calls
+        .iter()
+        .map(|call| {
+            records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "containers::copy_member_stream"
+                        && record["call_id"] == call["call_id"]
+                })
+                .expect("uscita copia correlata")
+        })
+        .collect();
+    assert_eq!(exits[0]["result"]["value"]["state"], "succeeded");
+    assert_eq!(exits[0]["result"]["value"]["bytes_copied"], 23);
+    assert_eq!(exits[1]["result"]["value"]["state"], "error");
+    assert_eq!(exits[1]["result"]["value"]["error_kind"], "Other");
+    assert_eq!(
+        exits[1]["result"]["value"]["bytes_copied"]["reason"],
+        "unsupported_type"
+    );
+    for exit in exits {
+        assert_eq!(
+            exit["result"]["value"]["member_payload"]["reason"],
+            "unsupported_type"
+        );
     }
 }
 
@@ -817,6 +916,391 @@ fn disk_image_suffix_uses_external_listing_and_streamed_member_extraction() {
         fs::read(&result.documents[0].path).expect("membro immagine estratto"),
         b"Synthetic image member"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn disk_image_listing_trace_captures_success_failure_and_bsdtar_fallback() {
+    let directory = TestDirectory::new();
+    let seven_zip_success = fake_executable(
+        directory.path(),
+        "7z-success",
+        "#!/bin/sh\nif [ \"$1\" = l ]; then printf 'listing-header\\n----------\\nPath = report.txt\\n'; printf 'synthetic 7z diagnostic\\n' >&2; exit 0; fi\nif [ \"$1\" = x ]; then printf 'Synthetic seven zip member'; exit 0; fi\nexit 64\n",
+    );
+    let seven_zip_failure = fake_executable(
+        directory.path(),
+        "7z-failure",
+        "#!/bin/sh\nif [ \"$1\" = l ]; then printf 'synthetic primary listing output\\n'; printf 'api_key=synthetic-listing-secret\\n' >&2; exit 7; fi\nexit 64\n",
+    );
+    let bsdtar_success = fake_executable(
+        directory.path(),
+        "bsdtar-success",
+        "#!/bin/sh\nif [ \"$1\" = -tf ]; then printf 'report.txt\\n'; printf 'synthetic bsdtar diagnostic\\n' >&2; exit 0; fi\nif [ \"$1\" = -xOf ]; then printf 'Synthetic bsdtar member'; exit 0; fi\nexit 64\n",
+    );
+    let bsdtar_failure = fake_executable(
+        directory.path(),
+        "bsdtar-failure",
+        "#!/bin/sh\nif [ \"$1\" = -tf ]; then printf 'synthetic fallback listing output\\n'; printf 'synthetic bsdtar failure\\n' >&2; exit 9; fi\nexit 64\n",
+    );
+    let source = directory.path().join("synthetic-disk-image.iso");
+    fs::write(&source, b"synthetic image marker").expect("immagine sintetica");
+    let targets = ["primary-success", "fallback-success", "fallback-failure"]
+        .map(|name| directory.path().join(name));
+    for target in &targets {
+        fs::create_dir_all(target).expect("target sintetico");
+    }
+
+    let trace_directory = directory.path().join("trace");
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&trace_directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let (primary_success, fallback_success, fallback_failure) = session.scoped(|| {
+        let primary_success = extract_disk_image_with_programs(
+            &source,
+            &targets[0],
+            Some(seven_zip_success.clone()),
+            || Some(bsdtar_success.clone()),
+        );
+        let fallback_success = extract_disk_image_with_programs(
+            &source,
+            &targets[1],
+            Some(seven_zip_failure.clone()),
+            || Some(bsdtar_success.clone()),
+        );
+        let fallback_failure = extract_disk_image_with_programs(
+            &source,
+            &targets[2],
+            Some(seven_zip_failure.clone()),
+            || Some(bsdtar_failure.clone()),
+        );
+        (primary_success, fallback_success, fallback_failure)
+    });
+    assert!(primary_success.is_ok());
+    assert!(fallback_success.is_ok());
+    assert!(fallback_failure.is_err());
+    assert_eq!(
+        fs::read(targets[0].join("report.txt")).expect("membro 7z"),
+        b"Synthetic seven zip member"
+    );
+    assert_eq!(
+        fs::read(targets[1].join("report.txt")).expect("membro bsdtar"),
+        b"Synthetic bsdtar member"
+    );
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(!log.contains("synthetic-listing-secret"));
+    assert!(log.contains("synthetic primary listing output"));
+    assert!(log.contains("synthetic 7z diagnostic"));
+    assert!(log.contains("synthetic bsdtar diagnostic"));
+    assert!(log.contains("synthetic bsdtar failure"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON"))
+        .collect();
+    let listings: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "containers::disk_image_listing"
+        })
+        .collect();
+    assert_eq!(listings.len(), 5, "tre tentativi primari e due fallback");
+    let strategies: Vec<_> = listings
+        .iter()
+        .map(|entry| {
+            entry["arguments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|argument| argument["name"] == "strategy")
+                .unwrap()["content"]["value"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        strategies,
+        [
+            "7z_primary",
+            "7z_primary",
+            "bsdtar_fallback",
+            "7z_primary",
+            "bsdtar_fallback"
+        ]
+    );
+    let mut observed_codes = Vec::new();
+    for entry in listings {
+        let strategy = entry["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|argument| argument["name"] == "strategy")
+            .unwrap()["content"]["value"]
+            .as_str()
+            .unwrap();
+        let fallback = entry["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|argument| argument["name"] == "fallback")
+            .unwrap();
+        assert_eq!(fallback["content"]["value"], strategy == "bsdtar_fallback");
+        let argv = entry["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|argument| argument["name"] == "argv")
+            .unwrap()["content"]["value"]
+            .as_array()
+            .unwrap();
+        if strategy == "7z_primary" {
+            assert_eq!(&argv[..3], ["l", "-slt", "-p-"]);
+        } else {
+            assert_eq!(&argv[..1], ["-tf"]);
+        }
+        assert_eq!(
+            argv.last().unwrap()["value"]["value"],
+            source.to_string_lossy().as_ref()
+        );
+        let call_id = entry["call_id"].as_u64().unwrap();
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == "containers::disk_image_listing"
+                    && record["call_id"] == call_id
+            })
+            .expect("uscita listing correlata");
+        assert_eq!(exit["outcome"], "returned");
+        observed_codes.push(exit["result"]["value"]["code"].as_i64().unwrap());
+        assert_eq!(
+            exit["result"]["value"]["external_internal_execution"]["reason"],
+            "external_component"
+        );
+        assert!(exit["result"]["value"]["stdout"].is_object());
+        assert!(exit["result"]["value"]["stderr"].is_object());
+    }
+    assert_eq!(observed_codes, [0, 7, 0, 7, 9]);
+
+    let events_directory = directory.path().join("events");
+    let (events, events_path) =
+        Session::create_in_directory_with_level(&events_directory, Component::Core, Level::Events)
+            .expect("sessione Events sintetica");
+    let events_result = events.scoped(|| {
+        extract_disk_image_with_programs(&source, &targets[0], Some(seven_zip_success), || {
+            Some(bsdtar_success)
+        })
+    });
+    assert!(events_result.is_ok());
+    drop(events);
+    let events_log = fs::read_to_string(events_path).expect("log Events sintetico");
+    assert!(!events_log.contains("function_enter"));
+    assert!(!events_log.contains("synthetic 7z diagnostic"));
+    assert!(!events_log.contains("synthetic seven zip member"));
+    assert!(!events_log.contains("synthetic-disk-image.iso"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seven_zip_and_rar_process_boundaries_trace_capture_and_omissions() {
+    let directory = TestDirectory::new();
+    let seven_zip_success = fake_executable(
+        directory.path(),
+        "7z-fallback-success",
+        "#!/bin/sh\nif [ \"$1\" = l ]; then printf 'header\\n----------\\nPath = report.txt\\n'; printf 'synthetic 7z fallback stderr\\n' >&2; exit 0; fi\nif [ \"$1\" = x ]; then printf 'Synthetic 7z fallback member'; exit 0; fi\nexit 64\n",
+    );
+    let seven_zip_failure = fake_executable(
+        directory.path(),
+        "7z-fallback-failure",
+        "#!/bin/sh\nif [ \"$1\" = l ]; then printf 'synthetic 7z fallback stdout failure\\n'; printf 'api_key=synthetic-process-secret\\n' >&2; exit 7; fi\nexit 64\n",
+    );
+    let unrar_success = fake_executable(
+        directory.path(),
+        "unrar-success",
+        "#!/bin/sh\ncase \"$1\" in\nt) printf 'synthetic unrar validation stdout\\n'; printf 'synthetic unrar validation stderr\\n' >&2; exit 0 ;;\nlb) printf 'report.txt\\n'; printf 'synthetic unrar listing stderr\\n' >&2; exit 0 ;;\np) printf 'Synthetic RAR member'; exit 0 ;;\nesac\nexit 64\n",
+    );
+    let unrar_validation_failure = fake_executable(
+        directory.path(),
+        "unrar-validation-failure",
+        "#!/bin/sh\nif [ \"$1\" = t ]; then printf 'synthetic validation failure stdout\\n'; printf 'synthetic validation failure stderr\\n' >&2; exit 5; fi\nexit 64\n",
+    );
+    let unrar_listing_failure = fake_executable(
+        directory.path(),
+        "unrar-listing-failure",
+        "#!/bin/sh\nif [ \"$1\" = t ]; then exit 0; fi\nif [ \"$1\" = lb ]; then printf 'synthetic RAR listing failure stdout\\n'; printf 'synthetic RAR listing failure stderr\\n' >&2; exit 9; fi\nexit 64\n",
+    );
+    let source = directory.path().join("synthetic-archive.rar");
+    fs::write(&source, b"synthetic archive marker").expect("archivio sintetico");
+    let targets =
+        ["7z-success", "rar-success", "rar-failure"].map(|name| directory.path().join(name));
+    for target in &targets {
+        fs::create_dir_all(target).expect("target sintetico");
+    }
+
+    let trace_directory = directory.path().join("process-boundary-trace");
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&trace_directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let outcomes = session.scoped(|| {
+        let seven_zip_success = extract_7z_external_fallback(
+            &source,
+            &targets[0],
+            &seven_zip_success,
+            "synthetic Rust decoder failure",
+        );
+        let seven_zip_failure = extract_7z_external_fallback(
+            &source,
+            &targets[0],
+            &seven_zip_failure,
+            "synthetic Rust decoder failure",
+        );
+        let rar_success = extract_rar_with_program(&source, &targets[1], &unrar_success);
+        let rar_validation_failure =
+            extract_rar_with_program(&source, &targets[2], &unrar_validation_failure);
+        let rar_listing_failure =
+            extract_rar_with_program(&source, &targets[2], &unrar_listing_failure);
+        (
+            seven_zip_success,
+            seven_zip_failure,
+            rar_success,
+            rar_validation_failure,
+            rar_listing_failure,
+        )
+    });
+    assert!(outcomes.0.is_ok());
+    assert!(outcomes.1.is_err());
+    assert!(outcomes.2.is_ok());
+    assert!(outcomes.3.is_err());
+    assert!(outcomes.4.is_err());
+    assert_eq!(
+        fs::read(targets[0].join("report.txt")).expect("membro 7z fallback"),
+        b"Synthetic 7z fallback member"
+    );
+    assert_eq!(
+        fs::read(targets[1].join("report.txt")).expect("membro RAR"),
+        b"Synthetic RAR member"
+    );
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log processi Trace sintetici");
+    assert!(!log.contains("synthetic-process-secret"));
+    assert!(log.contains("synthetic 7z fallback stdout failure"));
+    assert!(log.contains("synthetic RAR listing failure stdout"));
+    assert!(!log.contains("synthetic unrar validation stdout"));
+    assert!(!log.contains("synthetic unrar validation stderr"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON"))
+        .collect();
+    let output_entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "containers::archive_process_output"
+        })
+        .collect();
+    assert_eq!(output_entries.len(), 4);
+    let output_codes: Vec<_> = output_entries
+        .iter()
+        .map(|entry| {
+            let arguments = entry["arguments"].as_array().unwrap();
+            let strategy = arguments[0]["content"]["value"].as_str().unwrap();
+            let argv = arguments[2]["content"]["value"].as_array().unwrap();
+            assert_eq!(arguments[3]["content"]["value"], true);
+            assert_eq!(arguments[4]["content"]["value"], false);
+            if strategy == "7z_rust_fallback_listing" {
+                assert_eq!(&argv[..3], ["l", "-slt", "-p-"]);
+            } else {
+                assert_eq!(strategy, "rar_listing");
+                assert_eq!(&argv[..2], ["lb", "-p-"]);
+            }
+            assert_eq!(
+                argv.last().unwrap()["value"]["value"],
+                source.to_string_lossy().as_ref()
+            );
+            let call_id = entry["call_id"].as_u64().unwrap();
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "containers::archive_process_output"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita listing correlata");
+            assert_eq!(exit["outcome"], "returned");
+            assert_eq!(
+                exit["result"]["value"]["stderr"]["reason"],
+                "external_component"
+            );
+            assert_eq!(exit["result"]["value"]["stdout"]["kind"], "data");
+            exit["result"]["value"]["code"].as_i64().unwrap()
+        })
+        .collect();
+    assert_eq!(output_codes, [0, 7, 0, 9]);
+
+    let status_entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "containers::archive_process_status"
+        })
+        .collect();
+    assert_eq!(status_entries.len(), 3);
+    let status_codes: Vec<_> = status_entries
+        .iter()
+        .map(|entry| {
+            let arguments = entry["arguments"].as_array().unwrap();
+            assert_eq!(arguments[0]["content"]["value"], "rar_validation");
+            assert_eq!(
+                &arguments[2]["content"]["value"].as_array().unwrap()[..2],
+                ["t", "-p-"]
+            );
+            assert_eq!(
+                arguments[2]["content"]["value"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()["value"]["value"],
+                source.to_string_lossy().as_ref()
+            );
+            assert_eq!(arguments[3]["content"]["value"], false);
+            assert_eq!(arguments[4]["content"]["value"], false);
+            let call_id = entry["call_id"].as_u64().unwrap();
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == "containers::archive_process_status"
+                        && record["call_id"] == call_id
+                })
+                .expect("uscita validation correlata");
+            assert_eq!(
+                exit["result"]["value"]["stdout"]["reason"],
+                "external_component"
+            );
+            assert_eq!(
+                exit["result"]["value"]["stderr"]["reason"],
+                "external_component"
+            );
+            exit["result"]["value"]["code"].as_i64().unwrap()
+        })
+        .collect();
+    assert_eq!(status_codes, [0, 5, 0]);
+
+    let events_directory = directory.path().join("process-boundary-events");
+    let (events, events_path) =
+        Session::create_in_directory_with_level(&events_directory, Component::Core, Level::Events)
+            .expect("sessione Events sintetica");
+    let events_result =
+        events.scoped(|| extract_rar_with_program(&source, &targets[1], &unrar_success));
+    assert!(events_result.is_ok());
+    drop(events);
+    let events_log = fs::read_to_string(events_path).expect("log Events sintetico");
+    assert!(!events_log.contains("function_enter"));
+    assert!(!events_log.contains("synthetic unrar listing stderr"));
+    assert!(!events_log.contains("Synthetic RAR member"));
 }
 
 #[test]

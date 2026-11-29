@@ -17,6 +17,19 @@ use toml::{Table, Value};
 use unicode_normalization::UnicodeNormalization;
 
 macro_rules! trace_parameter_rules_call {
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result $result_trace:path, $body:expr) => {{
+        let trace = trace_current(Component::Core, $function, || {
+            Vec::from([
+                $(TraceField::new($name, trace_debug(&$value)),)*
+                $(TraceField::new($field_name, $field_value),)*
+            ])
+        });
+        let result = run_parameter_rules_body($body);
+        if let Some(trace) = trace {
+            let _ = trace.finish($result_trace(&result));
+        }
+        result
+    }};
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], $body:expr) => {{
         let trace = trace_current(Component::Core, $function, || {
             Vec::from([
@@ -44,6 +57,21 @@ fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
         "format":"rust_debug",
         "value":redact_secret_assignments(&format!("{value:#?}")),
     }))
+}
+
+fn trace_operation_error(error: &OperationError) -> TraceValue {
+    TraceValue::data(serde_json::json!({
+        "state": "error",
+        "code": error.code().as_str(),
+        "message": error.trace_message_projection().to_json(),
+    }))
+}
+
+fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
+    match result {
+        Err(error) => trace_operation_error(error),
+        Ok(_) => trace_debug(result),
+    }
 }
 
 fn trace_path(path: &Path) -> TraceValue {
@@ -620,7 +648,7 @@ pub fn load_parameter_rules(
     dictionary: &SearchDictionary,
 ) -> Result<ParameterRules, OperationError> {
     let path = path.as_ref();
-    trace_parameter_rules_call!("parameter_rules::load_parameter_rules", [], fields ["path" => trace_path(path), "dictionary" => trace_debug(dictionary)], || {
+    trace_parameter_rules_call!("parameter_rules::load_parameter_rules", [], fields ["path" => trace_path(path), "dictionary" => trace_debug(dictionary)], result trace_operation_result, || {
     let Ok(source) = fs::read_to_string(path) else {
         if !path.exists() {
             return Ok(ParameterRules {
@@ -655,7 +683,7 @@ pub fn load_patient_parameter_rules(
 ) -> Result<ParameterRules, OperationError> {
     let common_path = common_path.as_ref();
     let patient_path = patient_path.as_ref();
-    trace_parameter_rules_call!("parameter_rules::load_patient_parameter_rules", [], fields ["common_path" => trace_path(common_path), "patient_path" => trace_path(patient_path), "dictionary" => trace_debug(dictionary)], || {
+    trace_parameter_rules_call!("parameter_rules::load_patient_parameter_rules", [], fields ["common_path" => trace_path(common_path), "patient_path" => trace_path(patient_path), "dictionary" => trace_debug(dictionary)], result trace_operation_result, || {
     if !common_path.is_file() {
         return Err(config_error(format!(
             "regole parametri comuni assenti: {}",
@@ -692,7 +720,7 @@ fn parse_parameter_rules(
     dictionary: &SearchDictionary,
     path: &Path,
 ) -> Result<ParameterRules, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::parse_parameter_rules", [], fields ["data" => trace_toml_value(data), "dictionary" => trace_debug(dictionary), "path" => trace_path(path)], || {
+    trace_parameter_rules_call!("parameter_rules::parse_parameter_rules", [], fields ["data" => trace_toml_value(data), "dictionary" => trace_debug(dictionary), "path" => trace_path(path)], result trace_operation_result, || {
     let root = data
         .as_table()
         .ok_or_else(|| config_error(format!("file parametri non valido: {}", path.display())))?;
@@ -743,7 +771,7 @@ fn parse_discovery(
     value: Option<&Value>,
     path: &Path,
 ) -> Result<DiscoverySettings, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::parse_discovery", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path)], || {
+    trace_parameter_rules_call!("parameter_rules::parse_discovery", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path)], result trace_operation_result, || {
     let Some(value) = value else {
         return Ok(DiscoverySettings::default());
     };
@@ -783,7 +811,7 @@ fn parse_rule(
     dictionary: &SearchDictionary,
     path: &Path,
 ) -> Result<ParameterRule, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::parse_rule", [], fields ["id" => trace_text(id), "value" => trace_toml_value(value), "dictionary" => trace_debug(dictionary), "path" => trace_path(path)], || {
+    trace_parameter_rules_call!("parameter_rules::parse_rule", [], fields ["id" => trace_text(id), "value" => trace_toml_value(value), "dictionary" => trace_debug(dictionary), "path" => trace_path(path)], result trace_operation_result, || {
     let context = format!("{} parameters.{id}", path.display());
     let table = value
         .as_table()
@@ -913,7 +941,7 @@ fn parse_conversions(
     path: &Path,
     id: &str,
 ) -> Result<Vec<UnitConversion>, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::parse_conversions", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "id" => trace_text(id)], || {
+    trace_parameter_rules_call!("parameter_rules::parse_conversions", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "id" => trace_text(id)], result trace_operation_result, || {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
@@ -955,7 +983,7 @@ fn parse_conversions(
 }
 
 fn reject_unknown(table: &Table, allowed: &[&str], context: &str) -> Result<(), OperationError> {
-    trace_parameter_rules_call!("parameter_rules::reject_unknown", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "allowed" => trace_debug(allowed), "context" => trace_text(context)], || {
+    trace_parameter_rules_call!("parameter_rules::reject_unknown", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "allowed" => trace_debug(allowed), "context" => trace_text(context)], result trace_operation_result, || {
     let mut unknown = table
         .keys()
         .filter(|key| !allowed.contains(&key.as_str()))
@@ -979,7 +1007,7 @@ fn positive(
     default: Option<i64>,
     path: &Path,
 ) -> Result<i64, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::positive", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "key" => trace_text(key), "default" => trace_debug(&default), "path" => trace_path(path)], || {
+    trace_parameter_rules_call!("parameter_rules::positive", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "key" => trace_text(key), "default" => trace_debug(&default), "path" => trace_path(path)], result trace_operation_result, || {
     let value = match table.get(key) {
         Some(value) => value.as_integer(),
         None => default,
@@ -999,7 +1027,7 @@ fn positive_usize(
     default: Option<i64>,
     path: &Path,
 ) -> Result<usize, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::positive_usize", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "key" => trace_text(key), "default" => trace_debug(&default), "path" => trace_path(path)], || {
+    trace_parameter_rules_call!("parameter_rules::positive_usize", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "key" => trace_text(key), "default" => trace_debug(&default), "path" => trace_path(path)], result trace_operation_result, || {
     usize::try_from(positive(table, key, default, path)?).map_err(|_| {
         config_error(format!(
             "{} campo {key} supera il limite supportato",
@@ -1010,7 +1038,7 @@ fn positive_usize(
 }
 
 fn string(value: Option<&Value>, path: &Path, key: &str) -> Result<String, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::string", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], || {
+    trace_parameter_rules_call!("parameter_rules::string", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], result trace_operation_result, || {
     value
         .and_then(Value::as_str)
         .map(str::trim)
@@ -1030,13 +1058,13 @@ fn optional_string(
     path: &Path,
     key: &str,
 ) -> Result<Option<String>, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::optional_string", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], || {
+    trace_parameter_rules_call!("parameter_rules::optional_string", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], result trace_operation_result, || {
         value.map(|_| string(value, path, key)).transpose()
     })
 }
 
 fn strings(value: Option<&Value>, path: &Path, key: &str) -> Result<Vec<String>, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::strings", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], || {
+    trace_parameter_rules_call!("parameter_rules::strings", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], result trace_operation_result, || {
     let Some(value) = value else {
         return Ok(Vec::new());
     };
@@ -1059,7 +1087,7 @@ fn normalized_strings(
     path: &Path,
     key: &str,
 ) -> Result<Vec<String>, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::normalized_strings", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], || {
+    trace_parameter_rules_call!("parameter_rules::normalized_strings", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], result trace_operation_result, || {
     Ok(strings(value, path, key)?
         .into_iter()
         .map(|item| normalize_label(&item))
@@ -1072,7 +1100,7 @@ fn decimal(
     path: &Path,
     key: &str,
 ) -> Result<Option<Decimal>, OperationError> {
-    trace_parameter_rules_call!("parameter_rules::decimal", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], || {
+    trace_parameter_rules_call!("parameter_rules::decimal", [], fields ["value" => value.map_or(TraceValue::Data(serde_json::Value::Null), trace_toml_value), "path" => trace_path(path), "key" => trace_text(key)], result trace_operation_result, || {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -1162,7 +1190,7 @@ fn canonical_number(value: Decimal) -> String {
 
 fn config_error(message: impl Into<String>) -> OperationError {
     let message = message.into();
-    trace_parameter_rules_call!("parameter_rules::config_error", [], fields ["message" => trace_text(&message)], || {
+    trace_parameter_rules_call!("parameter_rules::config_error", [], fields ["message" => trace_text(&message)], result trace_operation_error, || {
         OperationError::new(ErrorCode::Configuration, message)
     })
 }

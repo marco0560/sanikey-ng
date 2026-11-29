@@ -33,7 +33,7 @@ pub(super) fn trace_metadata_result<T: std::fmt::Debug>(
         Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
         Err(error) => TraceValue::record(&[
             TraceField::new("code", TraceValue::data(error.code().as_str())),
-            TraceField::new("message", trace_sensitive_text(error.message())),
+            TraceField::new("message", error.trace_message_projection()),
         ]),
     }
 }

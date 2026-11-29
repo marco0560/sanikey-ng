@@ -88,7 +88,7 @@ fn assert_span(
 }
 
 #[test]
-fn frontend_build_traces_complete_person_paths_and_omits_copied_image_bytes() {
+fn frontend_build_traces_complete_person_paths_and_observed_image_bytes() {
     let directory = TestDirectory::new();
     let local_build = directory.path().join("generated/person-a");
     let background = directory.path().join("private-background.bin");
@@ -205,14 +205,11 @@ fn frontend_build_traces_complete_person_paths_and_omits_copied_image_bytes() {
     let copy_result = json!({
         "kind": "data",
         "value": {
-            "output": {
-                "kind": "data",
-                "value": {
-                    "copy_result": {"state": "succeeded"},
-                    "bytes_copied": background_bytes.len(),
-                    "transferred_contents": {"kind": "omitted", "reason": "external_component"},
-                }
-            }
+            "copy_result": {"state": "succeeded"},
+            "bytes_copied": background_bytes.len(),
+            "destination_read_state": "read_after_copy",
+            "destination_contents_after_copy": {"kind": "data", "value": {"encoding": "bytes", "value": background_bytes}},
+            "destination_read_error_after_copy": null,
         }
     });
     let copy_id = assert_span(
@@ -220,15 +217,9 @@ fn frontend_build_traces_complete_person_paths_and_omits_copied_image_bytes() {
         "frontend::copy_file",
         json!([
             argument("source", trace_path(&background)),
-            argument("destination", trace_path(&copied_background)),
-            argument(
-                "transferred_contents",
-                json!({"kind": "omitted", "reason": "external_component"})
-            )
+            argument("destination", trace_path(&copied_background))
         ]),
         copy_result,
     );
     assert_ne!(build_id, copy_id, "call_id distinti per build e copia");
-    let log = fs::read_to_string(&log_path).expect("log leggibile");
-    assert!(!log.contains(&background_bytes.map(|byte| byte.to_string()).join(",")));
 }

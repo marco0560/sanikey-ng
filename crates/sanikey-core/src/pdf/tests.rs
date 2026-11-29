@@ -3,7 +3,8 @@
 use super::{
     ExtractedText, PdfExtractionOptions, PdfiumBindingError, PdfiumBindingResult,
     PdfiumSystemAttempt, TextPageSpan, bind_pdfium, bind_pdfium_candidates, extract_pdf_text,
-    extract_pdf_text_with_options, find_tesseract, pdf_page_count, run_tesseract,
+    extract_pdf_text_with_options, find_tesseract, join_tesseract_reader, pdf_page_count,
+    pdfium_binding_error, read_tesseract_pipe, run_tesseract,
     test_support::{synthetic_pdf, synthetic_scanned_pdf, synthetic_scanned_pdf_with_digital_text},
 };
 use crate::logging::{Component, Level, Session};
@@ -146,6 +147,25 @@ fn assert_pdf_spans(
     call_ids
 }
 
+fn traced_exit<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'a Value) {
+    let entry = records
+        .iter()
+        .find(|record| record["type"] == "function_enter" && record["function"] == function)
+        .unwrap_or_else(|| panic!("ingresso Trace mancante per {function}"));
+    let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+    let exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"] == call_id
+        })
+        .unwrap_or_else(|| panic!("uscita Trace correlata mancante per {function}#{call_id}"));
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+    (entry, exit)
+}
+
 #[test]
 fn extracts_each_digital_page_and_records_unicode_offsets() {
     let directory = TestDirectory::new();
@@ -206,6 +226,54 @@ fn malformed_and_text_poor_pdfs_keep_extraction_warnings() {
     assert_eq!(image_result.warnings.len(), 1);
     assert!(image_result.warnings[0].contains("OCR"));
     assert_eq!(pdf_page_count(&image_only), Some(1));
+}
+
+#[test]
+fn page_count_trace_preserves_the_lopdf_load_error_while_returning_none() {
+    let directory = TestDirectory::new();
+    let malformed = directory.write_pdf("trace-malformed.pdf", b"not a PDF");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.0.join("page-count-trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    assert_eq!(session.scoped(|| pdf_page_count(&malformed)), None);
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record Trace JSON valido"))
+        .collect();
+    let entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "pdf::pdf_page_count"
+        })
+        .expect("ingresso della funzione");
+    let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+    let exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "pdf::pdf_page_count"
+                && record["call_id"] == call_id
+        })
+        .expect("uscita correlata tramite call_id");
+    assert_eq!(exit["outcome"], "returned");
+    assert_eq!(exit["result"]["value"]["output"]["value"], Value::Null);
+    assert_eq!(
+        exit["result"]["value"]["external_load_error"]["value"]["format"],
+        "text_redacted_known_secret_assignments"
+    );
+    assert!(
+        !exit["result"]["value"]["external_load_error"]["value"]["value"]
+            .as_str()
+            .expect("errore PDF testuale")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -419,6 +487,148 @@ fn pdfium_binding_trace_records_failed_candidates_fallback_and_initialized_state
     );
 }
 
+#[test]
+fn pdfium_and_tesseract_internal_helpers_trace_inputs_outputs_and_failures() {
+    let directory = TestDirectory::new();
+    let (session, trace_path) = Session::create_in_directory_with_level(
+        &directory.0.join("helper-trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let candidate_path = PathBuf::from("synthetic-pdfium.so");
+    let report = session.scoped(|| {
+        bind_pdfium_candidates(
+            std::slice::from_ref(&candidate_path),
+            |_| {
+                Err(PdfiumBindingError::Failed(
+                    "synthetic loader error".to_owned(),
+                ))
+            },
+            || Ok("synthetic system binding"),
+        )
+    });
+    assert!(matches!(report.result, PdfiumBindingResult::Bound(_)));
+    assert_eq!(report.candidates.len(), 1);
+    assert!(matches!(report.system, PdfiumSystemAttempt::Bound));
+
+    let initialized = session.scoped(|| {
+        pdfium_binding_error(
+            pdfium_render::prelude::PdfiumError::PdfiumLibraryBindingsAlreadyInitialized,
+        )
+    });
+    assert!(matches!(
+        initialized,
+        PdfiumBindingError::AlreadyInitialized
+    ));
+
+    let pipe_bytes = session
+        .scoped(|| read_tesseract_pipe(std::io::Cursor::new(b"SYNTHETIC_PIPE")))
+        .expect("pipe sintetico leggibile");
+    assert_eq!(pipe_bytes, b"SYNTHETIC_PIPE");
+
+    let joined_bytes = session.scoped(|| {
+        join_tesseract_reader(
+            std::thread::spawn(|| Ok(b"SYNTHETIC_STDOUT".to_vec())),
+            "stdout",
+        )
+    });
+    assert_eq!(
+        joined_bytes.unwrap_or_else(|_| panic!("reader sintetico non riuscito")),
+        b"SYNTHETIC_STDOUT"
+    );
+
+    let join_error = session.scoped(|| {
+        join_tesseract_reader(
+            std::thread::spawn(|| Err(std::io::Error::other("synthetic pipe failure"))),
+            "stderr",
+        )
+    });
+    assert!(matches!(
+        join_error,
+        Err(super::TesseractFailure::BeforeOutput(_))
+    ));
+
+    drop(session);
+    let records: Vec<Value> = fs::read_to_string(trace_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record Trace JSON valido"))
+        .collect();
+
+    let (entry, exit) = traced_exit(&records, "pdf::bind_pdfium_candidates");
+    assert_eq!(entry["arguments"][0]["name"], "candidate_paths");
+    assert_eq!(
+        entry["arguments"][0]["content"]["value"][0]["value"]["value"],
+        "synthetic-pdfium.so"
+    );
+    assert_eq!(
+        entry["arguments"][1]["content"],
+        json!({"kind": "omitted", "reason": "unsupported_type"})
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"]["result"]["outcome"],
+        "bound"
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"]["candidates"][0]["outcome"],
+        "failed"
+    );
+    assert!(
+        exit["result"]["value"]["output"]["candidates"][0]["error"]["value"]["value"]
+            .as_str()
+            .expect("errore testuale")
+            .contains("synthetic loader error")
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"]["system"]["outcome"],
+        "bound"
+    );
+
+    let (entry, exit) = traced_exit(&records, "pdf::pdfium_binding_error");
+    assert_eq!(entry["arguments"][0]["name"], "error");
+    assert_eq!(
+        exit["result"]["value"]["output"]["outcome"],
+        "already_initialized"
+    );
+
+    let (entry, exit) = traced_exit(&records, "pdf::read_tesseract_pipe");
+    assert_eq!(
+        entry["arguments"][0]["content"],
+        json!({"kind": "omitted", "reason": "external_component"})
+    );
+    assert_eq!(exit["result"]["value"]["output"]["outcome"], "read");
+    assert_eq!(
+        exit["result"]["value"]["output"]["bytes"]["value"]["value"],
+        "SYNTHETIC_PIPE"
+    );
+
+    let join_exits = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit" && record["function"] == "pdf::join_tesseract_reader"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(join_exits.len(), 2);
+    assert!(join_exits.iter().any(|exit| {
+        exit["result"]["value"]["output"]["outcome"] == "read"
+            && exit["result"]["value"]["output"]["bytes"]["value"]["value"] == "SYNTHETIC_STDOUT"
+    }));
+    assert!(join_exits.iter().any(|exit| {
+        exit["result"]["value"]["output"]["outcome"] == "error"
+            && exit["result"]["value"]["output"]["message"]["value"]["value"]
+                .as_str()
+                .expect("errore pipe sanitizzato")
+                .contains("synthetic pipe failure")
+    }));
+    assert!(
+        join_exits
+            .iter()
+            .all(|exit| exit["duration_ms"].as_u64().is_some())
+    );
+}
+
 #[cfg(target_os = "linux")]
 fn write_tesseract_fixture(directory: &TestDirectory, name: &str, exit_code: u8) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -490,6 +700,49 @@ fn tesseract_trace_captures_both_streams_on_success_and_failure_without_deadlock
         })
         .collect();
     assert_eq!(entries.len(), 2);
+    let reader_entries = trace_records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter" && record["function"] == "pdf::read_tesseract_pipe"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reader_entries.len(), 4, "due pipe per ciascun processo");
+    assert!(reader_entries.iter().all(|entry| {
+        entry["arguments"][0]["content"]
+            == json!({"kind": "omitted", "reason": "external_component"})
+    }));
+    let joined_readers = trace_records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter" && record["function"] == "pdf::join_tesseract_reader"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        joined_readers.len(),
+        4,
+        "join di stdout e stderr per processo"
+    );
+    let created_links = trace_records
+        .iter()
+        .filter(|record| record["type"] == "worker_link_created")
+        .collect::<Vec<_>>();
+    let released_links = trace_records
+        .iter()
+        .filter(|record| record["type"] == "worker_link_released")
+        .collect::<Vec<_>>();
+    assert_eq!(created_links.len(), 4);
+    assert_eq!(released_links.len(), created_links.len());
+    for link in &created_links {
+        assert_eq!(
+            released_links
+                .iter()
+                .filter(|released| released["link_id"] == link["link_id"])
+                .count(),
+            1,
+            "rilascio univoco del link {}",
+            link["link_id"]
+        );
+    }
     for (entry, expected_status) in entries
         .into_iter()
         .zip(["exit status: 0", "exit status: 7"])
@@ -505,6 +758,22 @@ fn tesseract_trace_captures_both_streams_on_success_and_failure_without_deadlock
             })
             .expect("uscita correlata tramite call_id");
         assert!(exit["duration_ms"].as_u64().is_some());
+        assert_eq!(
+            reader_entries
+                .iter()
+                .filter(|reader| reader["parent_call_id"] == call_id)
+                .count(),
+            2,
+            "reader figli della chiamata Tesseract#{call_id}"
+        );
+        assert_eq!(
+            joined_readers
+                .iter()
+                .filter(|reader| reader["parent_call_id"] == call_id)
+                .count(),
+            2,
+            "join figli della chiamata Tesseract#{call_id}"
+        );
         let output = &exit["result"]["value"]["output"]["value"];
         assert_eq!(output["status"], expected_status);
         assert!(
@@ -805,7 +1074,10 @@ fn synthetic_pdf_spans_match_full_arguments_outputs_ids_durations_and_omissions(
             {"name": "document", "content": expected_document(&document)},
             {"name": "pdf_file_bytes", "content": {"kind": "omitted", "reason": "external_component"}},
         ]),
-        expected_output(json!(1)),
+        expected_data(json!({
+            "output": expected_data(json!(1)),
+            "external_load_error": null,
+        })),
     );
     assert_eq!(
         records

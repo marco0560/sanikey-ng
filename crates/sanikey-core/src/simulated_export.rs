@@ -56,7 +56,7 @@ fn trace_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Trace
 fn trace_error(error: &OperationError) -> TraceValue {
     TraceValue::record(&[
         TraceField::new("code", TraceValue::data(error.code().as_str())),
-        TraceField::new("message", trace_sensitive_text(error.message())),
+        TraceField::new("message", error.trace_message_projection()),
     ])
 }
 

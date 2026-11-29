@@ -1,7 +1,9 @@
 //! Per-person account parsing and cross-person validation.
 
 use super::super::sections::{parse_ingestion, parse_search, parse_ui};
-use super::super::trace::{trace_config_call, trace_person_result, trace_toml_value};
+use super::super::trace::{
+    trace_config_call, trace_operation_result, trace_person_result, trace_toml_value,
+};
 use super::super::validation::{
     error, optional_bool, optional_nullable_string, reject_unknown, require_table, required_string,
 };
@@ -142,6 +144,7 @@ pub(super) fn validate_unique_ids(people: &[PersonConfig]) -> Result<(), Operati
         ["people" => people],
         paths [],
         fields ["people_native_paths" => crate::config::trace::trace_people_paths(people)],
+        result_trace trace_operation_result,
         || {
     let mut seen = BTreeSet::new();
     for person in people {
@@ -163,6 +166,7 @@ pub(super) fn validate_enabled_usb_uuid(
         ["people" => people, "usb" => usb],
         paths [],
         fields ["people_native_paths" => crate::config::trace::trace_people_paths(people)],
+        result_trace trace_operation_result,
         || {
     let enabled_uuids: BTreeSet<_> = people
         .iter()

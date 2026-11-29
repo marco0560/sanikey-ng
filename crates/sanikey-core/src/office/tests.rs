@@ -186,7 +186,11 @@ fn process_trace_captures_native_command_and_exit_but_events_stay_terse() {
         session.scoped(|| {
             for (command, expected_code, expected_signal) in [
                 ("exit 0", Some(0), None),
-                ("exit 7", Some(7), None),
+                (
+                    "printf 'api%skey=synthetic-output'; printf 'password%sprivate-output' _ >&2; exit 7",
+                    Some(7),
+                    None,
+                ),
                 ("kill -TERM $$", None, Some(15)),
             ] {
                 let status = run_process(
@@ -208,6 +212,8 @@ fn process_trace_captures_native_command_and_exit_but_events_stay_terse() {
             assert!(log.contains("arguments_native"));
             assert!(log.contains("exit_code"));
             assert!(log.contains("external_component"));
+            assert!(!log.contains("api_key=synthetic-output"));
+            assert!(!log.contains("passwordprivate-output"));
             let records: Vec<Value> = log
                 .lines()
                 .map(|line| serde_json::from_str(line).expect("record JSON sintetico"))
@@ -236,13 +242,24 @@ fn process_trace_captures_native_command_and_exit_but_events_stay_terse() {
                     .expect("uscita correlata tramite call_id");
                 assert!(exit["duration_ms"].as_u64().is_some());
                 let result = &exit["result"]["value"];
-                assert_eq!(result["exit_code"], expected_code);
-                assert_eq!(result["signal"], expected_signal);
+                let process = &result["process"]["value"];
+                assert_eq!(process["exit_code"], expected_code);
+                assert_eq!(process["signal"], expected_signal);
+                assert_eq!(
+                    result["stdout_bytes"],
+                    serde_json::json!({"kind":"omitted", "reason":"external_component"})
+                );
+                assert_eq!(
+                    result["stderr_bytes"],
+                    serde_json::json!({"kind":"omitted", "reason":"external_component"})
+                );
             }
         } else {
             assert!(!log.contains("function_enter"));
             assert!(!log.contains("/bin/sh"));
             assert!(!log.contains("signal"));
+            assert!(!log.contains("api_key=synthetic-output"));
+            assert!(!log.contains("passwordprivate-output"));
         }
     }
 }

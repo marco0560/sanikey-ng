@@ -242,6 +242,71 @@ fn accepts_baseline_python_outputs_and_loads_their_series_and_points() {
 }
 
 #[test]
+fn current_layout_traces_source_directory_and_events_hide_private_paths() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, initial_metadata, initial_documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    let metadata = directory.0.join("PRIVATE-SYNTHETIC-METADATA-ROOT");
+    let documents = directory.0.join("PRIVATE-SYNTHETIC-SOURCE-DOCUMENTS");
+    fs::rename(&initial_metadata, &metadata).expect("rinomina metadata sintetici");
+    fs::rename(&initial_documents, &documents).expect("rinomina documenti sintetici");
+    import_observations(&metadata, &documents).expect("importazione sintetica");
+
+    let (layout, _trace_log, records) =
+        traced(|| current_observation_import_layout(&metadata, &documents));
+    assert_eq!(
+        layout.expect("layout corrente sintetico"),
+        Some(ObservationImportLayout::RustIsolated)
+    );
+    let (enter, exit) = function_span(
+        &records,
+        "observation_imports::current_observation_import_layout",
+    );
+    assert_eq!(
+        enter["arguments"],
+        json!([
+            expected_argument(
+                "metadata_dir",
+                expected_data(json!({
+                    "encoding": "utf8",
+                    "value": metadata.to_string_lossy().to_string()
+                }))
+            ),
+            expected_argument(
+                "source_documents_dir",
+                expected_data(json!({
+                    "encoding": "utf8",
+                    "value": documents.to_string_lossy().to_string()
+                }))
+            )
+        ])
+    );
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].as_u64().is_some());
+
+    let event_log_directory = directory.0.join("events");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &event_log_directory,
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Events sintetica");
+    assert_eq!(
+        session
+            .scoped(|| current_observation_import_layout(&metadata, &documents))
+            .expect("layout corrente nella sessione Events"),
+        Some(ObservationImportLayout::RustIsolated)
+    );
+    drop(session);
+
+    let event_log = fs::read_to_string(log_path).expect("log Events sintetico");
+    assert!(!event_log.contains(&metadata.to_string_lossy().to_string()));
+    assert!(!event_log.contains(&documents.to_string_lossy().to_string()));
+    assert!(!event_log.contains("PRIVATE-SYNTHETIC-METADATA-ROOT"));
+    assert!(!event_log.contains("PRIVATE-SYNTHETIC-SOURCE-DOCUMENTS"));
+}
+
+#[test]
 fn selects_the_current_layout_when_python_and_rust_outputs_coexist() {
     let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
 
@@ -780,10 +845,11 @@ fn xlsx_trace_records_the_selected_sheet_and_selection_mode() {
 fn trace_records_private_import_content_but_redacts_identified_secrets() {
     let secret = "synthetic-secret-observation-9274";
     let private_note = "nota privata sintetica controllo 4821";
+    let static_note = "nota statica sintetica controllo 6154";
     let (directory, metadata, documents) = setup(
         &format!("Data,Peso,Nota,api_key\n2026-01-02,70.5,{private_note},{secret}\n"),
         &format!(
-            "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\napi_key='{secret}'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\nnote='api_key'\n"
+            "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\napi_key='{secret}'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\nnote_columns=['Nota']\nstatic_note='{static_note}'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\nnote='api_key'\n"
         ),
     );
     let log_directory = directory.0.join("trace-log");
@@ -794,10 +860,54 @@ fn trace_records_private_import_content_but_redacts_identified_secrets() {
     let imported = session
         .scoped(|| import_observations(&metadata, &documents))
         .expect("importazione sintetica");
-    assert_eq!(imported.points[0].note.as_deref(), Some(secret));
+    let expected_note = format!("{private_note}; {secret}; {static_note}");
+    assert_eq!(
+        imported.points[0].note.as_deref(),
+        Some(expected_note.as_str())
+    );
     drop(session);
 
     let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record Trace sintetico"))
+        .collect::<Vec<JsonValue>>();
+    let (entry, exit) = function_span(&records, "observation_imports::import_observations");
+    assert!(
+        entry["arguments"]
+            .to_string()
+            .contains("source_documents_dir")
+    );
+    assert!(
+        entry["arguments"]
+            .to_string()
+            .contains(&documents.to_string_lossy().to_string())
+    );
+    let mut import_fields = exit["result"]["value"]
+        .as_array()
+        .expect("proiezione risultato importazione")
+        .iter();
+    let points = import_fields
+        .find(|field| field["name"] == "points")
+        .expect("proiezione dati dei punti");
+    let point = &points["content"]["value"][0];
+    assert!(point.to_string().contains(&imported.points[0].id));
+    assert!(point.to_string().contains("70.5"));
+    assert!(point.to_string().contains(private_note));
+    assert!(point.to_string().contains(static_note));
+    assert!(point.to_string().contains("secret_omitted"));
+    assert!(!point.to_string().contains(secret));
+    let (_, point_exit) = function_span(&records, "observation_imports::points_from_rows");
+    let helper_points = point_exit["result"]["value"]
+        .as_array()
+        .expect("risultato helper points_from_rows")
+        .iter()
+        .find(|field| field["name"] == "points")
+        .expect("proiezione punti helper");
+    assert!(helper_points.to_string().contains(private_note));
+    assert!(helper_points.to_string().contains(static_note));
+    assert!(helper_points.to_string().contains("secret_omitted"));
+    assert!(!helper_points.to_string().contains(secret));
     assert!(log.contains(private_note));
     assert!(log.contains("secret_omitted"));
     for function in [
@@ -821,6 +931,129 @@ fn trace_records_private_import_content_but_redacts_identified_secrets() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+#[test]
+fn trace_import_error_preserves_safe_context_and_omits_secret_source_value() {
+    let secret = "synthetic-invalid-api-token-5831";
+    let private_note = "nota privata ordinaria nel fallimento 2746";
+    let (directory, metadata, documents) = setup(
+        &format!("Data,api_key,Nota\n2026-01-02,{secret},{private_note}\n"),
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='api_key'\nnote='Nota'\n",
+    );
+
+    let (result, log, records) = traced(|| import_observations(&metadata, &documents));
+    let error = result.expect_err("colonna numerica segreta non valida");
+    assert_eq!(
+        error.message(),
+        format!("valore numerico osservazione non valido: {secret}")
+    );
+    assert!(log.contains(private_note));
+    assert!(log.contains("secret_omitted"));
+    assert!(
+        !log.contains(secret),
+        "valore segreto presente nel JSONL: {}",
+        log.lines()
+            .filter(|line| line.contains(secret))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+
+    let (_, import_exit) = function_span(&records, "observation_imports::import_observations");
+    let import_result = import_exit["result"]["value"].to_string();
+    assert!(import_result.contains("valore numerico osservazione non valido"));
+    assert!(import_result.contains("secret_omitted"));
+    assert!(!import_result.contains(secret));
+    drop(directory);
+}
+
+#[test]
+fn trace_import_points_follow_sorted_result_order_across_series_and_dates() {
+    let manifest = "[[series]]\nid='zeta'\nname='Zeta'\nvalue_type='numeric'\n\n[[series]]\nid='alpha'\nname='Alpha'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\n[[source.extract]]\nseries_id='zeta'\n[source.extract.columns]\ndate='Data'\nnumeric_value='Peso A'\n\n[[source.extract]]\nseries_id='alpha'\n[source.extract.columns]\ndate='Data'\nnumeric_value='Peso B'\n";
+    let (directory, metadata, documents) = setup(
+        "Data,Peso A,Peso B\n2026-01-02,70,80\n2026-01-01,71,81\n",
+        manifest,
+    );
+
+    let (result, _, records) = traced(|| import_observations(&metadata, &documents));
+    let result = result.expect("importazione ordinata sintetica");
+    let (_, exit) = function_span(&records, "observation_imports::import_observations");
+    let point_traces = exit["result"]["value"]
+        .as_array()
+        .expect("risultato Trace importazione")
+        .iter()
+        .find(|field| field["name"] == "points")
+        .expect("punti Trace")["content"]["value"]
+        .as_array()
+        .expect("array punti Trace");
+    assert_eq!(point_traces.len(), result.points.len());
+    for (trace_point, point) in point_traces.iter().zip(&result.points) {
+        assert!(
+            trace_point.to_string().contains(&point.id),
+            "Trace point {:?} non corrisponde al punto ordinato {:?}",
+            trace_point,
+            point.id
+        );
+    }
+    assert_eq!(result.points[0].series_id, "alpha");
+    assert_eq!(result.points[0].observation_date, "2026-01-01");
+    drop(directory);
+}
+
+#[test]
+fn trace_redacts_secret_date_numeric_values_and_derived_identifier() {
+    let secret_date = "2026-02-03";
+    let secret_number = "97.6";
+    let second_secret_number = "98.1";
+    let private_note = "nota privata non classificata 7391";
+    let (directory, metadata, documents) = setup(
+        &format!(
+            "password,api_key,Nota\n{secret_date},{secret_number},{private_note}\n{secret_date},{second_secret_number},{private_note}\n"
+        ),
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='password'\nnumeric_value='api_key'\nnote='Nota'\n",
+    );
+
+    let (result, log, records) = traced(|| import_observations(&metadata, &documents));
+    let result = result.expect("importazione con colonne segrete sintetiche");
+    assert_eq!(result.points.len(), 2);
+    assert_eq!(result.warnings.len(), 1);
+    let (_, exit) = function_span(&records, "observation_imports::import_observations");
+    let point_trace = exit["result"]["value"]
+        .as_array()
+        .expect("risultato Trace importazione")
+        .iter()
+        .find(|field| field["name"] == "points")
+        .expect("punti Trace")["content"]["value"][0]
+        .to_string();
+
+    assert!(point_trace.contains(private_note));
+    assert!(point_trace.contains("secret_omitted"));
+    assert!(
+        !log.contains(secret_date),
+        "data segreta nel Trace: {}",
+        log.lines()
+            .filter(|line| line.contains(secret_date))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(
+        !log.contains(secret_number),
+        "valore numerico segreto nel Trace: {}",
+        log.lines()
+            .filter(|line| line.contains(secret_number))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(!log.contains(second_secret_number));
+    assert!(
+        !log.contains(&result.points[0].id),
+        "ID derivato dalla data segreta nel Trace: {}",
+        log.lines()
+            .filter(|line| line.contains(&result.points[0].id))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    drop(directory);
 }
 
 #[test]
@@ -907,16 +1140,28 @@ fn synthetic_trace_records_complete_observation_import_helper_spans() {
     );
 
     let date_cell = Cell::Date("2026-05-06".into());
-    let (date, _, date_records) = traced(|| super::date_value(&date_cell));
+    let (date, _, date_records) = traced(|| super::date_value(&date_cell, Some("Data")));
     assert_eq!(date.as_deref(), Some("2026-05-06"));
     assert_span(
         &date_records,
         "observation_imports::date_value",
         json!([expected_argument(
             "value",
-            expected_data(json!({"value":{"type":"string", "value":"2026-05-06"}}))
+            expected_data(json!([
+                expected_argument("source_column", expected_text("Data")),
+                expected_argument(
+                    "value",
+                    expected_data(json!({"Data":{"type":"string", "value":"2026-05-06"}}))
+                )
+            ]))
         )]),
-        expected_text("Some(\n    \"2026-05-06\",\n)"),
+        expected_data(json!([
+            expected_argument("source_column", expected_text("Data")),
+            expected_argument(
+                "value",
+                expected_data(json!({"Data":{"type":"string", "value":"2026-05-06"}}))
+            )
+        ])),
     );
 
     let private_cell = Cell::Text("nota sintetica non registrata".into());

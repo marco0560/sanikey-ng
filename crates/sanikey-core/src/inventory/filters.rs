@@ -53,19 +53,20 @@ impl IngestionMatcher {
         matcher
     }
 
+    pub(super) fn trace_summary(&self) -> serde_json::Value {
+        json!({
+            "include": self.include.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
+            "exclude": self.exclude.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
+        })
+    }
+
     pub(super) fn is_excluded(&self, relative_path: &str) -> bool {
         let trace = trace_current(
             Component::Core,
             "inventory::filters::IngestionMatcher::is_excluded",
             || {
                 vec![
-                    TraceField::new(
-                        "matcher",
-                        TraceValue::Data(json!({
-                            "include": self.include.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
-                            "exclude": self.exclude.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
-                        })),
-                    ),
+                    TraceField::new("matcher", TraceValue::Data(self.trace_summary())),
                     TraceField::new(
                         "relative_path",
                         TraceValue::Data(json!(redact_secret_assignments(relative_path))),

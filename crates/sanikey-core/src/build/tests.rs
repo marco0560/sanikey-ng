@@ -5,7 +5,7 @@ use super::{
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
 };
-use crate::logging::{Component, Level, Session, TraceValue};
+use crate::logging::{Component, Level, Session, TraceField, TraceValue};
 use crate::metadata::DocumentRecord;
 use crate::observation_imports::import_observations;
 use crate::pdf::{ExtractedText, TextPageSpan};
@@ -16,6 +16,41 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn build_projections_redact_recognizable_secrets_in_person_identifiers() {
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0, "api_key=SYNTHETIC-BUILD-PERSON-SECRET");
+    let config = accounts_config(&temp.0, vec![patient]);
+    let patient_result = PatientBuildResult {
+        patient_id: "password=SYNTHETIC-BUILD-RESULT-SECRET".to_owned(),
+        build_root: temp.0.join("build"),
+        counts: BuildCounts::default(),
+        duplicates: 0,
+        warnings: 0,
+        warning_messages: vec![],
+        database: temp.0.join("db"),
+        manifest: temp.0.join("manifest"),
+        checksums: temp.0.join("checksums"),
+        report: temp.0.join("report"),
+    };
+    let encoded_config = super::trace_accounts_paths(&config).to_json().to_string();
+    let encoded_result = super::trace_patient_results_paths(&Ok(vec![patient_result]))
+        .to_json()
+        .to_string();
+    let document = trace_document_record(
+        temp.0.join("document"),
+        "api_key=SYNTHETIC-DOCUMENT-ID-SECRET",
+    );
+    let encoded_document = super::trace_document_paths(&[document])
+        .to_json()
+        .to_string();
+    assert!(!encoded_config.contains("SYNTHETIC-BUILD-PERSON-SECRET"));
+    assert!(!encoded_result.contains("SYNTHETIC-BUILD-RESULT-SECRET"));
+    assert!(!encoded_document.contains("SYNTHETIC-DOCUMENT-ID-SECRET"));
+    assert!(encoded_config.contains("secret_omitted"));
+    assert!(encoded_result.contains("secret_omitted"));
+}
 
 struct TestDirectory(PathBuf);
 
@@ -876,7 +911,7 @@ fn public_build_traces_record_synthetic_inputs_and_results_only_at_trace_level()
             assert!(log.contains("build::build_all"));
             assert!(log.contains("build::load_person_parameter_rules"));
             assert!(log.contains("private-synthetic-patient"));
-            assert!(log.contains("Configuration"));
+            assert!(log.contains("configuration"));
             assert!(log.contains("rust_debug"));
         } else {
             assert!(!log.contains("build::build_patient"));
@@ -1173,11 +1208,13 @@ fn collect_files_trace_keeps_prepopulated_state_on_root_error() {
             record["type"] == "function_exit" && record["function"] == "build::collect_files"
         })
         .expect("risultato errore collect_files");
-    assert!(
-        exit["result"]["value"]["value"]["return"]
-            .as_str()
-            .unwrap()
-            .contains("Err")
+    assert_eq!(
+        exit["result"]["value"]["value"]["return"]["format"],
+        "operation_error"
+    );
+    assert_eq!(
+        exit["result"]["value"]["value"]["return"]["code"],
+        "configuration"
     );
     assert_eq!(exit["result"]["value"]["value"]["files_length_after"], 1);
     assert_eq!(
@@ -1258,6 +1295,325 @@ fn build_error_trace_redacts_secret_like_debug_text_without_changing_error() {
     let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
     assert!(log.contains("secret_omitted"));
     assert!(!log.contains("synthetic-build-secret"));
+}
+
+#[test]
+fn build_wrappers_keep_classified_observation_errors_out_of_debug_output() {
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0, "synthetic-build-import-error");
+    fs::create_dir_all(&patient.source_documents).expect("documenti sintetici");
+    fs::create_dir_all(&patient.metadata_directory).expect("metadati sintetici");
+    let marker = "synthetic-build-api-marker-8814";
+    let ordinary = "nota sintetica ordinaria build";
+    fs::write(
+        patient.source_documents.join("input.csv"),
+        format!("Data,api_key,Nota\n2026-01-02,{marker},{ordinary}\n"),
+    )
+    .expect("CSV sintetico");
+    fs::write(
+        patient.metadata_directory.join("observation_imports.toml"),
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='api_key'\nnote='Nota'\n",
+    )
+    .expect("manifest sintetico");
+    let config = accounts_config(&temp.0, vec![patient.clone()]);
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let (patient_result, all_result) = session.scoped(|| {
+        (
+            build_patient(&patient, BuildOptions::default()),
+            build_all(&config, BuildOptions::default()),
+        )
+    });
+    let patient_error = patient_result.expect_err("errore import durante build-patient");
+    let all_error = all_result.expect_err("errore import durante build-all");
+    assert!(
+        patient_error
+            .message()
+            .contains("osservazioni importate non aggiornate")
+    );
+    assert!(
+        all_error
+            .message()
+            .contains("osservazioni importate non aggiornate")
+    );
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(!log.contains(marker));
+    for function in ["build::build_patient", "build::build_all"] {
+        let exit = log
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|record| record["type"] == "function_exit" && record["function"] == function)
+            .unwrap_or_else(|| panic!("uscita Trace mancante per {function}"));
+        assert!(exit["result"].to_string().contains("operation_error"));
+        assert!(!exit["result"].to_string().contains(marker));
+    }
+
+    let (synthetic_session, synthetic_log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("synthetic-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica classified");
+    let classified_marker = "synthetic-build-classified-marker-4927";
+    let classified_error = crate::operation::OperationError::new_with_trace_projection(
+        crate::operation::ErrorCode::Configuration,
+        format!("valore build privato: {classified_marker}"),
+        TraceValue::record(&[
+            TraceField::new(
+                "context",
+                TraceValue::data(format!("valore build privato: {ordinary}: ")),
+            ),
+            TraceField::new("source_value", TraceValue::Secret),
+        ]),
+    );
+    let classified_result: Result<(), crate::operation::OperationError> = Err(classified_error);
+    synthetic_session.scoped(|| {
+        use super::{trace_build_operation_call, trace_build_operation_result, trace_current};
+        use crate::operation::OperationError;
+        let result = trace_build_operation_call!("build::synthetic_classified_error", [], || {
+            classified_result
+        });
+        assert!(result.is_err());
+    });
+    drop(synthetic_session);
+    let synthetic_log =
+        fs::read_to_string(synthetic_log_path).expect("log Trace classified sintetico");
+    assert!(!synthetic_log.contains(classified_marker));
+    assert!(synthetic_log.contains("valore build privato"));
+    assert!(synthetic_log.contains("secret_omitted"));
+    assert!(synthetic_log.contains("build::synthetic_classified_error"));
+    assert!(synthetic_log.contains(ordinary));
+}
+
+#[test]
+fn cli_build_adapters_trace_batch_results_cache_and_temporary_cleanup() {
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0, "synthetic-trace-person");
+    fs::create_dir_all(&patient.source_documents).expect("documenti sintetici");
+    fs::write(
+        patient.source_documents.join("sample.txt"),
+        "Contenuto sintetico\n",
+    )
+    .expect("documento sintetico");
+    let document = trace_document_record(
+        patient.source_documents.join("sample.txt"),
+        "synthetic-document",
+    );
+    let extracted_cache = ExtractedText {
+        document_id: document.document_id.clone(),
+        text: "Testo in cache sintetico".to_owned(),
+        warnings: vec!["Avviso sintetico".to_owned()],
+        page_spans: Vec::new(),
+    };
+    let cache_entry = super::extraction_cache_entry(&document, &extracted_cache);
+    let cache_path = patient.local_build.join("cache/extracted_text.json");
+    fs::create_dir_all(cache_path.parent().expect("parent cache"))
+        .expect("directory cache sintetica");
+    fs::write(
+        &cache_path,
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": super::CACHE_SCHEMA_VERSION,
+            "documents": {document.document_id.clone(): cache_entry},
+        }))
+        .expect("cache JSON serializzata"),
+    )
+    .expect("cache sintetica scritta");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let (
+        extracted,
+        warnings,
+        cached,
+        stale,
+        empty_cache,
+        temporary_success,
+        temporary_operation_error,
+        temporary_cleanup_error,
+    ) = session.scoped(|| {
+        let extracted =
+            super::extract_document_text_for_cli(&patient, &document, false).expect("estrazione");
+        let warnings =
+            super::preflight_document_for_cli(&patient, &document).expect("preflight testo");
+        let cached = super::load_cached_extracted_text(&patient, std::slice::from_ref(&document));
+        let mut stale_document = document.clone();
+        stale_document.sha256 = "sha256-diverso".to_owned();
+        let stale =
+            super::load_cached_extracted_text(&patient, std::slice::from_ref(&stale_document));
+        let mut empty_cache_person = person(&temp.0, "synthetic-empty-cache");
+        empty_cache_person.local_build = temp.0.join("missing-cache");
+        let empty_cache =
+            super::load_cached_extracted_text(&empty_cache_person, std::slice::from_ref(&document));
+        let temporary_success =
+            super::with_temporary_cli_person(&patient, |isolated| Ok(isolated.local_build.clone()));
+        let temporary_operation_error = super::with_temporary_cli_person(&patient, |_| {
+            Err::<(), _>(super::build_error("errore operazione sintetico"))
+        });
+        let temporary_cleanup_error = super::with_temporary_cli_person(&patient, |isolated| {
+            fs::remove_dir_all(&isolated.local_build)
+                .expect("rimozione anticipata directory sintetica");
+            Ok("operazione sintetica riuscita".to_owned())
+        });
+        (
+            extracted,
+            warnings,
+            cached,
+            stale,
+            empty_cache,
+            temporary_success,
+            temporary_operation_error,
+            temporary_cleanup_error,
+        )
+    });
+    session.finish(Component::Core).expect("chiusura Trace");
+
+    assert_eq!(extracted.text, "Contenuto sintetico\n");
+    assert!(warnings.is_empty());
+    assert_eq!(cached.expect("testo cache valido"), vec![extracted_cache]);
+    assert!(stale.is_err());
+    assert!(empty_cache.is_err());
+    let temporary_root = temporary_success.expect("helper temporaneo valido");
+    assert!(!temporary_root.exists(), "directory temporanea ripulita");
+    assert!(temporary_operation_error.is_err());
+    assert!(temporary_cleanup_error.is_err());
+    assert!(patient.local_build.starts_with(&temp.0));
+
+    let records = fs::read_to_string(log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    let call = |function: &str| {
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .unwrap_or_else(|| panic!("span ingresso assente: {function}"));
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == entry["call_id"]
+            })
+            .unwrap_or_else(|| panic!("span uscita assente: {function}"));
+        assert_eq!(exit["outcome"], "returned");
+        assert!(exit["duration_ms"].is_u64());
+        (entry, exit)
+    };
+    let (_extract_entry, extract_exit) = call("build::extract_document_text_for_cli");
+    assert!(
+        extract_exit["result"]
+            .to_string()
+            .contains("Contenuto sintetico")
+    );
+    let (_preflight_entry, preflight_exit) = call("build::preflight_document_for_cli");
+    assert!(preflight_exit["result"].to_string().contains("Ok("));
+    assert!(preflight_exit["result"].to_string().contains("[]"));
+    let (_cache_entry, cache_exit) = call("build::load_cached_extracted_text");
+    assert!(
+        cache_exit["result"]
+            .to_string()
+            .contains("Testo in cache sintetico")
+    );
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit"
+            && record["function"] == "build::load_cached_extracted_text"
+            && record["result"].to_string().contains("stale")
+    }));
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit"
+            && record["function"] == "build::load_cached_extracted_text"
+            && record["result"].to_string().contains("non disponibile")
+    }));
+
+    let temporary_exits = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "build::with_temporary_cli_person"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(temporary_exits.len(), 5);
+    let field_value = |exit: &Value, name: &str| {
+        exit["result"]["value"]
+            .as_array()
+            .expect("campi helper temporaneo")
+            .iter()
+            .find(|field| field["name"] == name)
+            .unwrap_or_else(|| panic!("campo helper assente: {name}"))["content"]["value"]
+            .clone()
+    };
+    let successful_temporary = temporary_exits
+        .iter()
+        .find(|exit| {
+            field_value(exit, "returned_result")
+                .to_string()
+                .contains("sanikey-cli-extraction-")
+        })
+        .expect("helper temporaneo riuscito");
+    assert!(
+        field_value(successful_temporary, "root_created")
+            .as_bool()
+            .unwrap()
+    );
+    assert_eq!(
+        field_value(successful_temporary, "operation_result")["state"],
+        "ok"
+    );
+    assert_eq!(
+        field_value(successful_temporary, "cleanup_result")["state"],
+        "ok"
+    );
+    let operation_failed = temporary_exits
+        .iter()
+        .find(|exit| {
+            field_value(exit, "operation_result")
+                .to_string()
+                .contains("errore operazione sintetico")
+        })
+        .expect("helper con operazione fallita");
+    assert_eq!(
+        field_value(operation_failed, "cleanup_result")["state"],
+        "ok"
+    );
+    let cleanup_failed = temporary_exits
+        .iter()
+        .find(|exit| {
+            field_value(exit, "cleanup_result")["state"] == "error"
+                && field_value(exit, "operation_result")["state"] == "ok"
+        })
+        .expect("helper con cleanup fallito");
+    assert_eq!(
+        field_value(cleanup_failed, "returned_result")["state"],
+        "error"
+    );
+
+    let (events, events_log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("events"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Eventi sintetica");
+    let events_result = events.scoped(|| {
+        super::extract_document_text_for_cli(&patient, &document, false)
+            .expect("estrazione invariata senza Trace")
+    });
+    events.finish(Component::Core).expect("chiusura Eventi");
+    assert_eq!(events_result.text, "Contenuto sintetico\n");
+    let events_log = fs::read_to_string(events_log_path).expect("log Eventi leggibile");
+    assert!(!events_log.contains("build::extract_document_text_for_cli"));
+    assert!(!events_log.contains("build::with_temporary_cli_person"));
 }
 
 fn accounts_config(root: &Path, people: Vec<PersonConfig>) -> AccountsConfig {

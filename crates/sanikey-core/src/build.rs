@@ -76,6 +76,56 @@ macro_rules! trace_build_call {
     };
 }
 
+macro_rules! trace_build_operation_call {
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result_paths [$($result_path_name:literal => $result_path:expr),* $(,)?], $body:expr) => {{
+        let trace = trace_current(Component::Core, $function, || {
+            Vec::from([
+                $(TraceField::new($name, trace_debug($value)),)*
+                $(TraceField::new($path_name, TraceValue::path($path)),)*
+                $(TraceField::new($field_name, $field_value),)*
+            ])
+        });
+        let result: Result<_, OperationError> = ($body)();
+        if let Some(trace) = trace {
+            let mut result_value = trace_build_operation_result(&result);
+            result_value["native_paths"] = Value::Array(Vec::from([
+                $(json!({"name": $result_path_name, "value": $result_path(&result).to_json()}),)*
+            ]));
+            let _ = trace.finish(TraceValue::Data(result_value));
+        }
+        result
+    }};
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], result_paths [$($result_path_name:literal => $result_path:expr),* $(,)?], $body:expr) => {
+        trace_build_operation_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths [$($result_path_name => $result_path),*], $body)
+    };
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], $body:expr) => {
+        trace_build_operation_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [$($field_name => $field_value),*], result_paths [], $body)
+    };
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], $body:expr) => {
+        trace_build_operation_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths [], $body)
+    };
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], $body:expr) => {
+        trace_build_operation_call!($function, [$($name => $value),*], paths [], fields [], result_paths [], $body)
+    };
+}
+
+#[cfg(test)]
+use trace_build_operation_call;
+
+fn trace_build_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
+    match result {
+        Ok(_) => json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{result:#?}")),
+        }),
+        Err(error) => json!({
+            "format": "operation_error",
+            "code": error.code().as_str(),
+            "message": error.trace_message_projection().to_json(),
+        }),
+    }
+}
+
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
     TraceValue::Data(json!({
         "format": "rust_debug",
@@ -98,7 +148,7 @@ fn trace_accounts_paths(config: &AccountsConfig) -> TraceValue {
         "config_path": TraceValue::path(&config.path).to_json(),
         "people": config.people.iter().enumerate().map(|(index, person)| json!({
             "index": index,
-            "id": person.id,
+            "id": redact_secret_assignments(&person.id),
             "paths": trace_person_paths(person).to_json(),
         })).collect::<Vec<_>>(),
         "ui.background_image": config.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
@@ -114,7 +164,7 @@ fn trace_document_paths(documents: &[DocumentRecord]) -> TraceValue {
             .map(|(index, document)| {
                 json!({
                     "index": index,
-                    "document_id": document.document_id,
+                    "document_id": redact_secret_assignments(&document.document_id),
                     "path": TraceValue::path(&document.path).to_json(),
                 })
             })
@@ -170,7 +220,7 @@ fn trace_patient_results_paths(
         "state": if result.is_ok() {"complete"} else {"error"},
         "patients": result.as_ref().ok().map(|patients| patients.iter().enumerate().map(|(index, patient)| json!({
             "index": index,
-            "patient_id": patient.patient_id,
+            "patient_id": redact_secret_assignments(&patient.patient_id),
             "paths": [
                 {"name":"build_root","path":TraceValue::path(&patient.build_root).to_json()},
                 {"name":"database","path":TraceValue::path(&patient.database).to_json()},
@@ -285,7 +335,7 @@ pub fn build_patient(
     person: &PersonConfig,
     options: BuildOptions,
 ) -> Result<PatientBuildResult, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::build_patient",
         ["person" => person, "options" => &options],
         paths [
@@ -321,7 +371,7 @@ pub fn build_all(
     config: &AccountsConfig,
     options: BuildOptions,
 ) -> Result<Vec<PatientBuildResult>, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::build_all",
         ["config" => config, "options" => &options],
         paths ["config_path" => &config.path],
@@ -368,7 +418,7 @@ fn build_prepared_patient(
     parameter_rules: Option<ParameterRules>,
     options: BuildOptions,
 ) -> Result<PatientBuildResult, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::build_prepared_patient",
         [
             "person" => &person,
@@ -519,7 +569,7 @@ fn build_prepared_patient(
 fn load_person_parameter_rules(
     person: &PersonConfig,
 ) -> Result<Option<ParameterRules>, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::load_person_parameter_rules",
         ["person" => person],
         paths [],
@@ -574,23 +624,39 @@ pub fn extract_document_text_for_cli(
     document: &DocumentRecord,
     force_pdf_ocr: bool,
 ) -> Result<ExtractedText, OperationError> {
-    with_temporary_cli_person(person, |isolated_person| {
-        let mut extracted = extract_document_text(isolated_person, document, force_pdf_ocr)?;
-        if document.kind == "binary" && extracted.warnings.is_empty() {
-            let suffix = document
-                .path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .map_or_else(
-                    || "file senza estensione".to_owned(),
-                    |value| format!(".{value}"),
-                );
-            extracted
-                .warnings
-                .push(format!("estrazione testo non supportata per {suffix}"));
+    trace_build_operation_call!(
+        "build::extract_document_text_for_cli",
+        [
+            "person" => person,
+            "document" => document,
+            "force_pdf_ocr" => &force_pdf_ocr,
+        ],
+        paths [],
+        fields [
+            "person_native_paths" => trace_person_paths(person),
+            "document_native_path" => TraceValue::path(&document.path),
+        ],
+        || {
+            with_temporary_cli_person(person, |isolated_person| {
+                let mut extracted =
+                    extract_document_text(isolated_person, document, force_pdf_ocr)?;
+                if document.kind == "binary" && extracted.warnings.is_empty() {
+                    let suffix = document
+                        .path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map_or_else(
+                            || "file senza estensione".to_owned(),
+                            |value| format!(".{value}"),
+                        );
+                    extracted
+                        .warnings
+                        .push(format!("estrazione testo non supportata per {suffix}"));
+                }
+                Ok(extracted)
+            })
         }
-        Ok(extracted)
-    })
+    )
 }
 
 /// Esegue il preflight leggero di un archivio o documento Office senza
@@ -604,51 +670,118 @@ pub fn preflight_document_for_cli(
     person: &PersonConfig,
     document: &DocumentRecord,
 ) -> Result<Vec<String>, OperationError> {
-    with_temporary_cli_person(person, |isolated_person| {
-        if document.kind == "archive" {
-            let result =
-                stage_container_documents(isolated_person, std::slice::from_ref(document))?;
-            Ok(result.warning_messages)
-        } else {
-            Ok(extract_document_text(isolated_person, document, false)?.warnings)
+    trace_build_operation_call!(
+        "build::preflight_document_for_cli",
+        ["person" => person, "document" => document],
+        paths [],
+        fields [
+            "person_native_paths" => trace_person_paths(person),
+            "document_native_path" => TraceValue::path(&document.path),
+        ],
+        || {
+            with_temporary_cli_person(person, |isolated_person| {
+                if document.kind == "archive" {
+                    let result =
+                        stage_container_documents(isolated_person, std::slice::from_ref(document))?;
+                    Ok(result.warning_messages)
+                } else {
+                    Ok(extract_document_text(isolated_person, document, false)?.warnings)
+                }
+            })
         }
-    })
+    )
 }
 
 fn with_temporary_cli_person<T>(
     person: &PersonConfig,
     operation: impl FnOnce(&PersonConfig) -> Result<T, OperationError>,
-) -> Result<T, OperationError> {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| build_error(format!("orologio di sistema non valido: {error}")))?
-        .as_nanos();
-    let sequence = NEXT_CLI_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
-    let temporary_root = std::env::temp_dir().join(format!(
-        "sanikey-cli-extraction-{}-{timestamp}-{sequence}",
-        std::process::id()
-    ));
-    fs::create_dir(&temporary_root).map_err(|cause| {
-        filesystem_error(
-            "impossibile creare la directory temporanea di estrazione",
-            &temporary_root,
-            cause,
-        )
-    })?;
-    let mut isolated_person = person.clone();
-    isolated_person.local_build.clone_from(&temporary_root);
-    let result = operation(&isolated_person);
-    let cleanup = fs::remove_dir_all(&temporary_root).map_err(|cause| {
-        filesystem_error(
-            "impossibile rimuovere la directory temporanea di estrazione",
-            &temporary_root,
-            cause,
-        )
+) -> Result<T, OperationError>
+where
+    T: std::fmt::Debug,
+{
+    let trace = trace_current(Component::Core, "build::with_temporary_cli_person", || {
+        vec![
+            TraceField::new("person", trace_debug(person)),
+            TraceField::new("person_native_paths", trace_person_paths(person)),
+            TraceField::new(
+                "operation_callback",
+                TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+            ),
+        ]
     });
-    match (result, cleanup) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
+    let mut temporary_root = None;
+    let mut root_created = false;
+    let mut operation_result = None;
+    let mut cleanup_result = None;
+    let result = (|| {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| build_error(format!("orologio di sistema non valido: {error}")))?
+            .as_nanos();
+        let sequence = NEXT_CLI_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "sanikey-cli-extraction-{}-{timestamp}-{sequence}",
+            std::process::id()
+        ));
+        temporary_root = Some(root.clone());
+        fs::create_dir(&root).map_err(|cause| {
+            filesystem_error(
+                "impossibile creare la directory temporanea di estrazione",
+                &root,
+                cause,
+            )
+        })?;
+        root_created = true;
+        let mut isolated_person = person.clone();
+        isolated_person.local_build.clone_from(&root);
+        let operation = operation(&isolated_person);
+        if trace.is_some() {
+            operation_result = Some(trace_build_result(&operation));
+        }
+        let cleanup = fs::remove_dir_all(&root).map_err(|cause| {
+            filesystem_error(
+                "impossibile rimuovere la directory temporanea di estrazione",
+                &root,
+                cause,
+            )
+        });
+        if trace.is_some() {
+            cleanup_result = Some(trace_build_result(&cleanup));
+        }
+        match (operation, cleanup) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error),
+        }
+    })();
+    if let Some(trace) = trace {
+        let temporary_root = temporary_root
+            .as_ref()
+            .map_or(Value::Null, |path| TraceValue::path(path).to_json());
+        let _ = trace.finish(TraceValue::record(&[
+            TraceField::new("temporary_root", TraceValue::data(temporary_root)),
+            TraceField::new("root_created", TraceValue::data(root_created)),
+            TraceField::new(
+                "operation_result",
+                TraceValue::data(operation_result.unwrap_or_else(|| json!({"state":"not_run"}))),
+            ),
+            TraceField::new(
+                "cleanup_result",
+                TraceValue::data(cleanup_result.unwrap_or_else(|| json!({"state":"not_run"}))),
+            ),
+            TraceField::new(
+                "returned_result",
+                TraceValue::data(trace_build_result(&result)),
+            ),
+        ]));
+    }
+    result
+}
+
+fn trace_build_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
+    match result {
+        Ok(value) => json!({"state":"ok", "value":trace_debug(value).to_json()}),
+        Err(error) => json!({"state":"error", "error":trace_debug(error).to_json()}),
     }
 }
 
@@ -665,23 +798,37 @@ pub fn load_cached_extracted_text(
     person: &PersonConfig,
     documents: &[DocumentRecord],
 ) -> Result<Vec<ExtractedText>, OperationError> {
-    let cache = read_extraction_cache(&person.local_build.join("cache/extracted_text.json"));
-    if cache.is_empty() {
-        return Err(build_error(
-            "testo estratto non disponibile: eseguire prima build-patient".to_owned(),
-        ));
-    }
-    documents
-        .iter()
-        .map(|document| {
-            cache
-                .get(&document.document_id)
-                .and_then(|entry| cached_extracted_text(entry, document))
-                .ok_or_else(|| {
-                    build_error("testo estratto stale: eseguire prima build-patient".to_owned())
+    trace_build_operation_call!(
+        "build::load_cached_extracted_text",
+        ["person" => person, "documents" => documents],
+        paths [],
+        fields [
+            "person_native_paths" => trace_person_paths(person),
+            "document_native_paths" => trace_document_paths(documents),
+        ],
+        || {
+            let cache =
+                read_extraction_cache(&person.local_build.join("cache/extracted_text.json"));
+            if cache.is_empty() {
+                return Err(build_error(
+                    "testo estratto non disponibile: eseguire prima build-patient".to_owned(),
+                ));
+            }
+            documents
+                .iter()
+                .map(|document| {
+                    cache
+                        .get(&document.document_id)
+                        .and_then(|entry| cached_extracted_text(entry, document))
+                        .ok_or_else(|| {
+                            build_error(
+                                "testo estratto stale: eseguire prima build-patient".to_owned(),
+                            )
+                        })
                 })
-        })
-        .collect()
+                .collect()
+        }
+    )
 }
 
 fn extract_documents(
@@ -689,7 +836,7 @@ fn extract_documents(
     documents: &[DocumentRecord],
     options: BuildOptions,
 ) -> Result<ExtractionResult, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::extract_documents",
         ["person" => person, "documents" => documents, "options" => &options],
         paths [],
@@ -742,7 +889,7 @@ fn extract_document_text(
     document: &DocumentRecord,
     force_pdf_ocr: bool,
 ) -> Result<ExtractedText, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::extract_document_text",
         ["person" => person, "document" => document, "force_pdf_ocr" => &force_pdf_ocr],
         paths [],
@@ -999,7 +1146,7 @@ fn write_extraction_cache(
     path: &Path,
     documents: &BTreeMap<String, Value>,
 ) -> Result<(), OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::write_extraction_cache",
         ["documents" => documents],
         paths ["path" => path],
@@ -1023,7 +1170,7 @@ fn prepare_consultation_documents(
     person: &PersonConfig,
     documents: &[DocumentRecord],
 ) -> Result<Vec<String>, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::prepare_consultation_documents",
         ["person" => person, "documents" => documents],
         paths [],
@@ -1098,7 +1245,7 @@ fn merge_parameter_observations(
     metadata: &CuratedMetadata,
     result: &ParameterBuildResult,
 ) -> Result<CuratedMetadata, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::merge_parameter_observations",
         ["metadata" => metadata, "result" => result],
         || {
@@ -1297,7 +1444,7 @@ fn extraction_warning_messages(
 fn ensure_leaflet_downloads_succeeded(
     downloads: &LeafletDownloadResult,
 ) -> Result<(), OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::ensure_leaflet_downloads_succeeded",
         ["downloads" => downloads],
         || {
@@ -1326,7 +1473,7 @@ fn ensure_therapy_leaflets_complete(
     person: &PersonConfig,
     metadata: &CuratedMetadata,
 ) -> Result<(), OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::ensure_therapy_leaflets_complete",
         ["person" => person, "metadata" => metadata],
         paths [],
@@ -1395,7 +1542,7 @@ fn write_manifest(
     documents: usize,
     warnings: usize,
 ) -> Result<PathBuf, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::write_manifest",
         ["person" => person, "mode" => &mode, "documents" => &documents, "warnings" => &warnings],
         paths [],
@@ -1436,7 +1583,7 @@ fn write_report(
     duplicates: usize,
     warning_messages: &[String],
 ) -> Result<PathBuf, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::write_report",
         ["person" => person, "counts" => counts, "duplicates" => &duplicates, "warning_messages" => warning_messages],
         paths [],
@@ -1464,7 +1611,7 @@ fn write_report(
 }
 
 fn write_checksums(build_root: &Path) -> Result<PathBuf, OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::write_checksums",
         ["build_root" => build_root],
         paths [],
@@ -1561,7 +1708,10 @@ fn collect_files(
         let result = json!({
             "format": "rust_debug_with_reconstructible_path_delta",
             "value": {
-                "return": redact_secret_assignments(&format!("{result:#?}")),
+                "return": match &result {
+                    Ok(_) => json!(redact_secret_assignments(&format!("{result:#?}"))),
+                    Err(_) => trace_build_operation_result(&result),
+                },
                 "depth": depth,
                 "files_length_after": files.len(),
                 "paths_added": paths_added,
@@ -1574,7 +1724,7 @@ fn collect_files(
 }
 
 fn sha256_file(path: &Path) -> Result<String, OperationError> {
-    trace_build_call!("build::sha256_file", [], paths ["path" => path], || {
+    trace_build_operation_call!("build::sha256_file", [], paths ["path" => path], || {
         let bytes = fs::read(path)
             .map_err(|cause| filesystem_error("impossibile calcolare il checksum", path, cause))?;
         Ok(format!("{:x}", Sha256::digest(bytes)))
@@ -1582,7 +1732,7 @@ fn sha256_file(path: &Path) -> Result<String, OperationError> {
 }
 
 fn write_json(path: &Path, value: &Value, context: &str) -> Result<(), OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::write_json",
         ["value" => value, "context" => &context],
         paths ["path" => path],
@@ -1597,7 +1747,7 @@ fn write_json(path: &Path, value: &Value, context: &str) -> Result<(), Operation
 }
 
 fn write_bytes(path: &Path, contents: &[u8], context: &str) -> Result<(), OperationError> {
-    trace_build_call!(
+    trace_build_operation_call!(
         "build::write_bytes",
         ["contents" => contents, "context" => &context],
         paths ["path" => path],

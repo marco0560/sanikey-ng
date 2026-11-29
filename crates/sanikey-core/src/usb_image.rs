@@ -22,6 +22,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT_STAGING: AtomicUsize = AtomicUsize::new(0);
 
 macro_rules! trace_usb_call {
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result_paths $result_paths:expr, classified_result, $body:expr) => {{
+        let trace = trace_current(LogComponent::Core, $function, || {
+            Vec::from([
+                $(TraceField::new($name, trace_debug($value)),)*
+                $(TraceField::new($path_name, TraceValue::path($path)),)*
+                $(TraceField::new($field_name, $field_value),)*
+            ])
+        });
+        let result = run_usb_body($body);
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(json!({
+                "value": trace_usb_result(&result),
+                "native_paths": $result_paths(&result).to_json(),
+            })));
+        }
+        result
+    }};
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result_paths $result_paths:expr, $body:expr) => {{
         let trace = trace_current(LogComponent::Core, $function, || {
             Vec::from([
@@ -67,6 +84,20 @@ fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
     )
 }
 
+fn trace_usb_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
+    match result {
+        Ok(value) => json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{value:#?}")),
+        }),
+        Err(error) => json!({
+            "state": "error",
+            "code": error.code().as_str(),
+            "message": error.trace_message_projection().to_json(),
+        }),
+    }
+}
+
 fn trace_no_paths<T: ?Sized>(_: &T) -> TraceValue {
     TraceValue::Data(json!([]))
 }
@@ -84,14 +115,14 @@ fn trace_person_paths(person: &PersonConfig) -> TraceValue {
 fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
     TraceValue::Data(json!({
         "config_path": TraceValue::path(&config.path).to_json(),
-        "people": config.people.iter().enumerate().map(|(index, person)| json!({"index":index,"id":person.id,"paths":trace_person_paths(person).to_json()})).collect::<Vec<_>>(),
+        "people": config.people.iter().enumerate().map(|(index, person)| json!({"index":index,"id":redact_secret_assignments(&person.id),"paths":trace_person_paths(person).to_json()})).collect::<Vec<_>>(),
         "ui.background_image": config.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
         "search.dictionary": config.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())
     }))
 }
 
 fn trace_build_result_paths(build: &PatientBuildResult) -> Value {
-    json!({"patient_id":build.patient_id,"paths":[
+    json!({"patient_id":redact_secret_assignments(&build.patient_id),"paths":[
         {"name":"build_root","path":TraceValue::path(&build.build_root).to_json()},
         {"name":"database","path":TraceValue::path(&build.database).to_json()},
         {"name":"manifest","path":TraceValue::path(&build.manifest).to_json()},
@@ -160,7 +191,7 @@ fn trace_documents_paths(documents: &[crate::metadata::DocumentRecord]) -> Trace
             .map(|(index, document)| {
                 json!({
                     "index":index,
-                    "document_id":document.document_id,
+                    "document_id":redact_secret_assignments(&document.document_id),
                     "path":TraceValue::path(&document.path).to_json(),
                 })
             })
@@ -228,6 +259,7 @@ pub fn assemble_usb_image(
         paths ["destination" => destination],
         fields ["config_native_paths" => trace_config_paths(config), "build_native_paths" => trace_builds_paths(builds)],
         result_paths trace_usb_result_paths,
+        classified_result,
         || {
     if !destination.is_absolute() {
         return Err(configuration_error(
@@ -341,6 +373,9 @@ pub fn validate_usb_image(target: impl AsRef<Path>) -> Result<(), OperationError
         "usb_image::validate_usb_image",
         [],
         paths ["target" => target],
+        fields [],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     let metadata = fs::symlink_metadata(target)
         .map_err(|error| filesystem_error("directory immagine USB non leggibile", target, error))?;
@@ -423,6 +458,7 @@ fn assemble_staging(
         paths ["staging" => staging, "config_path" => &config.path],
         fields ["config_native_paths" => trace_config_paths(config), "build_native_paths" => TraceValue::Data(Value::Array(builds.values().enumerate().map(|(index, build)| json!({"index":index,"paths":trace_build_result_paths(build)})).collect()))],
         result_paths trace_assemble_staging_paths,
+        classified_result,
         || {
     let exported_at = Utc::now().to_rfc3339();
     for person in people {
@@ -509,6 +545,8 @@ fn copy_source_documents(person: &PersonConfig, destination: &Path) -> Result<()
         ["person" => person],
         paths ["destination" => destination],
         fields ["person_native_paths" => trace_person_paths(person)],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     let inventory_result = scan_document_inventory(person);
     if let Some(trace) = trace_current(
@@ -528,8 +566,7 @@ fn copy_source_documents(person: &PersonConfig, destination: &Path) -> Result<()
         },
     ) {
         let result = json!({
-            "format":"rust_debug",
-            "value":redact_secret_assignments(&format!("{inventory_result:#?}")),
+            "value":trace_usb_result(&inventory_result),
             "native_paths":trace_documents_result_projection(&inventory_result),
         });
         let _ = trace.finish(TraceValue::Data(result));
@@ -564,6 +601,9 @@ fn copy_dicom_viewers(build_root: &Path, destination: &Path) -> Result<(), Opera
         "usb_image::copy_dicom_viewers",
         [],
         paths ["build_root" => build_root, "destination" => destination],
+        fields [],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     let manifest = build_root.join("manifests/dicom_html_viewers.json");
     if !manifest.is_file() {
@@ -634,6 +674,8 @@ fn write_usb_info(
         ["config" => config, "person" => person, "exported_at" => &exported_at],
         paths ["patient_root" => patient_root],
         fields ["config_native_paths" => trace_config_paths(config), "person_native_paths" => trace_person_paths(person)],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     let path = patient_root.join("web/usb-info.js");
     let payload = json!({
@@ -662,6 +704,8 @@ fn write_root_index(people: &[&PersonConfig], root: &Path) -> Result<(), Operati
         ["people" => people],
         paths ["root" => root],
         fields ["people_native_paths" => TraceValue::Data(Value::Array(people.iter().enumerate().map(|(index, person)| json!({"index":index,"paths":trace_person_paths(person).to_json()})).collect()))],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     let asset_dir = root.join("assets");
     fs::create_dir_all(&asset_dir)
@@ -696,6 +740,9 @@ fn validate_patient_links(root: &Path, id: &str) -> Result<(), OperationError> {
         "usb_image::validate_patient_links",
         ["id" => &id],
         paths ["root" => root],
+        fields [],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     let patient = root.join("patients").join(id);
     for required in [
@@ -760,7 +807,7 @@ fn validate_patient_links(root: &Path, id: &str) -> Result<(), OperationError> {
 }
 
 fn validate_root_links(root: &Path) -> Result<(), OperationError> {
-    trace_usb_call!("usb_image::validate_root_links", [], paths ["root" => root], || {
+    trace_usb_call!("usb_image::validate_root_links", [], paths ["root" => root], fields [], result_paths trace_no_paths, classified_result, || {
     let index = root.join("index.html");
     let content = fs::read_to_string(&index)
         .map_err(|error| filesystem_error("indice USB non leggibile", &index, error))?;
@@ -809,6 +856,9 @@ fn validate_local_href(base: &Path, allowed_root: &Path, href: &str) -> Result<(
         "usb_image::validate_local_href",
         ["href" => &href],
         paths ["base" => base, "allowed_root" => allowed_root],
+        fields [],
+        result_paths trace_no_paths,
+        classified_result,
         || {
     if href.contains(':') || href.starts_with('/') || href.starts_with('\\') {
         return Err(configuration_error(format!(
@@ -867,7 +917,7 @@ fn quoted_attribute_values<'a>(html: &'a str, prefix: &str) -> Vec<&'a str> {
 }
 
 fn percent_decode(value: &str) -> Result<String, OperationError> {
-    trace_usb_call!("usb_image::percent_decode", ["value" => &value], || {
+    trace_usb_call!("usb_image::percent_decode", ["value" => &value], paths [], fields [], result_paths trace_no_paths, classified_result, || {
     let mut bytes = Vec::with_capacity(value.len());
     let input = value.as_bytes();
     let mut offset = 0;
@@ -894,7 +944,7 @@ fn percent_decode(value: &str) -> Result<String, OperationError> {
 }
 
 fn copy_tree_if_present(source: &Path, target: &Path) -> Result<(), OperationError> {
-    trace_usb_call!("usb_image::copy_tree_if_present", [], paths ["source" => source, "target" => target], || {
+    trace_usb_call!("usb_image::copy_tree_if_present", [], paths ["source" => source, "target" => target], fields [], result_paths trace_no_paths, classified_result, || {
     if source.is_dir() {
         copy_tree(source, target)?;
     }
@@ -903,7 +953,7 @@ fn copy_tree_if_present(source: &Path, target: &Path) -> Result<(), OperationErr
 }
 
 fn copy_tree(source: &Path, target: &Path) -> Result<(), OperationError> {
-    trace_usb_call!("usb_image::copy_tree", [], paths ["source" => source, "target" => target], || {
+    trace_usb_call!("usb_image::copy_tree", [], paths ["source" => source, "target" => target], fields [], result_paths trace_no_paths, classified_result, || {
     fs::create_dir_all(target)
         .map_err(|error| filesystem_error("directory export non creabile", target, error))?;
     let mut entries = fs::read_dir(source)
@@ -935,7 +985,7 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), OperationError> {
 }
 
 fn copy_file(source: &Path, target: &Path) -> Result<(), OperationError> {
-    trace_usb_call!("usb_image::copy_file", [], paths ["source" => source, "target" => target], || {
+    trace_usb_call!("usb_image::copy_file", [], paths ["source" => source, "target" => target], fields [], result_paths trace_no_paths, classified_result, || {
     let parent = target
         .parent()
         .ok_or_else(|| configuration_error("file export senza directory padre"))?;
@@ -948,7 +998,7 @@ fn copy_file(source: &Path, target: &Path) -> Result<(), OperationError> {
 }
 
 fn collect_files(root: &Path) -> Result<Vec<PathBuf>, OperationError> {
-    trace_usb_call!("usb_image::collect_files", [], paths ["root" => root], result_paths trace_path_results, || {
+    trace_usb_call!("usb_image::collect_files", [], paths ["root" => root], fields [], result_paths trace_path_results, classified_result, || {
     let mut pending = vec![root.to_path_buf()];
     let mut files = Vec::new();
     while let Some(directory) = pending.pop() {
@@ -984,7 +1034,7 @@ fn collect_files(root: &Path) -> Result<Vec<PathBuf>, OperationError> {
 }
 
 fn sha256_file(path: &Path) -> Result<String, OperationError> {
-    trace_usb_call!("usb_image::sha256_file", [], paths ["path" => path], || {
+    trace_usb_call!("usb_image::sha256_file", [], paths ["path" => path], fields [], result_paths trace_no_paths, classified_result, || {
     let mut file = File::open(path)
         .map_err(|error| filesystem_error("file USB non leggibile", path, error))?;
     let mut digest = Sha256::new();
@@ -1003,7 +1053,7 @@ fn sha256_file(path: &Path) -> Result<String, OperationError> {
 }
 
 fn safe_relative_path(value: &str) -> Result<PathBuf, OperationError> {
-    trace_usb_call!("usb_image::safe_relative_path", ["value" => &value], paths [], fields ["input_native_path" => trace_string_path(value)], result_paths trace_path_result, || {
+    trace_usb_call!("usb_image::safe_relative_path", ["value" => &value], paths [], fields ["input_native_path" => trace_string_path(value)], result_paths trace_path_result, classified_result, || {
     if value.is_empty() || value.contains('\\') || value.starts_with('/') {
         return Err(configuration_error(format!(
             "percorso USB non relativo: {value}"

@@ -12,7 +12,7 @@ use crate::logging::{
 use crate::metadata::{CuratedMetadata, DocumentRecord};
 use crate::operation::{ErrorCode, OperationError};
 use crate::pdf::ExtractedText;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Params, params};
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
@@ -53,7 +53,7 @@ impl<T: std::fmt::Debug> DatabaseTraceOutput for Result<T, OperationError> {
             Err(error) => TraceValue::Data(json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     }
@@ -79,7 +79,7 @@ impl DatabaseTraceOutput for OperationError {
         TraceValue::Data(json!({
             "state":"error",
             "code":self.code().as_str(),
-            "message":trace_sensitive_text(self.message()).to_json(),
+            "message":self.trace_message_projection().to_json(),
         }))
     }
 }
@@ -105,6 +105,165 @@ fn trace_database_build_result(result: &Result<DatabaseBuildResult, OperationErr
 
 fn run_database_body<T>(body: impl FnOnce() -> T) -> T {
     body()
+}
+
+fn run_traced_sqlite_call<T, E>(
+    function: &'static str,
+    arguments: impl FnOnce() -> Vec<TraceField>,
+    call: impl FnOnce() -> Result<T, E>,
+    result_projection: impl FnOnce(&Result<T, E>) -> TraceValue,
+) -> Result<T, E> {
+    let trace = trace_current(LogComponent::Core, function, arguments);
+    let result = call();
+    if let Some(trace) = trace {
+        let _ = trace.finish(result_projection(&result));
+    }
+    result
+}
+
+fn trace_sqlite_result<T, E: std::fmt::Display>(result: &Result<T, E>) -> TraceValue {
+    match result {
+        Ok(_) => TraceValue::Data(json!({
+            "outcome": "succeeded",
+            "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+        })),
+        Err(error) => TraceValue::Data(json!({
+            "outcome": "failed",
+            "error": trace_sensitive_text(&error.to_string()).to_json(),
+            "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+        })),
+    }
+}
+
+fn execute_document_insert(
+    connection: &Connection,
+    document: &DocumentRecord,
+) -> Result<usize, rusqlite::Error> {
+    const STATEMENT: &str = "INSERT INTO documents (
+                    id, patient_id, path, title, category, kind, sha256,
+                    document_date, series, origin, container_id, internal_path
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+
+    execute_traced_sqlite(
+        "database::sqlite::insert_document",
+        connection,
+        STATEMENT,
+        params![
+            document.document_id,
+            document.patient_id,
+            document.path.to_string_lossy().as_ref(),
+            document.title,
+            document.category,
+            document.kind,
+            document.sha256,
+            document.date,
+            document.series,
+            document.origin,
+            document.container_id,
+            document.internal_path,
+        ],
+        || {
+            TraceValue::Data(serde_json::json!([
+                trace_sensitive_text(&document.document_id).to_json(),
+                trace_sensitive_text(&document.patient_id).to_json(),
+                trace_sensitive_text(&document.path.to_string_lossy()).to_json(),
+                trace_sensitive_text(&document.title).to_json(),
+                trace_sensitive_text(&document.category).to_json(),
+                trace_sensitive_text(&document.kind).to_json(),
+                trace_sensitive_text(&document.sha256).to_json(),
+                document
+                    .date
+                    .as_deref()
+                    .map(trace_sensitive_text)
+                    .map(|value| value.to_json()),
+                document
+                    .series
+                    .as_deref()
+                    .map(trace_sensitive_text)
+                    .map(|value| value.to_json()),
+                trace_sensitive_text(&document.origin).to_json(),
+                document
+                    .container_id
+                    .as_deref()
+                    .map(trace_sensitive_text)
+                    .map(|value| value.to_json()),
+                document
+                    .internal_path
+                    .as_deref()
+                    .map(trace_sensitive_text)
+                    .map(|value| value.to_json()),
+            ]))
+        },
+    )
+}
+
+fn execute_problem_insert(
+    connection: &Connection,
+    id: &str,
+    title: &str,
+    status: &str,
+) -> Result<usize, rusqlite::Error> {
+    execute_traced_sqlite(
+        "database::sqlite::insert_problem",
+        connection,
+        "INSERT INTO problems(id, title, status) VALUES (?1, ?2, ?3)",
+        params![id, title, status],
+        || {
+            TraceValue::Data(json!([
+                trace_sqlite_text(id),
+                trace_sqlite_text(title),
+                trace_sqlite_text(status),
+            ]))
+        },
+    )
+}
+
+fn execute_traced_sqlite<P: Params>(
+    function: &'static str,
+    connection: &Connection,
+    statement: &str,
+    parameters: P,
+    bindings: impl FnOnce() -> TraceValue,
+) -> Result<usize, rusqlite::Error> {
+    run_traced_sqlite_call(
+        function,
+        || {
+            vec![
+                TraceField::new("statement", TraceValue::data(statement)),
+                TraceField::new("input", bindings()),
+                TraceField::new(
+                    "sqlite_connection",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+        || connection.execute(statement, parameters),
+        |result| {
+            let projected = match result {
+                Ok(rows_affected) => serde_json::json!({
+                    "outcome": "succeeded",
+                    "rows_affected": rows_affected,
+                    "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                }),
+                Err(error) => serde_json::json!({
+                    "outcome": "failed",
+                    "error": trace_sensitive_text(&error.to_string()).to_json(),
+                    "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                }),
+            };
+            TraceValue::Data(projected)
+        },
+    )
+}
+
+fn trace_sqlite_text(value: &str) -> serde_json::Value {
+    trace_sensitive_text(value).to_json()
+}
+
+fn trace_sqlite_optional_text(value: Option<&str>) -> serde_json::Value {
+    value
+        .map(trace_sqlite_text)
+        .unwrap_or(serde_json::Value::Null)
 }
 
 fn trace_document(document: &DocumentRecord) -> TraceValue {
@@ -268,24 +427,85 @@ fn build_database_impl(
             })?;
             let mut stage = DatabaseStage::new(&path);
             {
-                let mut connection = Connection::open(&stage.path).map_err(|error| {
+                let mut connection = run_traced_sqlite_call(
+                    "database::sqlite::open",
+                    || {
+                        vec![
+                            TraceField::new("path", TraceValue::path(&stage.path)),
+                            TraceField::new(
+                                "sqlite_runtime",
+                                TraceValue::Omitted(TraceOmission::ExternalComponent),
+                            ),
+                        ]
+                    },
+                    || Connection::open(&stage.path),
+                    trace_sqlite_result,
+                )
+                .map_err(|error| {
                     database_error(format!("apertura database SQLite temporaneo: {error}"))
                 })?;
-                connection
-                    .pragma_update(None, "foreign_keys", "ON")
+                run_traced_sqlite_call(
+                    "database::sqlite::pragma_update",
+                    || {
+                        vec![
+                            TraceField::new("pragma", TraceValue::data("foreign_keys")),
+                            TraceField::new("value", TraceValue::data("ON")),
+                            TraceField::new(
+                                "sqlite_connection",
+                                TraceValue::Omitted(TraceOmission::ExternalComponent),
+                            ),
+                        ]
+                    },
+                    || connection.pragma_update(None, "foreign_keys", "ON"),
+                    trace_sqlite_result,
+                )
                     .map_err(|error| {
                         database_error(format!("attivazione foreign key SQLite: {error}"))
                     })?;
-                let transaction = connection.transaction().map_err(|error| {
+                let transaction = run_traced_sqlite_call(
+                    "database::sqlite::transaction_begin",
+                    || {
+                        vec![TraceField::new(
+                            "sqlite_connection",
+                            TraceValue::Omitted(TraceOmission::ExternalComponent),
+                        )]
+                    },
+                    || connection.transaction(),
+                    trace_sqlite_result,
+                )
+                .map_err(|error| {
                     database_error(format!("inizio transazione SQLite: {error}"))
                 })?;
-                transaction
-                    .execute_batch(SCHEMA)
+                run_traced_sqlite_call(
+                    "database::sqlite::execute_schema",
+                    || {
+                        vec![
+                            TraceField::new("statement", TraceValue::data(SCHEMA)),
+                            TraceField::new(
+                                "sqlite_connection",
+                                TraceValue::Omitted(TraceOmission::ExternalComponent),
+                            ),
+                        ]
+                    },
+                    || transaction.execute_batch(SCHEMA),
+                    trace_sqlite_result,
+                )
                     .map_err(|error| database_error(format!("creazione schema SQLite: {error}")))?;
                 insert_documents(&transaction, documents, extracted_text)?;
                 insert_metadata(&transaction, metadata)?;
                 insert_dicom(&transaction, dicom_studies)?;
-                transaction.commit().map_err(|error| {
+                run_traced_sqlite_call(
+                    "database::sqlite::transaction_commit",
+                    || {
+                        vec![TraceField::new(
+                            "sqlite_connection",
+                            TraceValue::Omitted(TraceOmission::ExternalComponent),
+                        )]
+                    },
+                    || transaction.commit(),
+                    trace_sqlite_result,
+                )
+                .map_err(|error| {
                     database_error(format!("commit transazione SQLite: {error}"))
                 })?;
             }
@@ -435,64 +655,71 @@ fn insert_documents_impl(
                 .map(|item| (item.document_id.as_str(), item.text.as_str()))
                 .collect();
             for document in documents {
-                connection
-                    .execute(
-                        "INSERT INTO documents (
-                    id, patient_id, path, title, category, kind, sha256,
-                    document_date, series, origin, container_id, internal_path
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                        params![
-                            document.document_id,
-                            document.patient_id,
-                            document.path.to_string_lossy().as_ref(),
-                            document.title,
-                            document.category,
-                            document.kind,
-                            document.sha256,
-                            document.date,
-                            document.series,
-                            document.origin,
-                            document.container_id,
-                            document.internal_path,
-                        ],
-                    )
-                    .map_err(|error| {
-                        database_error(format!(
-                            "inserimento documento SQLite {} (id {}): {error}",
-                            document_location(document),
-                            document.document_id
-                        ))
-                    })?;
+                execute_document_insert(connection, document).map_err(|error| {
+                    database_error(format!(
+                        "inserimento documento SQLite {} (id {}): {error}",
+                        document_location(document),
+                        document.document_id
+                    ))
+                })?;
+                let row_id_trace = trace_current(
+                    LogComponent::Core,
+                    "database::sqlite::last_insert_rowid",
+                    || {
+                        vec![TraceField::new(
+                            "sqlite_connection",
+                            TraceValue::Omitted(TraceOmission::ExternalComponent),
+                        )]
+                    },
+                );
                 let row_id = connection.last_insert_rowid();
+                if let Some(trace) = row_id_trace {
+                    let _ = trace.finish(TraceValue::Data(json!({
+                        "row_id": row_id,
+                        "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    })));
+                }
                 let text = text_by_document_id
                     .get(document.document_id.as_str())
                     .copied()
                     .unwrap_or_default();
                 if !text.is_empty() {
-                    connection
-                        .execute(
-                            "INSERT INTO document_text(document_id, text) VALUES (?1, ?2)",
-                            params![document.document_id, text],
-                        )
-                        .map_err(|error| {
-                            database_error(format!("inserimento testo estratto SQLite: {error}"))
-                        })?;
-                }
-                connection
-                    .execute(
-                        "INSERT INTO document_fts(rowid, title, category, tags, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![
-                            row_id,
-                            document.title,
-                            document.category,
-                            document.tags.join(" "),
-                            text,
-                        ],
+                    execute_traced_sqlite(
+                        "database::sqlite::insert_document_text",
+                        connection,
+                        "INSERT INTO document_text(document_id, text) VALUES (?1, ?2)",
+                        params![document.document_id, text],
+                        || {
+                            TraceValue::Data(json!([
+                                trace_sensitive_text(&document.document_id).to_json(),
+                                trace_sensitive_text(text).to_json(),
+                            ]))
+                        },
                     )
                     .map_err(|error| {
-                        database_error(format!("indicizzazione documento FTS5: {error}"))
+                        database_error(format!("inserimento testo estratto SQLite: {error}"))
                     })?;
+                }
+                let tags = document.tags.join(" ");
+                execute_traced_sqlite(
+                    "database::sqlite::insert_document_fts",
+                    connection,
+                    "INSERT INTO document_fts(rowid, title, category, tags, text)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![row_id, document.title, document.category, tags, text,],
+                    || {
+                        TraceValue::Data(json!([
+                            row_id,
+                            trace_sensitive_text(&document.title).to_json(),
+                            trace_sensitive_text(&document.category).to_json(),
+                            trace_sensitive_text(&tags).to_json(),
+                            trace_sensitive_text(text).to_json(),
+                        ]))
+                    },
+                )
+                .map_err(|error| {
+                    database_error(format!("indicizzazione documento FTS5: {error}"))
+                })?;
             }
             Ok(())
         }
@@ -551,65 +778,132 @@ fn insert_metadata_impl(
         ],
         {
             for item in &metadata.problems {
-                connection
-                    .execute(
-                        "INSERT INTO problems(id, title, status) VALUES (?1, ?2, ?3)",
-                        params![item.id, item.title, item.status],
-                    )
+                execute_problem_insert(connection, &item.id, &item.title, &item.status)
                     .map_err(|error| database_error(format!("inserimento problema: {error}")))?;
             }
             for item in &metadata.medications {
-                connection
-            .execute(
-                "INSERT INTO medications(id, name, active_ingredient, form, strength_per_unit)
+                execute_traced_sqlite(
+                    "database::sqlite::insert_medication",
+                    connection,
+                    "INSERT INTO medications(id, name, active_ingredient, form, strength_per_unit)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    item.id,
-                    item.name,
-                    item.active_ingredient,
-                    item.form,
-                    item.strength_per_unit
-                ],
-            )
-            .map_err(|error| database_error(format!("inserimento farmaco: {error}")))?;
+                    params![
+                        item.id,
+                        item.name,
+                        item.active_ingredient,
+                        item.form,
+                        item.strength_per_unit
+                    ],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.name),
+                            trace_sqlite_optional_text(item.active_ingredient.as_deref()),
+                            trace_sqlite_optional_text(item.form.as_deref()),
+                            trace_sqlite_optional_text(item.strength_per_unit.as_deref()),
+                        ]))
+                    },
+                )
+                .map_err(|error| database_error(format!("inserimento farmaco: {error}")))?;
             }
             for item in &metadata.therapies {
-                connection.execute(
-            "INSERT INTO therapies(id, medication_id, start_date, end_date, dosage, role, schedule, instructions)
+                let schedule = item.schedule.join(",");
+                execute_traced_sqlite(
+                    "database::sqlite::insert_therapy",
+                    connection,
+                    "INSERT INTO therapies(id, medication_id, start_date, end_date, dosage, role, schedule, instructions)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![item.id, item.medication_id, item.start_date, item.end_date, item.dosage,
-                item.role, item.schedule.join(","), item.instructions],
-        ).map_err(|error| database_error(format!("inserimento terapia: {error}")))?;
+                    params![item.id, item.medication_id, item.start_date, item.end_date, item.dosage,
+                        item.role, schedule, item.instructions],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.medication_id),
+                            trace_sqlite_optional_text(item.start_date.as_deref()),
+                            trace_sqlite_optional_text(item.end_date.as_deref()),
+                            trace_sqlite_optional_text(item.dosage.as_deref()),
+                            trace_sqlite_optional_text(item.role.as_deref()),
+                            trace_sqlite_text(&schedule),
+                            trace_sqlite_optional_text(item.instructions.as_deref()),
+                        ]))
+                    },
+                )
+                .map_err(|error| database_error(format!("inserimento terapia: {error}")))?;
             }
             for item in &metadata.procedures {
-                connection
-            .execute(
-                "INSERT INTO procedures(id, title, procedure_date, status) VALUES (?1, ?2, ?3, ?4)",
-                params![item.id, item.title, item.date, item.status],
-            )
-            .map_err(|error| database_error(format!("inserimento procedura: {error}")))?;
+                execute_traced_sqlite(
+                    "database::sqlite::insert_procedure",
+                    connection,
+                    "INSERT INTO procedures(id, title, procedure_date, status) VALUES (?1, ?2, ?3, ?4)",
+                    params![item.id, item.title, item.date, item.status],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.title),
+                            trace_sqlite_optional_text(item.date.as_deref()),
+                            trace_sqlite_text(&item.status),
+                        ]))
+                    },
+                )
+                .map_err(|error| database_error(format!("inserimento procedura: {error}")))?;
             }
             for item in &metadata.observations {
-                connection.execute(
-            "INSERT INTO observations(id, kind, value, observation_date) VALUES (?1, ?2, ?3, ?4)",
-            params![item.id, item.kind, item.value, item.date],
-        ).map_err(|error| database_error(format!("inserimento osservazione: {error}")))?;
+                execute_traced_sqlite(
+                    "database::sqlite::insert_observation",
+                    connection,
+                    "INSERT INTO observations(id, kind, value, observation_date) VALUES (?1, ?2, ?3, ?4)",
+                    params![item.id, item.kind, item.value, item.date],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.kind),
+                            trace_sqlite_text(&item.value),
+                            trace_sqlite_optional_text(item.date.as_deref()),
+                        ]))
+                    },
+                )
+                .map_err(|error| database_error(format!("inserimento osservazione: {error}")))?;
             }
             for item in &metadata.observation_series {
-                connection.execute(
-            "INSERT INTO observation_series(id, name, value_type, unit, description,
+                let warn_duplicate_same_day = if item.warn_duplicate_same_day {
+                    1_i64
+                } else {
+                    0_i64
+                };
+                let synonyms = item.synonyms.join(",");
+                execute_traced_sqlite(
+                    "database::sqlite::insert_observation_series",
+                    connection,
+                    "INSERT INTO observation_series(id, name, value_type, unit, description,
              warn_duplicate_same_day, synonyms, parameter_rule_id, parameter_rule_version,
              parameter_rule_digest, unit_variant) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![item.id, item.name, item.value_type, item.unit, item.description,
-                if item.warn_duplicate_same_day { 1_i64 } else { 0_i64 }, item.synonyms.join(","),
-                item.parameter_rule_id, item.parameter_rule_version,
-                item.parameter_rule_digest, item.unit_variant],
-        ).map_err(|error| database_error(format!("inserimento serie osservazioni: {error}")))?;
+                    params![item.id, item.name, item.value_type, item.unit, item.description,
+                        warn_duplicate_same_day, synonyms,
+                        item.parameter_rule_id, item.parameter_rule_version,
+                        item.parameter_rule_digest, item.unit_variant],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.name),
+                            trace_sqlite_text(&item.value_type),
+                            trace_sqlite_optional_text(item.unit.as_deref()),
+                            trace_sqlite_optional_text(item.description.as_deref()),
+                            warn_duplicate_same_day,
+                            trace_sqlite_text(&synonyms),
+                            trace_sqlite_optional_text(item.parameter_rule_id.as_deref()),
+                            item.parameter_rule_version,
+                            trace_sqlite_optional_text(item.parameter_rule_digest.as_deref()),
+                            trace_sqlite_optional_text(item.unit_variant.as_deref()),
+                        ]))
+                    },
+                )
+                .map_err(|error| database_error(format!("inserimento serie osservazioni: {error}")))?;
             }
             for item in &metadata.observation_points {
-                connection
-                    .execute(
-                        "INSERT INTO observation_points(
+                execute_traced_sqlite(
+                    "database::sqlite::insert_observation_point",
+                    connection,
+                    "INSERT INTO observation_points(
                 id, series_id, observation_date, source_type, source_reference,
                 numeric_value, text_value, systolic, diastolic, pulse, note,
                 source_kind, document_id, document_href, document_title,
@@ -621,60 +915,110 @@ fn insert_metadata_impl(
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                 ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32
              )",
-                        params![
-                            item.id,
-                            item.series_id,
-                            item.observation_date,
-                            item.source_type,
-                            item.source_reference,
+                    params![
+                        item.id,
+                        item.series_id,
+                        item.observation_date,
+                        item.source_type,
+                        item.source_reference,
+                        item.numeric_value,
+                        item.text_value,
+                        item.systolic,
+                        item.diastolic,
+                        item.pulse,
+                        item.note,
+                        item.source_kind,
+                        item.document_id,
+                        item.document_href,
+                        item.document_title,
+                        item.document_category,
+                        item.source_text_digest,
+                        item.original_line,
+                        item.line_number,
+                        item.page_number,
+                        item.character_start,
+                        item.character_end,
+                        item.matched_label,
+                        item.raw_value,
+                        item.parsed_value,
+                        item.raw_unit,
+                        item.normalized_unit,
+                        item.qualifier,
+                        item.rule_id,
+                        item.rule_version,
+                        item.rule_digest,
+                        item.reason_code
+                    ],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.series_id),
+                            trace_sqlite_text(&item.observation_date),
+                            trace_sqlite_text(&item.source_type),
+                            trace_sqlite_text(&item.source_reference),
                             item.numeric_value,
-                            item.text_value,
+                            trace_sqlite_optional_text(item.text_value.as_deref()),
                             item.systolic,
                             item.diastolic,
                             item.pulse,
-                            item.note,
-                            item.source_kind,
-                            item.document_id,
-                            item.document_href,
-                            item.document_title,
-                            item.document_category,
-                            item.source_text_digest,
-                            item.original_line,
+                            trace_sqlite_optional_text(item.note.as_deref()),
+                            trace_sqlite_text(&item.source_kind),
+                            trace_sqlite_optional_text(item.document_id.as_deref()),
+                            trace_sqlite_optional_text(item.document_href.as_deref()),
+                            trace_sqlite_optional_text(item.document_title.as_deref()),
+                            trace_sqlite_optional_text(item.document_category.as_deref()),
+                            trace_sqlite_optional_text(item.source_text_digest.as_deref()),
+                            trace_sqlite_optional_text(item.original_line.as_deref()),
                             item.line_number,
                             item.page_number,
                             item.character_start,
                             item.character_end,
-                            item.matched_label,
-                            item.raw_value,
+                            trace_sqlite_optional_text(item.matched_label.as_deref()),
+                            trace_sqlite_optional_text(item.raw_value.as_deref()),
                             item.parsed_value,
-                            item.raw_unit,
-                            item.normalized_unit,
-                            item.qualifier,
-                            item.rule_id,
+                            trace_sqlite_optional_text(item.raw_unit.as_deref()),
+                            trace_sqlite_optional_text(item.normalized_unit.as_deref()),
+                            trace_sqlite_optional_text(item.qualifier.as_deref()),
+                            trace_sqlite_optional_text(item.rule_id.as_deref()),
                             item.rule_version,
-                            item.rule_digest,
-                            item.reason_code
-                        ],
-                    )
-                    .map_err(|error| {
-                        database_error(format!("inserimento punto osservazioni: {error}"))
-                    })?;
+                            trace_sqlite_optional_text(item.rule_digest.as_deref()),
+                            trace_sqlite_optional_text(item.reason_code.as_deref()),
+                        ]))
+                    },
+                )
+                .map_err(|error| {
+                    database_error(format!("inserimento punto osservazioni: {error}"))
+                })?;
             }
             for item in &metadata.timeline_events {
-                connection
-            .execute(
-                "INSERT INTO timeline_events(id, title, start_date, end_date, source, links)
+                let links = item.links.join(",");
+                execute_traced_sqlite(
+                    "database::sqlite::insert_timeline_event",
+                    connection,
+                    "INSERT INTO timeline_events(id, title, start_date, end_date, source, links)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    item.id,
-                    item.title,
-                    item.start_date,
-                    item.end_date,
-                    item.source,
-                    item.links.join(",")
-                ],
-            )
-            .map_err(|error| database_error(format!("inserimento evento cronologia: {error}")))?;
+                    params![
+                        item.id,
+                        item.title,
+                        item.start_date,
+                        item.end_date,
+                        item.source,
+                        links
+                    ],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sqlite_text(&item.id),
+                            trace_sqlite_text(&item.title),
+                            trace_sqlite_optional_text(item.start_date.as_deref()),
+                            trace_sqlite_optional_text(item.end_date.as_deref()),
+                            trace_sqlite_text(&item.source),
+                            trace_sqlite_text(&links),
+                        ]))
+                    },
+                )
+                .map_err(|error| {
+                    database_error(format!("inserimento evento cronologia: {error}"))
+                })?;
             }
             Ok(())
         }
@@ -719,15 +1063,37 @@ fn insert_dicom_impl(
                 let instance_count = i64::try_from(study.instance_count).map_err(|error| {
                     database_error(format!("conteggio istanze DICOM fuori intervallo: {error}"))
                 })?;
-                connection.execute(
-            "INSERT INTO dicom_studies(id, patient_id, support_path, support_kind, extracted_path,
+                let support_path = study.support_path.to_string_lossy().into_owned();
+                let extracted_path = study
+                    .extracted_path
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned());
+                execute_traced_sqlite(
+                    "database::sqlite::insert_dicom_study",
+                    connection,
+                    "INSERT INTO dicom_studies(id, patient_id, support_path, support_kind, extracted_path,
              viewer_count, warning_count, study_instance_uid, study_date, study_description, instance_count)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![study.study_id, study.patient_id, study.support_path.to_string_lossy().as_ref(),
-                study.support_kind, study.extracted_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
-                viewer_count, warning_count, study.study_instance_uid, study.study_date,
-                study.study_description, instance_count],
-        ).map_err(|error| database_error(format!("inserimento studio DICOM: {error}")))?;
+                    params![study.study_id, study.patient_id, support_path, study.support_kind,
+                        extracted_path, viewer_count, warning_count, study.study_instance_uid,
+                        study.study_date, study.study_description, instance_count],
+                    || {
+                        TraceValue::Data(json!([
+                            trace_sensitive_text(&study.study_id).to_json(),
+                            trace_sensitive_text(&study.patient_id).to_json(),
+                            trace_sensitive_text(&support_path).to_json(),
+                            trace_sensitive_text(&study.support_kind).to_json(),
+                            extracted_path.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
+                            viewer_count,
+                            warning_count,
+                            study.study_instance_uid.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
+                            study.study_date.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
+                            study.study_description.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
+                            instance_count,
+                        ]))
+                    },
+                )
+                .map_err(|error| database_error(format!("inserimento studio DICOM: {error}")))?;
             }
             Ok(())
         }

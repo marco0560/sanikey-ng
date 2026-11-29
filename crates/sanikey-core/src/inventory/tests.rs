@@ -1,6 +1,34 @@
 //! Fixture sintetiche per scansione, classificazione, digest e filtri.
 
-use super::{find_duplicate_documents, scan_document_inventory, scan_documents, sha256_file};
+#[test]
+fn document_path_projection_redacts_secret_assignment_in_identifier() {
+    let document = crate::metadata::DocumentRecord {
+        document_id: "api_key=SYNTHETIC-INVENTORY-ID-SECRET".into(),
+        patient_id: "patient-ordinary".into(),
+        path: std::path::PathBuf::from("ordinary/report.txt"),
+        title: "Titolo ordinario".into(),
+        category: "laboratorio".into(),
+        kind: "text".into(),
+        sha256: "synthetic-hash".into(),
+        date: None,
+        series: None,
+        tags: vec![],
+        origin: "source".into(),
+        container_id: None,
+        internal_path: None,
+    };
+    let encoded = super::trace_document_paths(&[document])
+        .to_json()
+        .to_string();
+    assert!(!encoded.contains("SYNTHETIC-INVENTORY-ID-SECRET"));
+    assert!(encoded.contains("secret_omitted"));
+    assert!(encoded.contains("ordinary/report.txt"));
+}
+
+use super::{
+    excluded_source_files, find_duplicate_documents, scan_document_inventory, scan_documents,
+    sha256_file, trace_source_paths,
+};
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::logging::{Component, Level, Session};
 use crate::metadata::DocumentRecord;
@@ -128,6 +156,18 @@ fn trace_operation_exit(debug_result: &str, native_paths: Value) -> Value {
         "value": {
             "format": "rust_debug",
             "value": crate::logging::redact_secret_assignments(debug_result),
+            "native_paths": native_paths,
+        },
+    })
+}
+
+fn trace_operation_error_exit(error: &OperationError, native_paths: Value) -> Value {
+    let projection = super::trace_operation_error(error);
+    json!({
+        "kind": "data",
+        "value": {
+            "format": projection["format"],
+            "value": projection["value"],
             "native_paths": native_paths,
         },
     })
@@ -515,6 +555,18 @@ fn inventory_trace_preserves_non_unicode_paths_and_is_off_at_events_level() {
                         argument["name"] == "depth" && argument["content"]["value"]["value"] == "1"
                     })
             }));
+            assert!(calls.iter().all(|record| {
+                record["arguments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|argument| {
+                        argument["name"] == "filters"
+                            && argument["content"]["kind"] == "data"
+                            && argument["content"]["value"]["include"].is_array()
+                            && argument["content"]["value"]["exclude"].is_array()
+                    })
+            }));
             for call in calls {
                 let exit = records
                     .iter()
@@ -527,6 +579,125 @@ fn inventory_trace_preserves_non_unicode_paths_and_is_off_at_events_level() {
         } else {
             assert!(!log.contains("inventory::"));
             assert!(!log.contains("patient-a"));
+        }
+    }
+}
+
+#[test]
+fn excluded_source_paths_trace_nested_filters_and_events_level_without_paths() {
+    for level in [Level::Events, Level::Trace] {
+        let directory = TestDirectory::new();
+        let mut config = person(directory.path());
+        config.source_documents = directory.path().join("synthetic-private-person/documents");
+        config.ingestion = IngestionConfig {
+            include_patterns: vec!["nested/keep.tmp".to_owned()],
+            exclude_patterns: vec!["**/*.tmp".to_owned()],
+        };
+        fs::create_dir_all(config.source_documents.join("nested"))
+            .expect("sorgente annidata sintetica");
+        let root_excluded = config.source_documents.join("root-excluded.tmp");
+        let nested_excluded = config.source_documents.join("nested/hidden-excluded.tmp");
+        let included = config.source_documents.join("nested/keep.tmp");
+        fs::write(&root_excluded, b"synthetic excluded").expect("file escluso sintetico");
+        fs::write(&nested_excluded, b"synthetic nested excluded")
+            .expect("file escluso annidato sintetico");
+        fs::write(&included, b"synthetic included").expect("file incluso sintetico");
+
+        let (session, log_path) = Session::create_in_directory_with_level(
+            &directory.path().join("logs"),
+            Component::Core,
+            level,
+        )
+        .expect("sessione sintetica");
+        let excluded = session
+            .scoped(|| excluded_source_files(&config).expect("raccolta esclusioni sintetica"));
+        assert_eq!(excluded, vec![nested_excluded, root_excluded]);
+        drop(session);
+
+        let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
+        if level == Level::Events {
+            assert!(!log.contains("inventory::"));
+            assert!(!log.contains("synthetic-private-person"));
+            assert!(!log.contains("root-excluded.tmp"));
+        } else {
+            let records = log
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).expect("JSON valido"))
+                .collect::<Vec<_>>();
+            let excluded_call = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "inventory::excluded_source_files"
+                })
+                .expect("span della funzione pubblica");
+            let excluded_exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit"
+                        && record["call_id"] == excluded_call["call_id"]
+                })
+                .expect("uscita correlata della funzione pubblica");
+            assert_eq!(
+                excluded_exit["result"]["value"]["native_paths"],
+                json!({
+                    "kind":"data",
+                    "value":trace_source_paths(&excluded).to_json(),
+                })
+            );
+
+            let recursive_calls = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "inventory::collect_all_file_paths"
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(recursive_calls.len(), 2);
+            let root_collector = recursive_calls
+                .iter()
+                .find(|record| {
+                    record["arguments"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|argument| {
+                            argument["name"] == "depth"
+                                && argument["content"]["value"]["value"] == "0"
+                        })
+                })
+                .expect("collector della root");
+            let nested_collector = recursive_calls
+                .iter()
+                .find(|record| {
+                    record["arguments"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|argument| {
+                            argument["name"] == "depth"
+                                && argument["content"]["value"]["value"] == "1"
+                        })
+                })
+                .expect("collector annidato");
+            assert_eq!(
+                nested_collector["parent_call_id"],
+                root_collector["call_id"]
+            );
+            assert!(recursive_calls.iter().all(|record| {
+                record["arguments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|argument| {
+                        argument["name"] == "filters"
+                            && argument["content"]["value"]["exclude"]
+                                .as_array()
+                                .is_some_and(|patterns| !patterns.is_empty())
+                    })
+            }));
+            assert!(!log.contains("Omitted"));
+            assert!(log.contains("root-excluded.tmp"));
         }
     }
 }
@@ -800,7 +971,7 @@ fn synthetic_inventory_spans_record_arguments_results_durations_and_redactions()
                     ),
                     traced_argument("path", traced_path(&direct_path)),
                 ]),
-                trace_operation_exit(&format!("{error:#?}"), no_paths),
+                trace_operation_error_exit(&error, no_paths),
             )],
         );
         (
@@ -832,4 +1003,32 @@ fn synthetic_inventory_spans_record_arguments_results_durations_and_redactions()
     assert!(error.message().contains(secret));
     assert!(contents.contains("secret_omitted"));
     assert!(!contents.contains(secret));
+}
+
+#[test]
+fn inventory_trace_classifies_operation_errors_and_preserves_ordinary_message_data() {
+    let directory = TestDirectory::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione sintetica");
+    let ordinary = OperationError::new(
+        ErrorCode::Configuration,
+        "dettaglio privato sintetico conservato",
+    );
+    let secret = "segreto-inventario-sintetico";
+    let explicit_secret = OperationError::new_secret(ErrorCode::Configuration, secret);
+    session.scoped(|| {
+        super::trace_operation_errors_for_test(ordinary.clone(), explicit_secret.clone());
+    });
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
+    assert!(log.contains("classified_operation_error"));
+    assert!(log.contains("dettaglio privato sintetico conservato"));
+    assert!(log.contains("secret_omitted"));
+    assert!(!log.contains(secret));
+    assert!(!log.contains("OperationError {"));
 }

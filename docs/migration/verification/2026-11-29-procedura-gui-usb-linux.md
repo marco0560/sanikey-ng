@@ -98,13 +98,13 @@ Eseguire e annotare questi controlli:
    focus invisibile, testo illeggibile, dialoghi bloccati o controlli fuori
    schermo. Non attivare la registrazione diagnostica: i log possono contenere
    percorsi e testo mostrato.
-5. Premere **Importa/aggiorna osservazioni** e attendere l'esito positivo: la
-   fixture contiene un manifest di importazione e la build richiede output
-   aggiornati. L'importazione modifica solo la copia sintetica in `.Temp`.
-   Premere **Controlla preflight e anomalie**. Verificare il riepilogo della
-   persona sintetica e dei duplicati; ispezionare la sezione dei duplicati e
-   proseguire col flusso previsto dalla schermata. Annotare ogni errore
-   esattamente, senza includere dati privati.
+5. Premere **Controlla preflight e anomalie**. Verificare il riepilogo della
+   persona sintetica e dei duplicati e ispezionare la sezione dei duplicati.
+   Nella schermata di revisione premere **Importa/aggiorna osservazioni** e
+   attendere l'esito positivo: la fixture contiene un manifest di importazione
+   e la build richiede output aggiornati. L'importazione modifica solo la
+   copia sintetica in `.Temp`. Annotare ogni errore esattamente, senza includere
+   dati privati.
 6. Premere **Avvia build incrementale** e attendere l'esito terminale visibile
    nella GUI. Non confondere il completamento della build con la scrittura USB.
 7. Premere **Prepara e valida immagine USB**. La schermata deve indicare che

@@ -1,9 +1,7 @@
 //! Validazione dei tipi primitivi nei metadati TOML.
 
 use super::{trace_metadata_call, trace_metadata_result};
-use crate::logging::{
-    TraceField, TraceValue, trace_sensitive_text, trace_toml_table, trace_toml_value,
-};
+use crate::logging::{TraceField, TraceValue, trace_toml_table, trace_toml_value};
 use crate::operation::{ErrorCode, OperationError};
 use std::path::Path;
 use toml::{Table, Value};
@@ -205,7 +203,7 @@ pub(super) fn value_error(message: impl Into<String>) -> OperationError {
         |result| {
             TraceValue::record(&[
                 TraceField::new("code", TraceValue::data(result.code().as_str())),
-                TraceField::new("message", trace_sensitive_text(result.message())),
+                TraceField::new("message", result.trace_message_projection()),
             ])
         },
     )

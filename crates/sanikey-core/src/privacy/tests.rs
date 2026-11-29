@@ -147,7 +147,7 @@ fn traced_path_helpers_match_complete_inputs_results_and_durations() {
             resolve_non_strict(&resolve_input).expect("percorso inesistente risolto"),
             normalize(&normalize_input),
             normalize(&secret_path),
-            privacy_error(message),
+            privacy_error(&[message]),
         )
     });
     drop(session);
@@ -214,10 +214,17 @@ fn traced_path_helpers_match_complete_inputs_results_and_durations() {
         &records,
         "privacy::privacy_error",
         vec![(
-            expected_arguments("message", json!({"kind": "data", "value": message})),
+            expected_arguments(
+                "message",
+                json!({"kind": "data", "value": {"parts": [
+                    crate::logging::trace_sensitive_text(message).to_json()
+                ]}}),
+            ),
             json!({
                 "kind": "data",
-                "value": {"code": "privacy", "message": message},
+                "value": {"code": "privacy", "message": {"kind": "data", "value": {"parts": [
+                    crate::logging::trace_sensitive_text(message).to_json()
+                ]}}},
             }),
         )],
     );
@@ -373,6 +380,47 @@ fn runtime_privacy_trace_records_representable_inputs_and_result_only_at_trace_l
             assert!(!log.contains("privacy::validate_runtime_privacy"));
             assert!(!log.contains("private-synthetic-path-marker"));
             assert!(!log.contains("contenuto versionato del repository"));
+        }
+    }
+}
+
+#[test]
+fn runtime_privacy_trace_redacts_secrets_in_person_id_and_rejected_path() {
+    let directory = TestDirectory::new();
+    let root = directory.path().join("repository");
+    fs::create_dir_all(&root).expect("root sintetica");
+    let rejected = root.join("docs/password=SYNTHETIC-PATH-SECRET");
+    let mut config = config_with_paths(
+        &root,
+        [
+            &rejected,
+            Path::new("local-data/meta"),
+            Path::new("generated/output"),
+        ],
+    );
+    config.people[0].id = "api_key=SYNTHETIC-ID-SECRET".to_owned();
+    for level in [Level::Events, Level::Trace] {
+        let (session, path) = Session::create_in_directory_with_level(
+            &directory.path().join("logs"),
+            Component::Core,
+            level,
+        )
+        .expect("sessione sintetica");
+        let error = session
+            .scoped(|| validate_runtime_privacy(&config, &root))
+            .unwrap_err();
+        assert!(error.message().contains("SYNTHETIC-PATH-SECRET"));
+        assert!(error.message().contains("SYNTHETIC-ID-SECRET"));
+        session.finish(Component::Core).expect("fine sessione");
+        let log = fs::read_to_string(path).expect("log sintetico");
+        assert!(!log.contains("SYNTHETIC-PATH-SECRET"));
+        assert!(!log.contains("SYNTHETIC-ID-SECRET"));
+        if level == Level::Trace {
+            assert!(log.contains("secret_omitted"));
+            assert!(log.contains("Patient A"));
+            assert!(log.contains("contenuto versionato"));
+        } else {
+            assert!(!log.contains("contenuto versionato"));
         }
     }
 }

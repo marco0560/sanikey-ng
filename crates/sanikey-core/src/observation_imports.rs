@@ -45,29 +45,45 @@ fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>
     }
 }
 
-fn trace_import_summary(result: &Result<ObservationImportResult, OperationError>) -> TraceValue {
+fn trace_import_summary(
+    result: &Result<ObservationImportResult, OperationError>,
+    points: &[TracePointProjection],
+) -> TraceValue {
     match result {
         Ok(value) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new("series_count", TraceValue::data(value.series.len() as u64)),
-            TraceField::new("point_count", TraceValue::data(value.points.len() as u64)),
+            TraceField::new(
+                "series",
+                trace_sensitive_text(&format!("{:#?}", value.series)),
+            ),
+            TraceField::new(
+                "points",
+                TraceValue::Data(serde_json::Value::Array(
+                    points.iter().map(|point| point.value.to_json()).collect(),
+                )),
+            ),
             TraceField::new(
                 "warnings",
-                trace_sensitive_text(&format!("{:#?}", value.warnings)),
+                trace_import_warnings(&value.warnings, value.points.as_slice(), points),
             ),
-            TraceField::new("content", trace_unmapped_cells_omission()),
         ]),
         Err(error) => trace_error(error),
     }
 }
 
-fn trace_points_result(result: &Result<Vec<ObservationPoint>, OperationError>) -> TraceValue {
+fn trace_points_result(
+    result: &Result<Vec<ObservationPoint>, OperationError>,
+    points: &[TracePointProjection],
+) -> TraceValue {
     match result {
-        Ok(points) => TraceValue::record(&[
+        Ok(_) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new("point_count", TraceValue::data(points.len() as u64)),
-            // Source column names are no longer attached to transformed fields here.
-            TraceField::new("content", trace_unmapped_cells_omission()),
+            TraceField::new(
+                "points",
+                TraceValue::Data(serde_json::Value::Array(
+                    points.iter().map(|point| point.value.to_json()).collect(),
+                )),
+            ),
         ]),
         Err(error) => trace_error(error),
     }
@@ -76,8 +92,119 @@ fn trace_points_result(result: &Result<Vec<ObservationPoint>, OperationError>) -
 fn trace_error(error: &OperationError) -> TraceValue {
     TraceValue::record(&[
         TraceField::new("code", TraceValue::data(error.code().as_str())),
-        TraceField::new("message", trace_sensitive_text(error.message())),
+        TraceField::new("message", error.trace_message_projection()),
     ])
+}
+
+fn trace_error_message_from_cell(
+    message: &str,
+    source_column: Option<&str>,
+    source_cell: &Cell,
+) -> TraceValue {
+    let Some(column) = source_column else {
+        return trace_sensitive_text(message);
+    };
+    let source_projection = trace_cell(column, Some(source_cell));
+    if !trace_contains_secret(&source_projection.to_json()) {
+        return trace_sensitive_text(message);
+    }
+    let Some(secret_text) = cell_text(source_cell).filter(|value| !value.is_empty()) else {
+        return TraceValue::Secret;
+    };
+    let mut parts = Vec::new();
+    let mut remainder = message;
+    while let Some((prefix, suffix)) = remainder.split_once(&secret_text) {
+        parts.push(trace_sensitive_text(prefix).to_json());
+        parts.push(TraceValue::Secret.to_json());
+        remainder = suffix;
+    }
+    if parts.is_empty() {
+        return TraceValue::Secret;
+    }
+    parts.push(trace_sensitive_text(remainder).to_json());
+    TraceValue::data(serde_json::json!({"parts": parts}))
+}
+
+fn config_error_from_cell(
+    message: impl Into<String>,
+    source_column: Option<&str>,
+    source_cell: &Cell,
+) -> OperationError {
+    let message = message.into();
+    let trace_message = trace_error_message_from_cell(&message, source_column, source_cell);
+    let error =
+        OperationError::new_with_trace_projection(ErrorCode::Configuration, message, trace_message);
+    if let Some(trace) = trace_current(Component::Core, "observation_imports::config_error", || {
+        vec![TraceField::new("message", error.trace_message_projection())]
+    }) {
+        let _ = trace.finish(trace_error(&error));
+    }
+    error
+}
+
+fn trace_date_result(
+    result: &Result<(Option<String>, Option<String>), OperationError>,
+    source_column: Option<&str>,
+) -> TraceValue {
+    match result {
+        Ok((date, note)) => TraceValue::record(&[
+            TraceField::new(
+                "date",
+                trace_source_value(
+                    source_column,
+                    date.as_ref()
+                        .map(|value| Cell::Date(value.clone()))
+                        .as_ref(),
+                ),
+            ),
+            TraceField::new(
+                "note",
+                trace_source_value(
+                    source_column,
+                    note.as_ref()
+                        .map(|value| Cell::Text(value.clone()))
+                        .as_ref(),
+                ),
+            ),
+        ]),
+        Err(error) => trace_error(error),
+    }
+}
+
+fn trace_number_result(
+    result: &Result<Option<f64>, OperationError>,
+    source_column: Option<&str>,
+) -> TraceValue {
+    match result {
+        Ok(value) => TraceValue::record(&[TraceField::new(
+            "value",
+            trace_source_value(source_column, value.map(Cell::Number).as_ref()),
+        )]),
+        Err(error) => trace_error(error),
+    }
+}
+
+fn trace_compound_result(
+    result: &Result<HashMap<String, Cell>, OperationError>,
+    source_column: Option<&str>,
+) -> TraceValue {
+    match result {
+        Ok(values) => TraceValue::record(&[TraceField::new(
+            "values",
+            TraceValue::Data(serde_json::Value::Array(
+                values
+                    .iter()
+                    .map(|(field, value)| {
+                        serde_json::json!({
+                            "field": trace_sensitive_text(field).to_json(),
+                            "value": trace_source_value(source_column, Some(value)).to_json(),
+                        })
+                    })
+                    .collect(),
+            )),
+        )]),
+        Err(error) => trace_error(error),
+    }
 }
 
 fn trace_named_toml_value(field: &str, value: Option<&Value>) -> TraceValue {
@@ -127,6 +254,131 @@ fn trace_cell(field: &str, cell: Option<&Cell>) -> TraceValue {
         Some(Cell::Boolean(value)) => Value::Boolean(*value),
     };
     trace_named_toml_value(field, Some(&value))
+}
+
+fn trace_source_value(source_column: Option<&str>, cell: Option<&Cell>) -> TraceValue {
+    match (source_column, cell) {
+        (Some(column), Some(cell)) => TraceValue::record(&[
+            TraceField::new("source_column", trace_sensitive_text(column)),
+            TraceField::new("value", trace_cell(column, Some(cell))),
+        ]),
+        (None, _) => trace_unmapped_cells_omission(),
+        (Some(_), None) => TraceValue::data(serde_json::Value::Null),
+    }
+}
+
+fn trace_contains_secret(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Array(values) => values.iter().any(trace_contains_secret),
+        serde_json::Value::Object(fields) => {
+            fields.get("kind").and_then(serde_json::Value::as_str) == Some("secret_omitted")
+                || fields.values().any(trace_contains_secret)
+        }
+        _ => false,
+    }
+}
+
+fn trace_imported_point(
+    point: &ObservationPoint,
+    extract: &ExtractSpec,
+    compound: &HashMap<String, Cell>,
+    date_source: Option<&str>,
+    text_source: Option<&str>,
+    text_cell: Option<&Cell>,
+    note_parts: &[TraceValue],
+) -> TracePointProjection {
+    let number_origin = |field: &str| {
+        extract.columns.get(field).map(String::as_str).or_else(|| {
+            compound
+                .contains_key(field)
+                .then_some(extract.compound_column.as_deref())
+                .flatten()
+        })
+    };
+    let date_value = trace_source_value(
+        date_source,
+        Some(&Cell::Date(point.observation_date.clone())),
+    );
+    let date_is_secret = trace_contains_secret(&date_value.to_json());
+    TracePointProjection {
+        id: point.id.clone(),
+        series_id: point.series_id.clone(),
+        observation_date: point.observation_date.clone(),
+        date_value,
+        date_is_secret,
+        value: TraceValue::record(&[
+            TraceField::new(
+                "id",
+                trace_source_value(date_source, Some(&Cell::Text(point.id.clone()))),
+            ),
+            TraceField::new("series_id", trace_sensitive_text(&point.series_id)),
+            TraceField::new(
+                "observation_date",
+                trace_source_value(
+                    date_source,
+                    Some(&Cell::Date(point.observation_date.clone())),
+                ),
+            ),
+            TraceField::new("source_type", trace_sensitive_text(&point.source_type)),
+            TraceField::new(
+                "source_reference",
+                trace_sensitive_text(&point.source_reference),
+            ),
+            TraceField::new(
+                "numeric_value",
+                trace_source_value(
+                    number_origin("numeric_value"),
+                    point.numeric_value.map(Cell::Number).as_ref(),
+                ),
+            ),
+            TraceField::new(
+                "systolic",
+                trace_source_value(
+                    number_origin("systolic"),
+                    point.systolic.map(Cell::Number).as_ref(),
+                ),
+            ),
+            TraceField::new(
+                "diastolic",
+                trace_source_value(
+                    number_origin("diastolic"),
+                    point.diastolic.map(Cell::Number).as_ref(),
+                ),
+            ),
+            TraceField::new(
+                "pulse",
+                trace_source_value(
+                    number_origin("pulse"),
+                    point.pulse.map(Cell::Number).as_ref(),
+                ),
+            ),
+            TraceField::new(
+                "text_value",
+                trace_source_value(
+                    text_source,
+                    point
+                        .text_value
+                        .as_ref()
+                        .map(|value| Cell::Text(value.clone()))
+                        .as_ref()
+                        .or(text_cell),
+                ),
+            ),
+            TraceField::new(
+                "note",
+                TraceValue::record(&[
+                    TraceField::new("join", trace_sensitive_text(&extract.note_join)),
+                    TraceField::new(
+                        "parts",
+                        TraceValue::Data(serde_json::Value::Array(
+                            note_parts.iter().map(TraceValue::to_json).collect(),
+                        )),
+                    ),
+                ]),
+            ),
+            TraceField::new("source_kind", trace_sensitive_text(&point.source_kind)),
+        ]),
+    }
 }
 
 /// Risultato normalizzato di un'importazione di osservazioni.
@@ -183,6 +435,15 @@ enum Cell {
 
 type Row = HashMap<String, Cell>;
 
+struct TracePointProjection {
+    id: String,
+    series_id: String,
+    observation_date: String,
+    date_value: TraceValue,
+    date_is_secret: bool,
+    value: TraceValue,
+}
+
 /// Importa manifest e fonti e salva gli artefatti in una directory separata dai metadati curati.
 ///
 /// I file generati si trovano in `metadata/observations/imported/`; l'importazione non
@@ -196,13 +457,17 @@ pub fn import_observations(
     source_documents_dir: impl AsRef<Path>,
 ) -> Result<ObservationImportResult, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
+    let trace_points = std::cell::RefCell::new(Vec::<TracePointProjection>::new());
     trace_observation_call(
         "observation_imports::import_observations",
         || {
-            vec![TraceField::new(
-                "metadata_dir",
-                TraceValue::path(metadata_dir),
-            )]
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir.as_ref()),
+                ),
+            ]
         },
         || {
             let manifest_path = metadata_dir.join(MANIFEST_FILE);
@@ -240,9 +505,9 @@ pub fn import_observations(
             };
             for (source_index, source) in sources.iter().enumerate() {
                 let rows = read_source(source)?;
-                result
-                    .points
-                    .extend(points_from_rows(source, &rows, source_index)?);
+                let (points, point_trace) = points_from_rows(source, &rows, source_index)?;
+                result.points.extend(points);
+                trace_points.borrow_mut().extend(point_trace);
             }
             result.points.sort_by(|left, right| {
                 (&left.series_id, &left.observation_date, &left.id).cmp(&(
@@ -251,17 +516,26 @@ pub fn import_observations(
                     &right.id,
                 ))
             });
+            trace_points.borrow_mut().sort_by(|left, right| {
+                (&left.series_id, &left.observation_date, &left.id).cmp(&(
+                    &right.series_id,
+                    &right.observation_date,
+                    &right.id,
+                ))
+            });
             for item in &series {
                 if item.series.warn_duplicate_same_day {
-                    result
-                        .warnings
-                        .extend(duplicate_warnings(&item.series, &result.points));
+                    result.warnings.extend(duplicate_warnings(
+                        &item.series,
+                        &result.points,
+                        &trace_points.borrow(),
+                    ));
                 }
             }
             write_outputs(metadata_dir, &result, &manifest_text, &source_hashes)?;
             Ok(result)
         },
-        trace_import_summary,
+        |result| trace_import_summary(result, &trace_points.borrow()),
     )
 }
 
@@ -274,7 +548,22 @@ pub fn ensure_observation_imports_current(
     metadata_dir: impl AsRef<Path>,
     source_documents_dir: impl AsRef<Path>,
 ) -> Result<(), OperationError> {
-    current_observation_import_layout(metadata_dir, source_documents_dir).map(|_| ())
+    let metadata_dir = metadata_dir.as_ref();
+    let source_documents_dir = source_documents_dir.as_ref();
+    trace_observation_call(
+        "observation_imports::ensure_observation_imports_current",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir),
+                ),
+            ]
+        },
+        || current_observation_import_layout(metadata_dir, source_documents_dir).map(|_| ()),
+        trace_operation_result,
+    )
 }
 
 /// Rifiuta layout Python e Rust coesistenti quando i loro output generati divergono.
@@ -285,46 +574,58 @@ pub(crate) fn validate_coexisting_observation_layouts(
     metadata_dir: impl AsRef<Path>,
 ) -> Result<(), OperationError> {
     let metadata_dir = metadata_dir.as_ref();
-    let observations_dir = metadata_dir.join("observations");
-    let python_state = observations_dir.join("import_state.toml");
-    let rust_state = metadata_dir.join(OUTPUT_DIR).join("import_state.toml");
-    if !python_state.is_file() || !rust_state.is_file() {
-        return Ok(());
-    }
+    trace_observation_call(
+        "observation_imports::validate_coexisting_observation_layouts",
+        || {
+            vec![TraceField::new(
+                "metadata_dir",
+                TraceValue::path(metadata_dir),
+            )]
+        },
+        || {
+            let observations_dir = metadata_dir.join("observations");
+            let python_state = observations_dir.join("import_state.toml");
+            let rust_state = metadata_dir.join(OUTPUT_DIR).join("import_state.toml");
+            if !python_state.is_file() || !rust_state.is_file() {
+                return Ok(());
+            }
 
-    let manifest_path = metadata_dir.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
-        return Err(config_error(format!(
-            "layout Python e Rust coesistono senza manifest in {}; impossibile verificarne la coerenza",
-            observations_dir.display()
-        )));
-    }
-    let manifest_text = read_text(&manifest_path)?;
-    let manifest = parse_manifest(&manifest_text, &manifest_path)?;
-    let root = manifest
-        .as_table()
-        .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
-    let expected_series = parse_series(root, &manifest_path)?
-        .into_iter()
-        .map(|series| series.series)
-        .collect::<Vec<_>>();
-    let source_references = manifest_source_references(root, &manifest_path)?;
-    match crate::metadata::observation_import_layouts_match(
-        metadata_dir,
-        &expected_series,
-        &source_references,
-    ) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(config_error(format!(
-            "output osservazioni Python e Rust divergenti in {}; riconciliare gli artefatti prima di caricare i metadati",
-            observations_dir.display()
-        ))),
-        Err(error) => Err(config_error(format!(
-            "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}",
-            observations_dir.display(),
-            error.message()
-        ))),
-    }
+            let manifest_path = metadata_dir.join(MANIFEST_FILE);
+            if !manifest_path.is_file() {
+                return Err(config_error(format!(
+                    "layout Python e Rust coesistono senza manifest in {}; impossibile verificarne la coerenza",
+                    observations_dir.display()
+                )));
+            }
+            let manifest_text = read_text(&manifest_path)?;
+            let manifest = parse_manifest(&manifest_text, &manifest_path)?;
+            let root = manifest
+                .as_table()
+                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let expected_series = parse_series(root, &manifest_path)?
+                .into_iter()
+                .map(|series| series.series)
+                .collect::<Vec<_>>();
+            let source_references = manifest_source_references(root, &manifest_path)?;
+            match crate::metadata::observation_import_layouts_match(
+                metadata_dir,
+                &expected_series,
+                &source_references,
+            ) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(config_error(format!(
+                    "output osservazioni Python e Rust divergenti in {}; riconciliare gli artefatti prima di caricare i metadati",
+                    observations_dir.display()
+                ))),
+                Err(error) => Err(config_error(format!(
+                    "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}",
+                    observations_dir.display(),
+                    error.message()
+                ))),
+            }
+        },
+        trace_operation_result,
+    )
 }
 
 fn manifest_source_references(
@@ -367,10 +668,13 @@ pub(crate) fn current_observation_import_layout(
     trace_observation_call(
         "observation_imports::current_observation_import_layout",
         || {
-            vec![TraceField::new(
-                "metadata_dir",
-                TraceValue::path(metadata_dir),
-            )]
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir.as_ref()),
+                ),
+            ]
         },
         || {
             let manifest_path = metadata_dir.join(MANIFEST_FILE);
@@ -1322,8 +1626,9 @@ fn points_from_rows(
     source: &SourceSpec,
     rows: &[Row],
     source_index: usize,
-) -> Result<Vec<ObservationPoint>, OperationError> {
-    trace_observation_call(
+) -> Result<(Vec<ObservationPoint>, Vec<TracePointProjection>), OperationError> {
+    let trace = trace_current(
+        Component::Core,
         "observation_imports::points_from_rows",
         || {
             vec![
@@ -1333,154 +1638,214 @@ fn points_from_rows(
                 TraceField::new("source_index", TraceValue::data(source_index as u64)),
             ]
         },
-        || {
-            let mut output = Vec::new();
-            let mut previous_values: HashMap<(usize, String), Cell> = HashMap::new();
-            for (row_index, row) in rows.iter().enumerate() {
-                for (extract_index, extract) in source.extracts.iter().enumerate() {
-                    let raw_date = mapped_value(
+    );
+    let mut point_trace = Vec::<TracePointProjection>::new();
+    let result = (|| {
+        let mut output = Vec::new();
+        let mut previous_values: HashMap<(usize, String), Cell> = HashMap::new();
+        for (row_index, row) in rows.iter().enumerate() {
+            for (extract_index, extract) in source.extracts.iter().enumerate() {
+                let raw_date = mapped_value(
+                    source,
+                    extract,
+                    row,
+                    "date",
+                    extract_index,
+                    &mut previous_values,
+                );
+                let date_source = extract.columns.get("date").map(String::as_str);
+                let (date, date_note) =
+                    match normalize_date(raw_date.as_ref(), &extract.date_policy, date_source) {
+                        Ok(value) => value,
+                        Err(_) if extract.skip_invalid_dates => continue,
+                        Err(error) => return Err(error),
+                    };
+                let Some(observation_date) = date else {
+                    continue;
+                };
+                let compound = compound_values(source, extract, row)?;
+                let mut numeric_value = None;
+                let mut systolic = None;
+                let mut diastolic = None;
+                let mut pulse = None;
+                for (field, target) in [
+                    ("numeric_value", &mut numeric_value),
+                    ("systolic", &mut systolic),
+                    ("diastolic", &mut diastolic),
+                    ("pulse", &mut pulse),
+                ] {
+                    let raw = mapped_value(
                         source,
                         extract,
                         row,
-                        "date",
+                        field,
                         extract_index,
                         &mut previous_values,
                     );
-                    let (date, date_note) =
-                        match normalize_date(raw_date.as_ref(), &extract.date_policy) {
-                            Ok(value) => value,
-                            Err(_) if extract.skip_invalid_dates => continue,
-                            Err(error) => return Err(error),
-                        };
-                    let Some(observation_date) = date else {
-                        continue;
-                    };
-                    let compound = compound_values(source, extract, row)?;
-                    let mut numeric_value = None;
-                    let mut systolic = None;
-                    let mut diastolic = None;
-                    let mut pulse = None;
-                    for (field, target) in [
-                        ("numeric_value", &mut numeric_value),
-                        ("systolic", &mut systolic),
-                        ("diastolic", &mut diastolic),
-                        ("pulse", &mut pulse),
-                    ] {
-                        let raw = mapped_value(
-                            source,
-                            extract,
-                            row,
-                            field,
-                            extract_index,
-                            &mut previous_values,
-                        );
-                        *target = number_value(raw.as_ref().or_else(|| compound.get(field)))?;
-                    }
-                    let text_cell = mapped_value(
+                    let source_column =
+                        extract.columns.get(field).map(String::as_str).or_else(|| {
+                            compound
+                                .contains_key(field)
+                                .then_some(extract.compound_column.as_deref())
+                                .flatten()
+                        });
+                    *target =
+                        number_value(raw.as_ref().or_else(|| compound.get(field)), source_column)?;
+                }
+                let text_source = extract
+                    .columns
+                    .get("text_value")
+                    .or_else(|| extract.columns.get("value"))
+                    .map(String::as_str)
+                    .or_else(|| {
+                        (compound.contains_key("text_value") || compound.contains_key("value"))
+                            .then_some(extract.compound_column.as_deref())
+                            .flatten()
+                    });
+                let text_cell = mapped_value(
+                    source,
+                    extract,
+                    row,
+                    "text_value",
+                    extract_index,
+                    &mut previous_values,
+                )
+                .or_else(|| {
+                    mapped_value(
                         source,
                         extract,
                         row,
-                        "text_value",
+                        "value",
                         extract_index,
                         &mut previous_values,
                     )
-                    .or_else(|| {
-                        mapped_value(
-                            source,
-                            extract,
-                            row,
-                            "value",
-                            extract_index,
-                            &mut previous_values,
-                        )
-                    })
-                    .or_else(|| compound.get("text_value").cloned())
-                    .or_else(|| compound.get("value").cloned());
-                    let text_value = text_cell
-                        .as_ref()
-                        .and_then(cell_text)
-                        .filter(|value| !value.is_empty());
-                    if numeric_value.is_none()
-                        && systolic.is_none()
-                        && diastolic.is_none()
-                        && text_value.is_none()
+                })
+                .or_else(|| compound.get("text_value").cloned())
+                .or_else(|| compound.get("value").cloned());
+                let text_value = text_cell
+                    .as_ref()
+                    .and_then(cell_text)
+                    .filter(|value| !value.is_empty());
+                if numeric_value.is_none()
+                    && systolic.is_none()
+                    && diastolic.is_none()
+                    && text_value.is_none()
+                {
+                    continue;
+                }
+                let mut notes = Vec::new();
+                let mut note_trace = Vec::new();
+                for column in &extract.note_columns {
+                    if let Some(cell) = row.get(column)
+                        && let Some(value) = cell_text(cell).filter(|value| !value.is_empty())
                     {
-                        continue;
-                    }
-                    let mut notes = extract
-                        .note_columns
-                        .iter()
-                        .filter_map(|column| row.get(column).and_then(cell_text))
-                        .filter(|value| !value.is_empty())
-                        .collect::<Vec<_>>();
-                    if let Some(column) = extract.columns.get("note")
-                        && let Some(value) = row
-                            .get(column)
-                            .and_then(cell_text)
-                            .filter(|value| !value.is_empty())
-                    {
+                        if trace.is_some() {
+                            note_trace.push(trace_source_value(
+                                Some(column),
+                                Some(&Cell::Text(value.clone())),
+                            ));
+                        }
                         notes.push(value);
                     }
-                    if let Some(note) = &extract.static_note {
-                        notes.push(note.clone());
-                    }
-                    if let Some(note) = date_note {
-                        notes.push(note);
-                    }
-                    let series_slug = slug(&extract.series_id);
-                    let series_slug = if series_slug.is_empty() {
-                        "osservazione"
-                    } else {
-                        &series_slug
-                    };
-                    let id = format!(
-                        "{}-{}-{}-{}-{}",
-                        series_slug,
-                        observation_date,
-                        source_index + 1,
-                        extract_index + 1,
-                        row_index + 2
-                    );
-                    output.push(ObservationPoint {
-                        id,
-                        series_id: extract.series_id.clone(),
-                        observation_date,
-                        source_type: "spreadsheet".into(),
-                        source_reference: extract.source_reference.clone(),
-                        numeric_value,
-                        text_value,
-                        systolic,
-                        diastolic,
-                        pulse,
-                        note: (!notes.is_empty()).then(|| notes.join(&extract.note_join)),
-                        source_kind: "observation-import".into(),
-                        document_id: None,
-                        document_href: None,
-                        document_title: None,
-                        document_category: None,
-                        source_text_digest: None,
-                        original_line: None,
-                        line_number: None,
-                        page_number: None,
-                        character_start: None,
-                        character_end: None,
-                        matched_label: None,
-                        raw_value: None,
-                        parsed_value: None,
-                        raw_unit: None,
-                        normalized_unit: None,
-                        qualifier: None,
-                        rule_id: None,
-                        rule_version: None,
-                        rule_digest: None,
-                        reason_code: None,
-                    });
                 }
+                if let Some(column) = extract.columns.get("note")
+                    && let Some(cell) = row.get(column)
+                    && let Some(value) = cell_text(cell).filter(|value| !value.is_empty())
+                {
+                    if trace.is_some() {
+                        note_trace.push(trace_source_value(
+                            Some(column),
+                            Some(&Cell::Text(value.clone())),
+                        ));
+                    }
+                    notes.push(value);
+                }
+                if let Some(note) = &extract.static_note {
+                    notes.push(note.clone());
+                    if trace.is_some() {
+                        note_trace.push(TraceValue::record(&[
+                            TraceField::new("source", TraceValue::data("static_note")),
+                            TraceField::new("value", trace_sensitive_text(note)),
+                        ]));
+                    }
+                }
+                if let Some(note) = date_note {
+                    if trace.is_some() {
+                        note_trace.push(trace_source_value(
+                            date_source,
+                            Some(&Cell::Text(note.clone())),
+                        ));
+                    }
+                    notes.push(note);
+                }
+                let series_slug = slug(&extract.series_id);
+                let series_slug = if series_slug.is_empty() {
+                    "osservazione"
+                } else {
+                    &series_slug
+                };
+                let id = format!(
+                    "{}-{}-{}-{}-{}",
+                    series_slug,
+                    observation_date,
+                    source_index + 1,
+                    extract_index + 1,
+                    row_index + 2
+                );
+                let point = ObservationPoint {
+                    id,
+                    series_id: extract.series_id.clone(),
+                    observation_date,
+                    source_type: "spreadsheet".into(),
+                    source_reference: extract.source_reference.clone(),
+                    numeric_value,
+                    text_value,
+                    systolic,
+                    diastolic,
+                    pulse,
+                    note: (!notes.is_empty()).then(|| notes.join(&extract.note_join)),
+                    source_kind: "observation-import".into(),
+                    document_id: None,
+                    document_href: None,
+                    document_title: None,
+                    document_category: None,
+                    source_text_digest: None,
+                    original_line: None,
+                    line_number: None,
+                    page_number: None,
+                    character_start: None,
+                    character_end: None,
+                    matched_label: None,
+                    raw_value: None,
+                    parsed_value: None,
+                    raw_unit: None,
+                    normalized_unit: None,
+                    qualifier: None,
+                    rule_id: None,
+                    rule_version: None,
+                    rule_digest: None,
+                    reason_code: None,
+                };
+                if trace.is_some() {
+                    point_trace.push(trace_imported_point(
+                        &point,
+                        extract,
+                        &compound,
+                        date_source,
+                        text_source,
+                        text_cell.as_ref(),
+                        &note_trace,
+                    ));
+                }
+                output.push(point);
             }
-            Ok(output)
-        },
-        trace_points_result,
-    )
+        }
+        Ok(output)
+    })();
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_points_result(&result, &point_trace));
+    }
+    result.map(|points| (points, point_trace))
 }
 
 fn mapped_value(
@@ -1554,10 +1919,14 @@ fn compound_values(
                 return Ok(HashMap::new());
             };
             let Some(captures) = pattern.captures(&raw) else {
-                return Err(config_error(format!(
-                    "{}: valore composto non valido per {column}: {raw}",
-                    source.raw_path
-                )));
+                return Err(config_error_from_cell(
+                    format!(
+                        "{}: valore composto non valido per {column}: {raw}",
+                        source.raw_path
+                    ),
+                    Some(column),
+                    &Cell::Text(raw),
+                ));
             };
             Ok(pattern
                 .capture_names()
@@ -1569,13 +1938,14 @@ fn compound_values(
                 })
                 .collect())
         },
-        trace_operation_result,
+        |result| trace_compound_result(result, extract.compound_column.as_deref()),
     )
 }
 
 fn normalize_date(
     value: Option<&Cell>,
     policy: &str,
+    source_column: Option<&str>,
 ) -> Result<(Option<String>, Option<String>), OperationError> {
     trace_observation_call(
         "observation_imports::normalize_date",
@@ -1591,18 +1961,22 @@ fn normalize_date(
                         Cell::Boolean(_) => "boolean",
                     })),
                 ),
-                TraceField::new("source_cell_value", trace_unmapped_cells_omission()),
+                TraceField::new(
+                    "source_cell_value",
+                    trace_source_value(source_column, value),
+                ),
                 TraceField::new("policy", trace_sensitive_text(policy)),
             ]
         },
-        || normalize_date_inner(value, policy),
-        trace_operation_result,
+        || normalize_date_inner(value, policy, source_column),
+        |result| trace_date_result(result, source_column),
     )
 }
 
 fn normalize_date_inner(
     value: Option<&Cell>,
     policy: &str,
+    source_column: Option<&str>,
 ) -> Result<(Option<String>, Option<String>), OperationError> {
     trace_observation_call(
         "observation_imports::normalize_date_inner",
@@ -1618,7 +1992,10 @@ fn normalize_date_inner(
                         Cell::Boolean(_) => "boolean",
                     })),
                 ),
-                TraceField::new("source_cell_value", trace_unmapped_cells_omission()),
+                TraceField::new(
+                    "source_cell_value",
+                    trace_source_value(source_column, value),
+                ),
                 TraceField::new("policy", trace_sensitive_text(policy)),
             ]
         },
@@ -1627,13 +2004,17 @@ fn normalize_date_inner(
                 let Some(value) = value.filter(|value| *value != &Cell::Empty) else {
                     return Ok((None, None));
                 };
-                return date_value(value)
+                return date_value(value, source_column)
                     .map(|date| (Some(date), None))
                     .ok_or_else(|| {
-                        config_error(format!(
-                            "data osservazione non valida: {}",
-                            cell_text(value).unwrap_or_default()
-                        ))
+                        config_error_from_cell(
+                            format!(
+                                "data osservazione non valida: {}",
+                                cell_text(value).unwrap_or_default()
+                            ),
+                            source_column,
+                            value,
+                        )
                     });
             }
             let Some(text) = value.and_then(cell_text).filter(|value| !value.is_empty()) else {
@@ -1644,7 +2025,13 @@ fn normalize_date_inner(
                 .captures(&text)
                 .and_then(|captures| captures.get(1))
                 .and_then(|value| value.as_str().parse::<i32>().ok())
-                .ok_or_else(|| config_error(format!("anno osservazione non valido: {text}")))?;
+                .ok_or_else(|| {
+                    config_error_from_cell(
+                        format!("anno osservazione non valido: {text}"),
+                        source_column,
+                        value.expect("testo derivato da cella sorgente"),
+                    )
+                })?;
             let note = match policy {
                 "year_start" => format!("data approssimata: solo anno nel foglio ({text})"),
                 "period_start" => format!("data approssimata: inizio periodo nel foglio ({text})"),
@@ -1656,14 +2043,19 @@ fn normalize_date_inner(
             };
             Ok((Some(format!("{year:04}-01-01")), Some(note)))
         },
-        trace_operation_result,
+        |result| trace_date_result(result, source_column),
     )
 }
 
-fn date_value(value: &Cell) -> Option<String> {
+fn date_value(value: &Cell, source_column: Option<&str>) -> Option<String> {
     trace_observation_call(
         "observation_imports::date_value",
-        || vec![TraceField::new("value", trace_cell("value", Some(value)))],
+        || {
+            vec![TraceField::new(
+                "value",
+                trace_source_value(source_column, Some(value)),
+            )]
+        },
         || match value {
             Cell::Date(value) => Some(value.clone()),
             Cell::Text(value) => {
@@ -1678,11 +2070,22 @@ fn date_value(value: &Cell) -> Option<String> {
             }
             _ => None,
         },
-        |result| trace_sensitive_text(&format!("{result:#?}")),
+        |result| {
+            trace_source_value(
+                source_column,
+                result
+                    .as_ref()
+                    .map(|date| Cell::Date(date.clone()))
+                    .as_ref(),
+            )
+        },
     )
 }
 
-fn number_value(value: Option<&Cell>) -> Result<Option<f64>, OperationError> {
+fn number_value(
+    value: Option<&Cell>,
+    source_column: Option<&str>,
+) -> Result<Option<f64>, OperationError> {
     trace_observation_call(
         "observation_imports::number_value",
         || {
@@ -1700,12 +2103,15 @@ fn number_value(value: Option<&Cell>) -> Result<Option<f64>, OperationError> {
                 TraceField::new("source_cell_value", trace_unmapped_cells_omission()),
             ]
         },
-        || number_value_inner(value),
-        trace_operation_result,
+        || number_value_inner(value, source_column),
+        |result| trace_number_result(result, source_column),
     )
 }
 
-fn number_value_inner(value: Option<&Cell>) -> Result<Option<f64>, OperationError> {
+fn number_value_inner(
+    value: Option<&Cell>,
+    source_column: Option<&str>,
+) -> Result<Option<f64>, OperationError> {
     trace_observation_call(
         "observation_imports::number_value_inner",
         || {
@@ -1730,54 +2136,76 @@ fn number_value_inner(value: Option<&Cell>) -> Result<Option<f64>, OperationErro
             match value {
                 Cell::Empty | Cell::Boolean(_) => Ok(None),
                 Cell::Number(value) if value.is_finite() => Ok(Some(*value)),
-                Cell::Number(value) => Err(config_error(format!(
-                    "valore numerico osservazione non finito: {value}"
-                ))),
+                Cell::Number(value) => Err(config_error_from_cell(
+                    format!("valore numerico osservazione non finito: {value}"),
+                    source_column,
+                    &Cell::Number(*value),
+                )),
                 Cell::Text(value) => {
                     let normalized = value.trim().replace(',', ".");
                     if normalized.is_empty() {
                         return Ok(None);
                     }
                     normalized.parse::<f64>().map(Some).map_err(|_| {
-                        config_error(format!("valore numerico osservazione non valido: {value}"))
+                        config_error_from_cell(
+                            format!("valore numerico osservazione non valido: {value}"),
+                            source_column,
+                            &Cell::Text(value.clone()),
+                        )
                     })
                 }
                 Cell::Date(value) => value.parse::<f64>().map(Some).map_err(|_| {
-                    config_error(format!("valore numerico osservazione non valido: {value}"))
+                    config_error_from_cell(
+                        format!("valore numerico osservazione non valido: {value}"),
+                        source_column,
+                        &Cell::Date(value.clone()),
+                    )
                 }),
             }
         },
-        trace_operation_result,
+        |result| trace_number_result(result, source_column),
     )
 }
 
-fn duplicate_warnings(series: &ObservationSeries, points: &[ObservationPoint]) -> Vec<String> {
+fn duplicate_warnings(
+    series: &ObservationSeries,
+    points: &[ObservationPoint],
+    trace_points: &[TracePointProjection],
+) -> Vec<String> {
     trace_observation_call(
         "observation_imports::duplicate_warnings",
         || {
+            let point_dates = points
+                .iter()
+                .filter(|point| point.series_id == series.id)
+                .map(|point| {
+                    trace_points
+                        .iter()
+                        .find(|projection| projection.id == point.id)
+                        .map(|projection| projection.date_value.to_json())
+                        .unwrap_or_else(|| trace_unmapped_cells_omission().to_json())
+                })
+                .collect();
             vec![
                 TraceField::new("series_id", trace_sensitive_text(series.id.as_str())),
                 TraceField::new(
                     "point_dates",
-                    TraceValue::data(
-                        points
-                            .iter()
-                            .filter(|point| point.series_id == series.id)
-                            .map(|point| point.observation_date.as_str())
-                            .collect::<Vec<_>>(),
-                    ),
+                    TraceValue::Data(serde_json::Value::Array(point_dates)),
                 ),
                 TraceField::new("point_content", trace_unmapped_cells_omission()),
             ]
         },
-        || duplicate_warnings_inner(series, points),
-        |warnings| trace_sensitive_text(&format!("{warnings:#?}")),
+        || duplicate_warnings_inner(series, points, trace_points),
+        |warnings: &Vec<String>| {
+            trace_duplicate_warnings(warnings.as_slice(), series, points, trace_points)
+        },
     )
 }
 
 fn duplicate_warnings_inner(
     series: &ObservationSeries,
     points: &[ObservationPoint],
+    trace_points: &[TracePointProjection],
 ) -> Vec<String> {
     trace_observation_call(
         "observation_imports::duplicate_warnings_inner",
@@ -1804,8 +2232,62 @@ fn duplicate_warnings_inner(
                 })
                 .collect()
         },
-        |warnings| trace_sensitive_text(&format!("{warnings:#?}")),
+        |warnings: &Vec<String>| {
+            trace_duplicate_warnings(warnings.as_slice(), series, points, trace_points)
+        },
     )
+}
+
+fn trace_duplicate_warnings(
+    warnings: &[String],
+    series: &ObservationSeries,
+    points: &[ObservationPoint],
+    trace_points: &[TracePointProjection],
+) -> TraceValue {
+    TraceValue::Data(serde_json::Value::Array(
+        warnings
+            .iter()
+            .map(|warning| {
+                let contains_secret_date = points.iter().any(|point| {
+                    point.series_id == series.id
+                        && warning.ends_with(&point.observation_date)
+                        && trace_points.iter().any(|projection| {
+                            projection.id == point.id && projection.date_is_secret
+                        })
+                });
+                if contains_secret_date {
+                    TraceValue::Secret.to_json()
+                } else {
+                    trace_sensitive_text(warning).to_json()
+                }
+            })
+            .collect(),
+    ))
+}
+
+fn trace_import_warnings(
+    warnings: &[String],
+    points: &[ObservationPoint],
+    trace_points: &[TracePointProjection],
+) -> TraceValue {
+    TraceValue::Data(serde_json::Value::Array(
+        warnings
+            .iter()
+            .map(|warning| {
+                let contains_secret_date = points.iter().any(|point| {
+                    warning.ends_with(&point.observation_date)
+                        && trace_points.iter().any(|projection| {
+                            projection.id == point.id && projection.date_is_secret
+                        })
+                });
+                if contains_secret_date {
+                    TraceValue::Secret.to_json()
+                } else {
+                    trace_sensitive_text(warning).to_json()
+                }
+            })
+            .collect(),
+    ))
 }
 
 fn write_outputs(
@@ -2150,7 +2632,7 @@ fn hash_sources_inner(sources: &[SourceSpec]) -> Result<BTreeMap<String, String>
         },
         |result| match result {
             Ok(hashes) => trace_sensitive_text(&format!("{hashes:#?}")),
-            Err(error) => trace_sensitive_text(&format!("{error:#?}")),
+            Err(error) => error.trace_message_projection(),
         },
     )
 }

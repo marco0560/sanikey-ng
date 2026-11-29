@@ -1,9 +1,7 @@
 //! Verifica le span Trace dei due writer di report macchina dei parametri.
 
 use sanikey_core::logging::{Component, Level, Session};
-use sanikey_core::parameter_reports::{
-    write_parameter_extraction_reports, write_parameter_reports,
-};
+use sanikey_core::parameter_reports::write_parameter_reports;
 use sanikey_core::parameter_rules::ParameterBuildResult;
 use sanikey_core::parameter_slices::DiscoveryResult;
 use serde_json::{Value, json};
@@ -91,6 +89,45 @@ fn assert_span(
     call_id
 }
 
+fn assert_child_span(
+    records: &[Value],
+    function: &str,
+    parent_call_id: u64,
+    expected_arguments: Value,
+    expected_result: Value,
+) -> u64 {
+    let entries: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["parent_call_id"] == parent_call_id
+        })
+        .collect();
+    assert_eq!(entries.len(), 1, "una span figlia di {function}");
+    let entry = entries[0];
+    assert_eq!(entry["component"], "core");
+    assert_eq!(entry["arguments"], expected_arguments, "input {function}");
+    let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+    let exits: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"] == call_id
+        })
+        .collect();
+    assert_eq!(
+        exits.len(),
+        1,
+        "una uscita correlata per {function}#{call_id}"
+    );
+    assert_eq!(exits[0]["outcome"], "returned");
+    assert!(exits[0]["duration_ms"].as_u64().is_some());
+    assert_eq!(exits[0]["result"], expected_result, "output {function}");
+    call_id
+}
+
 #[test]
 fn parameter_report_writers_trace_inputs_results_call_ids_and_durations() {
     let directory = TestDirectory::new();
@@ -105,16 +142,16 @@ fn parameter_report_writers_trace_inputs_results_call_ids_and_durations() {
         points: Vec::new(),
         decisions: Vec::new(),
     };
-    let report_paths = sanikey_core::parameter_reports::ParameterReportPaths {
-        candidates: build_root.join("reports/parameter-candidates.json"),
-        proposed_rules: build_root.join("reports/parameter-rules.proposed.toml"),
-        slices_json: None,
-        slices_javascript: None,
-    };
     let extraction_paths = (
         build_root.join("exports/parameter-slices.json"),
         build_root.join("web/data/parameter-slices.js"),
     );
+    let report_paths = sanikey_core::parameter_reports::ParameterReportPaths {
+        candidates: build_root.join("reports/parameter-candidates.json"),
+        proposed_rules: build_root.join("reports/parameter-rules.proposed.toml"),
+        slices_json: Some(extraction_paths.0.clone()),
+        slices_javascript: Some(extraction_paths.1.clone()),
+    };
 
     let (session, log_path) = Session::create_in_directory_with_level(
         &directory.path().join("logs"),
@@ -123,13 +160,9 @@ fn parameter_report_writers_trace_inputs_results_call_ids_and_durations() {
     )
     .expect("sessione Trace sintetica");
     let actual_paths = session
-        .scoped(|| write_parameter_reports(&build_root, &discovery, None))
+        .scoped(|| write_parameter_reports(&build_root, &discovery, Some(&build_result)))
         .expect("report parametri sintetico");
     assert_eq!(actual_paths, report_paths);
-    let actual_extraction_paths = session
-        .scoped(|| write_parameter_extraction_reports(&build_root, &build_result))
-        .expect("export parametri sintetici");
-    assert_eq!(actual_extraction_paths, extraction_paths);
     session.finish(Component::Core).expect("chiusura Trace");
     drop(session);
 
@@ -170,7 +203,7 @@ fn parameter_report_writers_trace_inputs_results_call_ids_and_durations() {
     let report_args = json!([
         argument("build_root", trace_path(&build_root)),
         argument("discovery", trace_debug(&format!("{discovery:#?}"))),
-        argument("result", json!({"kind":"data", "value":null}))
+        argument("result", trace_debug(&format!("{build_result:#?}")))
     ]);
     let expected_report_value = format!(
         "{:#?}",
@@ -184,8 +217,8 @@ fn parameter_report_writers_trace_inputs_results_call_ids_and_durations() {
             "paths":{
                 "candidates":trace_path(&report_paths.candidates),
                 "proposed_rules":trace_path(&report_paths.proposed_rules),
-                "slices_json":null,
-                "slices_javascript":null
+                "slices_json":trace_path(&extraction_paths.0),
+                "slices_javascript":trace_path(&extraction_paths.1)
             }
         }
     });
@@ -215,9 +248,10 @@ fn parameter_report_writers_trace_inputs_results_call_ids_and_durations() {
             }
         }
     });
-    let extraction_id = assert_span(
+    let extraction_id = assert_child_span(
         &records,
         "parameter_reports::write_parameter_extraction_reports",
+        report_id,
         extraction_args,
         extraction_result,
     );

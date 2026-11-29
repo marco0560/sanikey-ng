@@ -9,8 +9,7 @@ mod tests;
 use crate::config::PersonConfig;
 use crate::inventory::filters::IngestionMatcher;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
-    trace_current,
+    Component as LogComponent, TraceField, TraceValue, redact_secret_assignments, trace_current,
 };
 use crate::metadata::DocumentRecord;
 use crate::operation::{ErrorCode, OperationError};
@@ -32,9 +31,10 @@ macro_rules! trace_inventory_call {
         });
         let result = run_inventory_body($body);
         if let Some(trace) = trace {
+            let result_trace = result.trace_projection();
             let _ = trace.finish(TraceValue::Data(json!({
-                "format":"rust_debug",
-                "value":redact_secret_assignments(&format!("{result:#?}")),
+                "format":result_trace["format"],
+                "value":result_trace["value"],
                 "native_paths":$result_paths(&result).to_json(),
             })));
         }
@@ -67,6 +67,92 @@ fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
     )
 }
 
+trait TraceInventoryReturn {
+    fn trace_projection(&self) -> Value;
+}
+
+impl<T: std::fmt::Debug> TraceInventoryReturn for Result<T, OperationError> {
+    fn trace_projection(&self) -> Value {
+        trace_operation_result(self)
+    }
+}
+
+fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
+    match result {
+        Ok(_) => json!({
+            "format":"rust_debug",
+            "value":redact_secret_assignments(&format!("{result:#?}")),
+        }),
+        Err(error) => trace_operation_error(error),
+    }
+}
+
+fn trace_operation_error(error: &OperationError) -> Value {
+    json!({
+        "format":"classified_operation_error",
+        "value":{
+            "state":"error",
+            "code":error.code().as_str(),
+            "message":error.trace_message_projection().to_json(),
+        },
+    })
+}
+
+impl TraceInventoryReturn for BTreeMap<String, Vec<DocumentRecord>> {
+    fn trace_projection(&self) -> Value {
+        trace_debug_return(self)
+    }
+}
+
+impl TraceInventoryReturn for OperationError {
+    fn trace_projection(&self) -> Value {
+        trace_operation_error(self)
+    }
+}
+
+impl TraceInventoryReturn for bool {
+    fn trace_projection(&self) -> Value {
+        trace_debug_return(self)
+    }
+}
+
+fn trace_debug_return<T: std::fmt::Debug + ?Sized>(value: &T) -> Value {
+    json!({
+        "format":"rust_debug",
+        "value":redact_secret_assignments(&format!("{value:#?}")),
+    })
+}
+
+#[cfg(test)]
+fn trace_operation_errors_for_test(ordinary: OperationError, secret: OperationError) {
+    let ordinary_result =
+        trace_inventory_call!("inventory::test_ordinary_operation_error", [], || Err::<
+            (),
+            _,
+        >(
+            ordinary.clone()
+        ));
+    let secret_result = trace_inventory_call!(
+        "inventory::test_explicit_secret_operation_error",
+        [],
+        || Err::<(), _>(secret.clone())
+    );
+    let ordinary_direct = trace_inventory_call!(
+        "inventory::test_ordinary_operation_error_direct",
+        [],
+        || ordinary
+    );
+    let secret_direct = trace_inventory_call!(
+        "inventory::test_explicit_secret_operation_error_direct",
+        [],
+        || secret
+    );
+    assert!(ordinary_result.is_err());
+    assert!(secret_result.is_err());
+    assert_eq!(ordinary_direct.code(), ErrorCode::Configuration);
+    assert_eq!(secret_direct.code(), ErrorCode::Configuration);
+}
+
 fn trace_no_paths<T: ?Sized>(_: &T) -> TraceValue {
     TraceValue::Data(json!([]))
 }
@@ -89,7 +175,7 @@ fn trace_document_paths(documents: &[DocumentRecord]) -> TraceValue {
             .map(|(index, document)| {
                 json!({
                     "index":index,
-                    "document_id":document.document_id,
+                    "document_id":redact_secret_assignments(&document.document_id),
                     "path":TraceValue::path(&document.path).to_json(),
                 })
             })
@@ -133,6 +219,25 @@ fn trace_collected_paths(files: &[(String, PathBuf)]) -> TraceValue {
             })
             .collect(),
     ))
+}
+
+fn trace_source_paths(paths: &[PathBuf]) -> TraceValue {
+    TraceValue::Data(Value::Array(
+        paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| json!({"index":index,"path":TraceValue::path(path).to_json()}))
+            .collect(),
+    ))
+}
+
+fn trace_source_path_result(result: &Result<Vec<PathBuf>, OperationError>) -> TraceValue {
+    TraceValue::Data(
+        result
+            .as_ref()
+            .map(|paths| trace_source_paths(paths).to_json())
+            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+    )
 }
 
 /// Scansiona ogni file sorgente ammesso e conserva anche i duplicati.
@@ -191,6 +296,13 @@ pub fn scan_document_inventory(
 ///
 /// Restituisce gli errori del filesystem incontrati durante l'attraversamento.
 pub fn excluded_source_files(person: &PersonConfig) -> Result<Vec<PathBuf>, OperationError> {
+    trace_inventory_call!(
+        "inventory::excluded_source_files",
+        ["person" => person],
+        paths [],
+        fields ["person_native_paths" => trace_person_paths(person)],
+        result_paths trace_source_path_result,
+        || {
     let root = &person.source_documents;
     match fs::metadata(root) {
         Ok(metadata) if metadata.is_dir() => {}
@@ -206,9 +318,11 @@ pub fn excluded_source_files(person: &PersonConfig) -> Result<Vec<PathBuf>, Oper
     }
     let filters = IngestionMatcher::new(&person.ingestion);
     let mut paths = Vec::new();
-    collect_all_file_paths(root, root, &filters, &mut paths)?;
+    collect_all_file_paths(root, root, &filters, &mut paths, 0)?;
     paths.sort();
     Ok(paths)
+        }
+    )
 }
 
 /// Scansiona i documenti e mantiene la prima occorrenza di ciascun digest.
@@ -274,10 +388,7 @@ fn collect_files(
             TraceField::new("root", TraceValue::path(root)),
             TraceField::new("directory", TraceValue::path(directory)),
             TraceField::new("depth", trace_debug(&depth)),
-            TraceField::new(
-                "filters",
-                TraceValue::Omitted(TraceOmission::UnsupportedType),
-            ),
+            TraceField::new("filters", TraceValue::Data(filters.trace_summary())),
         ];
         if depth == 0 {
             fields.push(TraceField::new(
@@ -363,7 +474,7 @@ fn collect_files(
         let _ = trace.finish(TraceValue::Data(json!({
             "format":"rust_debug_with_reconstructible_path_delta",
             "value":{
-                "return":redact_secret_assignments(&format!("{result:#?}")),
+                "return":trace_operation_result(&result),
                 "depth":depth,
                 "files_length_after":files.len(),
                 "paths_added":paths_added,
@@ -379,55 +490,109 @@ fn collect_all_file_paths(
     directory: &Path,
     filters: &IngestionMatcher,
     paths: &mut Vec<PathBuf>,
+    depth: usize,
 ) -> Result<(), OperationError> {
-    for entry in fs::read_dir(directory)
-        .map_err(|error| filesystem_error("impossibile scandire la directory", directory, error))?
-    {
-        let entry = entry.map_err(|error| {
-            filesystem_error(
-                "impossibile leggere un elemento della directory",
-                directory,
-                error,
-            )
-        })?;
-        let path = entry.path();
-        let file_type = entry.file_type().map_err(|error| {
-            filesystem_error("impossibile determinare il tipo del percorso", &path, error)
-        })?;
-        if file_type.is_dir() {
-            collect_all_file_paths(root, &path, filters, paths)?;
-        } else if file_type.is_file() || file_type.is_symlink() {
-            let metadata = match fs::metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(filesystem_error(
-                        "impossibile leggere il percorso",
-                        &path,
-                        error,
-                    ));
-                }
-            };
-            if !metadata.is_file() {
-                continue;
+    let paths_length_before = paths.len();
+    let trace = trace_current(
+        LogComponent::Core,
+        "inventory::collect_all_file_paths",
+        || {
+            let mut fields = vec![
+                TraceField::new("root", TraceValue::path(root)),
+                TraceField::new("directory", TraceValue::path(directory)),
+                TraceField::new("filters", TraceValue::Data(filters.trace_summary())),
+                TraceField::new("depth", trace_debug(&depth)),
+            ];
+            if depth == 0 {
+                fields.push(TraceField::new("paths_before", trace_source_paths(paths)));
+            } else {
+                fields.push(TraceField::new(
+                "paths_state_reference",
+                TraceValue::Data(json!({
+                    "base":"root_call_paths_before",
+                    "length_at_entry":paths_length_before,
+                    "root_call_resolution":"nearest root directory inventory::collect_all_file_paths ancestor via parent_call_id/call_id",
+                    "reconstruction":"combine subtree paths_added in event order",
+                })),
+            ));
             }
-            let relative = path.strip_prefix(root).map_err(|error| {
-                OperationError::new(
-                    ErrorCode::Configuration,
-                    format!("percorso sorgente fuori dalla directory configurata: {error}"),
+            fields
+        },
+    );
+    let trace_enabled = trace.is_some();
+    let mut paths_added = Vec::new();
+    let result = run_inventory_body(|| {
+        for entry in fs::read_dir(directory).map_err(|error| {
+            filesystem_error("impossibile scandire la directory", directory, error)
+        })? {
+            let entry = entry.map_err(|error| {
+                filesystem_error(
+                    "impossibile leggere un elemento della directory",
+                    directory,
+                    error,
                 )
             })?;
-            let relative = relative
-                .components()
-                .map(|component| component.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            if filters.is_excluded(&relative) {
-                paths.push(path);
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(|error| {
+                filesystem_error("impossibile determinare il tipo del percorso", &path, error)
+            })?;
+            if file_type.is_dir() {
+                collect_all_file_paths(root, &path, filters, paths, depth + 1)?;
+            } else if file_type.is_file() || file_type.is_symlink() {
+                let metadata = match fs::metadata(&path) {
+                    Ok(metadata) => metadata,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => {
+                        return Err(filesystem_error(
+                            "impossibile leggere il percorso",
+                            &path,
+                            error,
+                        ));
+                    }
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let relative = path.strip_prefix(root).map_err(|error| {
+                    OperationError::new(
+                        ErrorCode::Configuration,
+                        format!("percorso sorgente fuori dalla directory configurata: {error}"),
+                    )
+                })?;
+                let relative = relative
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if filters.is_excluded(&relative) {
+                    paths.push(path);
+                    if trace_enabled {
+                        paths_added.push(json!({
+                            "index":paths.len()-1,
+                            "path":TraceValue::path(paths.last().expect("path appena aggiunto")).to_json(),
+                        }));
+                    }
+                }
             }
         }
+        Ok(())
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "format":"rust_debug_with_reconstructible_path_delta",
+            "value":{
+                "return":match &result {
+                    Ok(_) => json!(redact_secret_assignments(&format!("{result:#?}"))),
+                    Err(error) => trace_operation_error(error),
+                },
+                "paths_length_after":paths.len(),
+                "paths_added":paths_added,
+                "depth":depth,
+                "paths_after":if depth==0 {Some(trace_source_paths(paths).to_json())} else {None},
+            }
+        })));
     }
-    Ok(())
+    result
 }
 
 fn document_record(

@@ -24,6 +24,12 @@ macro_rules! trace_config_call {
         }
         result
     }};
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], result_trace $result_trace:expr, $body:expr) => {
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_trace $result_trace, $body)
+    };
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], result_trace $result_trace:expr, $body:expr) => {
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [], fields [], result_trace $result_trace, $body)
+    };
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result_paths $result_paths:expr, $body:expr) => {{
         let trace = $crate::logging::trace_current($crate::logging::Component::Core, $function, || {
             Vec::from([
@@ -34,28 +40,30 @@ macro_rules! trace_config_call {
         });
         let result = $crate::config::trace::run_config_body($body);
         if let Some(trace) = trace {
-            let _ = trace.finish($crate::logging::TraceValue::Data(serde_json::json!({
-                "format":"rust_debug",
-                "value":$crate::logging::redact_secret_assignments(&format!("{result:#?}")),
-                "native_paths":$result_paths(&result).to_json(),
-            })));
+            let _ = trace.finish($crate::config::trace::trace_debug_with_projection(
+                &result,
+                ($result_paths)(&result),
+            ));
         }
         result
     }};
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], result_paths $result_paths:expr, $body:expr) => {
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths $result_paths, $body)
+    };
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], $body:expr) => {
-        trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [$($field_name => $field_value),*], result_paths $crate::config::trace::trace_no_paths, $body)
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [$($field_name => $field_value),*], result_paths $crate::config::trace::trace_no_paths, $body)
     };
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], result_paths $result_paths:expr, $body:expr) => {
-        trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths $result_paths, $body)
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths $result_paths, $body)
     };
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], $body:expr) => {
-        trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths $crate::config::trace::trace_no_paths, $body)
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [$($path_name => $path),*], fields [], result_paths $crate::config::trace::trace_no_paths, $body)
     };
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], result_paths $result_paths:expr, $body:expr) => {
-        trace_config_call!($function, [$($name => $value),*], paths [], fields [], result_paths $result_paths, $body)
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [], fields [], result_paths $result_paths, $body)
     };
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], $body:expr) => {
-        trace_config_call!($function, [$($name => $value),*], paths [], fields [], result_paths $crate::config::trace::trace_no_paths, $body)
+        $crate::config::trace::trace_config_call!($function, [$($name => $value),*], paths [], fields [], result_paths $crate::config::trace::trace_no_paths, $body)
     };
 }
 
@@ -72,6 +80,42 @@ pub(crate) fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue 
     }))
 }
 
+/// Preserves successful debug details while honoring a classified error projection.
+pub(crate) fn trace_debug_with_projection<T: std::fmt::Debug + ?Sized>(
+    value: &T,
+    projection: TraceValue,
+) -> TraceValue {
+    let projected = projection.to_json();
+    if projected["value"]["state"] == "error" {
+        return TraceValue::Data(json!({
+            "format":"classified_result",
+            "native_paths":projected,
+        }));
+    }
+    TraceValue::Data(json!({
+        "format":"rust_debug",
+        "value":crate::logging::redact_secret_assignments(&format!("{value:#?}")),
+        "native_paths":projected,
+    }))
+}
+
+/// Projects a generic configuration result without formatting an error with Debug.
+pub(crate) fn trace_operation_result<T: std::fmt::Debug>(
+    result: &Result<T, OperationError>,
+) -> TraceValue {
+    match result {
+        Ok(_) => TraceValue::Data(json!({
+            "format":"rust_debug",
+            "value":crate::logging::redact_secret_assignments(&format!("{result:#?}")),
+            "native_paths":TraceValue::Data(json!([])).to_json(),
+        })),
+        Err(error) => TraceValue::Data(json!({
+            "state":"error",
+            "error":trace_operation_error(error),
+        })),
+    }
+}
+
 pub(crate) fn trace_no_paths<T: ?Sized>(_: &T) -> TraceValue {
     TraceValue::Data(json!([]))
 }
@@ -82,7 +126,7 @@ pub(crate) fn trace_table_result(result: &Result<toml::Table, OperationError>) -
             .as_ref()
             .map(|table| crate::logging::trace_toml_table(table).to_json())
             .unwrap_or_else(|error| {
-                json!({"state":"error","code":error.code().as_str(),"message":crate::logging::trace_sensitive_text(error.message()).to_json()})
+                json!({"state":"error","code":error.code().as_str(),"message":error.trace_message_projection().to_json()})
             }),
     )
 }
@@ -95,7 +139,7 @@ pub(crate) fn trace_toml_value_result_ref(
             .as_ref()
             .map(|value| crate::logging::trace_toml_value(value).to_json())
             .unwrap_or_else(|error| {
-                json!({"state":"error","code":error.code().as_str(),"message":crate::logging::trace_sensitive_text(error.message()).to_json()})
+                json!({"state":"error","code":error.code().as_str(),"message":error.trace_message_projection().to_json()})
             }),
     )
 }
@@ -108,7 +152,7 @@ pub(crate) fn trace_toml_table_result_ref(
             .as_ref()
             .map(|table| crate::logging::trace_toml_table(table).to_json())
             .unwrap_or_else(|error| {
-                json!({"state":"error","code":error.code().as_str(),"message":crate::logging::trace_sensitive_text(error.message()).to_json()})
+                json!({"state":"error","code":error.code().as_str(),"message":error.trace_message_projection().to_json()})
             }),
     )
 }
@@ -155,17 +199,27 @@ pub(crate) fn trace_search_paths(config: &SearchConfig) -> TraceValue {
 }
 
 pub(crate) fn trace_path_result(result: &Result<PathBuf, OperationError>) -> TraceValue {
-    TraceValue::Data(
-        json!({"state":if result.is_ok(){"complete"}else{"error"},"path":result.as_ref().ok().map(|path|TraceValue::path(path).to_json())}),
-    )
+    let mut value = json!({
+        "state": if result.is_ok() { "complete" } else { "error" },
+        "path": result.as_ref().ok().map(|path| TraceValue::path(path).to_json()),
+    });
+    if let Err(error) = result {
+        value["error"] = trace_operation_error(error);
+    }
+    TraceValue::Data(value)
 }
 
 pub(crate) fn trace_optional_path_result(
     result: &Result<Option<PathBuf>, OperationError>,
 ) -> TraceValue {
-    TraceValue::Data(
-        json!({"state":if result.is_err(){"error"}else{"complete"},"path":result.as_ref().ok().and_then(|path|path.as_deref()).map(|path|TraceValue::path(path).to_json())}),
-    )
+    let mut value = json!({
+        "state": if result.is_err() { "error" } else { "complete" },
+        "path": result.as_ref().ok().and_then(|path| path.as_deref()).map(|path| TraceValue::path(path).to_json()),
+    });
+    if let Err(error) = result {
+        value["error"] = trace_operation_error(error);
+    }
+    TraceValue::Data(value)
 }
 
 pub(crate) fn trace_accounts_result(result: &Result<AccountsConfig, OperationError>) -> TraceValue {
@@ -173,7 +227,9 @@ pub(crate) fn trace_accounts_result(result: &Result<AccountsConfig, OperationErr
         result
             .as_ref()
             .map(|config| trace_accounts_paths(config).to_json())
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+            .unwrap_or_else(
+                |error| json!({"state":"error","paths":[],"error":trace_operation_error(error)}),
+            ),
     )
 }
 
@@ -182,7 +238,9 @@ pub(crate) fn trace_person_result(result: &Result<PersonConfig, OperationError>)
         result
             .as_ref()
             .map(|person| trace_person_paths(person).to_json())
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+            .unwrap_or_else(
+                |error| json!({"state":"error","paths":[],"error":trace_operation_error(error)}),
+            ),
     )
 }
 
@@ -191,7 +249,9 @@ pub(crate) fn trace_ui_result(result: &Result<UiConfig, OperationError>) -> Trac
         result
             .as_ref()
             .map(|config| trace_ui_paths(config).to_json())
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+            .unwrap_or_else(
+                |error| json!({"state":"error","paths":[],"error":trace_operation_error(error)}),
+            ),
     )
 }
 
@@ -200,7 +260,9 @@ pub(crate) fn trace_search_result(result: &Result<SearchConfig, OperationError>)
         result
             .as_ref()
             .map(|config| trace_search_paths(config).to_json())
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+            .unwrap_or_else(
+                |error| json!({"state":"error","paths":[],"error":trace_operation_error(error)}),
+            ),
     )
 }
 
@@ -217,8 +279,17 @@ pub(crate) fn trace_profile_result_paths(
                     "accounts": trace_accounts_paths(profile.accounts()).to_json(),
                 })
             })
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+            .unwrap_or_else(
+                |error| json!({"state":"error","paths":[],"error":trace_operation_error(error)}),
+            ),
     )
+}
+
+fn trace_operation_error(error: &OperationError) -> Value {
+    json!({
+        "code": error.code().as_str(),
+        "message": error.trace_message_projection().to_json(),
+    })
 }
 
 pub(crate) fn trace_path(path: &Path) -> TraceValue {

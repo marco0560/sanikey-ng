@@ -1,5 +1,15 @@
 //! Fixture sintetiche per la copia verificata delle immagini USB.
 
+#[test]
+fn usb_error_projection_keeps_explicit_secret_classification() {
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-USB-SECRET";
+    let error = OperationError::new_secret(ErrorCode::Usb, secret);
+    let encoded = super::trace_error(&error).to_json().to_string();
+    assert!(!encoded.contains(secret));
+    assert!(encoded.contains("secret_omitted"));
+}
+
 #[cfg(target_os = "linux")]
 use super::{mirror_validated_txt_image_on_linux_volume, source_directory_bytes};
 
@@ -29,9 +39,25 @@ fn run_mirror_with_mode(
     mode: CopyMode,
     rsync: Option<PathBuf>,
 ) -> OperationRun<super::UsbCopyResult> {
+    run_mirror_with_mode_and_cancellation(
+        source,
+        target,
+        mode,
+        rsync,
+        &CancellationToken::default(),
+    )
+}
+
+fn run_mirror_with_mode_and_cancellation(
+    source: &Path,
+    target: &Path,
+    mode: CopyMode,
+    rsync: Option<PathBuf>,
+    cancellation: &CancellationToken,
+) -> OperationRun<super::UsbCopyResult> {
     run_operation_with_trace_result(
         "usb.copy",
-        &CancellationToken::default(),
+        cancellation,
         |context| super::mirror_directory_inner(source, target, context, mode, rsync),
         trace_usb_copy_value,
     )
@@ -1243,6 +1269,231 @@ fn rsync_strategy_passes_delete_and_verifies_the_mirrored_tree() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn synthetic_rsync_boundary_trace_correlates_result_and_keeps_events_private() {
+    use crate::logging::{Component, Level, Session};
+    use std::os::unix::fs::PermissionsExt;
+    use std::thread;
+    use std::time::Duration;
+
+    let temp = TestDirectory::new();
+    let source = temp.0.join("synthetic-source");
+    fs::create_dir_all(source.join("nested")).expect("sorgente sintetica");
+    fs::write(source.join("nested/private-report.txt"), b"secret payload")
+        .expect("documento sintetico");
+
+    for scenario in ["success", "error", "cancel"] {
+        for (level_name, level) in [("events", Level::Events), ("trace", Level::Trace)] {
+            let suffix = format!("{scenario}-{level_name}");
+            let target = temp.0.join(format!("target-{suffix}"));
+            fs::create_dir_all(&target).expect("target sintetico");
+            fs::write(target.join("obsolete.txt"), b"obsolete payload")
+                .expect("file obsoleto sintetico");
+            let fake_rsync = temp.0.join(format!("fake-rsync-{suffix}"));
+            let script = match scenario {
+                "success" => {
+                    "#!/bin/sh\n[ \"$2\" = \"--delete\" ] || exit 91\nsource=$5\ntarget=$6\nfind \"$target\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || exit 92\ncp -a \"$source/.\" \"$target/\" || exit 93\n"
+                }
+                "error" => "#!/bin/sh\nexit 23\n",
+                "cancel" => "#!/bin/sh\nexec sleep 5\n",
+                _ => unreachable!(),
+            };
+            fs::write(&fake_rsync, script).expect("eseguibile rsync sintetico");
+            let mut permissions = fs::metadata(&fake_rsync)
+                .expect("metadati eseguibile sintetico")
+                .permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&fake_rsync, permissions).expect("permessi sintetici");
+
+            let (session, log_path) = Session::create_in_directory_with_level(
+                &temp.0.join(format!("logs-{suffix}")),
+                Component::Core,
+                level,
+            )
+            .expect("sessione di log sintetica");
+            let cancellation = CancellationToken::default();
+            let cancellation_thread = if scenario == "cancel" {
+                let cancellation = cancellation.clone();
+                Some(thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(150));
+                    cancellation.cancel();
+                }))
+            } else {
+                None
+            };
+            let run = session.scoped(|| {
+                run_mirror_with_mode_and_cancellation(
+                    &source,
+                    &target,
+                    CopyMode::RsyncPreferred,
+                    Some(fake_rsync.clone()),
+                    &cancellation,
+                )
+            });
+            if let Some(cancellation_thread) = cancellation_thread {
+                cancellation_thread
+                    .join()
+                    .expect("richiesta di annullamento");
+            }
+            match (scenario, run.outcome) {
+                ("success", OperationOutcome::Succeeded(copy)) => {
+                    assert_eq!(copy.copied_files, 1);
+                    assert_eq!(copy.removed_files, 1);
+                    assert_eq!(copy.bytes_copied, b"secret payload".len() as u64);
+                    assert_eq!(read_tree(&source), read_tree(&target));
+                }
+                ("error", OperationOutcome::Failed(_)) => {
+                    assert!(target.join("obsolete.txt").is_file());
+                    assert!(!target.join("nested/private-report.txt").exists());
+                }
+                ("cancel", OperationOutcome::Cancelled) => {
+                    assert!(target.join("obsolete.txt").is_file());
+                    assert!(!target.join("nested/private-report.txt").exists());
+                }
+                (_, outcome) => panic!("esito inatteso per {scenario}: {outcome:?}"),
+            }
+            drop(session);
+
+            let records: Vec<Value> = fs::read_to_string(log_path)
+                .expect("log sintetico leggibile")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+                .collect();
+            let serialized = serde_json::to_string(&records).expect("log serializzabile");
+            if level == Level::Trace {
+                let (operation_id, _, _) =
+                    correlated_span(&records, "operation::run_operation", None);
+                let (inner_id, _, _) = correlated_span(
+                    &records,
+                    "usb_copy::mirror_directory_inner",
+                    Some(operation_id),
+                );
+                let (rsync_id, entry, exit) =
+                    correlated_span(&records, "usb_copy::run_rsync_mirror", Some(inner_id));
+                assert_eq!(entry["arguments"][0]["name"], "executable");
+                assert_eq!(entry["arguments"][0]["content"], trace_path(&fake_rsync));
+                assert_eq!(entry["arguments"][1]["name"], "source");
+                assert_eq!(entry["arguments"][1]["content"], trace_path(&source));
+                assert_eq!(entry["arguments"][2]["name"], "target");
+                assert_eq!(entry["arguments"][2]["content"], trace_path(&target));
+                assert_eq!(entry["arguments"][5]["name"], "operation_context_callbacks");
+                assert_eq!(entry["arguments"][5]["content"]["kind"], "omitted");
+                assert_eq!(exit["call_id"], rsync_id);
+                assert_eq!(exit["result"]["kind"], "data");
+                assert_eq!(exit["result"]["value"]["output"]["kind"], "data");
+                let (process_id, process_entry, process_exit) =
+                    correlated_span(&records, "usb_copy::rsync_process", Some(rsync_id));
+                assert_eq!(process_entry["arguments"][0]["name"], "executable");
+                assert_eq!(
+                    process_entry["arguments"][0]["content"],
+                    trace_path(&fake_rsync)
+                );
+                assert_eq!(process_entry["arguments"][1]["name"], "argv");
+                assert_eq!(
+                    process_entry["arguments"][1]["content"]["value"],
+                    json!([
+                        trace_path(Path::new("-a")),
+                        trace_path(Path::new("--delete")),
+                        trace_path(Path::new("--checksum")),
+                        trace_path(Path::new("--")),
+                        trace_path(Path::new(format!("{}/", source.display()).as_str())),
+                        trace_path(Path::new(format!("{}/", target.display()).as_str())),
+                    ])
+                );
+                for stream in ["stdin", "stdout", "stderr"] {
+                    let stream_field = process_entry["arguments"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|argument| argument["name"] == stream)
+                        .expect("stream rediretto tracciato");
+                    assert_eq!(stream_field["content"]["value"]["destination"], "null");
+                    assert_eq!(
+                        stream_field["content"]["value"]["stream"]["kind"],
+                        "omitted"
+                    );
+                    assert_eq!(
+                        stream_field["content"]["value"]["stream"]["reason"],
+                        "external_component"
+                    );
+                }
+                let process_internals = process_entry["arguments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|argument| argument["name"] == "process_internals")
+                    .expect("interni esterni marcati come omissione");
+                assert_eq!(process_internals["content"]["kind"], "omitted");
+                assert_eq!(process_internals["content"]["reason"], "external_component");
+                assert_eq!(process_exit["call_id"], process_id);
+                match scenario {
+                    "success" | "error" => {
+                        assert_eq!(process_exit["result"]["value"]["state"], "exited");
+                        assert_eq!(
+                            process_exit["result"]["value"]["status"]["success"],
+                            scenario == "success"
+                        );
+                        assert_eq!(
+                            process_exit["result"]["value"]["status"]["code"],
+                            if scenario == "success" {
+                                json!(0)
+                            } else {
+                                json!(23)
+                            }
+                        );
+                        assert!(process_exit["result"]["value"]["status"]["signal"].is_null());
+                    }
+                    "cancel" => {
+                        assert_eq!(process_exit["result"]["value"]["state"], "cancelled");
+                        assert_eq!(process_exit["result"]["value"]["kill_succeeded"], true);
+                        assert_eq!(
+                            process_exit["result"]["value"]["wait_status"]["success"],
+                            false
+                        );
+                        assert_eq!(
+                            process_exit["result"]["value"]["wait_status"]["code"],
+                            Value::Null
+                        );
+                        assert!(
+                            process_exit["result"]["value"]["wait_status"]["signal"].is_number()
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                assert_eq!(
+                    exit["result"]["value"]["output"]["value"]["state"],
+                    if scenario == "success" {
+                        "succeeded"
+                    } else if scenario == "error" {
+                        "failed"
+                    } else {
+                        "cancelled"
+                    }
+                );
+                if scenario == "success" {
+                    assert_eq!(
+                        exit["result"]["value"]["output"]["value"]["copied_files"],
+                        1
+                    );
+                    assert_eq!(
+                        exit["result"]["value"]["output"]["value"]["removed_files"],
+                        1
+                    );
+                }
+                assert!(serialized.contains("private-report.txt"));
+                assert!(serialized.contains("unsupported_type"));
+                assert!(!serialized.contains("secret payload"));
+            } else {
+                assert!(!serialized.contains("function_enter"));
+                assert!(!serialized.contains("run_rsync_mirror"));
+                assert!(!serialized.contains("private-report.txt"));
+                assert!(!serialized.contains("secret payload"));
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn rsync_preferred_uses_python_fallback_when_executable_is_absent() {
     let temp = TestDirectory::new();
     let source = temp.0.join("source");
@@ -1513,6 +1764,55 @@ fn validated_copy_trace_redacts_secret_assignments_in_config_debug() {
     assert!(contents.contains("Persona sintetica"));
     assert!(contents.contains("secret_omitted"));
     assert!(!contents.contains("synthetic-usb-config-secret"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn validated_copy_trace_redacts_secret_assignments_in_person_ids() {
+    use crate::logging::{Component, Level, Session};
+
+    let temp = TestDirectory::new();
+    let secret = "SYNTHETIC-USB-PERSON-ID-SECRET";
+    let mut secret_person = person(&temp.0);
+    secret_person.id = format!("api_key={secret}; persona sintetica");
+    let mut config = accounts_config(&secret_person);
+    let mut ordinary_person = person(&temp.0);
+    ordinary_person.id = "ordinary-synthetic-person".to_owned();
+    config.people.push(ordinary_person);
+
+    for (level, name) in [(Level::Trace, "trace"), (Level::Events, "events")] {
+        let (session, log_path) = Session::create_in_directory_with_level(
+            &temp.0.join(format!("logs-{name}")),
+            Component::Core,
+            level,
+        )
+        .expect("sessione sintetica");
+        let result = session.scoped(|| {
+            mirror_validated_txt_image_on_linux_volume(
+                &config,
+                temp.0.join("missing-source"),
+                temp.0.join("missing-target"),
+                &CancellationToken::default(),
+            )
+        });
+        assert!(matches!(result.outcome, OperationOutcome::Failed(_)));
+        assert_eq!(
+            config.people[0].id,
+            format!("api_key={secret}; persona sintetica")
+        );
+        session.finish(Component::Core).expect("chiusura sessione");
+        drop(session);
+
+        let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
+        assert!(!log.contains(secret), "segreto presente a livello {name}");
+        if level == Level::Trace {
+            assert!(log.contains("secret_omitted"));
+            assert!(log.contains("persona sintetica"));
+            assert!(log.contains("ordinary-synthetic-person"));
+        } else {
+            assert!(!log.contains("function_enter"));
+        }
+    }
 }
 
 #[test]

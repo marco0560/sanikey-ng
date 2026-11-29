@@ -287,18 +287,6 @@ fn primitive_toml_helpers_trace_complete_inputs_outputs_and_secret_omission() {
             expected_data(json!({"code": "configuration", "message": message})),
             Some("metadata::value_error"),
         ));
-        expected.push((
-            "operation::OperationError::message",
-            json!([expected_argument(
-                "self",
-                expected_data(json!({
-                    "code": "configuration",
-                    "message": expected_sensitive_text("errore sintetico del parser"),
-                })),
-            )]),
-            expected_sensitive_text("errore sintetico del parser"),
-            Some("metadata::value_error"),
-        ));
     });
 
     let generated_error = generated_error.expect("errore applicativo sintetico");

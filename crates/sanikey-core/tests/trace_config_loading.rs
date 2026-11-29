@@ -58,10 +58,11 @@ fn argument(name: &str, content: Value) -> Value {
     json!({"name": name, "content": content})
 }
 
-fn error_debug(code: ErrorCode, message: &str) -> String {
-    format!(
-        "Err(\n    OperationError {{\n        code: {code:?},\n        message: {message:?},\n    }},\n)"
-    )
+fn traced_error(code: ErrorCode, message: &str) -> Value {
+    json!({
+        "code": code.as_str(),
+        "message": sanikey_core::logging::trace_sensitive_text(message).to_json(),
+    })
 }
 
 fn assert_span(
@@ -72,7 +73,11 @@ fn assert_span(
 ) -> u64 {
     let entries: Vec<_> = records
         .iter()
-        .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["arguments"] == expected_arguments
+        })
         .collect();
     assert_eq!(entries.len(), 1, "una sola entrata per {function}");
     let entry = entries[0];
@@ -103,6 +108,10 @@ fn config_loading_traces_exact_paths_parser_input_and_error_results() {
     let repo_root = directory.path().join("repo");
     let config_path = directory.path().join("config").join("accounts.toml");
     let missing_path = directory.path().join("missing.toml");
+    let secret_missing_path = directory
+        .path()
+        .join("api_key=synthetic-config-secret")
+        .join("accounts.toml");
     let (session, log_path) = Session::create_in_directory_with_level(
         &directory.path().join("logs"),
         Component::Core,
@@ -128,6 +137,10 @@ fn config_loading_traces_exact_paths_parser_input_and_error_results() {
         parse_error.message(),
         "configurazione deve essere una tabella"
     );
+    let secret_path_error = session
+        .scoped(|| load_accounts(&secret_missing_path))
+        .expect_err("percorso sintetico assente con segreto");
+    assert_eq!(secret_path_error.code(), ErrorCode::Configuration);
     session.finish(Component::Core).expect("chiusura sessione");
 
     let trace = records(&log_path);
@@ -166,12 +179,15 @@ fn config_loading_traces_exact_paths_parser_input_and_error_results() {
         json!({
             "kind": "data",
             "value": {
-                "format": "rust_debug",
-                "value": error_debug(
-                    ErrorCode::Configuration,
-                    &format!("configurazione account non trovata: {}", missing_path.display())
-                ),
-                "native_paths": {"kind": "data", "value": {"state": "error", "paths": []}}
+                "format": "classified_result",
+                "native_paths": {"kind": "data", "value": {
+                    "state": "error",
+                    "paths": [],
+                    "error": traced_error(
+                        ErrorCode::Configuration,
+                        &format!("configurazione account non trovata: {}", missing_path.display())
+                    )
+                }}
             }
         }),
     );
@@ -188,15 +204,47 @@ fn config_loading_traces_exact_paths_parser_input_and_error_results() {
         json!({
             "kind": "data",
             "value": {
-                "format": "rust_debug",
-                "value": error_debug(
-                    ErrorCode::Configuration,
-                    "configurazione deve essere una tabella"
-                ),
-                "native_paths": {"kind": "data", "value": {"state": "error", "paths": []}}
+                "format": "classified_result",
+                "native_paths": {"kind": "data", "value": {
+                    "state": "error",
+                    "paths": [],
+                    "error": traced_error(ErrorCode::Configuration, "configurazione deve essere una tabella")
+                }}
             }
         }),
     );
+    let secret_path_entry = trace
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::load_accounts"
+                && record["arguments"]
+                    == json!([argument("path", json!({"kind":"secret_omitted"}))])
+        })
+        .expect("entry caricamento con percorso sensibile classificato");
+    let secret_path_call = secret_path_entry["call_id"]
+        .as_u64()
+        .expect("call_id caricamento sensibile");
+    let secret_path_exit = trace
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "config::load_accounts"
+                && record["call_id"].as_u64() == Some(secret_path_call)
+        })
+        .expect("exit caricamento sensibile");
+    assert_eq!(
+        secret_path_exit["result"]["value"]["native_paths"]["value"]["error"]["code"],
+        "configuration"
+    );
+    assert!(
+        secret_path_exit["result"]["value"]["native_paths"]["value"]["error"]["message"]["value"]["value"]
+            .as_str()
+            .is_some_and(|message| message.contains("secret_omitted")),
+        "messaggio strutturato preserva diagnostica senza valore segreto"
+    );
+    let log_contents = fs::read_to_string(&log_path).expect("log Trace leggibile");
+    assert!(!log_contents.contains("synthetic-config-secret"));
     let mut call_ids = vec![default_id, load_id, parse_id];
     call_ids.sort_unstable();
     call_ids.dedup();

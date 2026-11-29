@@ -37,7 +37,7 @@ fn trace_office_error(error: &OperationError) -> TraceValue {
     TraceValue::Data(json!({
         "state":"error",
         "code":error.code().as_str(),
-        "message":trace_sensitive_text(error.message()).to_json(),
+        "message":error.trace_message_projection().to_json(),
     }))
 }
 
@@ -486,6 +486,14 @@ fn trace_process_result(result: &Result<ExitStatus, ProcessFailure>) -> TraceVal
     }
 }
 
+fn trace_run_process_result(result: &Result<ExitStatus, ProcessFailure>) -> TraceValue {
+    TraceValue::Data(json!({
+        "process": trace_process_result(result).to_json(),
+        "stdout_bytes": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+        "stderr_bytes": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+    }))
+}
+
 #[cfg(unix)]
 fn process_exit_signal(status: &ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
@@ -530,7 +538,7 @@ fn run_process(program: &Path, arguments: &[OsString]) -> Result<ExitStatus, Pro
             let mut child = command.spawn().map_err(|_| ProcessFailure::Launch)?;
             wait_for_process(&mut child, CONVERSION_TIMEOUT, false)
         },
-        |result: &Result<ExitStatus, ProcessFailure>| trace_process_result(result)
+        |result: &Result<ExitStatus, ProcessFailure>| trace_run_process_result(result)
     )
 }
 

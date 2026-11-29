@@ -2,8 +2,8 @@
 
 use crate::config::AccountsConfig;
 use crate::logging::{
-    Component, TraceField, TraceOmission, TraceValue, trace_current, trace_json_value,
-    trace_sensitive_text,
+    Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
+    trace_json_value, trace_sensitive_text,
 };
 use crate::operation::{ErrorCode, OperationError};
 use rustix::fs::{StatVfs, statvfs};
@@ -79,12 +79,12 @@ pub fn inspect_linux_volume(target: &Path) -> Result<LinuxVolumeInfo, OperationE
                 "outcome": "succeeded",
                 "statvfs_result": statvfs_trace,
                 "mount_target": info.mount_target.as_ref().map(|path| TraceValue::path(path).to_json()),
-                "filesystem": info.filesystem,
-                "uuid": info.uuid,
+                "filesystem": info.filesystem.as_deref().map(redact_secret_assignments),
+                "uuid": info.uuid.as_deref().map(redact_secret_assignments),
                 "available_bytes": info.available_bytes,
             }),
             Err(error) => {
-                json!({"outcome": "failed", "code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json(), "statvfs_result": statvfs_trace})
+                json!({"outcome": "failed", "code": error.code().as_str(), "message": error.trace_message_projection().to_json(), "statvfs_result": statvfs_trace})
             }
         };
         let _ = trace.finish(TraceValue::Data(result_value));
@@ -156,12 +156,12 @@ fn inspect_linux_volume_with(
                 "outcome": "succeeded",
                 "statvfs_result": projected_statvfs,
                 "mount_target": info.mount_target.as_ref().map(|path| TraceValue::path(path).to_json()),
-                "filesystem": info.filesystem,
-                "uuid": info.uuid,
+                "filesystem": info.filesystem.as_deref().map(redact_secret_assignments),
+                "uuid": info.uuid.as_deref().map(redact_secret_assignments),
                 "available_bytes": info.available_bytes,
             }),
             Err(error) => {
-                json!({"outcome": "failed", "code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json(), "statvfs_result": projected_statvfs})
+                json!({"outcome": "failed", "code": error.code().as_str(), "message": error.trace_message_projection().to_json(), "statvfs_result": projected_statvfs})
             }
         };
         let _ = trace.finish(TraceValue::Data(result_value));
@@ -232,7 +232,7 @@ fn calculate_available_bytes(statistics: &StatVfs) -> Result<u64, OperationError
         let result_value = match &result {
             Ok(available_bytes) => json!({"outcome":"succeeded","available_bytes":available_bytes}),
             Err(error) => {
-                json!({"outcome":"failed","code":error.code().as_str(),"message":trace_sensitive_text(error.message()).to_json()})
+                json!({"outcome":"failed","code":error.code().as_str(),"message":error.trace_message_projection().to_json()})
             }
         };
         let _ = trace.finish(TraceValue::Data(result_value));
@@ -269,12 +269,12 @@ pub fn validate_linux_volume(
             Ok(info) => json!({
                 "outcome": "succeeded",
                 "mount_target": info.mount_target.as_ref().map(|path| TraceValue::path(path).to_json()),
-                "filesystem": info.filesystem,
-                "uuid": info.uuid,
+                "filesystem": info.filesystem.as_deref().map(redact_secret_assignments),
+                "uuid": info.uuid.as_deref().map(redact_secret_assignments),
                 "available_bytes": info.available_bytes,
             }),
             Err(error) => {
-                json!({"outcome": "failed", "code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json()})
+                json!({"outcome": "failed", "code": error.code().as_str(), "message": error.trace_message_projection().to_json()})
             }
         };
         let _ = trace.finish(TraceValue::Data(result_value));
@@ -339,12 +339,12 @@ fn validate_volume_info(
             Ok(info) => json!({
                 "outcome": "succeeded",
                 "mount_target": info.mount_target.as_ref().map(|path| TraceValue::path(path).to_json()),
-                "filesystem": info.filesystem,
-                "uuid": info.uuid,
+                "filesystem": info.filesystem.as_deref().map(redact_secret_assignments),
+                "uuid": info.uuid.as_deref().map(redact_secret_assignments),
                 "available_bytes": info.available_bytes,
             }),
             Err(error) => {
-                json!({"outcome": "failed", "code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json()})
+                json!({"outcome": "failed", "code": error.code().as_str(), "message": error.trace_message_projection().to_json()})
             }
         };
         let _ = trace.finish(TraceValue::Data(result_value));
@@ -375,7 +375,9 @@ fn expected_uuid(config: &AccountsConfig, enforce_person_uuid: bool) -> Option<&
         first.filter(|first| uuids.all(|uuid| uuid == *first))
     };
     if let Some(trace) = trace {
-        let _ = trace.finish(TraceValue::Data(json!(result)));
+        let _ = trace.finish(TraceValue::Data(json!(
+            result.map(redact_secret_assignments)
+        )));
     }
     result
 }
@@ -447,7 +449,8 @@ fn find_mount_info(
         };
         let _ = trace.finish(TraceValue::Data(json!({
             "process_result": process_result,
-            "mount_info": result,
+            "mount_info": result.as_ref().map(|info| info.iter().map(|(key, value)|
+                (key, redact_secret_assignments(value))).collect::<std::collections::BTreeMap<_, _>>()),
         })));
     }
     result
@@ -530,7 +533,7 @@ fn usb_error(message: impl Into<String>) -> OperationError {
     let error = OperationError::new(ErrorCode::Usb, message);
     if let Some(trace) = trace {
         let _ = trace.finish(TraceValue::Data(
-            json!({"code": error.code().as_str(), "message": trace_sensitive_text(error.message()).to_json()}),
+            json!({"code": error.code().as_str(), "message": error.trace_message_projection().to_json()}),
         ));
     }
     error
@@ -560,6 +563,80 @@ mod tests {
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
         }
+    }
+
+    #[test]
+    fn findmnt_trace_redacts_secrets_in_returned_mount_metadata() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-findmnt-secret-{}-{:?}-{}",
+            std::process::id(),
+            std::thread::current().id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("orologio sintetico")
+                .as_nanos()
+        ));
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione sintetica");
+        let output = br#"{"filesystems":[{"target":"/media/token=SYNTH-MOUNT-SECRET","fstype":"api_key=SYNTH-TYPE-SECRET","uuid":"password=SYNTH-UUID-SECRET"}]}"#;
+        let actual = session.scoped(|| {
+            let actual = find_mount_info(Path::new("/media/fixture"), || {
+                Ok(process_output(0, output, b""))
+            });
+            let (volume, _) = inspect_linux_volume_with(
+                &directory,
+                true,
+                |_| Ok(statvfs_fixture(5, 1024, 4096)),
+                |_| Ok(process_output(0, output, b"")),
+            );
+            let volume = volume.unwrap();
+            assert_eq!(volume.uuid.as_deref(), Some("password=SYNTH-UUID-SECRET"));
+            let mut validation_config = config(None, &[]);
+            validation_config.usb.require_exfat = false;
+            validation_config.usb.min_free_space_mb = 0;
+            let validated = validate_volume_info(&validation_config, &directory, 0, volume)
+                .expect("volume sintetico");
+            assert_eq!(
+                validated.filesystem.as_deref(),
+                Some("api_key=SYNTH-TYPE-SECRET")
+            );
+            let configuration = config(Some("password=SYNTH-CONFIG-SECRET"), &[]);
+            assert_eq!(
+                expected_uuid(&configuration, false),
+                Some("password=SYNTH-CONFIG-SECRET")
+            );
+            actual
+        });
+        assert_eq!(actual.unwrap()["uuid"], "password=SYNTH-UUID-SECRET");
+        session.finish(Component::Core).expect("chiusura");
+        let log = fs::read_to_string(&path).expect("log sintetico");
+        for secret in [
+            "SYNTH-MOUNT-SECRET",
+            "SYNTH-TYPE-SECRET",
+            "SYNTH-UUID-SECRET",
+            "SYNTH-CONFIG-SECRET",
+        ] {
+            assert!(!log.contains(secret), "segreto nel log: {secret}");
+        }
+        let (events, events_path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Events)
+                .expect("sessione Eventi sintetica");
+        assert_eq!(
+            events
+                .scoped(|| find_mount_info(Path::new("/media/fixture"), || {
+                    Ok(process_output(0, output, b""))
+                }))
+                .unwrap()["uuid"],
+            "password=SYNTH-UUID-SECRET"
+        );
+        events.finish(Component::Core).expect("chiusura Eventi");
+        let events_log = fs::read_to_string(&events_path).expect("log Eventi sintetico");
+        assert!(!events_log.contains("SYNTH-UUID-SECRET"));
+        assert!(!events_log.contains("/media/fixture"));
+        fs::remove_file(events_path).expect("rimozione log Eventi");
+        fs::remove_file(path).expect("rimozione log");
+        fs::remove_dir(directory).expect("rimozione directory");
     }
 
     fn statvfs_fixture(free_blocks: u64, fragment_size: u64, block_size: u64) -> StatVfs {

@@ -149,6 +149,84 @@ fn expected_trace_person(patient: &PersonConfig) -> Value {
     })
 }
 
+#[test]
+fn trace_projections_redact_embedded_secret_assignments_and_keep_ordinary_values() {
+    use super::{TxtDocument, trace_document_paths, trace_document_record, trace_person};
+    use crate::metadata::DocumentRecord;
+
+    let secret = "SYNTHETIC-TXT-PROJECTION-SECRET";
+    let assignment = |key: &str, ordinary: &str| format!("{ordinary}; {key} = \"{secret}\"");
+    let mut patient = person(
+        Path::new("/synthetic/root"),
+        Path::new("/synthetic/source"),
+        Path::new("/synthetic/metadata"),
+    );
+    patient.id = assignment("api_key", "ordinary-person-id");
+    patient.display_name = assignment("password", "ordinary-display-name");
+
+    let person_projection = trace_person(&patient).to_json();
+    let encoded_person = person_projection.to_string();
+    assert!(!encoded_person.contains(secret));
+    assert!(encoded_person.contains("ordinary-person-id"));
+    assert!(encoded_person.contains("ordinary-display-name"));
+    assert!(encoded_person.contains("[secret_omitted]"));
+
+    let record = DocumentRecord {
+        document_id: assignment("token", "ordinary-document-id"),
+        patient_id: assignment("api_key", "ordinary-owner-id"),
+        path: PathBuf::from(format!("/synthetic/source/api_key=\"{secret}\"/report.txt")),
+        title: assignment("password", "ordinary-title"),
+        category: assignment("secret", "ordinary-category"),
+        kind: assignment("access_token", "ordinary-kind"),
+        sha256: assignment("api_key", "ordinary-digest"),
+        date: Some(assignment("client_secret", "ordinary-date")),
+        series: Some(assignment("credential", "ordinary-series")),
+        tags: vec![assignment("api_key", "ordinary-tag")],
+        origin: assignment("password", "ordinary-origin"),
+        container_id: Some(assignment("token", "ordinary-container-id")),
+        internal_path: Some(assignment("secret", "ordinary-internal-path")),
+    };
+    let record_projection = trace_document_record(&record).to_json();
+    let encoded_record = record_projection.to_string();
+    assert!(!encoded_record.contains(secret));
+    for ordinary in [
+        "ordinary-document-id",
+        "ordinary-owner-id",
+        "ordinary-title",
+        "ordinary-category",
+        "ordinary-kind",
+        "ordinary-digest",
+        "ordinary-date",
+        "ordinary-series",
+        "ordinary-tag",
+        "ordinary-origin",
+        "ordinary-container-id",
+        "ordinary-internal-path",
+    ] {
+        assert!(
+            encoded_record.contains(ordinary),
+            "valore perso: {ordinary}"
+        );
+    }
+    assert!(encoded_record.contains("[secret_omitted]"));
+
+    let document = TxtDocument {
+        record,
+        relative_path: "ordinary/report.txt".to_owned(),
+        href: Some("ordinary/report.txt".to_owned()),
+        text: "ordinary-document-content".to_owned(),
+        warnings: Vec::new(),
+        page_spans: Vec::new(),
+        tags: Vec::new(),
+    };
+    let paths_projection = trace_document_paths(&[document]).to_json();
+    let encoded_paths = paths_projection.to_string();
+    assert!(!encoded_paths.contains(secret));
+    assert!(encoded_paths.contains("ordinary-document-id"));
+    assert!(encoded_paths.contains("secret_omitted"));
+    assert!(!encoded_paths.contains("synthetic/source"));
+}
+
 fn expected_trace_argument(name: &str, content: Value) -> Value {
     serde_json::json!({"name":name, "content":content})
 }
@@ -183,6 +261,28 @@ fn expected_txt_pipeline_arguments(patient: &PersonConfig, heading: Option<&str>
         ]);
     }
     Value::Array(arguments)
+}
+
+#[test]
+fn pipeline_error_trace_preserves_explicit_secret_classification() {
+    use crate::logging::TraceValue;
+    use crate::operation::{ErrorCode, OperationError};
+
+    let secret_message = "synthetic-renderer-token-4921";
+    let error = OperationError::new_secret(ErrorCode::Configuration, secret_message);
+
+    let result = Err::<(), _>(error.clone());
+    let result_trace = super::PipelineTraceOutput::trace_value(&result).to_json();
+    let error_trace = super::PipelineTraceOutput::trace_value(&error).to_json();
+
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        TraceValue::Secret.to_json()
+    );
+    assert_eq!(result_trace["value"]["message"]["kind"], "secret_omitted");
+    assert_eq!(error_trace["value"]["message"]["kind"], "secret_omitted");
+    assert!(!result_trace.to_string().contains(secret_message));
+    assert!(!error_trace.to_string().contains(secret_message));
 }
 
 fn expected_pipeline_exit(result: &super::TxtPipelineResult) -> Value {

@@ -343,7 +343,7 @@ fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>
         Err(error) => TraceValue::Data(serde_json::json!({
             "state":"error",
             "code":error.code().as_str(),
-            "message":trace_sensitive_text(error.message()).to_json(),
+            "message":error.trace_message_projection().to_json(),
         })),
     }
 }
@@ -554,7 +554,7 @@ pub fn write_confirmed_references(
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -596,7 +596,7 @@ fn write_confirmed_references_impl(
                     Err(error) => TraceValue::Data(serde_json::json!({
                         "state":"error",
                         "code":error.code().as_str(),
-                        "message":trace_sensitive_text(error.message()).to_json(),
+                        "message":error.trace_message_projection().to_json(),
                     })),
                 }
             }
@@ -791,10 +791,10 @@ fn update_confirmed_reference_impl(
             Ok(metadata)
         },
         |result: &Result<CuratedMetadata, OperationError>| {
-            if input_has_secret {
-                TraceValue::Secret
-            } else {
-                trace_sensitive_text(&format!("{result:#?}"))
+            match result {
+                Err(_) => trace_operation_result(result),
+                Ok(_) if input_has_secret => TraceValue::Secret,
+                Ok(_) => trace_sensitive_text(&format!("{result:#?}")),
             }
         }
     )
@@ -820,7 +820,7 @@ fn write_confirmed_references_unlocked(
             Ok(path) => TraceValue::path(path),
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error","code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -897,7 +897,7 @@ fn write_confirmed_references_unlocked_impl(
                     Err(error) => TraceValue::Data(serde_json::json!({
                         "state":"error",
                         "code":error.code().as_str(),
-                        "message":trace_sensitive_text(error.message()).to_json(),
+                        "message":error.trace_message_projection().to_json(),
                     })),
                 }
             }
@@ -923,7 +923,7 @@ fn lock_confirmed_references(metadata_directory: &Path) -> Result<File, Operatio
             })),
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error","code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -964,7 +964,7 @@ fn lock_confirmed_references_impl(metadata_directory: &Path) -> Result<File, Ope
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1093,7 +1093,7 @@ fn create_private_temp_file(directory: &Path) -> Result<(PathBuf, File), Operati
             })),
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error","code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1141,7 +1141,7 @@ fn create_private_temp_file_impl(directory: &Path) -> Result<(PathBuf, File), Op
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1152,7 +1152,7 @@ fn aifa_persistence_error(message: String) -> OperationError {
         "aifa::aifa_persistence_error",
         [TraceField::new("message", trace_sensitive_text(&message))],
         OperationError::new(ErrorCode::Configuration, message),
-        |error: &OperationError| trace_sensitive_text(error.message())
+        |error: &OperationError| error.trace_message_projection()
     )
 }
 
@@ -1530,7 +1530,7 @@ pub fn download_confirmed_leaflets(
             Ok(result) => trace_download_result(result),
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error","code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1682,7 +1682,7 @@ where
             Ok(result) => trace_download_result(result),
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error","code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1765,7 +1765,7 @@ where
                     Err(error) => TraceValue::Data(serde_json::json!({
                         "state":"error",
                         "code":error.code().as_str(),
-                        "message":trace_sensitive_text(error.message()).to_json(),
+                        "message":error.trace_message_projection().to_json(),
                     })),
                 }
             }

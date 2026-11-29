@@ -2,7 +2,9 @@
 
 use super::AccountsConfig;
 use super::parse::{absolute_non_strict, load_accounts, path_base};
-use super::trace::{trace_config_call, trace_path_result, trace_profile_result_paths};
+use super::trace::{
+    trace_config_call, trace_operation_result, trace_path_result, trace_profile_result_paths,
+};
 use crate::logging::{Component, TraceField, TraceValue, trace_current};
 use crate::operation::{ErrorCode, OperationError};
 use std::fs::{self, OpenOptions};
@@ -206,6 +208,7 @@ fn verify_export(
         "config::verify_export",
         ["expected" => expected, "expected_contents" => &expected_contents],
         paths ["destination" => destination],
+        result_trace trace_operation_result,
         || {
     let actual_contents = fs::read_to_string(destination).map_err(|cause| {
         configuration_error(format!(
@@ -260,10 +263,7 @@ fn trace_profile(result: &Result<AccountsProfile, OperationError>) -> crate::log
                 "error_code",
                 TraceValue::Data(serde_json::json!(error.code().as_str())),
             ),
-            TraceField::new(
-                "message",
-                crate::logging::trace_sensitive_text(error.message()),
-            ),
+            TraceField::new("message", error.trace_message_projection()),
         ],
     });
 
@@ -277,7 +277,7 @@ fn trace_profile(result: &Result<AccountsProfile, OperationError>) -> crate::log
         Err(error) => serde_json::json!({
             "state":"error",
             "code":error.code().as_str(),
-            "message":crate::logging::trace_sensitive_text(error.message()).to_json(),
+            "message":error.trace_message_projection().to_json(),
         }),
     };
     if let Some(trace) = trace {

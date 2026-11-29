@@ -3,8 +3,8 @@
 use crate::config::PersonConfig;
 use crate::dicom::DicomStudy;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceOmission, TraceValue, trace_current,
-    trace_json_value, trace_sensitive_text,
+    Component as LogComponent, TraceField, TraceValue, trace_current, trace_json_value,
+    trace_sensitive_text,
 };
 use crate::metadata::{CuratedMetadata, DocumentRecord, TimelineEvent};
 use crate::operation::{ErrorCode, OperationError};
@@ -105,7 +105,7 @@ fn trace_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Trace
         Err(error) => TraceValue::Data(json!({
             "state": "error",
             "code": error.code().as_str(),
-            "message": trace_sensitive_text(error.message()).to_json(),
+            "message": error.trace_message_projection().to_json(),
         })),
     }
 }
@@ -116,7 +116,7 @@ fn trace_json_result(result: &Result<Value, OperationError>) -> TraceValue {
         Err(error) => TraceValue::Data(json!({
             "state": "error",
             "code": error.code().as_str(),
-            "message": trace_sensitive_text(error.message()).to_json(),
+            "message": error.trace_message_projection().to_json(),
         })),
     }
 }
@@ -229,10 +229,6 @@ pub fn generate_exports(
             TraceField::new("curated_metadata", trace_debug(metadata)),
             TraceField::new("dicom_studies", trace_studies(dicom_studies)),
             TraceField::new("extracted_text", trace_debug(extracted_text)),
-            TraceField::new(
-                "filesystem_rendered_document_candidates",
-                TraceValue::Omitted(TraceOmission::ExternalComponent)
-            ),
         ],
         generate_exports_impl(person, documents, metadata, dicom_studies, extracted_text)
     )
@@ -916,20 +912,13 @@ fn consultation_href_impl(person: &PersonConfig, document: &DocumentRecord) -> O
                 .local_build
                 .join("rendered-documents")
                 .join(&document.document_id);
-            if let Ok(entries) = fs::read_dir(rendered) {
-                let mut paths: Vec<_> = entries
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .filter(|path| path.is_file())
-                    .collect();
-                paths.sort();
-                if let Some(path) = paths.first() {
-                    return Some(format!(
-                        "../rendered-documents/{}/{}",
-                        document.document_id,
-                        path.file_name()?.to_string_lossy()
-                    ));
-                }
+            let paths = rendered_document_candidates(&rendered);
+            if let Some(path) = paths.first() {
+                return Some(format!(
+                    "../rendered-documents/{}/{}",
+                    document.document_id,
+                    path.file_name()?.to_string_lossy()
+                ));
             }
             let extension = document
                 .path
@@ -946,6 +935,52 @@ fn consultation_href_impl(person: &PersonConfig, document: &DocumentRecord) -> O
             source_href(person, document)
         }
     )
+}
+
+/// Legge e registra i file derivati disponibili per il documento.
+fn rendered_document_candidates(directory: &Path) -> Vec<PathBuf> {
+    let trace = trace_current(
+        LogComponent::Core,
+        "exports::rendered_document_candidates",
+        || vec![TraceField::new("directory", TraceValue::path(directory))],
+    );
+    let (paths, outcome) = run_exports_body(|| match fs::read_dir(directory) {
+        Ok(entries) => {
+            let mut paths = Vec::new();
+            let mut entry_errors = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) => {
+                        let path = entry.path();
+                        if path.is_file() {
+                            paths.push(path);
+                        }
+                    }
+                    Err(error) => {
+                        entry_errors.push(trace_sensitive_text(&error.to_string()).to_json())
+                    }
+                }
+            }
+            paths.sort();
+            let outcome = json!({
+                "state": "read",
+                "candidate_paths": paths.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+                "entry_errors": entry_errors,
+            });
+            (paths, outcome)
+        }
+        Err(error) => (
+            Vec::new(),
+            json!({
+                "state": "read_error",
+                "error": trace_sensitive_text(&error.to_string()).to_json(),
+            }),
+        ),
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_json_value(&outcome));
+    }
+    paths
 }
 
 fn dicom_studies_for_document(
@@ -1715,7 +1750,7 @@ fn serialize_python_json(value: &Value) -> Result<Vec<u8>, OperationError> {
                     Err(error) => json!({
                         "state": "error",
                         "code": error.code().as_str(),
-                        "message": trace_sensitive_text(error.message()).to_json(),
+                        "message": error.trace_message_projection().to_json(),
                     }),
                 };
                 let _ = trace.finish(TraceValue::Data(output));
@@ -1734,7 +1769,7 @@ fn serialize_python_json(value: &Value) -> Result<Vec<u8>, OperationError> {
             Err(error) => json!({
                 "state": "error",
                 "code": error.code().as_str(),
-                "message": trace_sensitive_text(error.message()).to_json(),
+                "message": error.trace_message_projection().to_json(),
             }),
         };
         let _ = trace.finish(TraceValue::Data(output));
@@ -1757,7 +1792,15 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), OperationError> {
 fn trace_export_bytes(bytes: &[u8]) -> TraceValue {
     match std::str::from_utf8(bytes) {
         Ok(text) => trace_sensitive_text(text),
-        Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        Err(_) => {
+            let lossy = String::from_utf8_lossy(bytes);
+            let text = trace_sensitive_text(&lossy).to_json();
+            if text["value"]["value"] != lossy.as_ref() {
+                TraceValue::Secret
+            } else {
+                TraceValue::Data(json!({"encoding": "bytes", "value": bytes}))
+            }
+        }
     }
 }
 
@@ -1793,7 +1836,7 @@ fn export_error(message: String) -> OperationError {
     if let Some(trace) = trace {
         let _ = trace.finish(TraceValue::Data(json!({
             "code": error.code().as_str(),
-            "message": trace_sensitive_text(error.message()).to_json(),
+            "message": error.trace_message_projection().to_json(),
         })));
     }
     error

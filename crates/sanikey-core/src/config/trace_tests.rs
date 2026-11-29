@@ -10,11 +10,160 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn trace_directory() -> PathBuf {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
     std::env::temp_dir().join(format!(
-        "sanikey-config-trace-{}-{}",
+        "sanikey-config-trace-{}-{timestamp}-{}",
         std::process::id(),
         NEXT_ID.fetch_add(1, Ordering::Relaxed)
     ))
+}
+
+fn trace_test_result_paths(
+    result: &Result<String, crate::operation::OperationError>,
+) -> crate::logging::TraceValue {
+    match result {
+        Err(error) => crate::logging::TraceValue::Data(json!({
+            "state":"error",
+            "error":{
+                "code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            },
+        })),
+        Ok(value) => crate::logging::TraceValue::Data(json!({"state":"complete", "value":value})),
+    }
+}
+
+fn assert_classified_error(result: &Value) {
+    let mut projection = result;
+    if projection["kind"] == "data" {
+        projection = &projection["value"];
+    }
+    if projection["format"] == "classified_result" {
+        projection = &projection["native_paths"];
+        if projection["kind"] == "data" {
+            projection = &projection["value"];
+        }
+    }
+    assert_eq!(projection["state"], "error");
+    let error = projection.get("error").unwrap_or(projection);
+    assert_eq!(error["code"], "configuration");
+    let message = &error["message"];
+    assert!(
+        message["kind"] == "data" || message["kind"] == "secret_omitted",
+        "messaggio d'errore con classificazione Trace: {message}"
+    );
+}
+
+#[test]
+fn error_projections_preserve_explicit_secret_classification() {
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-CONFIG-SECRET";
+    let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+    let accounts: Result<super::AccountsConfig, OperationError> = Err(error.clone());
+    let table: Result<toml::Table, OperationError> = Err(error);
+    for projection in [
+        super::trace::trace_accounts_result(&accounts),
+        super::trace::trace_table_result(&table),
+    ] {
+        let value = projection.to_json().to_string();
+        assert!(!value.contains(secret));
+        assert!(value.contains("secret_omitted"));
+    }
+}
+
+#[test]
+fn config_result_trace_preserves_nested_secret_segments() {
+    use crate::logging::TraceValue;
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CONFIG-SEGMENT-SECRET";
+    let error = OperationError::new_with_trace_projection(
+        ErrorCode::Configuration,
+        format!("contesto ordinario {secret}"),
+        TraceValue::data(json!({"parts": [
+            TraceValue::data("contesto ordinario ").to_json(),
+            TraceValue::Secret.to_json(),
+        ]})),
+    );
+    let result: Result<String, OperationError> = Err(error);
+    let projection = super::trace::trace_operation_result(&result)
+        .to_json()
+        .to_string();
+    assert!(!projection.contains(secret));
+    assert!(projection.contains("contesto ordinario"));
+    assert!(projection.contains("secret_omitted"));
+}
+
+#[test]
+fn generic_config_result_trace_uses_classification_without_changing_errors() {
+    use crate::operation::{ErrorCode, OperationError};
+
+    let directory = trace_directory();
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let classified_text = "synthetic unmarked private text";
+    let assigned_secret = "api_key=synthetic-recognizable-secret";
+    let results = session.scoped(|| {
+        let classified = super::trace::trace_config_call!(
+            "config::test_classified_result",
+            [],
+            result_trace super::trace::trace_operation_result,
+            || Err::<String, _>(OperationError::new_secret(
+                ErrorCode::Configuration,
+                classified_text,
+            ))
+        );
+        let ordinary = super::trace::trace_config_call!(
+            "config::test_ordinary_result",
+            [],
+            result_trace super::trace::trace_operation_result,
+            || Err::<String, _>(OperationError::new(
+                ErrorCode::Configuration,
+                "campo ordinario non valido",
+            ))
+        );
+        let recognized = super::trace::trace_config_call!(
+            "config::test_recognized_result",
+            [],
+            result_trace super::trace::trace_operation_result,
+            || Err::<String, _>(OperationError::new(
+                ErrorCode::Configuration,
+                assigned_secret,
+            ))
+        );
+        let projected = super::trace::trace_config_call!(
+            "config::test_result_paths_projection",
+            [],
+            result_paths trace_test_result_paths,
+            || Err::<String, _>(OperationError::new_secret(
+                ErrorCode::Configuration,
+                classified_text,
+            ))
+        );
+        (classified, ordinary, recognized, projected)
+    });
+    assert_eq!(results.0.unwrap_err().message(), classified_text);
+    assert_eq!(
+        results.1.unwrap_err().message(),
+        "campo ordinario non valido"
+    );
+    assert_eq!(results.2.unwrap_err().message(), assigned_secret);
+    assert_eq!(results.3.unwrap_err().message(), classified_text);
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let contents = fs::read_to_string(&log_path).expect("log Trace leggibile");
+    assert!(!contents.contains(classified_text));
+    assert!(!contents.contains("synthetic-recognizable-secret"));
+    assert!(contents.contains("secret_omitted"));
+    assert!(contents.contains("campo ordinario non valido"));
+    assert!(contents.contains("classified_result"));
+    fs::remove_file(log_path).expect("rimozione log");
+    fs::remove_dir(directory).expect("rimozione directory log");
 }
 
 #[test]
@@ -339,11 +488,11 @@ fn parse_accounts_data_trace_records_non_table_root_error() {
     let exit = exits[0];
     assert_eq!(exit["outcome"], "returned");
     assert!(exit["duration_ms"].as_u64().is_some());
+    assert_classified_error(&exit["result"]);
     assert!(
-        exit["result"]["value"]["value"]
-            .as_str()
-            .is_some_and(|debug| debug.starts_with("Err(")
-                && debug.contains("configurazione deve essere una tabella"))
+        exit["result"]["value"]["native_paths"]["value"]["error"]["message"]
+            .to_string()
+            .contains("configurazione deve essere una tabella")
     );
     assert_eq!(
         exit["result"]["value"]["native_paths"]["value"]["state"],
@@ -639,10 +788,11 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
         failed_person_entry["arguments"].clone(),
         Some(failed_parse_id),
     );
+    assert_classified_error(&failed_person_result["value"]);
     assert!(
-        failed_person_result["value"]["value"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("Err(") && value.contains("metadata_directory"))
+        failed_person_result["value"]["native_paths"]["value"]["error"]["message"]
+            .to_string()
+            .contains("metadata_directory")
     );
     assert_eq!(
         failed_person_result["value"]["native_paths"]["value"]["state"],
@@ -846,12 +996,11 @@ fn optional_path_trace_records_defaults_paths_and_validation_errors() {
                 exit["result"]["value"]["native_paths"]["value"]["state"],
                 "error"
             );
+            assert_classified_error(&exit["result"]);
             assert!(
-                exit["result"]["value"]["value"]
-                    .as_str()
-                    .is_some_and(
-                        |debug| debug.starts_with("Err(") && debug.contains(expected_error)
-                    )
+                exit["result"]["value"]["native_paths"]["value"]["error"]["message"]
+                    .to_string()
+                    .contains(expected_error)
             );
             assert_eq!(
                 exit["result"]["value"]["native_paths"]["value"]["path"],
@@ -1013,17 +1162,27 @@ subtitle = "Sottotitolo override sintetico""##,
     let (invalid_id, invalid_trace_result) =
         assert_span(arguments(&invalid_value, invalid_context), None);
     assert_ne!(valid_id, invalid_id, "call_id distinti");
-    assert_eq!(invalid_trace_result["value"]["format"], "rust_debug");
+    assert_classified_error(&invalid_trace_result["value"]);
     assert!(
-        invalid_trace_result["value"]["value"]
-            .as_str()
-            .is_some_and(
-                |debug| debug.starts_with("Err(") && debug.contains("deve essere tra 0 e 1")
-            )
+        invalid_trace_result["value"]["native_paths"]["value"]["error"]["message"]
+            .to_string()
+            .contains("deve essere tra 0 e 1")
     );
     assert_eq!(
         invalid_trace_result["value"]["native_paths"],
-        json!({"kind":"data", "value":{"state":"error", "paths":[]}})
+        json!({
+            "kind":"data",
+            "value":{
+                "state":"error",
+                "paths":[],
+                "error":{
+                    "code":"configuration",
+                    "message":crate::logging::trace_sensitive_text(
+                        "[trace.ui.invalid] campo background_opacity deve essere tra 0 e 1"
+                    ).to_json(),
+                }
+            }
+        })
     );
 
     fs::remove_dir_all(directory).expect("rimozione fixture UI sintetica");
@@ -1184,14 +1343,16 @@ fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
     for (case, data, expected_success, people, has_unique_validator, has_usb_validator) in &cases {
         let (parse_id, parse_result) =
             assert_span("config::parse_accounts_data", toml_argument(data), None);
-        let parse_debug = parse_result["value"]["value"]
-            .as_str()
-            .expect("risultato parse_accounts_data rust_debug");
-        assert_eq!(
-            parse_debug.starts_with("Ok("),
-            *expected_success,
-            "caso {case}"
-        );
+        if *expected_success {
+            assert!(
+                parse_result["value"]["value"]
+                    .as_str()
+                    .is_some_and(|debug| debug.starts_with("Ok(")),
+                "caso {case}"
+            );
+        } else {
+            assert_classified_error(&parse_result["value"]);
+        }
 
         let person_entries = child_entries("config::parse_person", parse_id);
         assert_eq!(person_entries.len(), people.len(), "parse_person {case}");
@@ -1206,14 +1367,16 @@ fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
                     && argument["content"]["value"]["id"]["value"] == *person_id
             }));
             let person_exit = get_call_result("config::parse_person", person_call_id);
-            let person_debug = person_exit["value"]["value"]
-                .as_str()
-                .expect("risultato parse_person rust_debug");
-            assert_eq!(
-                person_debug.starts_with("Ok("),
-                *valid_id,
-                "persona {person_id}"
-            );
+            if *valid_id {
+                assert!(
+                    person_exit["value"]["value"]
+                        .as_str()
+                        .is_some_and(|debug| debug.starts_with("Ok(")),
+                    "persona {person_id}"
+                );
+            } else {
+                assert_classified_error(&person_exit["value"]);
+            }
 
             let (valid_id_call_id, valid_id_result) = assert_span(
                 "config::valid_person_id",
@@ -1276,12 +1439,19 @@ fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
                 .as_u64()
                 .expect("call_id validate_unique_ids");
             let result = get_call_result("config::validate_unique_ids", call_id);
-            let result_debug = result["value"]["value"]
-                .as_str()
-                .expect("risultato validate_unique_ids rust_debug");
-            assert_eq!(result_debug.starts_with("Ok("), *case != "duplicate_ids");
             if *case == "duplicate_ids" {
-                assert!(result_debug.contains("id paziente duplicato: patient-duplicate"));
+                assert_classified_error(&result["value"]);
+                assert!(
+                    result["value"]["error"]["message"]
+                        .to_string()
+                        .contains("id paziente duplicato: patient-duplicate")
+                );
+            } else {
+                assert!(
+                    result["value"]["value"]
+                        .as_str()
+                        .is_some_and(|debug| debug.starts_with("Ok("))
+                );
             }
         }
 
@@ -1311,12 +1481,19 @@ fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
                 .as_u64()
                 .expect("call_id validate_enabled_usb_uuid");
             let result = get_call_result("config::validate_enabled_usb_uuid", call_id);
-            let result_debug = result["value"]["value"]
-                .as_str()
-                .expect("risultato validate_enabled_usb_uuid rust_debug");
-            assert_eq!(result_debug.starts_with("Ok("), *case != "uuid_conflict");
             if *case == "uuid_conflict" {
-                assert!(result_debug.contains("in conflitto"));
+                assert_classified_error(&result["value"]);
+                assert!(
+                    result["value"]["error"]["message"]
+                        .to_string()
+                        .contains("in conflitto")
+                );
+            } else {
+                assert!(
+                    result["value"]["value"]
+                        .as_str()
+                        .is_some_and(|debug| debug.starts_with("Ok("))
+                );
             }
         }
         assert_eq!(person_ids.len(), people.len());
@@ -1545,12 +1722,7 @@ copy_strategy = "python""#,
         assert_eq!(exit["outcome"], "returned");
         assert!(exit["duration_ms"].as_u64().is_some());
         assert_eq!(exit["result"]["kind"], "data");
-        assert_eq!(exit["result"]["value"]["format"], "rust_debug");
-        assert!(
-            exit["result"]["value"]["value"]
-                .as_str()
-                .is_some_and(|result| result.starts_with("Err("))
-        );
+        assert_classified_error(&exit["result"]);
     }
 
     fs::remove_file(path).expect("rimozione log");
@@ -1649,13 +1821,13 @@ fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace
         assert_eq!(exits.len(), 1, "uscita correlata per {function}#{call_id}");
         assert_eq!(exits[0]["outcome"], "returned");
         assert!(exits[0]["duration_ms"].as_u64().is_some());
-        let result = exits[0]["result"]["value"]["value"]
-            .as_str()
-            .expect("risultato rust_debug");
         if let Some(expected_result) = expected_result {
+            let result = exits[0]["result"]["value"]["value"]
+                .as_str()
+                .expect("risultato rust_debug");
             assert_eq!(result, expected_result);
         } else {
-            assert!(result.starts_with("Err("), "risultato di errore {function}");
+            assert_classified_error(&exits[0]["result"]);
         }
         (call_id, exits[0]["result"].clone())
     };
@@ -2037,23 +2209,25 @@ fn validation_primitives_trace_inputs_successes_errors_ids_and_durations() {
         );
         assert_eq!(exits[0]["outcome"], "returned");
         assert!(exits[0]["duration_ms"].as_u64().is_some());
-        let result = exits[0]["result"]["value"]["value"]
-            .as_str()
-            .expect("risultato rust_debug");
         if let Some(expected_success) = expected_success {
+            let result = exits[0]["result"]["value"]["value"]
+                .as_str()
+                .expect("risultato rust_debug");
             assert_eq!(result, expected_success, "risultato {function}");
             assert!(result.starts_with("Ok("));
+            assert_eq!(
+                exits[0]["result"]["value"]["native_paths"],
+                json!({"kind":"data", "value":[]})
+            );
         } else {
-            assert!(result.starts_with("Err("), "risultato di errore {function}");
+            assert_classified_error(&exits[0]["result"]);
             assert!(
-                result.contains(expected_error.expect("errore atteso")),
-                "messaggio di errore {function}"
+                exits[0]["result"]["value"]["error"]["message"]
+                    .to_string()
+                    .contains(expected_error.expect("errore atteso")),
+                "messaggio classificato {function}"
             );
         }
-        assert_eq!(
-            exits[0]["result"]["value"]["native_paths"],
-            json!({"kind":"data", "value":[]})
-        );
         call_id
     };
     let expected_prefix = |field: &str, context: &str, tail: Vec<Value>| {
@@ -2488,6 +2662,9 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
     let relative_import =
         session.scoped(|| super::AccountsProfile::import("relative-profile.toml"));
     assert!(relative_import.is_err());
+    let missing_source = config_directory.join("missing-accounts.toml");
+    let missing_import = session.scoped(|| super::AccountsProfile::import(&missing_source));
+    assert!(missing_import.is_err());
     let export_error = session.scoped(|| profile.export_copy(&existing_destination));
     assert!(export_error.is_err());
     assert_eq!(
@@ -2651,6 +2828,20 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
             .contains("assoluto")
     );
 
+    let (missing_import_id, missing_import_result) = assert_span(
+        "config::AccountsProfile::import",
+        json!([{"name":"requested_path", "content":path_value(&missing_source)}]),
+        None,
+    );
+    ids.push(missing_import_id);
+    assert_eq!(missing_import_result["value"]["state"], "error");
+    assert_eq!(missing_import_result["value"]["code"], "configuration");
+    assert!(
+        missing_import_result["value"]["message"]
+            .to_string()
+            .contains("impossibile individuare il profilo account")
+    );
+
     let relative_import_error = relative_import
         .as_ref()
         .expect_err("errore import relativo sintetico");
@@ -2679,10 +2870,11 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
         None,
     );
     ids.push(failed_export_id);
+    assert_classified_error(&failed_export_result["value"]);
     assert!(
-        failed_export_result["value"]["value"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("Err("))
+        failed_export_result["value"]["native_paths"]["value"]["error"]["message"]
+            .to_string()
+            .contains("impossibile creare il profilo esportato")
     );
     assert_eq!(
         failed_export_result["value"]["native_paths"]["value"]["state"],
@@ -2756,6 +2948,15 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
     let events_contents = fs::read_to_string(&events_log_path).expect("log Events leggibile");
     assert!(!events_contents.contains("function_enter"));
     assert!(!events_contents.contains("function_exit"));
+    assert!(!events_contents.contains("patient-synthetic"));
+    assert!(!events_contents.contains("Persona sintetica"));
+    assert!(!events_contents.contains("synthetic-profile-secret"));
+
+    assert!(
+        !fs::read_to_string(&log_path)
+            .expect("log Trace rileggibile")
+            .contains("synthetic-profile-secret")
+    );
 
     fs::remove_dir_all(directory).expect("rimozione fixture profilo");
 }
@@ -3060,10 +3261,11 @@ fn table_validation_helpers_trace_arguments_results_and_error_parents() {
         ]),
         None,
     );
+    assert_classified_error(&reject_error_trace["value"]);
     assert!(
-        reject_error_trace["value"]["value"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("Err("))
+        reject_error_trace["value"]["error"]["message"]
+            .to_string()
+            .contains("campi sconosciuti: name")
     );
     let (reject_nested_error_id, _) = assert_span(
         "config::validation::error",
@@ -3095,10 +3297,11 @@ fn table_validation_helpers_trace_arguments_results_and_error_parents() {
         ]),
         None,
     );
+    assert_classified_error(&missing_trace["value"]);
     assert!(
-        missing_trace["value"]["value"]
-            .as_str()
-            .is_some_and(|value| value.starts_with("Err("))
+        missing_trace["value"]["error"]["message"]
+            .to_string()
+            .contains("campo missing deve essere una stringa non vuota")
     );
     let (missing_nested_error_id, _) = assert_span(
         "config::validation::error",

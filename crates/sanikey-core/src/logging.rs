@@ -509,9 +509,16 @@ struct SessionState {
 
 #[derive(Default)]
 struct DisplayState {
-    last: HashMap<DisplayControl, Option<String>>,
+    last: HashMap<DisplayControl, DisplaySnapshot>,
     seen: HashSet<DisplayControl>,
     in_frame: bool,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+enum DisplaySnapshot {
+    Text(String),
+    Secret,
+    Unsupported,
 }
 
 /// Creates sessions and records their classified events.
@@ -630,6 +637,29 @@ impl Session {
         if self.state.level < Level::Diagnostic {
             return Ok(());
         }
+        let snapshot = text.map_or(DisplaySnapshot::Secret, |value| {
+            DisplaySnapshot::Text(value.to_owned())
+        });
+        self.record_display_snapshot(control, snapshot)
+    }
+
+    /// Records displayed text that cannot be safely reconstructed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on a poisoned lock, write or flush failure.
+    pub fn record_displayed_text_unsupported(&self, control: DisplayControl) -> io::Result<()> {
+        self.record_display_snapshot(control, DisplaySnapshot::Unsupported)
+    }
+
+    fn record_display_snapshot(
+        &self,
+        control: DisplayControl,
+        snapshot: DisplaySnapshot,
+    ) -> io::Result<()> {
+        if self.state.level < Level::Diagnostic {
+            return Ok(());
+        }
         let mut displayed = self.state.displayed.lock().map_err(|_| {
             self.state.failed.store(true, Ordering::Relaxed);
             io::Error::other("display capture lock poisoned")
@@ -640,13 +670,20 @@ impl Session {
         if displayed
             .last
             .get(&control)
-            .is_some_and(|last| last.as_deref() == text)
+            .is_some_and(|last| *last == snapshot)
         {
             return Ok(());
         }
-        let record = json!({"type": "displayed_text", "timestamp_unix_ms": timestamp_unix_ms(), "control": control.name, "index": control.index, "child_index": control.child_index, "leaf_index": control.leaf_index, "part": control.part.as_str(), "text": text, "secret_omitted": text.is_none()});
+        let text = match &snapshot {
+            DisplaySnapshot::Text(value) => Some(value.as_str()),
+            DisplaySnapshot::Secret | DisplaySnapshot::Unsupported => None,
+        };
+        let mut record = json!({"type": "displayed_text", "timestamp_unix_ms": timestamp_unix_ms(), "control": control.name, "index": control.index, "child_index": control.child_index, "leaf_index": control.leaf_index, "part": control.part.as_str(), "text": text, "secret_omitted": snapshot == DisplaySnapshot::Secret});
+        if snapshot == DisplaySnapshot::Unsupported {
+            record["omission_reason"] = json!("unsupported_type");
+        }
         self.write_record(&record)?;
-        displayed.last.insert(control, text.map(str::to_owned));
+        displayed.last.insert(control, snapshot);
         Ok(())
     }
 

@@ -7,7 +7,7 @@ use super::{
 use crate::build::{BuildOptions, build_patient};
 use crate::config::AccountsProfile;
 use crate::logging::{Component, Level, Session};
-use crate::operation::{CancellationToken, OperationError, OperationOutcome};
+use crate::operation::{CancellationToken, OperationOutcome};
 use crate::usb_copy::mirror_validated_usb_image;
 #[cfg(target_os = "linux")]
 use crate::usb_copy::mirror_validated_usb_image_on_linux_volume;
@@ -80,6 +80,62 @@ fn build_people(profile: &AccountsProfile) -> Vec<crate::build::PatientBuildResu
         .collect()
 }
 
+#[test]
+fn usb_image_trace_redacts_secrets_in_config_and_build_identifiers() {
+    use crate::build::{BuildCounts, PatientBuildResult};
+    let directory = TestDirectory::new();
+    let profile = profile(&directory);
+    let mut config = profile.accounts().clone();
+    config.people[0].id = "api_key=SYNTHETIC-CONFIG-ID-SECRET".to_owned();
+    let build = PatientBuildResult {
+        patient_id: "password=SYNTHETIC-BUILD-ID-SECRET".to_owned(),
+        build_root: directory.path().join("build"),
+        counts: BuildCounts::default(),
+        duplicates: 0,
+        warnings: 0,
+        warning_messages: vec![],
+        database: directory.path().join("db"),
+        manifest: directory.path().join("manifest"),
+        checksums: directory.path().join("checksums"),
+        report: directory.path().join("report"),
+    };
+    let (session, path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione sintetica");
+    let result =
+        session.scoped(|| assemble_usb_image(&config, &[build], directory.path().join("out")));
+    assert!(result.is_err());
+    session.finish(Component::Core).expect("fine sessione");
+    let log = fs::read_to_string(path).expect("log sintetico");
+    assert!(!log.contains("SYNTHETIC-CONFIG-ID-SECRET"));
+    assert!(!log.contains("SYNTHETIC-BUILD-ID-SECRET"));
+    assert!(log.contains("secret_omitted"));
+    assert!(log.contains("patient-b"));
+    let document = crate::metadata::DocumentRecord {
+        document_id: "password=SYNTHETIC-DOCUMENT-ID-SECRET".into(),
+        patient_id: "patient-b".into(),
+        path: directory.path().join("document"),
+        title: "Titolo ordinario".into(),
+        category: "laboratorio".into(),
+        kind: "text".into(),
+        sha256: "hash sintetico".into(),
+        date: None,
+        series: None,
+        tags: vec![],
+        origin: "source".into(),
+        container_id: None,
+        internal_path: None,
+    };
+    let encoded = super::trace_documents_paths(&[document])
+        .to_json()
+        .to_string();
+    assert!(!encoded.contains("SYNTHETIC-DOCUMENT-ID-SECRET"));
+    assert!(encoded.contains("secret_omitted"));
+}
+
 fn traced_path(path: &Path) -> Value {
     if let Some(text) = path.to_str() {
         return json!({
@@ -131,6 +187,19 @@ fn traced_exit(debug_value: &str, native_paths: Value) -> Value {
         "value": {
             "format": "rust_debug",
             "value": crate::logging::redact_secret_assignments(debug_value),
+            "native_paths": native_paths,
+        },
+    })
+}
+
+fn traced_classified_exit(debug_value: &str, native_paths: Value) -> Value {
+    json!({
+        "kind": "data",
+        "value": {
+            "value": {
+                "format": "rust_debug",
+                "value": crate::logging::redact_secret_assignments(debug_value),
+            },
             "native_paths": native_paths,
         },
     })
@@ -244,16 +313,9 @@ fn synthetic_usb_image_helpers_trace_all_arguments_results_and_durations() {
         &records,
         "usb_image::percent_decode",
         json!([traced_argument("value", traced_debug(&percent_input))]),
-        traced_exit(
-            &format!(
-                "{:#?}",
-                Ok::<String, OperationError>(percent_result.clone())
-            ),
-            no_paths.clone(),
-        ),
+        traced_classified_exit(&format!("{:#?}", percent_result.clone()), no_paths.clone()),
     );
 
-    let relative_result = Ok::<PathBuf, OperationError>(relative_path.clone());
     assert_usb_image_trace(
         &records,
         "usb_image::safe_relative_path",
@@ -261,8 +323,8 @@ fn synthetic_usb_image_helpers_trace_all_arguments_results_and_durations() {
             traced_argument("value", traced_debug(&relative_input)),
             traced_argument("input_native_path", traced_path(Path::new(relative_input)),),
         ]),
-        traced_exit(
-            &format!("{relative_result:#?}"),
+        traced_classified_exit(
+            &format!("{relative_path:#?}"),
             json!({
                 "kind": "data",
                 "value": {
@@ -330,7 +392,6 @@ fn synthetic_usb_image_helpers_trace_all_arguments_results_and_durations() {
         ],
     );
 
-    let files_result = Ok::<Vec<PathBuf>, OperationError>(expected_files.clone());
     let file_paths = json!({
         "kind": "data",
         "value": {
@@ -349,7 +410,7 @@ fn synthetic_usb_image_helpers_trace_all_arguments_results_and_durations() {
         &records,
         "usb_image::collect_files",
         json!([traced_argument("root", traced_path(&files_root))]),
-        traced_exit(&format!("{files_result:#?}"), file_paths),
+        traced_classified_exit(&format!("{expected_files:#?}"), file_paths),
     );
 
     let serialized = serde_json::to_string(&records).expect("serializzazione log");
@@ -469,6 +530,8 @@ fn usb_image_trace_records_full_native_paths_only_at_trace_level() {
         let result = session.scoped(|| {
             let image = assemble_usb_image(profile.accounts(), &builds, &target)?;
             validate_usb_image(&target)?;
+            fs::write(&image.manifest, b"{").expect("manifest sintetico alterato");
+            assert!(validate_usb_image(&target).is_err());
             Ok::<_, crate::operation::OperationError>(image)
         });
         assert!(result.is_ok());
@@ -482,6 +545,8 @@ fn usb_image_trace_records_full_native_paths_only_at_trace_level() {
             assert!(log.contains("usb_image::validate_usb_image"));
             assert!(log.contains("native_paths"));
             assert!(log.contains("patients/patient-a"));
+            assert!(log.contains("\"state\":\"error\""));
+            assert!(log.contains("\"code\":\"configuration\""));
         } else {
             assert!(!log.contains("usb_image::"));
             assert!(!log.contains("patient-a"));
@@ -550,4 +615,60 @@ fn usb_image_error_trace_redacts_secret_like_debug_text_without_changing_error()
     let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
     assert!(log.contains("secret_omitted"));
     assert!(!log.contains("synthetic-usb-secret"));
+}
+
+#[test]
+fn usb_image_trace_uses_classified_operation_error_projection() {
+    use super::trace_usb_result;
+    use crate::logging::{Component, Level, Session, TraceValue, trace_current};
+    use crate::operation::{ErrorCode, OperationError};
+    use serde_json::json;
+
+    let secret = "synthetic-usb-credential";
+    let directory = TestDirectory::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione trace sintetica");
+    let error = OperationError::new_secret(ErrorCode::Usb, secret);
+    assert_eq!(error.message(), secret);
+    let result: Result<(), OperationError> = Err(error);
+    let mixed_error = OperationError::new_with_trace_projection(
+        ErrorCode::Usb,
+        secret,
+        TraceValue::Data(json!({
+            "safe_detail": "dettaglio ordinario sintetico",
+            "credential": TraceValue::Secret.to_json(),
+        })),
+    );
+    let mixed_result: Result<(), OperationError> = Err(mixed_error);
+    session.scoped(|| {
+        let trace = trace_current(Component::Core, "usb_image::synthetic_error", Vec::new)
+            .expect("span trace sintetica");
+        trace
+            .finish(TraceValue::Data(
+                json!({"value": trace_usb_result(&result)}),
+            ))
+            .expect("chiusura span sintetica");
+        let trace = trace_current(
+            Component::Core,
+            "usb_image::synthetic_mixed_error",
+            Vec::new,
+        )
+        .expect("span trace sintetica con proiezione mista");
+        trace
+            .finish(TraceValue::Data(json!({
+                "value": trace_usb_result(&mixed_result),
+            })))
+            .expect("chiusura span sintetica con proiezione mista");
+    });
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
+    assert!(log.contains("secret_omitted"));
+    assert!(log.contains("\"code\":\"usb\""));
+    assert!(log.contains("dettaglio ordinario sintetico"));
+    assert!(!log.contains(secret));
 }

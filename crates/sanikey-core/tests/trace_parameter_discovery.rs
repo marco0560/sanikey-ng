@@ -3,7 +3,7 @@
 use sanikey_core::logging::{Component, Level, Session};
 use sanikey_core::metadata::DocumentRecord;
 use sanikey_core::parameter_slices::{
-    CandidateGroup, DiscoveryResult, DiscoverySettings, ParameterCandidate,
+    CandidateGroup, DiscoveryResult, DiscoverySettings, ParameterCandidate, discover_candidates,
     discover_configured_candidates,
 };
 use sanikey_core::pdf::{ExtractedText, TextPageSpan};
@@ -85,6 +85,66 @@ fn trace_records(path: &Path) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).expect("record JSON valido"))
         .collect()
+}
+
+fn completed_calls<'a>(records: &'a [Value], function: &str) -> Vec<(&'a Value, &'a Value)> {
+    let entries = records
+        .iter()
+        .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+        .collect::<Vec<_>>();
+    entries
+        .into_iter()
+        .map(|entry| {
+            let call_id = entry["call_id"].as_u64().expect("call_id numerico");
+            let exits = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(exits.len(), 1, "una uscita per {function}#{call_id}");
+            let exit = exits[0];
+            assert_eq!(entry["component"], "core");
+            assert_eq!(exit["outcome"], "returned");
+            assert!(exit["duration_ms"].as_u64().is_some());
+            (entry, exit)
+        })
+        .collect()
+}
+
+fn debug_result(exit: &Value) -> &str {
+    exit["result"]["value"]["value"]
+        .as_str()
+        .expect("risultato Rust Debug")
+}
+
+fn synthetic_document(id: &str) -> DocumentRecord {
+    DocumentRecord {
+        document_id: id.to_owned(),
+        patient_id: "synthetic-person".to_owned(),
+        path: PathBuf::from(format!("/synthetic/{id}.txt")),
+        title: format!("Synthetic report {id}"),
+        category: "laboratory".to_owned(),
+        kind: "text".to_owned(),
+        sha256: format!("synthetic-digest-{id}"),
+        date: Some("2026-11-01".to_owned()),
+        series: None,
+        tags: vec!["laboratory".to_owned()],
+        origin: "source".to_owned(),
+        container_id: None,
+        internal_path: None,
+    }
+}
+
+fn permissive_settings() -> DiscoverySettings {
+    DiscoverySettings {
+        min_occurrences: 1,
+        min_distinct_documents: 1,
+        min_distinct_dates: 1,
+        ..DiscoverySettings::default()
+    }
 }
 
 #[test]
@@ -237,4 +297,175 @@ fn configured_parameter_discovery_traces_inputs_results_ids_and_durations() {
         expected_output,
     );
     assert_ne!(configured_id, inner_id);
+}
+
+#[test]
+fn parameter_discovery_trace_batch_exercises_each_candidate_parser_and_validation_error() {
+    let directory = TestDirectory::new();
+    let cases = [
+        (
+            "direct",
+            "Password = synthetic-parameter-batch-secret\nHb: 13.7 g/dL\n",
+            "parameter_slices::candidate_from_line",
+            "hb",
+        ),
+        (
+            "stacked",
+            "PLT (Piastrine)\n    159\n\nx10^3/mmc 140-440\n",
+            "parameter_slices::candidate_from_stacked_cells",
+            "plt (piastrine)",
+        ),
+        (
+            "reference-table",
+            "GLICEMIA BASALE\nmg/dl\n(60,0-100,0)\n134\n",
+            "parameter_slices::candidate_from_reference_table_cells",
+            "glicemia basale",
+        ),
+        (
+            "annotated-result",
+            "CREATININA\nMetodo: Enzimatico\nvalore 0,93 mg/dL adulto: 0,7 - 1,2\n",
+            "parameter_slices::candidate_from_annotated_result",
+            "creatinina",
+        ),
+        (
+            "annotated-description",
+            "Hb GLICATA (HbA1c)\nmet. Elettrof.capillare\nvalore in massa\n41,0\nmmol/mol\nstandardizzazione IFCC: 20 - 42\nvalore percentuale\n5,9\n%\n",
+            "parameter_slices::candidate_from_annotated_value_description",
+            "hb glicata (hba1c)",
+        ),
+    ];
+    let settings = permissive_settings();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let actual_results = session.scoped(|| {
+        cases
+            .iter()
+            .map(|(id, text, _, expected_label)| {
+                let document = synthetic_document(id);
+                let extracted = ExtractedText {
+                    document_id: id.to_string(),
+                    text: text.to_string(),
+                    warnings: Vec::new(),
+                    page_spans: Vec::new(),
+                };
+                let result = discover_candidates(
+                    std::slice::from_ref(&document),
+                    std::slice::from_ref(&extracted),
+                    None,
+                    &settings,
+                    None,
+                )
+                .expect("scoperta sintetica valida");
+                assert!(
+                    result
+                        .candidates
+                        .iter()
+                        .any(|candidate| candidate.normalized_label == *expected_label),
+                    "candidato atteso non prodotto per {id}"
+                );
+                (id, result)
+            })
+            .collect::<Vec<_>>()
+    });
+
+    let invalid_settings = DiscoverySettings {
+        min_label_length: 0,
+        ..settings.clone()
+    };
+    let invalid_document = synthetic_document("invalid-settings");
+    let invalid_extraction = ExtractedText {
+        document_id: invalid_document.document_id.clone(),
+        text: "Hb: 13.7 g/dL\n".to_owned(),
+        warnings: Vec::new(),
+        page_spans: Vec::new(),
+    };
+    let invalid_result = session.scoped(|| {
+        discover_candidates(
+            std::slice::from_ref(&invalid_document),
+            std::slice::from_ref(&invalid_extraction),
+            None,
+            &invalid_settings,
+            None,
+        )
+    });
+    assert_eq!(
+        invalid_result,
+        Err("min_label_length deve essere positivo".to_owned())
+    );
+    session.finish(Component::Core).expect("chiusura sessione");
+
+    assert_eq!(actual_results.len(), cases.len());
+    let records = trace_records(&log_path);
+    let discovery_calls = completed_calls(&records, "parameter_slices::discover_candidates");
+    assert_eq!(discovery_calls.len(), cases.len() + 1);
+
+    for (id, _, expected_function, expected_label) in cases {
+        let root_entry = discovery_calls
+            .iter()
+            .find(|(entry, _)| {
+                entry["parent_call_id"].is_null() && entry["arguments"].to_string().contains(id)
+            })
+            .map(|(entry, exit)| (*entry, *exit))
+            .expect("span root della fixture");
+        let root_id = root_entry.0["call_id"].as_u64().expect("root call_id");
+        assert!(
+            debug_result(root_entry.1).contains("DiscoveryResult {"),
+            "risultato inatteso per {id}: {}",
+            debug_result(root_entry.1)
+        );
+
+        let branch = completed_calls(&records, expected_function)
+            .into_iter()
+            .find(|(entry, exit)| {
+                entry["parent_call_id"] == root_id
+                    && debug_result(exit).contains(&format!("normalized_label: {expected_label:?}"))
+            })
+            .unwrap_or_else(|| panic!("ramo {expected_function} non esercitato con esito utile"));
+        assert!(
+            branch.0["arguments"]
+                .as_array()
+                .is_some_and(|args| !args.is_empty())
+        );
+
+        if expected_function != "parameter_slices::candidate_from_line" {
+            let branch_id = branch.0["call_id"].as_u64().expect("branch call_id");
+            assert!(
+                completed_calls(&records, "parameter_slices::finish_table_candidate")
+                    .iter()
+                    .any(|(entry, exit)| {
+                        entry["parent_call_id"] == branch_id
+                            && debug_result(exit)
+                                .contains(&format!("normalized_label: {expected_label:?}"))
+                    }),
+                "finish_table_candidate non correlata al ramo {expected_function}"
+            );
+        }
+    }
+
+    let invalid_root = discovery_calls
+        .iter()
+        .find(|(entry, exit)| {
+            entry["parent_call_id"].is_null()
+                && entry["arguments"].to_string().contains("invalid-settings")
+                && debug_result(exit).contains("min_label_length deve essere positivo")
+        })
+        .expect("errore settings propagato dalla discovery");
+    let invalid_root_id = invalid_root.0["call_id"].as_u64().expect("invalid root id");
+    assert!(
+        completed_calls(&records, "parameter_slices::validate_settings")
+            .iter()
+            .any(|(entry, exit)| {
+                entry["parent_call_id"] == invalid_root_id
+                    && debug_result(exit).contains("min_label_length deve essere positivo")
+            })
+    );
+
+    let serialized_records = serde_json::to_string(&records).expect("serializzazione record");
+    assert!(serialized_records.contains("secret_omitted"));
+    assert!(!serialized_records.contains("synthetic-parameter-batch-secret"));
 }

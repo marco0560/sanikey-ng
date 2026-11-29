@@ -1,6 +1,373 @@
 # Registro di avanzamento
 
+## Sospensione del goal e commit parziale — 2026-11-29
+
+Su richiesta del manutentore il goal è sospeso e lo stato corrente è salvato
+nel commit che contiene questa voce. Il Trace resta incompleto: l'inventario
+valido riporta 126 `covered`, 15 `exception` e 4.100 `unreviewed`, incluse
+macro, closure e piattaforme non Linux. Non sono percentuali. Non è stata
+completata la verifica individuale né un audit Codira finale dopo le ultime
+modifiche. Il più recente `cargo xtask check` superato precede queste ultime
+modifiche e non le qualifica; i test pertinenti eseguiti successivamente sono
+registrati nel lotto sottostante. Il commit è parziale e non chiude il piano.
+
+Il quarto commit funzionale Linux è `7aae6e2`. Le prove con GUI nativa e USB
+fisica restano **da eseguire** secondo la [procedura operativa](verification/2026-11-29-procedura-gui-usb-linux.md):
+averla documentata non equivale a eseguirla. Non è stato fatto push. Il
+contatore del goal alla sospensione indicava 9.766.956 token; il consumo non
+dimostra avanzamento funzionale o copertura. Alla ripresa: verificare lo stato
+del worktree e dell'inventario, proseguire soltanto su richiesta, completare le
+prove mancanti e poi eseguire gate e audit finali.
+
+## Lotto trace Linux in corso — 2026-11-29
+
+La GUI usa lo stesso testo classificato per cattura e barra di progresso; una
+prova sintetica confronta testo renderizzato e log su più frame, inclusi
+cambiamenti e rimozione di un avviso. I confini dei comandi CLI tracciano
+argomenti e risultati rappresentabili, con omissioni esplicite delle callback;
+una prova batch verifica i percorsi descritti nella
+[ricevuta CLI e GUI](verification/2026-11-29-log-cli-gui.md). Il modulo degli
+snapshot di integrità registra le span di funzione e dichiara le omissioni dei
+byte: [ricevuta e limiti](verification/2026-11-29-log-integrity.md).
+La traversata delle esclusioni dell'inventario registra filtri e risultati;
+11 test mirati passano, inclusi percorsi annidati e isolamento di Eventi.
+La riconciliazione dei layout delle osservazioni e i merge di serie e punti
+hanno ora span Trace con errori redatti; `cargo test -p sanikey-core
+metadata::tests::tracing` è passato con sette test sintetici, incluse
+divergenze e conflitto di punti. Non prova tutte le combinazioni dei layout.
+Un batch desktop verifica anche i payload di eventi worker sintetici; non
+dimostra le operazioni interne dei worker o dei servizi esterni.
+L'estrazione testuale è descritta nella
+[ricevuta dedicata](verification/2026-11-29-log-text-extraction.md): un batch
+aggiuntivo verifica rotte HTML, Office e XLSX su fixture sintetiche.
+Una [misura su build sintetica](verification/2026-11-29-log-build-measure.md)
+registra tempi e dimensioni per i quattro livelli; con la stessa sorgente,
+il confronto SQLite tra logging spento e Trace non rileva differenze
+significative. È una sola esecuzione per livello, non un benchmark statistico.
+Il test di integrazione `trace_parameter_discovery` è passato con due prove:
+la seconda verifica cinque parser su fixture sintetiche, le span correlate e
+un errore di validazione; non estende la copertura ad altri input.
+Codira index e audit non hanno segnalato documentazione mancante nei file
+supportati; 12 asset non hanno analyzer. L'indicizzazione ha emesso un
+`ResourceWarning` relativo a una connessione SQLite, senza errori di analisi.
+La [riconciliazione dell'inventario](../process/verification/2026-11-29-log-inventory-reconciliation.md)
+conserva separatamente 158 revisioni storiche invalidate dagli hash correnti;
+lo snapshot conta 3.402 voci `unreviewed`, comprese closure e macro, e non
+costituisce una percentuale di copertura. Le funzioni dei cinque file di
+produzione modificati restano da rivalutare individualmente.
+Una successiva [riconciliazione](../process/verification/2026-11-29-log-inventory-reconciliation-final.md)
+ha conservato una nuova revisione storica con evidenza cambiata; la prova ZIP
+è stata rieseguita e associata all'hash aggiornato. Le attestazioni CLI e
+parametri successive descrivono solo i casi osservati. La copertura complessiva
+del piano Trace rimane da verificare.
+Una rilevazione intermedia di `cargo xtask log-inventory` riporta 3.923 voci: 468 `covered`, 19
+`exception` e 3.436 `unreviewed`, incluse macro e closure. La
+[proposta per il bootstrap del logger](../process/verification/2026-11-29-log-inventory-logger-bootstrap-proposal.md)
+individua dodici possibili eccezioni, ancora da valutare: non sono state
+applicate al manifest. Proseguire dai flussi e dalle voci non revisionati,
+senza dedurre copertura dai conteggi o dalle sole span presenti.
+La [rilevazione successiva](../process/verification/2026-11-29-log-inventory-reconciliation-post-cli.md),
+dopo gli ultimi cambiamenti sorgente, conta 4.000 voci: 448 `covered`, 19
+`exception` e 3.533 `unreviewed`. I conteggi restano sintattici e includono
+closure e macro; gli stati descrivono esclusivamente le prove collegate.
+Un'ulteriore [riconciliazione](../process/verification/2026-11-29-log-inventory-reconciliation-final.md)
+conta 4.068 voci, di cui 431 `covered`, 19 `exception` e 3.618 `unreviewed`;
+196 record storici sono conservati. La ricevuta finale ha sostituito un testo
+precedente non committato senza conservarne una copia: i record e i metadati
+dei batch restano nell'archivio, mentre il testo sostituito non è disponibile.
+
+Il primo tentativo di gate di questo lotto si è fermato su un test sintetico
+di integrity con un'asserzione errata; corretto, il test mirato passa. Un
+successivo tentativo si è fermato su una closure ridondante segnalata da
+Clippy nella CLI, poi corretta. Il test esistente LibreOffice simulato ha
+fallito una volta nella suite di estrazione; isolato e nella successiva suite
+mirata è passato, causa non accertata. La procedura operativa GUI è stata
+corretta: il pulsante importazione è disponibile dopo il preflight.
+Un ulteriore gate ha rilevato `serde_json` disponibile solo nei test desktop e
+un'inizializzazione della fixture respinta da Clippy; corrette le proiezioni e
+la fixture, `cargo check` desktop, Clippy mirato e test mirato sono passati.
+La successiva esecuzione di `cargo xtask check` con Rust 1.99.1 è passata:
+457 test core, tre ignorati, 49 CLI e 75 desktop, oltre agli altri controlli
+previsti dal gate. Questo esito non chiude le revisioni Trace pendenti.
+
+Nella continuazione una revisione ha riprodotto con fixture sintetica una
+fuga nel Trace di valori segreti passati come `--api-key VALORE`: i token
+venivano redatti separatamente. La redazione CLI ora riconosce anche coppie
+opzione-valore e valori ripetuti negli errori; `cargo test --offline -p
+sanikey-cli` è passato con 53 test. Un segreto senza indicatore riconoscibile
+non è identificabile con certezza. Le span CLI includono anche interazione
+AIFA e decisioni sui percorsi USB; la suite usa pseudo-terminale e directory
+sintetici, non servizio AIFA o USB fisica. La misura e la revisione hanno
+inoltre individuato copie e proiezioni eseguite senza Trace in integrità,
+estrazione e desktop: le copie ora sono limitate al percorso Trace, con test
+mirati passati. Queste modifiche successive al gate richiedono un nuovo gate
+al termine del lotto.
+Il gate successivo ha superato formattazione, Clippy, test e smoke test ma si
+è fermato sul controllo di pubblicabilità per un percorso personale nella
+ricevuta di riconciliazione; il percorso è stato sostituito e il controllo
+specifico è passato prima della riesecuzione del gate.
+La riesecuzione di `cargo xtask check` è passata: 458 test core, tre ignorati,
+53 CLI, 75 desktop, build, Clippy, doctest e controlli documentali. Le prove
+di integrazione mirate e il gate non sostituiscono le revisioni Trace pendenti.
+Prossimo lavoro: verificare per flusso i confini e i casi non ancora provati,
+incluso il bootstrap del logger, e associare evidenze individuali solo dopo
+revisione. Il commit unico Trace non è stato ancora creato.
+
+Una nuova build sintetica Trace ha prodotto 1.073 coppie di ingressi/uscite
+senza errori di correlazione rilevati; il confronto SQLite sulla stessa sorgente
+è passato. La [misura](verification/2026-11-29-log-build-measure.md) precisa
+che si tratta di una sola fixture e non certifica la copertura delle chiamate.
+Una revisione privacy ha poi riprodotto una fuga di credenziali sintetiche nel
+testo e nei percorsi contenenti URL con userinfo; la redazione centrale è stata
+corretta e la riproduzione CLI→core non mostra più il marker sintetico. I test
+mirati includono URL con percent-encoding, slash escapati e percorsi Unix non
+UTF-8; [evidenza e limiti](verification/2026-11-29-log-url-userinfo.md).
+Sono stati strumentati apertura, transazione, schema, commit e le operazioni
+SQL parametrizzate di documenti, testo, FTS, metadata e DICOM, inclusi i
+binding rappresentabili. La [ricevuta SQLite](verification/2026-11-29-log-sqlite-boundary.md)
+descrive la prova batch e i limiti; `cargo test -p sanikey-core --lib
+database::tests -- --quiet` è passato con sei test. Il runtime interno SQLite
+non è osservato e gli errori di apertura/transazione/commit non sono stati
+forzati dalla fixture.
+La freshness delle osservazioni registra anche il percorso dei documenti
+sorgente, verificato con una fixture separata ai livelli Trace ed Eventi. Le
+operazioni CLI di estrazione e preflight, la cache e il ciclo della directory
+temporanea hanno span proprie: il batch `build::tests` è passato con 19 test,
+inclusi errori di operazione e cleanup. Non sono simulati errore dell'orologio,
+creazione della directory fallita o panic della callback.
+Le chiamate esterne per listing delle immagini disco e per validazione/listing
+7z e RAR sono osservate con argv, esiti e stream disponibili. I batch usano
+processi sintetici, verificano anche il fallback e preservano le redirezioni
+originali; non qualificano i programmi reali. Dettagli e omissioni nelle
+ricevute [immagini disco](verification/2026-11-29-log-disk-image-listing.md)
+e [7z/RAR](verification/2026-11-29-log-7z-rar-processes.md).
+Il gate `cargo xtask check` dopo queste modifiche è passato con Rust 1.99.1:
+464 test core, tre ignorati, 54 CLI, 75 desktop e controlli di build, Clippy,
+doctest e documentazione. La verifica resta circoscritta ai casi eseguiti.
+
+Un'ulteriore revisione ha riprodotto un valore segreto sintetico in una query
+URL con chiave percent-encoded; la classificazione centrale ora decodifica la
+chiave prima di redigere il valore. Il test mirato e la riproduzione CLI→core
+sono passati; la [ricevuta](verification/2026-11-29-log-url-userinfo.md)
+delimita i casi coperti. Il nuovo test aggregato CLI confronta build e log dei
+quattro livelli. La [riconciliazione successiva](../process/verification/2026-11-29-log-inventory-after-rsync.md)
+mantiene 196 revisioni storiche e riporta 4.073 voci, di cui 3.623
+`unreviewed`, incluse macro e closure. Nessuna copertura è stata trasferita ai
+nuovi hash. Il commit Trace e la verifica aggregata completa restano pendenti.
+Il successivo `cargo xtask check` è passato con Rust 1.99.1: 466 test core,
+tre ignorati, 55 CLI, 75 desktop e controlli di build, Clippy, doctest e
+documentazione. Il gate dimostra soltanto i casi effettivamente eseguiti.
+
+Una successiva prova sintetica ha riprodotto una fuga nelle proiezioni della
+mappa `findmnt` e nei risultati di ispezione: i valori restituiti al prodotto
+sono rimasti invariati, mentre il Trace ora redige i segreti riconoscibili.
+Il test iniziale ha riprodotto il difetto e la suite Linux volume è poi passata
+con 22 test; [dettagli e tentativi](verification/2026-11-29-log-findmnt-secrets.md).
+Sono state corrette anche due proiezioni DICOM per warning di copia e valori
+dei tag: 34 test DICOM e l'integrazione Trace media sono passati con fixture
+sintetiche, senza dati clinici né hardware. Questi cambiamenti successivi al
+gate richiedono un nuovo gate al confine del lotto.
+
+La classificazione delle colonne delle osservazioni è ora mantenuta durante
+trasformazione dei punti e propagazione degli errori fino a CLI e GUI. I dati
+ordinari restano registrabili; i segreti identificati sono esclusi anche da
+ID e warning derivati e dal testo diagnostico, senza cambiare quello mostrato.
+I test sintetici core, CLI e GUI coprono anche il cambio di stato e i livelli
+Eventi, Diagnostica e Trace: [dettagli e limiti](verification/2026-11-29-log-observation-classification.md).
+La suite CLI è passata con 56 test e quella desktop con 77; un primo `cargo
+check` non-test ha rilevato la dipendenza `serde_json` dichiarata solo per
+sviluppo, poi promossa a dipendenza ordinaria già presente nel lockfile e
+verificata con `cargo check --locked`. Un primo test mirato della revisione
+indipendente con `--exact` non qualificato ha selezionato zero casi; le tre
+prove sono state poi rieseguite con successo.
+L'audit Codira ha individuato 11 descrizioni Rust mancanti, aggiunte in un
+unico lotto; dopo la reindicizzazione l'audit non rileva problemi nei file
+analizzati. Restano 12 asset senza analyzer e un `ResourceWarning` SQLite
+durante l'indicizzazione, senza errori di analisi. Il primo gate successivo si
+è fermato su due segnalazioni Clippy in codice e test; entrambe corrette, il
+controllo Clippy del workspace è passato prima della riesecuzione del gate.
+La riesecuzione ha superato Clippy e i test, ma i doctest si sono fermati
+perché `ring` non era disponibile in formato rlib; il comando isolato
+`cargo test --doc -p sanikey-core --locked` è poi passato con due doctest.
+La causa del fallimento precedente non è accertata.
+La [riconciliazione aggiornata](../process/verification/2026-11-29-log-inventory-after-classified-errors.md)
+archivia altre 168 revisioni invalidate senza trasferirne la copertura: lo
+snapshot di quel momento conta 4.173 voci, di cui 281 `covered`, una `exception` e
+3.891 `unreviewed`, incluse closure e macro. I conteggi non rappresentano una
+percentuale; la verifica individuale e il commit Trace restano incompleti.
+Una successiva riesecuzione del gate ha superato doctest e build ma si è
+fermata sul percorso locale nella nuova ricevuta; sostituito con un percorso
+relativo alla home, `python3 scripts/check_publishable.py` è passato.
+Il successivo `cargo xtask check` è passato con Rust 1.99.1: 477 test core,
+tre ignorati, 56 CLI, 77 desktop, doctest, build e controlli documentali.
+Il gate non dimostra le voci Trace ancora non revisionate.
+Una prova successiva ha rilevato che il testo diagnostico di alcuni errori GUI
+era registrato come proiezione JSON anziché come frase visualizzata. La
+ricostruzione conserva ora anche i prefissi e sostituisce i segmenti segreti;
+la suite desktop è passata con 78 test, inclusa la verifica dei record
+effettivi e del livello Eventi. [Riproduzione e limiti](verification/2026-11-29-log-gui-status-text.md).
+Il test del writer dei report parametri esercita ora il ramo annidato con
+risultato presente e verifica il collegamento tra span; il test di
+integrazione mirato è passato con una fixture sintetica. La revisione statica
+di dodici possibili eccezioni del bootstrap è nella
+[ricevuta dedicata](../process/verification/2026-11-29-log-inventory-logger-bootstrap-review.md):
+non è stata ancora applicata al manifest. Le modifiche successive a GUI e CLI
+richiedono una nuova riconciliazione degli hash prima del commit Trace.
+Il tentativo di applicare le dodici eccezioni si è fermato al controllo
+preventivo perché la modifica alla prova dei report parametri ha reso obsoleta
+una sua evidenza esistente; nessun record è stato modificato. La riconciliazione
+resta da svolgere insieme alle altre revisioni invalidate al termine del lotto.
+La successiva correzione nel logger ha cambiato anche gli hash citati dalla
+proposta di bootstrap: gli ID vanno verificati di nuovo prima dell'integrazione.
+Il comando CLI `validate-usb` conserva ora la causa classificata degli errori
+in Trace insieme allo stdout effettivo, senza cambiare output o status per
+l'operatore. Tre manifest sintetici verificano cause distinte e isolamento di
+Eventi; la suite CLI è passata con 57 test. [Prova e limiti](verification/2026-11-29-log-validate-usb.md).
+Una proiezione GUI non ricostruibile è ora dichiarata come omissione tecnica
+distinta da un segreto, anche al cambio successivo del controllo; la prova
+mirata passa sui tre livelli. La ricevuta GUI descrive il limite residuo.
+La suite desktop successiva è passata con 79 test e i 38 test del modulo di
+logging sono passati. Una prova dei parametri ha evidenziato che la redazione
+può includere contesto non segreto: quando il valore redatto contiene spazi o
+una sequenza `\\n`, il log ora segnala `[context_may_be_omitted]`, senza
+presumere che il contesto sia effettivamente stato perso. La prova iniziale
+che richiedeva la conservazione del testo è fallita; la prova aggiornata
+verifica il limite e la protezione del segreto. Due test di integrazione
+coprono discovery, regole, decisioni e materializzazione con dati sintetici.
+Un test aggregato della configurazione verifica anche l'errore filesystem di
+importazione per sorgente mancante. L'accessor `accounts()` resta `const`.
+Clippy per core e desktop, con tutti i target e warning bloccanti, è passato;
+il gate completo e il nuovo audit Codira restano da eseguire al confine del
+lotto, dopo la riconciliazione delle prove.
+La prova AIFA aggregata include inoltre chiamate dirette al client con schema
+non supportato, senza rete, e controlla errore e redazione dell'URL in Trace e
+isolamento di Eventi; il test mirato è passato.
+Una prova successiva ha riprodotto una fuga di due marker segreti sintetici
+nelle proiezioni del controllo privacy runtime. Le assegnazioni riconoscibili
+in identificativo e messaggio sono ora redatte, senza cambiare l'errore
+restituito; nove test privacy sono passati. La [ricevuta](verification/2026-11-29-log-runtime-privacy.md)
+descrive anche il contesto che può essere omesso. L'errore è stato poi
+proiettato per segmenti, conservando il contesto ordinario tra i campi; il
+test CLI sintetico verifica l'output originale e l'assenza del segreto in
+Trace. Un tentativo precedente non è compilato durante una modifica
+concorrente ai container; corretto il bound dell'helper, il test è passato.
+Nel conteggio pagine PDF il
+Trace conserva ora l'errore di caricamento `lopdf` redatto, mentre l'API resta
+`Option<usize>`: dieci test PDF sono passati, con byte del PDF esplicitamente
+omessi. La prova dei segni vitali controlla inoltre i collegamenti tra le span
+effettivamente esercitate; sette test sono passati.
+Le proiezioni degli errori di configurazione includono ora codice e messaggio
+classificato. Una fixture diretta con `OperationError::new_secret` ha mostrato
+la perdita della classificazione nel proiettore; corretta la propagazione, sono
+passati 20 test Trace della configurazione e il test aggregato di caricamento.
+La fixture diretta verifica il contratto del proiettore, non dimostra che il
+caso sintetico sia raggiungibile nel flusso di produzione corrente.
+I flussi ZIP e 7z osservano ora il confine di copia dello stream: registrano
+il numero di byte a successo e l'errore redatto, dichiarando omesso il payload
+binario e il conteggio parziale non disponibile in caso di errore. La suite
+container è passata con 22 test; una prima esecuzione ha rilevato una vecchia
+aspettativa sul motivo dell'omissione, aggiornata a `unsupported_type`.
+La suite metadata è passata con 21 test dopo la correzione concorrente del
+bound `Read` nell'helper dei container.
+La successiva suite core completa è passata con 482 test e tre ignorati;
+la suite CLI con 58 test. Clippy per core e CLI con tutti i target è passato.
+Questi controlli non sostituiscono `cargo xtask check` al termine del lotto.
+Una revisione successiva ha corretto in gruppo i proiettori tipizzati che
+perdevano la classificazione di `OperationError`; prove dirette con segreti
+sintetici e i relativi limiti sono nella [ricevuta](verification/2026-11-29-log-error-projections.md).
+Le macro generiche con risultati `Debug` restano da revisionare separatamente.
+Un tentativo della suite core ha segnalato due aspettative Trace da aggiornare
+e un errore di pulizia di una directory temporanea: il test di pulizia è poi
+passato isolato, senza causa accertata. Dopo l'aggiornamento delle aspettative,
+la suite core è passata con 492 test e tre ignorati usando `TMPDIR` di progetto.
+Clippy inizialmente ha segnalato un `unwrap_err` superfluo in un test USB;
+corretto, il controllo del core è passato.
+I risultati `OperationError` nelle macro di build, configurazione, inventario,
+regole parametri e immagine USB preservano ora la proiezione classificata,
+inclusi segmenti segreti annidati. Alcuni tentativi intermedi di compilazione
+si sono sovrapposti alle modifiche concorrenti; integrate le varianti mancanti
+e aggiornate le aspettative dei test, `cargo test -p sanikey-core --tests`
+è passato con 497 test unitari, tre ignorati e tutte le integrazioni core.
+Clippy core con tutti i target è passato. Le altre macro e le voci non
+verificate richiedono ancora revisione individuale.
+Le proiezioni di configurazione e risultati build e USB riportavano alcuni
+identificativi JSON senza redazione. Fixture sintetiche hanno riprodotto la
+fuga; le proiezioni ora redigono le assegnazioni riconoscibili, lasciando
+inalterati i dati operativi. Il test USB copre anche il percorso pubblico di
+assemblaggio prima della validazione; quello build controlla le proiezioni di
+persona, risultato e documento. La copia USB e la pipeline TXT sono state
+corrette e verificate separatamente con fixture per identificativi e campi
+testuali ordinari e contenenti assegnazioni segrete; gli output operativi non
+sono stati modificati. Il successivo `cargo test -p sanikey-core --tests` è
+passato con 501 test unitari, tre ignorati e tutte le integrazioni core;
+Clippy core con tutti i target è passato. Non sostituiscono il gate del lotto.
+Le ricevute di revisione individuale per [volume Linux](../process/verification/2026-11-29-linux-volume-individual-review.md),
+[operazioni](../process/verification/2026-11-29-operation-individual-review.md)
+e [GUI sintetica](../process/verification/2026-11-29-desktop-individual-review.md)
+distinguono le prove collegate alle funzioni dalle revisioni ancora pendenti;
+non hanno modificato il manifest né qualificato hardware o GUI nativa.
+La [riconciliazione successiva](../process/verification/2026-11-29-inventory-after-secret-fixes.md)
+ha archiviato 266 record invalidati dagli hash e mantenuto 16 review valide;
+lo snapshot conta 4.199 voci `unreviewed`, incluse macro e closure. Non è una
+percentuale di copertura. Nel confronto con gli ID generati, la ricevuta del
+volume aveva stimato erroneamente tre ordinali: sono stati corretti prima di
+eventuali associazioni al manifest, senza trasferire automaticamente review.
+Successivamente le 13 funzioni del volume Linux sono state associate
+individualmente alle sole prove sintetiche descritte nella ricevuta; gli ID
+sono stati confrontati con il generatore e macro e closure non sono state
+promosse. Non qualifica una USB fisica né gli interni delle dipendenze.
+Una successiva verifica individuale ha collegato 47 voci [AIFA](../process/verification/2026-11-29-aifa-individual-review.md),
+12 [frontend](../process/verification/2026-11-29-frontend-individual-review.md)
+e due del ciclo operazioni alle rispettive prove e ai loro hash; l'inventario
+corrente riporta 90 `covered` e 4.125 `unreviewed`. Tra queste ultime vi sono
+1.311 closure e 1.552 invocazioni macro, oltre a funzioni, metodi e casi
+speciali; includono piattaforme diverse da Linux e non sono una percentuale di
+copertura. I casi esterni e le prove operative restano distinti.
+La [revisione del bootstrap](../process/verification/2026-11-29-logger-bootstrap-current-ids.md)
+ha inoltre registrato 15 eccezioni individuali per ricorsione del tracer,
+chiusura o vincoli `const`, con ID e criteri di riapertura verificati. Dopo
+questa associazione lo snapshot contiene 90 `covered`, 15 `exception` e
+4.110 `unreviewed`; i conteggi restano sintattici e non sono percentuali.
+Un successivo esame delle ricevute [build](../process/verification/2026-11-29-build-individual-review.md)
+e [DICOM](../process/verification/2026-11-29-dicom-individual-review.md) ha
+associato 36 voci con prove individuali complete; i casi con asserzioni solo
+parziali restano pendenti. Lo snapshot risultante contiene 126 `covered`, 15
+`exception` e 4.074 `unreviewed`, incluse macro, closure e altre piattaforme.
+Una successiva fixture ha riprodotto la fuga di un'assegnazione segreta nel
+`document_id` della proiezione dell'inventario; la redazione è stata corretta
+e il test mirato è passato. Anche le proiezioni degli identificativi build e
+immagine USB sono state corrette e provate. Inizialmente era stata segnalata
+per errore l'invalidazione delle sei review build; il successivo confronto ha
+confermato che gli hash del sorgente e del test coincidono con la ricevuta e
+che le review restano valide. Nessun trasferimento di copertura è stato fatto.
+Nel percorso Tesseract i reader ora ricevono collegamenti Trace espliciti,
+con parent e rilascio verificati da processo sintetico; sono state aggiunte
+span per binding PDFium e pipe. Il confine Office dichiara l'omissione degli
+stream rediretti a `null`. Sono passati 11 test PDF e 10 Office, con un test
+Office ignorato: [prove e limiti](verification/2026-11-29-log-pdf-workers.md).
+Il successivo `cargo test -p sanikey-core --tests` è passato con 503 test
+unitari, tre ignorati e tutte le integrazioni core; Clippy core con tutti i
+target è passato. Non sostituiscono il gate completo del lotto.
+La [successiva verifica dell'inventario](../process/verification/2026-11-29-inventory-after-pdf-workers.md)
+è passata: nessun record attivo risultava obsoleto e l'archivio è rimasto
+invariato. Lo snapshot registra 4.241 voci, di cui 126 `covered`, 15
+`exception` e 4.100 `unreviewed`; non rappresentano una percentuale.
+
+Una build sintetica ai quattro livelli ha mantenuto database byte-identici e
+non ha registrato due marker segreti controllati anche negli array JSON di
+byte; il test CLI ripetibile copre questa fixture, non tutti i dati. Una
+successiva revisione ha riprodotto la fuga di un valore con chiave di query
+URL percent-encoded: la redazione centrale ora la classifica dopo decodifica
+mirata e la riproduzione CLI→core non mostra più il marker. La
+[ricevuta](verification/2026-11-29-log-url-userinfo.md) descrive i limiti.
+Il confine rsync registra argv ed esito del processo, inclusi cancellazione e
+codici/segnali; un batch con eseguibile sintetico verifica successo, errore,
+annullamento e isolamento di Eventi. La [ricevuta](verification/2026-11-29-log-rsync-boundary.md)
+non qualifica rsync reale o USB fisica.
+
 ## Quarto lotto funzionale Linux — 2026-11-29
+
+Commit funzionale: `7aae6e2`.
 
 `scan-documents --verbose` visualizza la data nel formato italiano e il
 percorso relativo alla radice dei documenti, come nel sorgente Python fissato;

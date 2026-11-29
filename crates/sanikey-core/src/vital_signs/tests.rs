@@ -120,6 +120,21 @@ fn assert_vital_spans(
     call_ids
 }
 
+fn assert_child_span_count(records: &[Value], function: &str, parent_call_id: u64, count: usize) {
+    let children = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["parent_call_id"] == parent_call_id
+        })
+        .count();
+    assert_eq!(
+        children, count,
+        "span figlie di {function}#{parent_call_id}"
+    );
+}
+
 #[test]
 fn extracts_only_explicit_weight_and_pressure_forms_with_source_provenance() {
     let extracted = ExtractedText {
@@ -574,7 +589,7 @@ fn trace_spans_match_vital_sign_arguments_results_ids_durations_and_redactions()
     ]);
     let rejection_result = expected_debug(&result.rejections[0], secret);
 
-    assert_vital_spans(
+    let extraction_calls = assert_vital_spans(
         &records,
         "vital_signs::extract_vital_signs",
         vec![(
@@ -586,6 +601,36 @@ fn trace_spans_match_vital_sign_arguments_results_ids_durations_and_redactions()
             expected_debug(&result, secret),
         )],
     );
+    let extraction_call_id = extraction_calls[0];
+    assert_child_span_count(&records, "vital_signs::weight_regex", extraction_call_id, 1);
+    assert_child_span_count(
+        &records,
+        "vital_signs::pressure_regex",
+        extraction_call_id,
+        1,
+    );
+    assert_child_span_count(&records, "vital_signs::sha256", extraction_call_id, 1);
+    assert_child_span_count(&records, "vital_signs::build_point", extraction_call_id, 2);
+    assert_child_span_count(&records, "vital_signs::rejection", extraction_call_id, 1);
+    assert_child_span_count(
+        &records,
+        "vital_signs::canonical_series",
+        extraction_call_id,
+        1,
+    );
+    let point_call_ids = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "vital_signs::build_point"
+                && record["parent_call_id"] == extraction_call_id
+        })
+        .map(|record| record["call_id"].as_u64().expect("call_id punto"))
+        .collect::<Vec<_>>();
+    assert_eq!(point_call_ids.len(), 2, "punti figli dell'estrazione");
+    for point_call_id in point_call_ids {
+        assert_child_span_count(&records, "vital_signs::page_number", point_call_id, 1);
+    }
     assert_vital_spans(
         &records,
         "vital_signs::merge_vital_signs",

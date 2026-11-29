@@ -6,8 +6,8 @@ mod tests;
 use crate::config::{IngestionConfig, PersonConfig};
 use crate::inventory::{is_ingestion_excluded, staged_document_record};
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceOmission, TraceValue, trace_current,
-    trace_sensitive_text,
+    Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
+    trace_current, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
 use crate::operation::{ErrorCode, OperationError};
@@ -53,7 +53,7 @@ impl<T: std::fmt::Debug> ContainerTraceOutput for Result<T, OperationError> {
             Err(error) => TraceValue::Data(json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
         }
     }
@@ -154,7 +154,7 @@ impl ContainerTraceOutput for OperationError {
         TraceValue::record(&[
             TraceField::new("state", TraceValue::data("error")),
             TraceField::new("code", TraceValue::data(self.code().as_str())),
-            TraceField::new("message", trace_sensitive_text(self.message())),
+            TraceField::new("message", self.trace_message_projection()),
         ])
     }
 }
@@ -571,7 +571,7 @@ fn extract_zip(source: &Path, target: &Path) -> Result<(), String> {
             TraceField::new("target", TraceValue::path(target)),
             TraceField::new(
                 "member_contents",
-                TraceValue::Omitted(TraceOmission::ExternalComponent)
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
             ),
         ],
         extract_zip_impl(source, target)
@@ -586,7 +586,7 @@ fn extract_zip_impl(source: &Path, target: &Path) -> Result<(), String> {
             TraceField::new("target", TraceValue::path(target)),
             TraceField::new(
                 "member_contents",
-                TraceValue::Omitted(TraceOmission::ExternalComponent)
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
             )
         ],
         {
@@ -616,7 +616,7 @@ fn extract_7z(source: &Path, target: &Path) -> Result<(), String> {
             TraceField::new("target", TraceValue::path(target)),
             TraceField::new(
                 "member_contents",
-                TraceValue::Omitted(TraceOmission::ExternalComponent)
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
             ),
             TraceField::new(
                 "archive_password",
@@ -635,7 +635,7 @@ fn extract_7z_impl(source: &Path, target: &Path) -> Result<(), String> {
             TraceField::new("target", TraceValue::path(target)),
             TraceField::new(
                 "member_contents",
-                TraceValue::Omitted(TraceOmission::ExternalComponent)
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
             ),
             TraceField::new(
                 "archive_password",
@@ -655,7 +655,7 @@ fn extract_7z_impl(source: &Path, target: &Path) -> Result<(), String> {
                         return Err(sevenz_error("percorso membro 7z non confinato"));
                     }
                     let mut output = create_member(&safe_path).map_err(sevenz_error)?;
-                    io::copy(reader, &mut output)
+                    copy_member_stream(reader, &mut output)
                         .map_err(|cause| sevenz_rust2::Error::Io(cause, "read member".into()))?;
                     output
                         .flush()
@@ -666,24 +666,34 @@ fn extract_7z_impl(source: &Path, target: &Path) -> Result<(), String> {
             let Err(rust_error) = result else {
                 return Ok(());
             };
+            let rust_error = rust_error.to_string();
             clear_directory_contents(target).map_err(|cause| cause.to_string())?;
             let seven_zip = find_program("7zz")
                 .or_else(|| find_program("7z"))
                 .ok_or_else(|| format!("estrazione 7z Rust non riuscita: {rust_error}"))?;
-            let listing = Command::new(&seven_zip)
-                .args(["l", "-slt", "-p-"])
-                .arg(source)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|cause| cause.to_string())?;
-            if !listing.status.success() {
-                return Err(format!("estrazione 7z Rust non riuscita: {rust_error}"));
-            }
-            let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
-            extract_listed_members(&seven_zip, source, target, &names, true, None)
+            extract_7z_external_fallback(source, target, &seven_zip, &rust_error)
         }
     )
+}
+
+fn extract_7z_external_fallback(
+    source: &Path,
+    target: &Path,
+    seven_zip: &Path,
+    rust_error: &str,
+) -> Result<(), String> {
+    let listing = run_archive_process_output(
+        "7z_rust_fallback_listing",
+        seven_zip,
+        &["l", "-slt", "-p-"],
+        source,
+    )
+    .map_err(|cause| cause.to_string())?;
+    if !listing.status.success() {
+        return Err(format!("estrazione 7z Rust non riuscita: {rust_error}"));
+    }
+    let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
+    extract_listed_members(seven_zip, source, target, &names, true, None)
 }
 
 fn extract_tar_xz(source: &Path, target: &Path) -> Result<(), String> {
@@ -784,46 +794,40 @@ fn extract_rar_impl(source: &Path, target: &Path) -> Result<(), String> {
         {
             let unrar =
                 find_program("unrar").ok_or_else(|| "comando unrar non installato".to_owned())?;
-            let validation = Command::new(&unrar)
-                .args(["t", "-p-"])
-                .arg(source)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|cause| cause.to_string())?;
-            if !validation.success() {
-                return Err("verifica del contenitore RAR non riuscita".to_owned());
-            }
-            let listing = Command::new(&unrar)
-                .args(["lb", "-p-"])
-                .arg(source)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|cause| cause.to_string())?;
-            if !listing.status.success() {
-                return Err("elenco RAR non riuscito".to_owned());
-            }
-            let names = String::from_utf8_lossy(&listing.stdout);
-            for name in names
-                .lines()
-                .filter(|name| !name.is_empty() && !name.ends_with('/') && !name.ends_with('\\'))
-            {
-                let normalized = name.trim_end_matches(['\r', '/']);
-                let relative = safe_member_path(target, normalized)?;
-                let output = create_member(&relative)?;
-                extract_process_to_file(
-                    Command::new(&unrar)
-                        .args(["p", "-inul", "-idq", "-p-"])
-                        .arg(source)
-                        .arg(name),
-                    output,
-                    None,
-                )?;
-            }
-            Ok(())
+            extract_rar_with_program(source, target, &unrar)
         }
     )
+}
+
+fn extract_rar_with_program(source: &Path, target: &Path, unrar: &Path) -> Result<(), String> {
+    let validation = run_archive_process_status("rar_validation", unrar, &["t", "-p-"], source)
+        .map_err(|cause| cause.to_string())?;
+    if !validation.success() {
+        return Err("verifica del contenitore RAR non riuscita".to_owned());
+    }
+    let listing = run_archive_process_output("rar_listing", unrar, &["lb", "-p-"], source)
+        .map_err(|cause| cause.to_string())?;
+    if !listing.status.success() {
+        return Err("elenco RAR non riuscito".to_owned());
+    }
+    let names = String::from_utf8_lossy(&listing.stdout);
+    for name in names
+        .lines()
+        .filter(|name| !name.is_empty() && !name.ends_with('/') && !name.ends_with('\\'))
+    {
+        let normalized = name.trim_end_matches(['\r', '/']);
+        let relative = safe_member_path(target, normalized)?;
+        let output = create_member(&relative)?;
+        extract_process_to_file(
+            Command::new(unrar)
+                .args(["p", "-inul", "-idq", "-p-"])
+                .arg(source)
+                .arg(name),
+            output,
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 fn extract_disk_image(source: &Path, target: &Path) -> Result<(), String> {
@@ -862,59 +866,270 @@ fn extract_disk_image_impl(source: &Path, target: &Path) -> Result<(), String> {
         ],
         {
             let seven_zip = find_program("7zz").or_else(|| find_program("7z"));
-            if let Some(seven_zip) = seven_zip {
-                let listing = Command::new(&seven_zip)
-                    .args(["l", "-slt", "-p-"])
-                    .arg(source)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .output()
-                    .map_err(|cause| cause.to_string())?;
-                if listing.status.success() {
-                    let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
-                    if extract_listed_members(
-                        &seven_zip,
-                        source,
-                        target,
-                        &names,
-                        true,
-                        Some(Duration::from_secs(300)),
-                    )
-                    .is_ok()
-                    {
-                        return Ok(());
-                    }
-                    clear_directory_contents(target).map_err(|cause| cause.to_string())?;
-                }
-            }
+            extract_disk_image_with_programs(source, target, seven_zip, || find_program("bsdtar"))
+        }
+    )
+}
 
-            let bsdtar = find_program("bsdtar").ok_or_else(|| {
-                "comandi 7z e bsdtar non disponibili o immagine non leggibile".to_owned()
-            })?;
-            let listing = Command::new(&bsdtar)
-                .args(["-tf"])
-                .arg(source)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output()
+fn extract_disk_image_with_programs(
+    source: &Path,
+    target: &Path,
+    seven_zip: Option<PathBuf>,
+    find_bsdtar: impl FnOnce() -> Option<PathBuf>,
+) -> Result<(), String> {
+    if let Some(seven_zip) = seven_zip {
+        let listing =
+            run_disk_image_listing("7z_primary", &seven_zip, &["l", "-slt", "-p-"], source)
                 .map_err(|cause| cause.to_string())?;
-            if !listing.status.success() {
-                return Err("elenco dell'immagine con bsdtar non riuscito".to_owned());
-            }
-            let names: Vec<_> = String::from_utf8_lossy(&listing.stdout)
-                .lines()
-                .map(str::to_owned)
-                .collect();
-            extract_listed_members(
-                &bsdtar,
+        if listing.status.success() {
+            let names = parse_7z_listing(&String::from_utf8_lossy(&listing.stdout));
+            if extract_listed_members(
+                &seven_zip,
                 source,
                 target,
                 &names,
-                false,
+                true,
                 Some(Duration::from_secs(300)),
             )
+            .is_ok()
+            {
+                return Ok(());
+            }
+            clear_directory_contents(target).map_err(|cause| cause.to_string())?;
         }
+    }
+
+    let bsdtar = find_bsdtar()
+        .ok_or_else(|| "comandi 7z e bsdtar non disponibili o immagine non leggibile".to_owned())?;
+    let listing = run_disk_image_listing("bsdtar_fallback", &bsdtar, &["-tf"], source)
+        .map_err(|cause| cause.to_string())?;
+    if !listing.status.success() {
+        return Err("elenco dell'immagine con bsdtar non riuscito".to_owned());
+    }
+    let names: Vec<_> = String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    extract_listed_members(
+        &bsdtar,
+        source,
+        target,
+        &names,
+        false,
+        Some(Duration::from_secs(300)),
     )
+}
+
+fn run_disk_image_listing(
+    strategy: &'static str,
+    program: &Path,
+    arguments: &[&str],
+    source: &Path,
+) -> std::io::Result<std::process::Output> {
+    let trace = trace_current(LogComponent::Core, "containers::disk_image_listing", || {
+        let mut argv = arguments
+            .iter()
+            .map(|argument| json!(argument))
+            .collect::<Vec<_>>();
+        argv.push(TraceValue::path(source).to_json());
+        vec![
+            TraceField::new("strategy", TraceValue::data(strategy)),
+            TraceField::new("fallback", TraceValue::data(strategy == "bsdtar_fallback")),
+            TraceField::new("program", TraceValue::path(program)),
+            TraceField::new("argv", TraceValue::Data(Value::Array(argv))),
+            TraceField::new(
+                "external_internal_execution",
+                TraceValue::Omitted(TraceOmission::ExternalComponent),
+            ),
+        ]
+    });
+    let output = Command::new(program).args(arguments).arg(source).output();
+    if let Some(trace) = trace {
+        let result = match &output {
+            Ok(output) => {
+                #[cfg(unix)]
+                let signal = {
+                    use std::os::unix::process::ExitStatusExt;
+                    output.status.signal()
+                };
+                #[cfg(not(unix))]
+                let signal: Option<i32> = None;
+                TraceValue::Data(json!({
+                    "outcome": "process_exited",
+                    "success": output.status.success(),
+                    "code": output.status.code(),
+                    "signal": signal,
+                    "stdout": trace_process_output(&output.stdout).to_json(),
+                    "stderr": trace_process_output(&output.stderr).to_json(),
+                    "external_internal_execution": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                }))
+            }
+            Err(error) => TraceValue::Data(json!({
+                "outcome": "spawn_failed",
+                "error_kind": format!("{:?}", error.kind()),
+                "error": trace_sensitive_text(&error.to_string()).to_json(),
+                "external_internal_execution": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+            })),
+        };
+        let _ = trace.finish(result);
+    }
+    output
+}
+
+fn trace_process_output(bytes: &[u8]) -> TraceValue {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return trace_sensitive_text(text);
+    }
+    let lossy = String::from_utf8_lossy(bytes);
+    let redacted = redact_secret_assignments(&lossy);
+    if redacted == lossy {
+        TraceValue::Data(json!({ "encoding": "bytes", "value": bytes }))
+    } else {
+        TraceValue::record(&[
+            TraceField::new("redacted_text", trace_sensitive_text(&redacted)),
+            TraceField::new("byte_length", TraceValue::data(bytes.len() as u64)),
+            TraceField::new(
+                "raw_bytes",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ])
+    }
+}
+
+fn run_archive_process_output(
+    strategy: &'static str,
+    program: &Path,
+    arguments: &[&str],
+    source: &Path,
+) -> std::io::Result<std::process::Output> {
+    let trace = trace_current(
+        LogComponent::Core,
+        "containers::archive_process_output",
+        || {
+            let mut argv = arguments
+                .iter()
+                .map(|argument| json!(argument))
+                .collect::<Vec<_>>();
+            argv.push(TraceValue::path(source).to_json());
+            vec![
+                TraceField::new("strategy", TraceValue::data(strategy)),
+                TraceField::new("program", TraceValue::path(program)),
+                TraceField::new("argv", TraceValue::Data(Value::Array(argv))),
+                TraceField::new("stdout_capture", TraceValue::data(true)),
+                TraceField::new("stderr_capture", TraceValue::data(false)),
+                TraceField::new(
+                    "external_internal_execution",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
+    let output = Command::new(program)
+        .args(arguments)
+        .arg(source)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output();
+    if let Some(trace) = trace {
+        let result = match &output {
+            Ok(output) => {
+                #[cfg(unix)]
+                let signal = {
+                    use std::os::unix::process::ExitStatusExt;
+                    output.status.signal()
+                };
+                #[cfg(not(unix))]
+                let signal: Option<i32> = None;
+                TraceValue::Data(json!({
+                    "outcome": "process_exited",
+                    "success": output.status.success(),
+                    "code": output.status.code(),
+                    "signal": signal,
+                    "stdout": trace_process_output(&output.stdout).to_json(),
+                    "stderr": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    "external_internal_execution": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                }))
+            }
+            Err(error) => TraceValue::Data(json!({
+                "outcome": "spawn_failed",
+                "error_kind": format!("{:?}", error.kind()),
+                "error": trace_sensitive_text(&error.to_string()).to_json(),
+                "stdout": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                "stderr": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                "external_internal_execution": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+            })),
+        };
+        let _ = trace.finish(result);
+    }
+    output
+}
+
+fn run_archive_process_status(
+    strategy: &'static str,
+    program: &Path,
+    arguments: &[&str],
+    source: &Path,
+) -> std::io::Result<ExitStatus> {
+    let trace = trace_current(
+        LogComponent::Core,
+        "containers::archive_process_status",
+        || {
+            let mut argv = arguments
+                .iter()
+                .map(|argument| json!(argument))
+                .collect::<Vec<_>>();
+            argv.push(TraceValue::path(source).to_json());
+            vec![
+                TraceField::new("strategy", TraceValue::data(strategy)),
+                TraceField::new("program", TraceValue::path(program)),
+                TraceField::new("argv", TraceValue::Data(Value::Array(argv))),
+                TraceField::new("stdout_capture", TraceValue::data(false)),
+                TraceField::new("stderr_capture", TraceValue::data(false)),
+                TraceField::new(
+                    "external_internal_execution",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
+    let status = Command::new(program)
+        .args(arguments)
+        .arg(source)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if let Some(trace) = trace {
+        let result = match &status {
+            Ok(status) => {
+                #[cfg(unix)]
+                let signal = {
+                    use std::os::unix::process::ExitStatusExt;
+                    status.signal()
+                };
+                #[cfg(not(unix))]
+                let signal: Option<i32> = None;
+                TraceValue::Data(json!({
+                    "outcome": "process_exited",
+                    "success": status.success(),
+                    "code": status.code(),
+                    "signal": signal,
+                    "stdout": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    "stderr": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    "external_internal_execution": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                }))
+            }
+            Err(error) => TraceValue::Data(json!({
+                "outcome": "spawn_failed",
+                "error_kind": format!("{:?}", error.kind()),
+                "error": trace_sensitive_text(&error.to_string()).to_json(),
+                "stdout": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                "stderr": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                "external_internal_execution": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+            })),
+        };
+        let _ = trace.finish(result);
+    }
+    status
 }
 
 fn extract_listed_members(
@@ -1317,15 +1532,56 @@ fn write_member(input: &mut impl Read, path: &Path) -> Result<(), String> {
             TraceField::new("path", TraceValue::path(path)),
             TraceField::new(
                 "member_contents",
-                TraceValue::Omitted(TraceOmission::ExternalComponent)
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
             )
         ],
         {
             let mut output = create_member(path)?;
-            io::copy(input, &mut output).map_err(|cause| cause.to_string())?;
+            copy_member_stream(input, &mut output).map_err(|cause| cause.to_string())?;
             Ok(())
         }
     )
+}
+
+fn copy_member_stream<R: Read + ?Sized, W: Write + ?Sized>(
+    input: &mut R,
+    output: &mut W,
+) -> io::Result<u64> {
+    let trace = trace_current(LogComponent::Core, "containers::copy_member_stream", || {
+        vec![
+            TraceField::new(
+                "input_bytes",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+            TraceField::new(
+                "output_bytes",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+            TraceField::new(
+                "member_payload",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ]
+    });
+    let result = io::copy(input, output);
+    if let Some(trace) = trace {
+        let value = match &result {
+            Ok(bytes_copied) => TraceValue::Data(json!({
+                "state": "succeeded",
+                "bytes_copied": bytes_copied,
+                "member_payload": TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+            })),
+            Err(error) => TraceValue::Data(json!({
+                "state": "error",
+                "error_kind": format!("{:?}", error.kind()),
+                "message": trace_sensitive_text(&error.to_string()).to_json(),
+                "bytes_copied": TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+                "member_payload": TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+            })),
+        };
+        let _ = trace.finish(value);
+    }
+    result
 }
 
 fn create_member(path: &Path) -> Result<File, String> {

@@ -2653,6 +2653,68 @@ fn copy_file_missing_source_traces_warning_and_failure_result() {
 }
 
 #[test]
+fn copy_file_trace_redacts_secret_path_in_failure_warning() {
+    let temp = TempDir::new();
+    let secret = "synthetic-dicom-copy-secret";
+    let source = temp.path().join(format!("api_key={secret}.dcm"));
+    let target = temp.path().join("media").join("image.dcm");
+    let mut warnings = Vec::new();
+
+    let (copied, log, records) =
+        traced(&temp, || super::copy_file(&source, &target, &mut warnings));
+
+    assert!(!copied);
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0].contains(secret),
+        "warning applicativo invariato"
+    );
+    assert!(!log.contains(secret));
+    assert!(log.contains("[secret_omitted]"));
+
+    let (entry, exit) = function_span(&records, "dicom::copy_file");
+    let call_id = entry["call_id"].as_u64().expect("call_id copy_file");
+    assert_eq!(
+        entry["arguments"][0]["content"],
+        TraceValue::Secret.to_json()
+    );
+    assert_eq!(exit["call_id"].as_u64(), Some(call_id));
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["warnings_added"][0],
+        crate::logging::redact_secret_assignments(&warnings[0])
+    );
+}
+
+#[test]
+fn read_dicom_metadata_trace_redacts_secret_dataset_text() {
+    let temp = TempDir::new();
+    let secret = "synthetic-dicom-tag-secret";
+    let path = temp.path().join("metadata.dcm");
+    dicom_file(
+        &path,
+        Some("1.2.3"),
+        Some("20260102"),
+        Some(&format!("api_key={secret}")),
+    );
+
+    let (metadata, log, records) = traced(&temp, || super::read_dicom_metadata(&path));
+
+    assert_eq!(
+        metadata
+            .as_ref()
+            .and_then(|value| value.study_description.clone()),
+        Some(format!("api_key={secret}"))
+    );
+    assert!(!log.contains(secret));
+    assert!(log.contains("[secret_omitted]"));
+    let (_, exit) = function_span(&records, "dicom::read_dicom_metadata");
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["metadata"]["study_description"],
+        "api_key=[secret_omitted]"
+    );
+}
+
+#[test]
 fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
     use crate::logging::{Component, Level, Session};
 

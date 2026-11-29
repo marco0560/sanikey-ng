@@ -13,6 +13,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
 
+#[test]
+fn export_error_projection_preserves_classified_secrets() {
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-EXPORT-SECRET";
+    let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+    let projection = super::trace_error(&error).to_json().to_string();
+    assert!(!projection.contains(secret));
+    assert!(projection.contains("secret_omitted"));
+}
+
 struct TestDirectory(PathBuf);
 
 /// Gestisce la directory temporanea per gli export sintetici.

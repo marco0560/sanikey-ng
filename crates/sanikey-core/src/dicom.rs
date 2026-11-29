@@ -568,7 +568,7 @@ pub fn prepare_dicom_media(
             Err(error) => TraceValue::Data(json!({
                 "state": "failed",
                 "code": error.code().as_str(),
-                "message": trace_sensitive_text(error.message()).to_json(),
+                "message": error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1068,7 +1068,7 @@ pub fn generate_dicom_previews(
             Err(error) => TraceValue::Data(json!({
                 "state": "failed",
                 "code": error.code().as_str(),
-                "message": trace_sensitive_text(error.message()).to_json(),
+                "message": error.trace_message_projection().to_json(),
             })),
         }
     )
@@ -1147,7 +1147,7 @@ fn read_dicom_metadata(path: &Path) -> Option<DicomMetadata> {
                 study_description: element_text(&object, STUDY_DESCRIPTION),
             })
         },
-        |result: &Option<DicomMetadata>| TraceValue::Data(json!({
+        |result: &Option<DicomMetadata>| trace_json_value(&json!({
             "metadata": result.as_ref().map(|metadata| json!({
                 "study_instance_uid": metadata.study_instance_uid,
                 "study_date": metadata.study_date,
@@ -1708,7 +1708,7 @@ fn copy_file(source: &Path, target: &Path, warnings: &mut Vec<String>) -> bool {
                 }
             }
         },
-        |result: &bool| TraceValue::Data(json!({
+        |result: &bool| trace_json_value(&json!({
             "copied": result,
             "bytes_copied": copied_bytes,
             "warnings_added": &warnings[warnings_before..],
@@ -1758,7 +1758,7 @@ fn reset_directory(path: &Path) -> Result<(), OperationError> {
                 .unwrap_or_else(|error| json!({
                     "state":"error",
                     "code":error.code().as_str(),
-                    "message":trace_sensitive_text(error.message()).to_json(),
+                    "message":error.trace_message_projection().to_json(),
                 }))
         ))
     )
@@ -1781,7 +1781,7 @@ fn filesystem_error(message: &str, path: &Path, cause: std::io::Error) -> Operat
             ErrorCode::Configuration,
             format!("{message}: {}: {cause}", path.display()),
         ),
-        |result: &OperationError| trace_sensitive_text(result.message())
+        |result: &OperationError| result.trace_message_projection()
     )
 }
 
@@ -1818,7 +1818,7 @@ fn write_json_manifest(path: &Path, value: serde_json::Value) -> Result<(), Oper
             "result": result.as_ref().map(|_| json!("ok")).unwrap_or_else(|error| json!({
                 "state":"error",
                 "code":error.code().as_str(),
-                "message":trace_sensitive_text(error.message()).to_json(),
+                "message":error.trace_message_projection().to_json(),
             })),
             "serialized_length": serialized_length,
         }))

@@ -69,60 +69,79 @@ pub(crate) fn observation_import_layouts_match(
     source_references: &[String],
 ) -> Result<bool, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
-    let observations_dir = metadata_dir.join("observations");
-    let imported_dir = observations_dir.join("imported");
-    let python_series = load_items(
-        &observations_dir.join("series.toml"),
-        "series",
-        parse::parse_observation_series,
-    )?;
-    let python_points = load_observation_points(&observations_dir)?;
-    let rust_series = load_items(
-        &imported_dir.join("series.toml"),
-        "series",
-        parse::parse_observation_series,
-    )?;
-    let rust_points = load_items(
-        &imported_dir.join("points.toml"),
-        "point",
-        parse::parse_observation_point,
-    )?;
+    trace_metadata_call(
+        "metadata::observation_import_layouts_match",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "expected_series",
+                    crate::logging::trace_sensitive_text(&format!("{expected_series:#?}")),
+                ),
+                TraceField::new(
+                    "source_references",
+                    crate::logging::trace_sensitive_text(&format!("{source_references:#?}")),
+                ),
+            ]
+        },
+        || {
+            let observations_dir = metadata_dir.join("observations");
+            let imported_dir = observations_dir.join("imported");
+            let python_series = load_items(
+                &observations_dir.join("series.toml"),
+                "series",
+                parse::parse_observation_series,
+            )?;
+            let python_points = load_observation_points(&observations_dir)?;
+            let rust_series = load_items(
+                &imported_dir.join("series.toml"),
+                "series",
+                parse::parse_observation_series,
+            )?;
+            let rust_points = load_items(
+                &imported_dir.join("points.toml"),
+                "point",
+                parse::parse_observation_point,
+            )?;
 
-    let expected_series_ids = expected_series
-        .iter()
-        .map(|series| series.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    let mut python_imported_series = python_series
-        .into_iter()
-        .filter(|series| expected_series_ids.contains(series.id.as_str()))
-        .collect::<Vec<_>>();
-    let mut rust_imported_series = rust_series
-        .into_iter()
-        .filter(|series| expected_series_ids.contains(series.id.as_str()))
-        .collect::<Vec<_>>();
-    python_imported_series.sort_by(|left, right| left.id.cmp(&right.id));
-    rust_imported_series.sort_by(|left, right| left.id.cmp(&right.id));
-    let mut expected_series = expected_series.to_vec();
-    expected_series.sort_by(|left, right| left.id.cmp(&right.id));
+            let expected_series_ids = expected_series
+                .iter()
+                .map(|series| series.id.as_str())
+                .collect::<std::collections::HashSet<_>>();
+            let mut python_imported_series = python_series
+                .into_iter()
+                .filter(|series| expected_series_ids.contains(series.id.as_str()))
+                .collect::<Vec<_>>();
+            let mut rust_imported_series = rust_series
+                .into_iter()
+                .filter(|series| expected_series_ids.contains(series.id.as_str()))
+                .collect::<Vec<_>>();
+            python_imported_series.sort_by(|left, right| left.id.cmp(&right.id));
+            rust_imported_series.sort_by(|left, right| left.id.cmp(&right.id));
+            let mut expected_series = expected_series.to_vec();
+            expected_series.sort_by(|left, right| left.id.cmp(&right.id));
 
-    let source_references = source_references
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::HashSet<_>>();
-    let mut python_imported_points = python_points
-        .into_iter()
-        .filter(|point| {
-            expected_series_ids.contains(point.series_id.as_str())
-                && source_references.contains(point.source_reference.as_str())
-        })
-        .collect::<Vec<_>>();
-    let mut rust_imported_points = rust_points;
-    python_imported_points.sort_by(|left, right| left.id.cmp(&right.id));
-    rust_imported_points.sort_by(|left, right| left.id.cmp(&right.id));
+            let source_references = source_references
+                .iter()
+                .map(String::as_str)
+                .collect::<std::collections::HashSet<_>>();
+            let mut python_imported_points = python_points
+                .into_iter()
+                .filter(|point| {
+                    expected_series_ids.contains(point.series_id.as_str())
+                        && source_references.contains(point.source_reference.as_str())
+                })
+                .collect::<Vec<_>>();
+            let mut rust_imported_points = rust_points;
+            python_imported_points.sort_by(|left, right| left.id.cmp(&right.id));
+            rust_imported_points.sort_by(|left, right| left.id.cmp(&right.id));
 
-    Ok(python_imported_series == expected_series
-        && rust_imported_series == expected_series
-        && python_imported_points == rust_imported_points)
+            Ok(python_imported_series == expected_series
+                && rust_imported_series == expected_series
+                && python_imported_points == rust_imported_points)
+        },
+        trace_metadata_result,
+    )
 }
 
 pub(crate) fn load_curated_metadata_with_import_layout(
@@ -247,25 +266,54 @@ fn merge_imported_series(
     imported: Vec<super::models::ObservationSeries>,
     metadata_dir: &Path,
 ) -> Result<(), OperationError> {
-    for series in imported {
-        if let Some(existing) = curated.iter().find(|item| item.id == series.id) {
-            let units_match = match (&existing.unit, &series.unit) {
-                (None, None) => true,
-                (Some(left), Some(right)) => left.trim().eq_ignore_ascii_case(right.trim()),
-                _ => false,
-            };
-            if existing.value_type != series.value_type || !units_match {
-                return Err(value_error(format!(
-                    "{}: serie curata {} incompatibile con l'importazione",
-                    metadata_dir.join("observations/series.toml").display(),
-                    series.id
-                )));
+    let trace = crate::logging::trace_current(
+        crate::logging::Component::Core,
+        "metadata::merge_imported_series",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "curated_series",
+                    crate::logging::trace_sensitive_text(&format!("{curated:#?}")),
+                ),
+                TraceField::new(
+                    "imported_series",
+                    crate::logging::trace_sensitive_text(&format!("{imported:#?}")),
+                ),
+            ]
+        },
+    );
+    let result = (|| {
+        for series in imported {
+            if let Some(existing) = curated.iter().find(|item| item.id == series.id) {
+                let units_match = match (&existing.unit, &series.unit) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => left.trim().eq_ignore_ascii_case(right.trim()),
+                    _ => false,
+                };
+                if existing.value_type != series.value_type || !units_match {
+                    return Err(value_error(format!(
+                        "{}: serie curata {} incompatibile con l'importazione",
+                        metadata_dir.join("observations/series.toml").display(),
+                        series.id
+                    )));
+                }
+            } else {
+                curated.push(series);
             }
-        } else {
-            curated.push(series);
         }
+        Ok(())
+    })();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::record(&[
+            TraceField::new("outcome", trace_metadata_result(&result)),
+            TraceField::new(
+                "merged_series",
+                crate::logging::trace_sensitive_text(&format!("{curated:#?}")),
+            ),
+        ]));
     }
-    Ok(())
+    result
 }
 
 fn merge_imported_points(
@@ -273,26 +321,55 @@ fn merge_imported_points(
     imported: Vec<super::models::ObservationPoint>,
     metadata_dir: &Path,
 ) -> Result<(), OperationError> {
-    let mut indexes: HashMap<String, usize> = curated
-        .iter()
-        .enumerate()
-        .map(|(index, point)| (point.id.clone(), index))
-        .collect();
-    for point in imported {
-        if let Some(index) = indexes.get(&point.id).copied() {
-            if curated[index] != point {
-                return Err(value_error(format!(
-                    "{}: punto curato {} in conflitto con l'importazione",
-                    metadata_dir.join("observations").display(),
-                    point.id
-                )));
+    let trace = crate::logging::trace_current(
+        crate::logging::Component::Core,
+        "metadata::merge_imported_points",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "curated_points",
+                    crate::logging::trace_sensitive_text(&format!("{curated:#?}")),
+                ),
+                TraceField::new(
+                    "imported_points",
+                    crate::logging::trace_sensitive_text(&format!("{imported:#?}")),
+                ),
+            ]
+        },
+    );
+    let result = (|| {
+        let mut indexes: HashMap<String, usize> = curated
+            .iter()
+            .enumerate()
+            .map(|(index, point)| (point.id.clone(), index))
+            .collect();
+        for point in imported {
+            if let Some(index) = indexes.get(&point.id).copied() {
+                if curated[index] != point {
+                    return Err(value_error(format!(
+                        "{}: punto curato {} in conflitto con l'importazione",
+                        metadata_dir.join("observations").display(),
+                        point.id
+                    )));
+                }
+            } else {
+                indexes.insert(point.id.clone(), curated.len());
+                curated.push(point);
             }
-        } else {
-            indexes.insert(point.id.clone(), curated.len());
-            curated.push(point);
         }
+        Ok(())
+    })();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::record(&[
+            TraceField::new("outcome", trace_metadata_result(&result)),
+            TraceField::new(
+                "merged_points",
+                crate::logging::trace_sensitive_text(&format!("{curated:#?}")),
+            ),
+        ]));
     }
-    Ok(())
+    result
 }
 
 fn load_observation_points(

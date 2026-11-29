@@ -1,5 +1,16 @@
 //! Fixture sintetiche per la generazione degli export.
 
+#[test]
+fn export_error_projection_keeps_explicit_secret_classification() {
+    use crate::operation::{ErrorCode, OperationError};
+    let secret = "SYNTHETIC-CLASSIFIED-EXPORT-SECRET";
+    let result: Result<(), OperationError> =
+        Err(OperationError::new_secret(ErrorCode::Configuration, secret));
+    let encoded = super::trace_result(&result).to_json().to_string();
+    assert!(!encoded.contains(secret));
+    assert!(encoded.contains("secret_omitted"));
+}
+
 use super::{generate_exports, render_markdown, write_bytes, write_json, write_script};
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, SearchDictionary, UiConfig};
 use crate::dicom::DicomStudy;
@@ -639,7 +650,14 @@ fn exports_technical_documents_with_quoted_csv_and_escaped_html() {
     record.kind = "archive".to_owned();
     record.title = "Archivio <sintetico>".to_owned();
 
-    let result = generate_exports(&person, &[record], &CuratedMetadata::default(), &[], &[])
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione trace archivio");
+    let result = session
+        .scoped(|| generate_exports(&person, &[record], &CuratedMetadata::default(), &[], &[]))
         .expect("export tecnico");
     let csv = fs::read_to_string(
         person
@@ -655,11 +673,17 @@ fn exports_technical_documents_with_quoted_csv_and_escaped_html() {
     .expect("HTML tecnico");
     let search: Value = serde_json::from_slice(&fs::read(result.search).expect("search JSON"))
         .expect("search valido");
+    drop(session);
+    let log = fs::read_to_string(log_path).expect("log archivio sintetico");
 
     assert!(csv.contains("\"estensione\";\"nome\";\"origine\""));
     assert!(csv.contains("\".zip\";\"non <consultabile>.zip\""));
     assert!(html.contains("non &lt;consultabile&gt;.zip"));
     assert_eq!(search, serde_json::json!([]));
+    assert!(log.contains("exports::write_technical_documents_impl"));
+    assert!(log.contains("exports::write_bytes_impl"));
+    assert!(log.contains("non <consultabile>.zip"));
+    assert!(log.contains("non &lt;consultabile&gt;.zip"));
 }
 
 #[test]
@@ -949,7 +973,7 @@ fn markdown_exports_remove_unsafe_link_and_image_destinations() {
 }
 
 #[test]
-fn synthetic_export_spans_match_complete_arguments_results_and_binary_omission() {
+fn synthetic_export_spans_match_complete_arguments_results_and_binary_contents() {
     let directory = TestDirectory::new();
     let binary_path = directory.path().join("nested/output.bin");
     let source_text = "Synthetic password = synthetic-export-trace-secret; retained";
@@ -1082,7 +1106,7 @@ fn synthetic_export_spans_match_complete_arguments_results_and_binary_omission()
         json!([
             {"name": "path", "content": expected_path(&binary_path)},
             {"name": "byte_count", "content": expected_data(json!(3))},
-            {"name": "contents", "content": {"kind": "omitted", "reason": "unsupported_type"}},
+            {"name": "contents", "content": expected_data(json!({"encoding":"bytes", "value":[0, 255, 128]}))},
         ]),
         expected_text("()"),
         None,
@@ -1093,7 +1117,7 @@ fn synthetic_export_spans_match_complete_arguments_results_and_binary_omission()
         json!([
             {"name": "path", "content": expected_path(&binary_path)},
             {"name": "byte_count", "content": expected_data(json!(3))},
-            {"name": "contents", "content": {"kind": "omitted", "reason": "unsupported_type"}},
+            {"name": "contents", "content": expected_data(json!({"encoding":"bytes", "value":[0, 255, 128]}))},
         ]),
         expected_text("()"),
         Some(write_id),
@@ -1107,6 +1131,115 @@ fn synthetic_export_spans_match_complete_arguments_results_and_binary_omission()
     assert_eq!(unique_call_ids.len(), call_ids.len());
     let log = serde_json::to_string(&records).expect("records serializzabili");
     assert!(log.contains("secret_omitted"));
-    assert!(log.contains("unsupported_type"));
+    assert!(log.contains("\"encoding\":\"bytes\""));
     assert!(!log.contains("synthetic-export-trace-secret"));
+}
+
+#[test]
+fn rendered_document_discovery_trace_captures_candidates_and_read_failures() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path(), "patient-rendered-trace");
+    let first = document(&person, "first.txt");
+    let missing = document(&person, "missing.txt");
+    let rendered = person
+        .local_build
+        .join("rendered-documents")
+        .join(&first.document_id);
+    fs::create_dir_all(rendered.join("subdirectory")).expect("directory rendered sintetica");
+    fs::write(rendered.join("z-rendered.html"), "rendered z").expect("file rendered z");
+    fs::write(rendered.join("a-rendered.html"), "rendered a").expect("file rendered a");
+    fs::write(
+        rendered.join("password = synthetic-rendered-secret.html"),
+        "rendered secret name",
+    )
+    .expect("file rendered con nome sintetico segreto");
+
+    let logs = directory.path().join("logs");
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&logs, Component::Core, Level::Trace)
+            .expect("sessione trace export");
+    let (first_href, fallback_href) = session.scoped(|| {
+        (
+            super::consultation_href(&person, &first),
+            super::consultation_href(&person, &missing),
+        )
+    });
+    let expected_href = format!(
+        "../rendered-documents/{}/a-rendered.html",
+        first.document_id
+    );
+    assert_eq!(first_href.as_deref(), Some(expected_href.as_str()));
+    assert_eq!(fallback_href, super::source_href(&person, &missing));
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log export sintetico");
+    assert!(!log.contains("synthetic-rendered-secret"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON"))
+        .collect();
+    let spans: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "exports::rendered_document_candidates"
+        })
+        .collect();
+    assert_eq!(spans.len(), 2);
+    let discovered = &spans[0]["result"]["value"];
+    assert_eq!(discovered["state"], "read");
+    assert_eq!(discovered["candidate_paths"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        discovered["candidate_paths"][0],
+        expected_path(&rendered.join("a-rendered.html"))
+    );
+    assert_eq!(
+        discovered["candidate_paths"][1],
+        json!({"kind":"secret_omitted"})
+    );
+    assert_eq!(discovered["entry_errors"], json!([]));
+    assert_eq!(spans[1]["result"]["value"]["state"], "read_error");
+    assert!(spans[1]["result"]["value"]["error"].is_object());
+}
+
+#[test]
+fn binary_export_trace_omits_identifiable_secret_sequences() {
+    let directory = TestDirectory::new();
+    let path = directory.path().join("binary-secret.bin");
+    let bytes = b"\xffapi_key=synthetic-binary-export-secret";
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione trace export");
+    session
+        .scoped(|| write_bytes(&path, bytes))
+        .expect("scrittura binaria sintetica");
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log binario export");
+    assert!(!log.contains("synthetic-binary-export-secret"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON"))
+        .collect();
+    let contents: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && matches!(
+                    record["function"].as_str(),
+                    Some("exports::write_bytes" | "exports::write_bytes_impl")
+                )
+        })
+        .flat_map(|record| record["arguments"].as_array().into_iter().flatten())
+        .filter(|argument| argument["name"] == "contents")
+        .collect();
+    assert_eq!(contents.len(), 2);
+    assert!(
+        contents
+            .iter()
+            .all(|argument| { argument["content"] == json!({"kind":"secret_omitted"}) })
+    );
 }
