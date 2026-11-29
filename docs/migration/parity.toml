@@ -71,7 +71,7 @@ rust_tests = [
   "config::profile::tests::profile_export_rejects_overwrite_and_a_different_path_base",
 ]
 evidence = ["verification/2026-10-28-configuration.md", "verification/2026-10-28-account-profiles.md"]
-approved_deviations = []
+approved_deviations = ["G2 2026-11-28: Rust rifiuta background_opacity = NaN, accettato dalla baseline"]
 
 [[capability]]
 id = "metadata"
@@ -475,7 +475,7 @@ evidence = [
   "verification/2026-11-03-usb-validated-copy.md",
   "verification/2026-11-03-desktop-usb-flow.md",
 ]
-approved_deviations = []
+approved_deviations = ["G2 2026-11-28: la strategia python copia e verifica prima di eliminare gli obsoleti; una copia interrotta non è atomica"]
 
 [[capability]]
 id = "cli"

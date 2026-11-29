@@ -2547,6 +2547,12 @@ mod tests {
                 .contains("paziente=patient-a files=1 documenti=1")
         );
         assert!(result.stdout.contains("documenti_acquisiti=1"));
+        assert!(result.stdout.contains("report.txt"));
+        assert!(
+            !result
+                .stdout
+                .contains(&temp.0.to_string_lossy().to_string())
+        );
         let csv = fs::read_to_string(output_path).expect("CSV sintetico");
         assert!(csv.starts_with("paziente,tipo,categoria,data,titolo,sha256,path\n"));
         assert!(csv.contains("patient-a"));

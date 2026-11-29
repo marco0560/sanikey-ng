@@ -1067,10 +1067,14 @@ fn format_scan_verbose(person: &PersonConfig, documents: &[DocumentRecord]) -> S
         [
             document.patient_id.clone(),
             document.kind.clone(),
-            document.date.clone().unwrap_or_default(),
+            format_scan_date(document.date.as_deref()),
             document.category.clone(),
             document.sha256.chars().take(12).collect(),
-            display_path(&document.path),
+            document
+                .path
+                .strip_prefix(&person.source_documents)
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| document.path.display().to_string()),
         ]
     }));
     let widths = (0..6)
@@ -1112,6 +1116,26 @@ fn format_scan_verbose(person: &PersonConfig, documents: &[DocumentRecord]) -> S
         }
     }
     output
+}
+
+fn format_scan_date(value: Option<&str>) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    let mut parts = value.split('-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(year), Some(month), Some(day), None)
+            if !year.is_empty()
+                && !month.is_empty()
+                && !day.is_empty()
+                && year.chars().all(|character| character.is_ascii_digit())
+                && month.chars().all(|character| character.is_ascii_digit())
+                && day.chars().all(|character| character.is_ascii_digit()) =>
+        {
+            format!("{day}/{month}/{year}")
+        }
+        _ => value.to_owned(),
+    }
 }
 
 pub(super) fn execute_document_integrity(args: &[String]) -> CommandResult {
@@ -2441,11 +2465,19 @@ pub(super) fn execute_validate_usb(args: &[String]) -> CommandResult {
 
 #[cfg(test)]
 mod process_dicom_human_tests {
-    use super::format_process_dicom_human;
+    use super::{format_process_dicom_human, format_scan_date};
     use sanikey_core::containers::{ContainerStagingResult, StagedContainerMember};
     use sanikey_core::dicom::DicomStudy;
     use sanikey_core::metadata::DocumentRecord;
     use std::path::PathBuf;
+
+    #[test]
+    fn scan_dates_match_python_display_format() {
+        assert_eq!(format_scan_date(Some("2026-01-02")), "02/01/2026");
+        assert_eq!(format_scan_date(Some("dato non ISO")), "dato non ISO");
+        assert_eq!(format_scan_date(Some("--")), "--");
+        assert_eq!(format_scan_date(None), "");
+    }
 
     fn document(id: &str, path: &str, kind: &str, container_id: Option<&str>) -> DocumentRecord {
         DocumentRecord {

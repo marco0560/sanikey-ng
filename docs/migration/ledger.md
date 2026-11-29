@@ -1,5 +1,36 @@
 # Registro di avanzamento
 
+## Quarto lotto funzionale Linux — 2026-11-29
+
+`scan-documents --verbose` visualizza la data nel formato italiano e il
+percorso relativo alla radice dei documenti, come nel sorgente Python fissato;
+il fallback usa il percorso completo. `cargo test -p sanikey-cli` è passato
+(47 test). Non è un confronto esaustivo di tutte le opzioni CLI.
+`cargo test -p sanikey-core --lib observation_imports::tests` è passato
+(25 test), inclusi fonte modificata, output Python, conflitti e conservazione
+dei metadati curati. Due test mirati su invalidazione e merge sono passati
+anche separatamente con Rust 1.99.1. La compatibilità delle osservazioni nel
+verso Rust verso Python non è richiesta dal manutentore.
+
+La [procedura GUI e USB Linux](verification/2026-11-29-procedura-gui-usb-linux.md)
+è pronta per l'operatore: le prove native e fisiche **non sono state eseguite**.
+Una copia temporanea della fixture ha completato importazione e build tramite
+CLI; un primo tentativo di importazione con il percorso di configurazione
+come argomento posizionale è fallito, poi corretto usando `-c`. Questa prova
+non qualifica la GUI né la USB. Le eccezioni G2 su NaN e ordine USB sono
+riportate anche nella matrice di parità. Restano i limiti della ricevuta del
+28 novembre e le qualifiche non Linux sospese.
+
+Il primo `cargo xtask check` si è fermato al controllo di pubblicabilità per
+percorsi personali assoluti nella procedura; sostituiti con percorsi nella
+home, `python3 scripts/check_publishable.py` è passato. La riesecuzione di
+`cargo xtask check` con Rust 1.99.1 è passata: 450 test core, tre ignorati,
+47 CLI, 73 desktop e gli altri controlli previsti dal gate.
+
+Il prossimo lotto riguarda il piano trace: l'inventario corrente rifiuta ID
+obsoleti dopo le modifiche ai sorgenti e richiede riconciliazione senza
+attribuire automaticamente copertura alle nuove versioni.
+
 ## Verifiche Linux successive — 2026-11-28
 
 Il frontend offline ha superato un test Chrome host su dati sintetici; un
