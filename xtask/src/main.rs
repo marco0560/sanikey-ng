@@ -8,7 +8,7 @@ mod log_inventory;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-const PINNED_TOOLCHAIN: &str = "1.98.1";
+const PINNED_TOOLCHAIN: &str = "1.99.1";
 const HELP: &str = "Uso: cargo xtask <comando>\n\nComandi disponibili:\n  check             Esegue il gate locale completo\n  compare           Confronta originali, SQLite, JSON, testo o frontend\n  log-inventory     Elenca funzioni e chiusure Rust per la diagnostica\n  verify-toolchain  Verifica la toolchain Rust fissata\n";
 
 fn main() -> ExitCode {
