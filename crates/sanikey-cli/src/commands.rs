@@ -14,7 +14,21 @@ fn trace_command_call(
     args: &[String],
     action: impl FnOnce() -> CommandResult,
 ) -> CommandResult {
-    trace_command_call_extra(function, args, Vec::new, action)
+    trace_cli_call(
+        "cli::commands::trace_command_call",
+        || {
+            vec![
+                TraceField::new("function", TraceValue::data(function)),
+                TraceField::new("args", TraceValue::data(super::redact_cli_arguments(args))),
+                TraceField::new(
+                    "action",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+        || trace_command_call_extra(function, args, Vec::new, action),
+        |result| super::command_result_trace(result, args),
+    )
 }
 
 /// Traces command boundaries with additional classified arguments.
@@ -25,16 +39,33 @@ fn trace_command_call_extra(
     action: impl FnOnce() -> CommandResult,
 ) -> CommandResult {
     trace_cli_call(
-        function,
+        "cli::commands::trace_command_call_extra",
         || {
-            let mut fields = vec![TraceField::new(
-                "args",
-                TraceValue::data(super::redact_cli_arguments(args)),
-            )];
-            fields.extend(extra());
-            fields
+            vec![
+                TraceField::new("function", TraceValue::data(function)),
+                TraceField::new("args", TraceValue::data(super::redact_cli_arguments(args))),
+                TraceField::new("extra", TraceValue::Omitted(TraceOmission::UnsupportedType)),
+                TraceField::new(
+                    "action",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
         },
-        action,
+        || {
+            trace_cli_call(
+                function,
+                || {
+                    let mut fields = vec![TraceField::new(
+                        "args",
+                        TraceValue::data(super::redact_cli_arguments(args)),
+                    )];
+                    fields.extend(extra());
+                    fields
+                },
+                action,
+                |result| super::command_result_trace(result, args),
+            )
+        },
         |result| super::command_result_trace(result, args),
     )
 }

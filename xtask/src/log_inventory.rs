@@ -24,7 +24,7 @@ pub(crate) fn run_raw() -> Result<(), String> {
 
 fn run_with_mode(unregistered_only: bool) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let registry_path = root.join("docs/process/log-inventory-ids.json");
+    let registry_path = root.join("docs/process/log-inventory.json");
     let registry_source = match fs::read_to_string(&registry_path) {
         Ok(source) => Some(source),
         Err(error) if unregistered_only && error.kind() == std::io::ErrorKind::NotFound => None,
@@ -91,7 +91,7 @@ fn run_with_mode(unregistered_only: bool) -> Result<(), String> {
         }
         let ids: Vec<String> = ids.into_iter().enumerate().map(|(index, id)| {
             id.ok_or_else(|| format!(
-                "chiave non registrata: {:?}; aggiornare docs/process/log-inventory-ids.json con lo script (vedere cargo xtask log-inventory-raw)",
+                "chiave non registrata: {:?}; aggiornare docs/process/log-inventory.json con lo script (vedere cargo xtask log-inventory-raw)",
                 structural_entries[index]
             ))
         }).collect::<Result<_, _>>()?;
@@ -112,6 +112,8 @@ fn run_with_mode(unregistered_only: bool) -> Result<(), String> {
                 "name": item.name,
                 "conditions": item.conditions,
                 "instrument_attribute": item.instrument_attribute,
+                "outer_trace_macro": item.outer_trace_macro,
+                "outer_trace_wrapper": item.outer_trace_wrapper,
                 "abi": item.abi,
                 "coverage": {"status": "unreviewed"},
             }));
@@ -133,18 +135,19 @@ fn run_with_mode(unregistered_only: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-    let review_path = root.join("docs/process/log-inventory-review.json");
-    let review_source = fs::read_to_string(&review_path)
-        .map_err(|error| format!("{}: {error}", review_path.display()))?;
-    let reviews = parse_review_manifest(&review_source, &functions, &root)
-        .map_err(|error| format!("{}: {error}", review_path.display()))?;
+    let reviews = parse_review_manifest(
+        registry_source
+            .as_deref()
+            .expect("required inventory was read"),
+        &root,
+    )
+    .map_err(|error| format!("{}: {error}", registry_path.display()))?;
     annotate_reviews(&mut functions, &reviews);
+    annotate_instrumentation(&mut functions, registry_source.as_deref().unwrap())?;
     let compact_view = build_compact_view(&functions, &compact_links);
     let report = json!({
-        "schema": 3,
-        "review_manifest": "docs/process/log-inventory-review.json",
-        "review_schema": 3,
-        "id_registry": "docs/process/log-inventory-ids.json",
+        "schema": 1,
+        "inventory": "docs/process/log-inventory.json",
         "entries": functions,
         "compact_view": compact_view,
         "opaque_macros": opaque_macros,
@@ -152,6 +155,7 @@ fn run_with_mode(unregistered_only: bool) -> Result<(), String> {
         "trace_macro_call_sites": trace_macro_hints,
         "trace_function_call_sites": trace_function_hints,
         "limitations": [
+            "instrumented e trace_tests riportano solo osservazioni esplicite: null significa non verificato, non assenza di codice o di test.",
             "Inventario sintattico: gli attributi di strumentazione non dimostrano la copertura a runtime.",
             "Gli esiti covered ed exception sono revisioni manuali con evidenza; non sono dedotti dagli indizi sintattici.",
             "L'evidenza registrata è testo fornito dal revisore e la sua validità semantica non è verificata automaticamente.",
@@ -335,38 +339,92 @@ fn annotate_reviews(entries: &mut [serde_json::Value], reviews: &HashMap<String,
     }
 }
 
-/// Parse review records, requiring a current opaque ID and an existing evidence file.
+/// Copy explicitly reviewed instrumentation and test references into the report.
+fn annotate_instrumentation(entries: &mut [serde_json::Value], source: &str) -> Result<(), String> {
+    let inventory: serde_json::Value =
+        serde_json::from_str(source).map_err(|error| error.to_string())?;
+    let records = inventory["entries"].as_array().ok_or("entries mancanti")?;
+    let mut by_id = HashMap::new();
+    for record in records {
+        let id = record["id"].as_str().ok_or("ID mancante")?;
+        if let Some(value) = record.get("instrumented")
+            && !value.is_boolean()
+        {
+            return Err(format!("{id}: instrumented deve essere booleano"));
+        }
+        if let Some(value) = record.get("trace_tests")
+            && !value.as_array().is_some_and(|tests| {
+                tests
+                    .iter()
+                    .all(|test| test.as_str().is_some_and(|s| !s.trim().is_empty()))
+            })
+        {
+            return Err(format!("{id}: trace_tests deve contenere nomi non vuoti"));
+        }
+        if let Some(reason) = record.get("instrumentation_exception")
+            && (record.get("instrumented") != Some(&serde_json::Value::Bool(false))
+                || !reason.as_str().is_some_and(|text| !text.trim().is_empty()))
+        {
+            return Err(format!(
+                "{id}: eccezione richiede instrumented=false e motivazione"
+            ));
+        }
+        by_id.insert(id, record);
+    }
+    for entry in entries {
+        let id = entry["id"].as_str().ok_or("ID report mancante")?;
+        if let Some(record) = by_id.get(id) {
+            entry["instrumented"] = record
+                .get("instrumented")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            entry["trace_tests"] = record
+                .get("trace_tests")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            entry["instrumentation_exception"] = record
+                .get("instrumentation_exception")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+        }
+    }
+    Ok(())
+}
+
+/// Parse embedded reviews, allowing entries retired from the current source tree.
 fn parse_review_manifest(
     source: &str,
-    current_entries: &[serde_json::Value],
     repository_root: &Path,
 ) -> Result<HashMap<String, ReviewRecord>, String> {
     let manifest: serde_json::Value =
         serde_json::from_str(source).map_err(|error| format!("JSON non valido: {error}"))?;
-    if manifest["schema"].as_u64() != Some(3) {
-        return Err("schema del registro revisioni non supportato (atteso 3)".into());
+    if manifest["schema"].as_u64() != Some(1) {
+        return Err("schema dell'inventario non supportato (atteso 1)".into());
     }
-    let records = manifest["reviews"]
+    let entries = manifest["entries"]
         .as_array()
-        .ok_or_else(|| "il campo reviews deve essere un array".to_string())?;
-    let current: HashMap<&str, &serde_json::Value> = current_entries
+        .ok_or_else(|| "il campo entries deve essere un array".to_string())?;
+    let registered: HashMap<&str, &serde_json::Value> = entries
         .iter()
         .filter_map(|entry| Some((entry["id"].as_str()?, entry)))
         .collect();
     let mut seen = HashSet::new();
     let mut reviews = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        let prefix = format!("reviews[{index}]");
-        let id = record["id"]
+    for (index, entry_record) in entries.iter().enumerate() {
+        let Some(record) = entry_record.get("review") else {
+            continue;
+        };
+        let prefix = format!("entries[{index}].review");
+        let id = entry_record["id"]
             .as_str()
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| format!("{prefix}.id deve essere una stringa non vuota"))?;
+            .ok_or_else(|| format!("entries[{index}].id deve essere una stringa non vuota"))?;
         if !seen.insert(id) {
             return Err(format!("ID duplicato nel registro revisioni: {id}"));
         }
-        let entry = *current
-            .get(id)
-            .ok_or_else(|| format!("ID obsoleto o sconosciuto nel registro revisioni: {id}"))?;
+        if !registered.contains_key(id) {
+            return Err(format!("ID review senza record nell'inventario: {id}"));
+        }
         let status = record["status"]
             .as_str()
             .ok_or_else(|| format!("{prefix}.status deve essere covered oppure exception"))?;
@@ -397,7 +455,7 @@ fn parse_review_manifest(
             ),
             _ => None,
         };
-        let kind = entry["kind"].as_str().unwrap_or_default();
+        let kind = registered[id]["kind"].as_str().unwrap_or_default();
         if status == "covered" && mechanical_exception_hint(kind).is_some() {
             return Err(format!(
                 "{prefix}: {kind} richiede esito exception perché non ha una span runtime autonoma"
@@ -470,6 +528,95 @@ fn is_trace_function_hint(path: &str) -> bool {
     is_trace_macro_hint(path) || path.rsplit("::").next() == Some("trace_export_operation")
 }
 
+/// Recognize a whole-function invocation of a known trace macro with a matching label.
+fn outer_trace_macro(block: &syn::Block, function: &str) -> Option<String> {
+    let [statement] = block.stmts.as_slice() else {
+        return None;
+    };
+    let macro_call = match statement {
+        syn::Stmt::Macro(statement) => &statement.mac,
+        syn::Stmt::Expr(syn::Expr::Macro(expression), _) => &expression.mac,
+        _ => return None,
+    };
+    let name = macro_call.path.segments.last()?.ident.to_string();
+    const KNOWN: &[&str] = &[
+        "trace_aifa_call",
+        "trace_build_call",
+        "trace_build_operation_call",
+        "trace_config_call",
+        "trace_container_call",
+        "trace_database_call",
+        "trace_desktop_call",
+        "trace_dicom_call",
+        "trace_exports_call",
+        "trace_exports_json_result_call",
+        "trace_exports_optional_text_call",
+        "trace_exports_projected_call",
+        "trace_exports_text_call",
+        "trace_exports_value_call",
+        "trace_exports_values_call",
+        "trace_frontend_call",
+        "trace_integrity_call",
+        "trace_inventory_call",
+        "trace_office_call",
+        "trace_parameter_call",
+        "trace_parameter_report_call",
+        "trace_parameter_rules_call",
+        "trace_pdf_call",
+        "trace_pipeline_call",
+        "trace_text_call",
+        "trace_usb_call",
+    ];
+    if !KNOWN.contains(&name.as_str()) {
+        return None;
+    }
+    let first = macro_call.tokens.clone().into_iter().next()?;
+    let label = syn::parse_str::<syn::LitStr>(&first.to_string())
+        .ok()?
+        .value();
+    if label.rsplit("::").next()? != function {
+        return None;
+    }
+    Some(format!("{name}: {label}"))
+}
+
+/// Recognize a whole-function invocation of a known trace wrapper.
+fn outer_trace_wrapper(block: &syn::Block, function: &str) -> Option<String> {
+    let [syn::Stmt::Expr(syn::Expr::Call(call), _)] = block.stmts.as_slice() else {
+        return None;
+    };
+    let syn::Expr::Path(path) = call.func.as_ref() else {
+        return None;
+    };
+    let name = path.path.segments.last()?.ident.to_string();
+    const KNOWN: &[&str] = &[
+        "trace_cli_call",
+        "trace_command_call",
+        "trace_command_call_extra",
+        "trace_export_call",
+        "trace_export_operation",
+        "trace_metadata_call",
+        "trace_observation_call",
+        "trace_parse_call",
+        "trace_vital_call",
+    ];
+    if !KNOWN.contains(&name.as_str()) {
+        return None;
+    }
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(label),
+        ..
+    }) = call.args.first()?
+    else {
+        return None;
+    };
+    let label = label.value();
+    if label.rsplit("::").next()? != function {
+        return None;
+    }
+    Some(format!("{name}: {label}"))
+}
+
 fn collect_sources(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in
         fs::read_dir(directory).map_err(|error| format!("{}: {error}", directory.display()))?
@@ -508,6 +655,8 @@ struct Entry {
     name: String,
     conditions: Vec<String>,
     instrument_attribute: bool,
+    outer_trace_macro: Option<String>,
+    outer_trace_wrapper: Option<String>,
     abi: Option<String>,
     owner: Option<usize>,
 }
@@ -716,6 +865,8 @@ impl Inventory {
                     .last()
                     .is_some_and(|segment| segment.ident == "instrument")
             }),
+            outer_trace_macro: None,
+            outer_trace_wrapper: None,
             abi: None,
             owner: self.owner,
         });
@@ -812,6 +963,10 @@ impl<'ast> Visit<'ast> for Inventory {
                 &node.attrs,
             );
             self.entries[owner].owner = Some(owner);
+            self.entries[owner].outer_trace_macro =
+                outer_trace_macro(&node.block, &node.sig.ident.to_string());
+            self.entries[owner].outer_trace_wrapper =
+                outer_trace_wrapper(&node.block, &node.sig.ident.to_string());
             self.enter_owner(owner, node.sig.ident.to_string(), &node.attrs, |this| {
                 visit::visit_impl_item_fn(this, node)
             });
@@ -830,6 +985,14 @@ impl<'ast> Visit<'ast> for Inventory {
                 &node.attrs,
             );
             self.entries[owner].owner = Some(owner);
+            self.entries[owner].outer_trace_macro = node
+                .default
+                .as_ref()
+                .and_then(|block| outer_trace_macro(block, &node.sig.ident.to_string()));
+            self.entries[owner].outer_trace_wrapper = node
+                .default
+                .as_ref()
+                .and_then(|block| outer_trace_wrapper(block, &node.sig.ident.to_string()));
             self.enter_owner(owner, node.sig.ident.to_string(), &node.attrs, |this| {
                 visit::visit_trait_item_fn(this, node)
             });
@@ -906,6 +1069,10 @@ impl<'ast> Visit<'ast> for Inventory {
                 &node.attrs,
             );
             self.entries[owner].owner = Some(owner);
+            self.entries[owner].outer_trace_macro =
+                outer_trace_macro(&node.block, &node.sig.ident.to_string());
+            self.entries[owner].outer_trace_wrapper =
+                outer_trace_wrapper(&node.block, &node.sig.ident.to_string());
             if let (Some(abi), Some(entry)) = (&node.sig.abi, self.entries.last_mut()) {
                 entry.abi = Some(
                     abi.name
@@ -923,9 +1090,10 @@ impl<'ast> Visit<'ast> for Inventory {
 #[cfg(test)]
 mod tests {
     use super::{
-        CompactLink, Inventory, Visit, annotate_reviews, build_compact_view,
-        is_trace_function_hint, is_trace_macro_hint, mechanical_exception_hint, parse_id_registry,
-        parse_review_manifest, registry_ids_for_keys, structural_keys,
+        CompactLink, Inventory, Visit, annotate_instrumentation, annotate_reviews,
+        build_compact_view, is_trace_function_hint, is_trace_macro_hint, mechanical_exception_hint,
+        outer_trace_macro, outer_trace_wrapper, parse_id_registry, parse_review_manifest,
+        registry_ids_for_keys, structural_keys,
     };
     use serde_json::{Value, json};
     use std::fs;
@@ -975,6 +1143,28 @@ mod tests {
         record
     }
 
+    /// Convert legacy-shaped test fixtures into the unified inventory format.
+    fn parse_fixture_reviews(
+        source: &str,
+        entries: &[Value],
+        root: &Path,
+    ) -> Result<std::collections::HashMap<String, super::ReviewRecord>, String> {
+        let fixture: Value = serde_json::from_str(source).map_err(|error| error.to_string())?;
+        let reviews = fixture["reviews"].as_array().ok_or("reviews mancanti")?;
+        let mut combined = Vec::new();
+        for review in reviews {
+            let id = review["id"].as_str().ok_or("ID review mancante")?;
+            let mut entry = entries
+                .iter()
+                .find(|entry| entry["id"] == id)
+                .cloned()
+                .ok_or("ID obsoleto o sconosciuto")?;
+            entry["review"] = review.clone();
+            combined.push(entry);
+        }
+        parse_review_manifest(&json!({"schema": 1, "entries": combined}).to_string(), root)
+    }
+
     fn fixture_entry(scope: &str, name: &str) -> super::Entry {
         super::Entry {
             kind: "function",
@@ -982,6 +1172,8 @@ mod tests {
             name: name.to_string(),
             conditions: Vec::new(),
             instrument_attribute: false,
+            outer_trace_macro: None,
+            outer_trace_wrapper: None,
             abi: None,
             owner: None,
         }
@@ -1316,7 +1508,7 @@ mod tests {
         let evidence_root = EvidenceRepo::new();
         let id = "T000001";
         let mut entry = json!({"id": id, "kind": "function", "coverage": {"status": "unreviewed"}});
-        let records = parse_review_manifest(
+        let records = parse_fixture_reviews(
             &serde_json::to_string(&json!({
                 "schema": 3,
                 "reviews": [review_record(id, "covered", "test sintetico: file e riga di asserzione", None)]
@@ -1334,6 +1526,84 @@ mod tests {
             "test sintetico: file e riga di asserzione"
         );
         assert_eq!(entry["coverage"]["evidence_file"], "tests/evidence.rs");
+    }
+
+    #[test]
+    fn unified_inventory_preserves_embedded_reviews_for_retired_entries() {
+        let evidence_root = EvidenceRepo::new();
+        let source = json!({
+            "schema": 1,
+            "entries": [
+                {"id":"T000010", "kind":"function", "review": {
+                    "status":"covered", "evidence":"synthetic case",
+                    "evidence_file":"tests/evidence.rs"
+                }},
+                {"id":"T000011", "kind":"function"}
+            ]
+        });
+        let records = parse_review_manifest(&source.to_string(), evidence_root.path()).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records["T000010"].evidence, "synthetic case");
+    }
+
+    #[test]
+    fn instrumentation_and_test_references_are_independent_of_review_status() {
+        let inventory = json!({"entries": [
+            {"id":"T1", "instrumented":true},
+            {"id":"T2", "trace_tests":["tests/trace.rs::synthetic"]},
+            {"id":"T3"},
+            {"id":"T4", "instrumented":false, "instrumentation_exception":"const API"}
+        ]});
+        let mut entries = vec![
+            json!({"id":"T1", "coverage":{"status":"unreviewed"}}),
+            json!({"id":"T2"}),
+            json!({"id":"T3"}),
+            json!({"id":"T4"}),
+        ];
+        annotate_instrumentation(&mut entries, &inventory.to_string()).unwrap();
+        assert_eq!(entries[0]["instrumented"], true);
+        assert_eq!(entries[0]["coverage"]["status"], "unreviewed");
+        assert!(entries[0]["trace_tests"].is_null());
+        assert!(entries[1]["instrumented"].is_null());
+        assert_eq!(entries[1]["trace_tests"][0], "tests/trace.rs::synthetic");
+        assert!(entries[2]["instrumented"].is_null());
+        assert!(entries[2]["trace_tests"].is_null());
+        assert_eq!(entries[3]["instrumentation_exception"], "const API");
+        let invalid = json!({"entries":[{"id":"T1", "instrumented":true, "instrumentation_exception":"wrong"}]});
+        assert!(annotate_instrumentation(&mut entries, &invalid.to_string()).is_err());
+    }
+
+    #[test]
+    fn outer_trace_macro_requires_known_wrapper_matching_label_and_entire_body() {
+        let parse = |source: &str| syn::parse_str::<syn::ItemFn>(source).unwrap();
+        let wrapped = parse(r#"fn work() { trace_pdf_call!("pdf::work", [], || 1, |x| x) }"#);
+        assert_eq!(
+            outer_trace_macro(&wrapped.block, "work").as_deref(),
+            Some("trace_pdf_call: pdf::work")
+        );
+        let wrong_name = parse(r#"fn work() { trace_pdf_call!("pdf::other", [], || 1, |x| x) }"#);
+        assert!(outer_trace_macro(&wrong_name.block, "work").is_none());
+        let unknown = parse(r#"fn work() { trace_unknown_call!("pdf::work") }"#);
+        assert!(outer_trace_macro(&unknown.block, "work").is_none());
+        let partial =
+            parse(r#"fn work() { do_work(); trace_pdf_call!("pdf::work", [], || 1, |x| x); }"#);
+        assert!(outer_trace_macro(&partial.block, "work").is_none());
+    }
+
+    #[test]
+    fn outer_trace_wrapper_requires_known_call_matching_label_and_entire_body() {
+        let parse = |source: &str| syn::parse_str::<syn::ItemFn>(source).unwrap();
+        let wrapped = parse(r#"fn work() { trace_cli_call("cli::work", || vec![], || 1, |x| x) }"#);
+        assert_eq!(
+            outer_trace_wrapper(&wrapped.block, "work").as_deref(),
+            Some("trace_cli_call: cli::work")
+        );
+        let wrong = parse(r#"fn work() { trace_cli_call("cli::other", || vec![], || 1, |x| x) }"#);
+        assert!(outer_trace_wrapper(&wrong.block, "work").is_none());
+        let nested = parse(
+            r#"fn work() { if ready() { trace_cli_call("cli::work", || vec![], || 1, |x| x); } }"#,
+        );
+        assert!(outer_trace_wrapper(&nested.block, "work").is_none());
     }
 
     #[test]
@@ -1359,7 +1629,7 @@ mod tests {
             "firma const verificata nel sorgente",
             Some("non può invocare API di tracing runtime"),
         );
-        let records = parse_review_manifest(
+        let records = parse_fixture_reviews(
             &json!({"schema": 3, "reviews": [record]}).to_string(),
             &entries,
             evidence_root.path(),
@@ -1375,7 +1645,7 @@ mod tests {
 
         let covered_special = review_record(special_id, "covered", "prova", None);
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &json!({"schema": 3, "reviews": [covered_special]}).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1386,7 +1656,7 @@ mod tests {
 
         let covered_trait = review_record(trait_id, "covered", "prova", None);
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &json!({"schema": 3, "reviews": [covered_trait]}).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1397,7 +1667,7 @@ mod tests {
 
         let missing_rationale = review_record(special_id, "exception", "prova", None);
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &json!({"schema": 3, "reviews": [missing_rationale]}).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1417,7 +1687,7 @@ mod tests {
         let manifest = |reviews: Vec<Value>| json!({"schema": 3, "reviews": reviews});
 
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(vec![valid.clone(), valid.clone()]).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1426,7 +1696,7 @@ mod tests {
             .contains("duplicato")
         );
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(vec![
                     json!({"id":"T999999","status":"covered","evidence":"x"})
                 ])
@@ -1441,7 +1711,7 @@ mod tests {
         let mut invalid_status = valid.clone();
         invalid_status["status"] = json!("reviewed");
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(vec![invalid_status]).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1453,7 +1723,7 @@ mod tests {
         let mut no_evidence = valid.clone();
         no_evidence["evidence"] = json!("  ");
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(vec![no_evidence]).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1472,7 +1742,7 @@ mod tests {
         let manifest = |review: Value| json!({"schema": 3, "reviews": [review]});
 
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(valid.clone()).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1483,7 +1753,7 @@ mod tests {
         let mut absolute = valid.clone();
         absolute["evidence_file"] = json!(evidence_root.0.join("tests/evidence.rs"));
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(absolute).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1495,7 +1765,7 @@ mod tests {
         let mut parent = valid.clone();
         parent["evidence_file"] = json!("../tests/evidence.rs");
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(parent).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1507,7 +1777,7 @@ mod tests {
         let mut missing = valid.clone();
         missing["evidence_file"] = json!("tests/missing.rs");
         assert!(
-            parse_review_manifest(
+            parse_fixture_reviews(
                 &manifest(missing).to_string(),
                 &entries,
                 evidence_root.path(),
@@ -1522,7 +1792,7 @@ mod tests {
         )
         .expect("modifica evidenza sintetica");
         assert!(
-            parse_review_manifest(&manifest(valid).to_string(), &entries, evidence_root.path(),)
+            parse_fixture_reviews(&manifest(valid).to_string(), &entries, evidence_root.path(),)
                 .is_ok()
         );
     }

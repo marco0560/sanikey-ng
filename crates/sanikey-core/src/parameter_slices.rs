@@ -1,7 +1,7 @@
 //! Scoperta deterministica di candidati a parametri clinici nei testi estratti.
 
 use crate::logging::{
-    Component, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
     trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
@@ -35,112 +35,334 @@ macro_rules! trace_parameter_call {
 }
 
 fn run_parameter_body<R>(body: impl FnOnce() -> R) -> R {
-    body()
+    let trace = trace_current(
+        Component::Core,
+        "parameter_slices::run_parameter_body",
+        || {
+            vec![
+                TraceField::new(
+                    "body_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "generic_result_type",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
+}
+
+fn trace_parameter_projection(
+    function: &'static str,
+    arguments: impl FnOnce() -> Vec<TraceField>,
+    project: impl FnOnce() -> TraceValue,
+) -> TraceValue {
+    let helper_trace = trace_current(
+        Component::Core,
+        "parameter_slices::trace_parameter_projection",
+        || {
+            vec![
+                TraceField::new("function", TraceValue::Data(json!(function))),
+                TraceField::new(
+                    "arguments_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "project_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
+    let trace = trace_current(Component::Core, function, arguments);
+    let projected = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    if let Some(trace) = helper_trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::Data(json!({
-        "format":"rust_debug",
-        "value":redact_secret_assignments(&format!("{value:#?}")),
-    }))
+    trace_parameter_projection(
+        "parameter_slices::trace_debug",
+        || {
+            vec![TraceField::new(
+                "value",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            )]
+        },
+        || {
+            TraceValue::Data(json!({
+                "format":"rust_debug",
+                "value":redact_secret_assignments(&format!("{value:#?}")),
+            }))
+        },
+    )
 }
 
 fn trace_document(document: &DocumentRecord) -> TraceValue {
-    TraceValue::Data(json!({
-        "format":"rust_debug",
-        "value":redact_secret_assignments(&format!("{document:#?}")),
-        "native_path":TraceValue::path(&document.path).to_json(),
-    }))
+    trace_parameter_projection(
+        "parameter_slices::trace_document",
+        || {
+            vec![TraceField::new(
+                "document",
+                TraceValue::Data(json!({
+                    "document_id":redact_secret_assignments(&document.document_id),
+                    "patient_id":redact_secret_assignments(&document.patient_id),
+                    "path":TraceValue::path(&document.path).to_json(),
+                    "title":redact_secret_assignments(&document.title),
+                    "category":redact_secret_assignments(&document.category),
+                    "kind":redact_secret_assignments(&document.kind),
+                    "sha256":redact_secret_assignments(&document.sha256),
+                    "date":document.date.as_deref().map(redact_secret_assignments),
+                })),
+            )]
+        },
+        || {
+            TraceValue::Data(json!({
+                "format":"rust_debug",
+                "value":redact_secret_assignments(&format!("{document:#?}")),
+                "native_path":TraceValue::path(&document.path).to_json(),
+            }))
+        },
+    )
 }
 
 fn trace_documents(documents: &[DocumentRecord]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        documents
-            .iter()
-            .enumerate()
-            .map(|(index, document)| {
-                json!({
-                    "index":index,
-                    "document":trace_document(document).to_json(),
-                })
-            })
-            .collect(),
-    ))
+    trace_parameter_projection(
+        "parameter_slices::trace_documents",
+        || {
+            vec![TraceField::new(
+                "documents",
+                TraceValue::Data(Value::Array(
+                    documents
+                        .iter()
+                        .map(|document| {
+                            json!({
+                                "document_id":redact_secret_assignments(&document.document_id),
+                                "patient_id":redact_secret_assignments(&document.patient_id),
+                                "path":TraceValue::path(&document.path).to_json(),
+                                "title":redact_secret_assignments(&document.title),
+                                "category":redact_secret_assignments(&document.category),
+                                "kind":redact_secret_assignments(&document.kind),
+                                "sha256":redact_secret_assignments(&document.sha256),
+                                "date":document.date.as_deref().map(redact_secret_assignments),
+                            })
+                        })
+                        .collect(),
+                )),
+            )]
+        },
+        || {
+            TraceValue::Data(Value::Array(
+                documents
+                    .iter()
+                    .enumerate()
+                    .map(|(index, document)| {
+                        json!({
+                            "index":index,
+                            "document":trace_document(document).to_json(),
+                        })
+                    })
+                    .collect(),
+            ))
+        },
+    )
 }
 
 fn trace_extractions(extractions: &[ExtractedText]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        extractions
-            .iter()
-            .enumerate()
-            .map(|(index, extraction)| json!({
-                "index":index,
-                "document_id":redact_secret_assignments(&extraction.document_id),
-                "text":trace_sensitive_text(&extraction.text).to_json(),
-                "warnings":extraction.warnings.iter().map(|warning| redact_secret_assignments(warning)).collect::<Vec<_>>(),
-                "page_spans":extraction.page_spans.iter().map(|span| json!({
-                    "page_number":span.page_number,
-                    "character_start":span.character_start,
-                    "character_end":span.character_end,
-                })).collect::<Vec<_>>(),
-            }))
-            .collect(),
-    ))
+    trace_parameter_projection(
+        "parameter_slices::trace_extractions",
+        || {
+            vec![TraceField::new(
+                "extractions",
+                TraceValue::Data(Value::Array(
+                    extractions
+                        .iter()
+                        .map(|extraction| json!({
+                            "document_id":redact_secret_assignments(&extraction.document_id),
+                            "text":trace_sensitive_text(&extraction.text).to_json(),
+                            "warnings":extraction.warnings.iter().map(|warning| redact_secret_assignments(warning)).collect::<Vec<_>>(),
+                            "page_spans":extraction.page_spans.iter().map(|span| json!({
+                                "page_number":span.page_number,
+                                "character_start":span.character_start,
+                                "character_end":span.character_end,
+                            })).collect::<Vec<_>>(),
+                        }))
+                        .collect(),
+                )),
+            )]
+        },
+        || {
+            TraceValue::Data(Value::Array(
+                extractions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, extraction)| json!({
+                        "index":index,
+                        "document_id":redact_secret_assignments(&extraction.document_id),
+                        "text":trace_sensitive_text(&extraction.text).to_json(),
+                        "warnings":extraction.warnings.iter().map(|warning| redact_secret_assignments(warning)).collect::<Vec<_>>(),
+                        "page_spans":extraction.page_spans.iter().map(|span| json!({
+                            "page_number":span.page_number,
+                            "character_start":span.character_start,
+                            "character_end":span.character_end,
+                        })).collect::<Vec<_>>(),
+                    }))
+                    .collect(),
+            ))
+        },
+    )
 }
 
 fn trace_optional_hrefs(hrefs: Option<&HashMap<String, String>>) -> TraceValue {
-    TraceValue::Data(hrefs.map_or(Value::Null, |hrefs| {
-        let ordered = hrefs.iter().collect::<BTreeMap<_, _>>();
-        Value::Object(
-            ordered
-                .into_iter()
-                .map(|(key, value)| {
-                    (
-                        redact_secret_assignments(key),
-                        json!(redact_secret_assignments(value)),
+    trace_parameter_projection(
+        "parameter_slices::trace_optional_hrefs",
+        || {
+            vec![TraceField::new(
+                "hrefs",
+                TraceValue::Data(hrefs.map_or(Value::Null, |hrefs| {
+                    let ordered = hrefs.iter().collect::<BTreeMap<_, _>>();
+                    Value::Object(
+                        ordered
+                            .into_iter()
+                            .map(|(key, value)| {
+                                (
+                                    redact_secret_assignments(key),
+                                    json!(redact_secret_assignments(value)),
+                                )
+                            })
+                            .collect(),
                     )
-                })
-                .collect(),
-        )
-    }))
+                })),
+            )]
+        },
+        || {
+            TraceValue::Data(hrefs.map_or(Value::Null, |hrefs| {
+                let ordered = hrefs.iter().collect::<BTreeMap<_, _>>();
+                Value::Object(
+                    ordered
+                        .into_iter()
+                        .map(|(key, value)| {
+                            (
+                                redact_secret_assignments(key),
+                                json!(redact_secret_assignments(value)),
+                            )
+                        })
+                        .collect(),
+                )
+            }))
+        },
+    )
 }
 
 fn trace_optional_label_set(labels: Option<&HashSet<String>>) -> TraceValue {
-    TraceValue::Data(labels.map_or(Value::Null, |labels| {
-        json!(
-            labels
-                .iter()
-                .map(|label| redact_secret_assignments(label))
-                .collect::<BTreeSet<_>>()
-        )
-    }))
+    trace_parameter_projection(
+        "parameter_slices::trace_optional_label_set",
+        || {
+            vec![TraceField::new(
+                "labels",
+                TraceValue::Data(labels.map_or(Value::Null, |labels| {
+                    json!(
+                        labels
+                            .iter()
+                            .map(|label| redact_secret_assignments(label))
+                            .collect::<BTreeSet<_>>()
+                    )
+                })),
+            )]
+        },
+        || {
+            TraceValue::Data(labels.map_or(Value::Null, |labels| {
+                json!(
+                    labels
+                        .iter()
+                        .map(|label| redact_secret_assignments(label))
+                        .collect::<BTreeSet<_>>()
+                )
+            }))
+        },
+    )
 }
 
 fn trace_lines(lines: &[&str]) -> TraceValue {
-    TraceValue::Data(json!(
-        lines
-            .iter()
-            .map(|line| redact_secret_assignments(line))
-            .collect::<Vec<_>>()
-    ))
+    trace_parameter_projection(
+        "parameter_slices::trace_lines",
+        || {
+            vec![TraceField::new(
+                "lines",
+                TraceValue::Data(json!(
+                    lines
+                        .iter()
+                        .map(|line| redact_secret_assignments(line))
+                        .collect::<Vec<_>>()
+                )),
+            )]
+        },
+        || {
+            TraceValue::Data(json!(
+                lines
+                    .iter()
+                    .map(|line| redact_secret_assignments(line))
+                    .collect::<Vec<_>>()
+            ))
+        },
+    )
 }
 
 fn trace_optional_text(value: Option<&str>) -> TraceValue {
-    value.map_or(TraceValue::Data(Value::Null), trace_sensitive_text)
+    trace_parameter_projection(
+        "parameter_slices::trace_optional_text",
+        || {
+            vec![TraceField::new(
+                "value",
+                value.map_or(TraceValue::Data(Value::Null), trace_sensitive_text),
+            )]
+        },
+        || value.map_or(TraceValue::Data(Value::Null), trace_sensitive_text),
+    )
 }
 
 fn trace_bytes(bytes: &[u8]) -> TraceValue {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => trace_sensitive_text(text),
-        Err(_) => {
-            let text = String::from_utf8_lossy(bytes);
-            if redact_secret_assignments(&text) != text {
-                TraceValue::Secret
-            } else {
-                TraceValue::Data(json!({"encoding":"bytes","value":bytes}))
+    trace_parameter_projection(
+        "parameter_slices::trace_bytes",
+        || {
+            vec![TraceField::new(
+                "bytes",
+                match std::str::from_utf8(bytes) {
+                    Ok(text) => trace_sensitive_text(text),
+                    Err(_) => {
+                        let text = String::from_utf8_lossy(bytes);
+                        if redact_secret_assignments(&text) != text {
+                            TraceValue::Secret
+                        } else {
+                            TraceValue::Data(json!({"encoding":"bytes","value":bytes}))
+                        }
+                    }
+                },
+            )]
+        },
+        || match std::str::from_utf8(bytes) {
+            Ok(text) => trace_sensitive_text(text),
+            Err(_) => {
+                let text = String::from_utf8_lossy(bytes);
+                if redact_secret_assignments(&text) != text {
+                    TraceValue::Secret
+                } else {
+                    TraceValue::Data(json!({"encoding":"bytes","value":bytes}))
+                }
             }
-        }
-    }
+        },
+    )
 }
 
 /// Limiti per l'individuazione e la proposta di candidati.
@@ -1237,9 +1459,13 @@ mod tests {
     fn trace_directory() -> PathBuf {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
         std::env::temp_dir().join(format!(
-            "sanikey-parameter-slices-trace-{}-{}",
+            "sanikey-parameter-slices-trace-{}-{}-{}",
             std::process::id(),
-            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+            NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
         ))
     }
 
@@ -1668,6 +1894,128 @@ mod tests {
             } else {
                 assert!(!contents.contains("parameter_slices::"));
                 assert!(!contents.contains("Hb: 13.7 g/dL"));
+            }
+            fs::remove_file(path).expect("rimozione log");
+            fs::remove_dir(directory).expect("rimozione directory log");
+        }
+    }
+
+    #[test]
+    fn projection_helper_spans_keep_classification_correlation_and_lazy_inputs() {
+        use crate::logging::{TraceField, TraceValue};
+        use serde_json::Value;
+        use std::cell::Cell;
+
+        let extracted = [extraction(
+            "doc-a",
+            "Hb: 13.7 g/dL\nPassword = synthetic-projection-secret\n",
+        )];
+        for level in [Level::Events, Level::Trace] {
+            let directory = trace_directory();
+            let (session, path) =
+                Session::create_in_directory_with_level(&directory, Component::Core, level)
+                    .expect("sessione log sintetica");
+            let argument_projections = Cell::new(0);
+            let result_projections = Cell::new(0);
+            session.scoped(|| {
+                let parent = crate::logging::trace_current(
+                    Component::Core,
+                    "parameter_slices::synthetic_projection_parent",
+                    Vec::new,
+                );
+                let parent_call = super::trace_extractions(&extracted);
+                assert_eq!(
+                    parent_call.to_json()["value"][0]["text"]["value"]["value"],
+                    "Hb: 13.7 g/dL\nPassword = [secret_omitted]\n"
+                );
+                assert_eq!(
+                    trace_bytes(b"\xff password=synthetic-byte-secret").to_json()["kind"],
+                    "secret_omitted"
+                );
+                let _ = super::trace_parameter_projection(
+                    "parameter_slices::synthetic_lazy_projection",
+                    || {
+                        argument_projections.set(argument_projections.get() + 1);
+                        vec![TraceField::new(
+                            "input",
+                            TraceValue::Data(serde_json::json!("synthetic")),
+                        )]
+                    },
+                    || {
+                        result_projections.set(result_projections.get() + 1);
+                        TraceValue::Data(serde_json::json!("result"))
+                    },
+                );
+                if let Some(parent) = parent {
+                    let _ = parent.finish(TraceValue::Data(serde_json::json!("done")));
+                }
+            });
+            assert_eq!(
+                argument_projections.get(),
+                if level == Level::Trace { 1 } else { 0 }
+            );
+            assert_eq!(result_projections.get(), 1);
+            session.finish(Component::Core).expect("chiusura log");
+            drop(session);
+
+            let contents = fs::read_to_string(&path).expect("log sintetico leggibile");
+            assert!(!contents.contains("synthetic-projection-secret"));
+            assert!(!contents.contains("synthetic-byte-secret"));
+            if level == Level::Trace {
+                let records: Vec<Value> = contents
+                    .lines()
+                    .map(|line| serde_json::from_str(line).expect("record JSON"))
+                    .collect();
+                let enter = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_enter"
+                            && record["function"] == "parameter_slices::synthetic_projection_parent"
+                    })
+                    .expect("span genitore");
+                let extraction_enter = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_enter"
+                            && record["function"] == "parameter_slices::trace_extractions"
+                    })
+                    .expect("span proiezione estrazioni");
+                let helper_enter = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_enter"
+                            && record["function"] == "parameter_slices::trace_parameter_projection"
+                            && record["arguments"][0]["content"]["value"]
+                                == "parameter_slices::trace_extractions"
+                    })
+                    .expect("span helper proiezione");
+                assert_eq!(helper_enter["parent_call_id"], enter["call_id"]);
+                assert_eq!(extraction_enter["parent_call_id"], helper_enter["call_id"]);
+                for entry in [helper_enter, extraction_enter] {
+                    assert!(
+                        records
+                            .iter()
+                            .any(|record| record["type"] == "function_exit"
+                                && record["call_id"] == entry["call_id"])
+                    );
+                }
+                let bytes_exit = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == "parameter_slices::trace_bytes"
+                    })
+                    .expect("risultato proiezione byte");
+                assert_eq!(bytes_exit["result"]["kind"], "secret_omitted");
+                let extraction_argument = &extraction_enter["arguments"][0]["content"];
+                assert!(extraction_argument.to_string().contains("Hb: 13.7 g/dL"));
+                assert!(extraction_argument.to_string().contains("secret_omitted"));
+                assert!(records.iter().any(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "parameter_slices::synthetic_lazy_projection"
+                }));
+            } else {
+                assert!(!contents.contains("parameter_slices::"));
             }
             fs::remove_file(path).expect("rimozione log");
             fs::remove_dir(directory).expect("rimozione directory log");

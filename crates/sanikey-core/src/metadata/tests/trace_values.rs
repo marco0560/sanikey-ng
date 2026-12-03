@@ -41,13 +41,52 @@ fn expected_argument(name: &str, content: Value) -> Value {
 }
 
 fn assert_trace_spans(records: &[Value], expected: Vec<(&str, Value, Value, Option<&str>)>) {
+    let helpers = [
+        "metadata::trace_named_toml_value",
+        "metadata::trace_metadata_call",
+        "metadata::trace_metadata_result",
+    ];
+    for name in helpers {
+        assert!(
+            records
+                .iter()
+                .any(|record| record["type"] == "function_enter" && record["function"] == name),
+            "manca helper {name}"
+        );
+    }
+    let projections: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && helpers.iter().any(|name| record["function"] == *name)
+        })
+        .collect();
+    assert!(!projections.is_empty());
+    for entry in projections {
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+            })
+            .expect("uscita correlata proiezione TOML");
+        if entry["function"] == "metadata::trace_named_toml_value" {
+            assert_eq!(entry["arguments"][1]["content"], exit["result"]);
+        }
+        assert!(exit["duration_ms"].is_u64());
+    }
     let enters = records
         .iter()
-        .filter(|record| record["type"] == "function_enter")
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && !helpers.iter().any(|name| record["function"] == *name)
+        })
         .collect::<Vec<_>>();
     let exits = records
         .iter()
-        .filter(|record| record["type"] == "function_exit")
+        .filter(|record| {
+            record["type"] == "function_exit"
+                && !helpers.iter().any(|name| record["function"] == *name)
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         enters.len(),
@@ -101,6 +140,18 @@ fn assert_trace_spans(records: &[Value], expected: Vec<(&str, Value, Value, Opti
             "durata numerica per {function}#{call_id}"
         );
 
+        let mut parent_id = entry["parent_call_id"].as_u64();
+        while let Some(id) = parent_id {
+            let Some(parent) = records.iter().find(|record| {
+                record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+            }) else {
+                break;
+            };
+            if parent["function"] != "metadata::trace_metadata_call" {
+                break;
+            }
+            parent_id = parent["parent_call_id"].as_u64();
+        }
         match parent_function {
             Some(parent_function) => {
                 let parent = records
@@ -109,12 +160,9 @@ fn assert_trace_spans(records: &[Value], expected: Vec<(&str, Value, Value, Opti
                         record["type"] == "function_enter" && record["function"] == parent_function
                     })
                     .expect("ingresso del genitore");
-                assert_eq!(entry["parent_call_id"], parent["call_id"]);
+                assert_eq!(parent_id, parent["call_id"].as_u64());
             }
-            None => assert!(
-                entry["parent_call_id"].is_null(),
-                "span radice senza genitore"
-            ),
+            None => assert!(parent_id.is_none(), "span radice senza genitore"),
         }
     }
     assert!(unmatched.is_empty());
@@ -284,7 +332,25 @@ fn primitive_toml_helpers_trace_complete_inputs_outputs_and_secret_omission() {
                 expected_argument("code", expected_data(json!("configuration"))),
                 expected_argument("message", message.clone()),
             ]),
-            expected_data(json!({"code": "configuration", "message": message})),
+            expected_data(json!({"code": "configuration", "message": message.clone()})),
+            Some("metadata::value_error"),
+        ));
+        expected.push((
+            "operation::OperationError::new_with_trace_projection",
+            json!([
+                expected_argument("code", expected_data(json!("configuration"))),
+                expected_argument("message", message.clone()),
+            ]),
+            expected_data(json!({"code": "configuration", "message": message.clone()})),
+            Some("operation::OperationError::new"),
+        ));
+        expected.push((
+            "operation::OperationError::trace_message_projection",
+            json!([
+                expected_argument("code", expected_data(json!("configuration"))),
+                expected_argument("message", message.clone()),
+            ]),
+            message,
             Some("metadata::value_error"),
         ));
     });
@@ -304,5 +370,17 @@ fn primitive_toml_helpers_trace_complete_inputs_outputs_and_secret_omission() {
     assert_trace_spans(&records, expected);
     assert!(!contents.contains("SYNTHETIC-SECRET-ONLY"));
     assert!(contents.contains("secret_omitted"));
-    assert!(!contents.contains("\"kind\":\"omitted\""));
+    assert!(
+        records
+            .iter()
+            .filter(|record| {
+                record["function"] != "metadata::trace_metadata_call"
+                    && record["function"] != "metadata::trace_metadata_result"
+            })
+            .all(|record| !record.to_string().contains("\"kind\":\"omitted\""))
+    );
+    assert!(records.iter().any(
+        |record| record["function"] == "metadata::trace_metadata_call"
+            && record.to_string().contains("unsupported_type")
+    ));
 }

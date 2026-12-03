@@ -7,7 +7,7 @@ closure, 97 siti `trace_current`, 482 invocazioni di macro e 149 chiamate a
 funzioni riconosciute dal nome come possibili wrapper di traccia. Questi numeri
 sono indizi, non una percentuale di funzioni effettivamente coperte.
 
-Il registro [`log-inventory-review.json`](../../process/log-inventory-review.json)
+Il registro delle revisioni, successivamente unificato in [`log-inventory.json`](../../process/log-inventory.json),
 associa alle voci revisionate l'ID, l'hash del sorgente, l'esito `covered`
 oppure `exception` e il percorso e l'hash del file di evidenza; le eccezioni
 richiedono anche una motivazione. Le altre voci restano `unreviewed`.

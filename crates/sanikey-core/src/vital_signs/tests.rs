@@ -120,13 +120,30 @@ fn assert_vital_spans(
     call_ids
 }
 
+/// Finds the nearest parent outside the common tracing wrapper.
+fn application_parent(records: &[Value], entry: &Value) -> Option<u64> {
+    let mut parent = entry["parent_call_id"].as_u64();
+    while let Some(id) = parent {
+        let Some(span) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+        }) else {
+            break;
+        };
+        if span["function"] != "vital_signs::trace_vital_call" {
+            break;
+        }
+        parent = span["parent_call_id"].as_u64();
+    }
+    parent
+}
+
 fn assert_child_span_count(records: &[Value], function: &str, parent_call_id: u64, count: usize) {
     let children = records
         .iter()
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == function
-                && record["parent_call_id"] == parent_call_id
+                && application_parent(records, record) == Some(parent_call_id)
         })
         .count();
     assert_eq!(
@@ -510,6 +527,19 @@ fn trace_spans_match_vital_sign_arguments_results_ids_durations_and_redactions()
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("JSON valido"))
         .collect::<Vec<_>>();
+    for function in ["vital_signs::trace_vital_call", "vital_signs::trace_debug"] {
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .unwrap_or_else(|| panic!("ingresso {function}"));
+        assert!(
+            records
+                .iter()
+                .any(|record| record["type"] == "function_exit"
+                    && record["call_id"] == entry["call_id"]),
+            "uscita correlata {function}"
+        );
+    }
     let accepted_line = source_text.lines().next().expect("riga peso sintetica");
     let pressure_line = source_text
         .lines()
@@ -623,7 +653,7 @@ fn trace_spans_match_vital_sign_arguments_results_ids_durations_and_redactions()
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "vital_signs::build_point"
-                && record["parent_call_id"] == extraction_call_id
+                && application_parent(&records, record) == Some(extraction_call_id)
         })
         .map(|record| record["call_id"].as_u64().expect("call_id punto"))
         .collect::<Vec<_>>();

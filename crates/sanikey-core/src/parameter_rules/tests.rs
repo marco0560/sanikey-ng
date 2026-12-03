@@ -834,9 +834,7 @@ fn synthetic_trace_records_complete_parameter_rule_spans() {
         enter["arguments"],
         serde_json::json!([{
             "name":"message",
-            "content":expected_text_trace(
-                "Configurazione sintetica api_key=[secret_omitted]"
-            )
+            "content":{"kind":"omitted", "reason":"unsupported_type"}
         }])
     );
     assert_eq!(exit["result"]["value"]["code"], "configuration");
@@ -845,4 +843,154 @@ fn synthetic_trace_records_complete_parameter_rule_spans() {
         exit["result"]["value"]["message"],
         expected_text_trace("Configurazione sintetica api_key=[secret_omitted]")
     );
+}
+
+#[test]
+fn synthetic_projection_helpers_keep_classification_and_parent_correlation() {
+    use super::{
+        run_parameter_rules_body, trace_current, trace_debug, trace_operation_result, trace_path,
+        trace_text,
+    };
+    use crate::logging::TraceOmission;
+
+    let directory = TestDirectory::new();
+    let secret = "synthetic-helper-api-key-secret";
+    let path = PathBuf::from(format!("/tmp/api_key={secret}"));
+    let ((), contents, records) = traced(&directory, || {
+        let parent = trace_current(
+            Component::Core,
+            "parameter_rules::synthetic_helper_parent",
+            Vec::new,
+        )
+        .expect("parent trace span");
+        run_parameter_rules_body(|| {
+            assert_eq!(
+                trace_text(&format!("api_key={secret}")).to_json()["value"]["value"],
+                "api_key=[secret_omitted]"
+            );
+            assert_eq!(trace_path(&path).to_json()["kind"], "secret_omitted");
+            let _ = trace_debug(&"synthetic debug input");
+
+            let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+            let result: Result<(), _> = Err(error);
+            assert_eq!(
+                trace_operation_result(&result).to_json()["value"]["message"]["kind"],
+                "secret_omitted"
+            );
+        });
+        let _ = parent.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    });
+
+    assert!(!contents.contains(secret));
+    let (parent_enter, _) = function_span(&records, "parameter_rules::synthetic_helper_parent");
+    let parent_id = parent_enter["call_id"].clone();
+    let (runner_enter, runner_exit) =
+        function_span(&records, "parameter_rules::run_parameter_rules_body");
+    assert_eq!(runner_enter["parent_call_id"], parent_id);
+    assert_eq!(
+        runner_enter["arguments"][0]["content"]["reason"],
+        "unsupported_type"
+    );
+    assert_eq!(runner_exit["result"]["reason"], "unsupported_type");
+    for function in [
+        "parameter_rules::trace_text",
+        "parameter_rules::trace_path",
+        "parameter_rules::trace_debug",
+        "parameter_rules::trace_operation_result",
+    ] {
+        let (enter, exit) = function_span(&records, function);
+        assert_eq!(
+            enter["parent_call_id"], runner_enter["call_id"],
+            "{function}"
+        );
+        assert!(exit.get("result").is_some(), "{function}");
+    }
+    let (text_enter, _) = function_span(&records, "parameter_rules::trace_text");
+    assert_eq!(
+        text_enter["arguments"][0]["content"]["value"]["value"],
+        "api_key=[secret_omitted]"
+    );
+    let (path_enter, _) = function_span(&records, "parameter_rules::trace_path");
+    assert_eq!(
+        path_enter["arguments"][0]["content"]["kind"],
+        "secret_omitted"
+    );
+    let (debug_enter, _) = function_span(&records, "parameter_rules::trace_debug");
+    assert_eq!(
+        debug_enter["arguments"][0]["content"]["reason"],
+        "unsupported_type"
+    );
+    let (_, text_exit) = function_span(&records, "parameter_rules::trace_text");
+    assert_eq!(
+        text_exit["result"]["value"]["value"],
+        "api_key=[secret_omitted]"
+    );
+    let (_, path_exit) = function_span(&records, "parameter_rules::trace_path");
+    assert_eq!(path_exit["result"]["kind"], "secret_omitted");
+    let (result_enter, result_exit) =
+        function_span(&records, "parameter_rules::trace_operation_result");
+    assert_eq!(
+        result_enter["arguments"][0]["content"]["value"][2]["content"]["kind"],
+        "secret_omitted"
+    );
+    assert_eq!(
+        result_exit["result"]["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+    let (error_enter, error_exit) =
+        function_span(&records, "parameter_rules::trace_operation_error");
+    assert_eq!(error_enter["parent_call_id"], result_enter["call_id"]);
+    assert_eq!(
+        error_exit["result"]["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+}
+
+#[test]
+fn projection_helpers_do_not_evaluate_trace_inputs_when_trace_is_disabled() {
+    use super::{trace_debug, trace_operation_result};
+    use std::fmt;
+
+    struct CountedDebug<'a>(&'a AtomicUsize);
+    /// Conta le valutazioni della rappresentazione usata dalla fixture.
+    impl fmt::Debug for CountedDebug<'_> {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            formatter.write_str("synthetic-counted-value")
+        }
+    }
+
+    let directory = TestDirectory::new();
+    let log_directory = directory.0.join("events-only");
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&log_directory, Component::Core, Level::Events)
+            .expect("synthetic Events session");
+    let count = AtomicUsize::new(0);
+    let (debug_projection, result_projection) = session.scoped(|| {
+        let value = CountedDebug(&count);
+        let debug_projection = trace_debug(&value);
+        let result: Result<&CountedDebug<'_>, OperationError> = Ok(&value);
+        let result_projection = trace_operation_result(&result);
+        (debug_projection, result_projection)
+    });
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert!(
+        debug_projection
+            .to_json()
+            .to_string()
+            .contains("synthetic-counted-value")
+    );
+    assert!(
+        result_projection
+            .to_json()
+            .to_string()
+            .contains("synthetic-counted-value")
+    );
+    session
+        .finish(Component::Core)
+        .expect("finish Events session");
+    drop(session);
+    let contents = fs::read_to_string(log_path).expect("read Events log");
+    assert!(!contents.contains("parameter_rules::trace_"));
+    assert!(!contents.contains("synthetic-counted-value"));
 }

@@ -74,123 +74,179 @@ macro_rules! trace_desktop_call {
 }
 
 fn run_desktop_body<R>(body: impl FnOnce() -> R) -> R {
-    body()
+    let trace = trace_current(Component::Desktop, "desktop::run_desktop_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_desktop_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("format", TraceValue::data("rust_debug")),
-        TraceField::new("value", trace_desktop_text(&format!("{value:#?}"))),
-    ])
-}
-
-fn trace_desktop_path(path: &Path) -> TraceValue {
-    TraceValue::path(path)
-}
-
-fn trace_desktop_text(value: &str) -> TraceValue {
-    trace_sensitive_text(value)
-}
-
-fn trace_egui_boundary() -> TraceValue {
-    TraceValue::Omitted(TraceOmission::ExternalComponent)
-}
-
-fn trace_person_paths(person: &PersonConfig) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("id", trace_desktop_text(&person.id)),
-        TraceField::new(
-            "source_documents",
-            trace_desktop_path(&person.source_documents),
-        ),
-        TraceField::new(
-            "metadata_directory",
-            trace_desktop_path(&person.metadata_directory),
-        ),
-        TraceField::new("local_build", trace_desktop_path(&person.local_build)),
-    ])
-}
-
-fn trace_people(people: &[PersonConfig]) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("count", TraceValue::data(people.len())),
-        TraceField::new(
-            "details",
-            TraceValue::data(
-                people
-                    .iter()
-                    .map(|person| {
-                        TraceValue::record(&[
-                            TraceField::new("person", trace_desktop_debug(person)),
-                            TraceField::new("native_paths", trace_person_paths(person)),
-                        ])
-                        .to_json()
-                    })
-                    .collect::<Vec<_>>(),
-            ),
-        ),
-    ])
-}
-
-fn trace_selections(selections: &[PersonSelection]) -> TraceValue {
-    TraceValue::data(
-        selections
-            .iter()
-            .map(|selection| {
-                TraceValue::record(&[
-                    TraceField::new("selected", TraceValue::data(selection.selected)),
-                    TraceField::new(
-                        "source_documents",
-                        trace_desktop_path(&selection.source_documents),
-                    ),
-                    TraceField::new(
-                        "metadata_directory",
-                        trace_desktop_path(&selection.metadata_directory),
-                    ),
-                    TraceField::new("local_build", trace_desktop_path(&selection.local_build)),
-                ])
-                .to_json()
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
-fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("config_path", trace_desktop_path(&config.path)),
-        TraceField::new("people", trace_people(&config.people)),
-    ])
-}
-
-fn trace_optional_config(config: &Option<AccountsConfig>) -> TraceValue {
-    config.as_ref().map_or(TraceValue::data(()), |config| {
+    trace_desktop_call!("desktop::trace_desktop_debug", fields [
+        "format" => TraceValue::data("rust_debug"),
+        "value" => trace_desktop_text(&format!("{value:#?}")),
+    ], output |result: &TraceValue| result.clone(), || {
         TraceValue::record(&[
-            TraceField::new("config", trace_desktop_debug(config)),
-            TraceField::new("native_paths", trace_config_paths(config)),
+            TraceField::new("format", TraceValue::data("rust_debug")),
+            TraceField::new("value", trace_desktop_text(&format!("{value:#?}"))),
         ])
     })
 }
 
+fn trace_desktop_path(path: &Path) -> TraceValue {
+    trace_desktop_call!("desktop::trace_desktop_path", fields [
+        "path" => TraceValue::path(path),
+    ], output |result: &TraceValue| result.clone(), || TraceValue::path(path))
+}
+
+fn trace_desktop_text(value: &str) -> TraceValue {
+    trace_desktop_call!("desktop::trace_desktop_text", fields [
+        "text" => trace_sensitive_text(value),
+    ], output |result: &TraceValue| result.clone(), || trace_sensitive_text(value))
+}
+
+fn trace_egui_boundary() -> TraceValue {
+    trace_desktop_call!("desktop::trace_egui_boundary", fields [], output |result: &TraceValue| result.clone(), || {
+        TraceValue::Omitted(TraceOmission::ExternalComponent)
+    })
+}
+
+fn trace_person_paths(person: &PersonConfig) -> TraceValue {
+    trace_desktop_call!("desktop::trace_person_paths", fields [
+        "person_id" => trace_desktop_text(&person.id),
+        "source_documents" => TraceValue::path(&person.source_documents),
+        "metadata_directory" => TraceValue::path(&person.metadata_directory),
+        "local_build" => TraceValue::path(&person.local_build),
+    ], output |result: &TraceValue| result.clone(), || {
+        TraceValue::record(&[
+            TraceField::new("id", trace_desktop_text(&person.id)),
+            TraceField::new(
+                "source_documents",
+                trace_desktop_path(&person.source_documents),
+            ),
+            TraceField::new(
+                "metadata_directory",
+                trace_desktop_path(&person.metadata_directory),
+            ),
+            TraceField::new("local_build", trace_desktop_path(&person.local_build)),
+        ])
+    })
+}
+
+fn trace_people(people: &[PersonConfig]) -> TraceValue {
+    trace_desktop_call!("desktop::trace_people", fields [
+        "count" => TraceValue::data(people.len()),
+        "details" => trace_desktop_debug(people),
+    ], output |result: &TraceValue| result.clone(), || {
+        TraceValue::record(&[
+            TraceField::new("count", TraceValue::data(people.len())),
+            TraceField::new(
+                "details",
+                TraceValue::data(
+                    people
+                        .iter()
+                        .map(|person| {
+                            TraceValue::record(&[
+                                TraceField::new("person", trace_desktop_debug(person)),
+                                TraceField::new("native_paths", trace_person_paths(person)),
+                            ])
+                            .to_json()
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+        ])
+    })
+}
+
+fn trace_selections(selections: &[PersonSelection]) -> TraceValue {
+    trace_desktop_call!("desktop::trace_selections", fields [
+        "selections" => trace_desktop_debug(selections),
+    ], output |result: &TraceValue| result.clone(), || {
+        TraceValue::data(
+            selections
+                .iter()
+                .map(|selection| {
+                    TraceValue::record(&[
+                        TraceField::new("selected", TraceValue::data(selection.selected)),
+                        TraceField::new(
+                            "source_documents",
+                            trace_desktop_path(&selection.source_documents),
+                        ),
+                        TraceField::new(
+                            "metadata_directory",
+                            trace_desktop_path(&selection.metadata_directory),
+                        ),
+                        TraceField::new("local_build", trace_desktop_path(&selection.local_build)),
+                    ])
+                    .to_json()
+                })
+                .collect::<Vec<_>>(),
+        )
+    })
+}
+
+fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
+    trace_desktop_call!("desktop::trace_config_paths", fields [
+        "config_path" => TraceValue::path(&config.path),
+        "people" => TraceValue::data(config.people.len()),
+    ], output |result: &TraceValue| result.clone(), || {
+        TraceValue::record(&[
+            TraceField::new("config_path", trace_desktop_path(&config.path)),
+            TraceField::new("people", trace_people(&config.people)),
+        ])
+    })
+}
+
+fn trace_optional_config(config: &Option<AccountsConfig>) -> TraceValue {
+    trace_desktop_call!("desktop::trace_optional_config", fields [
+        "present" => TraceValue::data(config.is_some()),
+        "config" => config.as_ref().map_or(TraceValue::data(()), trace_desktop_debug),
+    ], output |result: &TraceValue| result.clone(), || {
+        config.as_ref().map_or(TraceValue::data(()), |config| {
+            TraceValue::record(&[
+                TraceField::new("config", trace_desktop_debug(config)),
+                TraceField::new("native_paths", trace_config_paths(config)),
+            ])
+        })
+    })
+}
+
 fn trace_path_result(result: &Path) -> TraceValue {
-    trace_desktop_path(result)
+    trace_desktop_call!("desktop::trace_path_result", fields [
+        "path" => TraceValue::path(result),
+    ], output |value: &TraceValue| value.clone(), || trace_desktop_path(result))
 }
 
 fn trace_selection_result(result: &PersonSelection) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("selected", TraceValue::data(result.selected)),
-        TraceField::new(
-            "source_documents",
-            trace_desktop_path(&result.source_documents),
-        ),
-        TraceField::new(
-            "metadata_directory",
-            trace_desktop_path(&result.metadata_directory),
-        ),
-        TraceField::new("local_build", trace_desktop_path(&result.local_build)),
-    ])
+    trace_desktop_call!("desktop::trace_selection_result", fields [
+        "selection" => trace_desktop_debug(result),
+    ], output |value: &TraceValue| value.clone(), || {
+        TraceValue::record(&[
+            TraceField::new("selected", TraceValue::data(result.selected)),
+            TraceField::new(
+                "source_documents",
+                trace_desktop_path(&result.source_documents),
+            ),
+            TraceField::new(
+                "metadata_directory",
+                trace_desktop_path(&result.metadata_directory),
+            ),
+            TraceField::new("local_build", trace_desktop_path(&result.local_build)),
+        ])
+    })
 }
 
 fn trace_review_result(result: &Result<ReviewSummary, String>) -> TraceValue {
+    trace_desktop_call!("desktop::trace_review_result", fields [
+        "result" => trace_desktop_debug(result),
+    ], output |value: &TraceValue| value.clone(), || {
     TraceValue::record(&[
         TraceField::new(
             "state",
@@ -221,9 +277,13 @@ fn trace_review_result(result: &Result<ReviewSummary, String>) -> TraceValue {
                 }),
         ),
     ])
+    })
 }
 
 fn trace_aifa_people_result(result: &Result<Vec<AifaPersonReview>, String>) -> TraceValue {
+    trace_desktop_call!("desktop::trace_aifa_people_result", fields [
+        "result" => trace_desktop_debug(result),
+    ], output |value: &TraceValue| value.clone(), || {
     TraceValue::record(&[
         TraceField::new(
             "state",
@@ -242,18 +302,26 @@ fn trace_aifa_people_result(result: &Result<Vec<AifaPersonReview>, String>) -> T
             }),
         ),
     ])
+    })
 }
 
 fn trace_desktop_texts(values: &[String]) -> TraceValue {
+    trace_desktop_call!("desktop::trace_desktop_texts", fields [
+        "values" => TraceValue::data(values.iter().map(|value| trace_sensitive_text(value).to_json()).collect::<Vec<_>>()),
+    ], output |result: &TraceValue| result.clone(), || {
     TraceValue::data(
         values
             .iter()
             .map(|value| trace_desktop_text(value).to_json())
             .collect::<Vec<_>>(),
     )
+    })
 }
 
 fn trace_build_result(result: &PatientBuildResult) -> TraceValue {
+    trace_desktop_call!("desktop::trace_build_result", fields [
+        "result" => trace_desktop_debug(result),
+    ], output |value: &TraceValue| value.clone(), || {
     TraceValue::record(&[
         TraceField::new("patient_id", trace_desktop_text(&result.patient_id)),
         TraceField::new("build_root", trace_desktop_path(&result.build_root)),
@@ -294,9 +362,13 @@ fn trace_build_result(result: &PatientBuildResult) -> TraceValue {
         TraceField::new("checksums", trace_desktop_path(&result.checksums)),
         TraceField::new("report", trace_desktop_path(&result.report)),
     ])
+    })
 }
 
 fn trace_aifa_candidate(candidate: &AifaCandidate) -> TraceValue {
+    trace_desktop_call!("desktop::trace_aifa_candidate", fields [
+        "candidate" => trace_desktop_debug(candidate),
+    ], output |value: &TraceValue| value.clone(), || {
     TraceValue::record(&[
         TraceField::new("title", trace_desktop_text(&candidate.title)),
         TraceField::new("codice_sis", trace_desktop_text(&candidate.codice_sis)),
@@ -373,18 +445,28 @@ fn trace_aifa_candidate(candidate: &AifaCandidate) -> TraceValue {
             ),
         ),
     ])
+    })
 }
 
 fn trace_aifa_candidates(candidates: &[AifaCandidate]) -> TraceValue {
+    trace_desktop_call!("desktop::trace_aifa_candidates", fields [
+        "count" => TraceValue::data(candidates.len()),
+    ], output |result: &TraceValue| result.clone(), || {
     TraceValue::data(
         candidates
             .iter()
             .map(|candidate| trace_aifa_candidate(candidate).to_json())
             .collect::<Vec<_>>(),
     )
+    })
 }
 
 fn trace_aifa_search(search: &AifaCandidateSearch) -> TraceValue {
+    trace_desktop_call!("desktop::trace_aifa_search", fields [
+        "exact_count" => TraceValue::data(search.exact.len()),
+        "review_count" => TraceValue::data(search.review.len()),
+        "all_candidates_count" => TraceValue::data(search.all_candidates.len()),
+    ], output |result: &TraceValue| result.clone(), || {
     TraceValue::record(&[
         TraceField::new("exact", trace_aifa_candidates(&search.exact)),
         TraceField::new("review", trace_aifa_candidates(&search.review)),
@@ -393,10 +475,19 @@ fn trace_aifa_search(search: &AifaCandidateSearch) -> TraceValue {
             trace_aifa_candidates(&search.all_candidates),
         ),
     ])
+    })
 }
 
 fn trace_operation_event(event: &OperationEvent) -> TraceValue {
-    match event {
+    trace_desktop_call!("desktop::trace_operation_event", fields [
+        "kind" => TraceValue::data(match event {
+            OperationEvent::Started { .. } => "started",
+            OperationEvent::Progress { .. } => "progress",
+            OperationEvent::Succeeded => "succeeded",
+            OperationEvent::Failed(_) => "failed",
+            OperationEvent::Cancelled => "cancelled",
+        }),
+    ], output |result: &TraceValue| result.clone(), || match event {
         OperationEvent::Started { operation } => TraceValue::record(&[
             TraceField::new("kind", TraceValue::data("started")),
             TraceField::new("operation", trace_desktop_text(operation)),
@@ -432,10 +523,27 @@ fn trace_operation_event(event: &OperationEvent) -> TraceValue {
         OperationEvent::Cancelled => {
             TraceValue::record(&[TraceField::new("kind", TraceValue::data("cancelled"))])
         }
-    }
+    })
 }
 
 fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
+    trace_desktop_call!("desktop::trace_desktop_event", fields [
+        "kind" => TraceValue::data(match event {
+            DesktopEvent::Preflight(_) => "preflight",
+            DesktopEvent::ObservationsImported(_) => "observations_imported",
+            DesktopEvent::AifaMetadataLoaded(_) => "aifa_metadata_loaded",
+            DesktopEvent::AifaSearchFinished { .. } => "aifa_search_finished",
+            DesktopEvent::AifaDecisionSaved { .. } => "aifa_decision_saved",
+            DesktopEvent::PatientBuilt(_) => "patient_built",
+            DesktopEvent::ImagePrepared(_) => "image_prepared",
+            #[cfg(target_os = "linux")]
+            DesktopEvent::TargetInspected(_) => "target_inspected",
+            #[cfg(target_os = "linux")]
+            DesktopEvent::UsbCopied(_) => "usb_copied",
+            DesktopEvent::Progress(_) => "progress",
+            DesktopEvent::Terminal(_) => "terminal",
+        }),
+    ], output |result: &TraceValue| result.clone(), || {
     let payload = match event {
         DesktopEvent::Preflight(result) => trace_review_result(result),
         DesktopEvent::ObservationsImported(Ok(summary)) => TraceValue::record(&[
@@ -572,33 +680,58 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
         ),
         TraceField::new("payload", payload),
     ])
+    })
 }
 
 fn trace_desktop_events(events: &[DesktopEvent]) -> TraceValue {
+    trace_desktop_call!("desktop::trace_desktop_events", fields [
+        "count" => TraceValue::data(events.len()),
+    ], output |result: &TraceValue| result.clone(), || {
     TraceValue::record(
         &events
             .iter()
             .map(|event| TraceField::new("event", trace_desktop_event(event)))
             .collect::<Vec<_>>(),
     )
+    })
 }
 
 fn trace_desktop_projection(projection: &serde_json::Value) -> TraceValue {
-    presentation::classified_projection(projection)
+    trace_desktop_call!("desktop::trace_desktop_projection", fields [
+        "projection" => presentation::classified_projection(projection),
+    ], output |result: &TraceValue| result.clone(), || {
+        presentation::classified_projection(projection)
+    })
 }
 
 /// Joins the visible status prefix to the classified error text.
 fn status_error_projection(prefix: &str, error: TraceValue) -> TraceValue {
-    TraceValue::data(serde_json::json!({"parts": [
-        TraceValue::data(prefix).to_json(),
-        error.to_json(),
-    ]}))
+    trace_desktop_call!("desktop::status_error_projection", fields [
+        "prefix" => trace_desktop_text(prefix),
+        "error" => error.clone(),
+    ], output |result: &TraceValue| result.clone(), || {
+        TraceValue::data(serde_json::json!({"parts": [
+            TraceValue::data(prefix).to_json(),
+            error.to_json(),
+        ]}))
+    })
 }
 
 fn trace_observation_import_result(
     result: &Result<ObservationImportSummary, ClassifiedStatus>,
 ) -> TraceValue {
-    match result {
+    trace_desktop_call!("desktop::trace_observation_import_result", fields [
+        "state" => TraceValue::data(if result.is_ok() { "complete" } else { "error" }),
+        "summary" => result.as_ref().map_or_else(
+            |error| trace_desktop_projection(&error.trace_projection),
+            |summary| TraceValue::record(&[
+                TraceField::new("people", TraceValue::data(summary.people)),
+                TraceField::new("series", TraceValue::data(summary.series)),
+                TraceField::new("points", TraceValue::data(summary.points)),
+                TraceField::new("warnings", trace_desktop_texts(&summary.warnings)),
+            ]),
+        ),
+    ], output |value: &TraceValue| value.clone(), || match result {
         Ok(summary) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("complete")),
             TraceField::new("people", TraceValue::data(summary.people)),
@@ -610,10 +743,17 @@ fn trace_observation_import_result(
             TraceField::new("state", TraceValue::data("error")),
             TraceField::new("error", trace_desktop_projection(&error.trace_projection)),
         ]),
-    }
+    })
 }
 
 fn trace_app_summary(app: &DesktopApp) -> TraceValue {
+    trace_desktop_call!("desktop::trace_app_summary", fields [
+        "profile_loaded" => TraceValue::data(app.profile.is_some()),
+        "selected_people" => TraceValue::data(app.selections.iter().filter(|person| person.selected).count()),
+        "review_loaded" => TraceValue::data(app.review.is_some()),
+        "worker_active" => TraceValue::data(app.worker_handle.is_some()),
+        "log_active" => TraceValue::data(app.log_session.is_some()),
+    ], output |result: &TraceValue| result.clone(), || {
     TraceValue::record(&[
         TraceField::new("profile_loaded", TraceValue::data(app.profile.is_some())),
         TraceField::new(
@@ -632,10 +772,26 @@ fn trace_app_summary(app: &DesktopApp) -> TraceValue {
         ),
         TraceField::new("log_active", TraceValue::data(app.log_session.is_some())),
     ])
+    })
 }
 
 fn trace_deferred_log_action(action: &Option<DeferredLogSessionAction>) -> TraceValue {
-    match action {
+    trace_desktop_call!("desktop::trace_deferred_log_action", fields [
+        "action" => TraceValue::data(match action {
+            Some(DeferredLogSessionAction::Start { .. }) => "start",
+            Some(DeferredLogSessionAction::Stop) => "stop",
+            None => "none",
+        }),
+        "path" => action.as_ref().map_or(TraceValue::data(()), |action| match action {
+            DeferredLogSessionAction::Start { path, .. } => TraceValue::path(path),
+            DeferredLogSessionAction::Stop => TraceValue::data(()),
+        }),
+        "level" => action.as_ref().map_or(TraceValue::data(()), |action| match action {
+            DeferredLogSessionAction::Start { level, .. } => trace_desktop_debug(level),
+            DeferredLogSessionAction::Stop => TraceValue::data(()),
+        }),
+        "session" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+    ], output |result: &TraceValue| result.clone(), || match action {
         Some(DeferredLogSessionAction::Start { path, level, .. }) => TraceValue::record(&[
             TraceField::new("action", TraceValue::data("start")),
             TraceField::new("path", trace_desktop_path(path)),
@@ -645,7 +801,7 @@ fn trace_deferred_log_action(action: &Option<DeferredLogSessionAction>) -> Trace
             TraceValue::record(&[TraceField::new("action", TraceValue::data("stop"))])
         }
         None => TraceValue::data("no pending change"),
-    }
+    })
 }
 
 const STRAW_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(248, 241, 198);
@@ -896,13 +1052,22 @@ impl DesktopApp {
     }
 
     fn trace_status_text(&self) -> TraceValue {
-        self.status_trace
-            .as_ref()
-            .filter(|trace| trace.display == self.status)
-            .map_or_else(
-                || trace_desktop_text(&self.status),
-                |trace| trace_desktop_projection(&trace.trace_projection),
-            )
+        trace_desktop_call!("desktop::DesktopApp::trace_status_text", fields [
+            "status" => self.status_trace.as_ref()
+                .filter(|trace| trace.display == self.status)
+                .map_or_else(|| trace_sensitive_text(&self.status), |trace| TraceValue::Data(trace.trace_projection.clone())),
+            "projection_present" => TraceValue::data(self.status_trace
+                .as_ref()
+                .is_some_and(|trace| trace.display == self.status)),
+        ], output |projection: &TraceValue| projection.clone(), || {
+            self.status_trace
+                .as_ref()
+                .filter(|trace| trace.display == self.status)
+                .map_or_else(
+                    || trace_desktop_text(&self.status),
+                    |trace| trace_desktop_projection(&trace.trace_projection),
+                )
+        })
     }
 
     fn launch_operation_worker(
@@ -1428,7 +1593,7 @@ impl DesktopApp {
     #[cfg(target_os = "linux")]
     fn invoke_usb_target_picker(picker: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
         trace_desktop_call!(
-            "desktop::invoke_usb_target_picker",
+            "desktop::DesktopApp::invoke_usb_target_picker",
             fields ["dialog" => TraceValue::data("usb_target_folder")],
             output |result: &Option<PathBuf>| {
                 TraceValue::record(&[
@@ -2020,10 +2185,14 @@ enum AifaCandidateCategory {
 /// Etichette delle categorie mostrate nella revisione AIFA.
 impl AifaCandidateCategory {
     fn label(self) -> &'static str {
-        match self {
-            Self::Exact => "Candidati esatti",
-            Self::Review => "Candidati da rivedere",
-        }
+        trace_desktop_call!("desktop::AifaCandidateCategory::label", fields [
+            "category" => TraceValue::data(match self { Self::Exact => "exact", Self::Review => "review" }),
+        ], output |label: &&str| TraceValue::data(*label), || {
+            match self {
+                Self::Exact => "Candidati esatti",
+                Self::Review => "Candidati da rivedere",
+            }
+        })
     }
 }
 
@@ -2421,12 +2590,18 @@ fn record_native_dialog_omission(
     log_failure: &mut bool,
     dialog: NativeDialog,
 ) {
+    trace_desktop_call!("desktop::record_native_dialog_omission", fields [
+        "session_available" => TraceValue::data(session.is_some()),
+        "dialog" => TraceValue::data(format!("{dialog:?}")),
+        "log_failure_before" => TraceValue::data(*log_failure),
+    ], output |_: &()| TraceValue::data(*log_failure), || {
     let Some(session) = session else {
         return;
     };
     if session.record_native_dialog_omission(dialog).is_err() {
         *log_failure = true;
     }
+    })
 }
 
 fn choose_folder(
@@ -4221,14 +4396,24 @@ fn indeterminate_progress_segment(track: egui::Rect, time: f64) -> egui::Rect {
 }
 
 fn main() -> eframe::Result {
-    eframe::run_native(
-        WINDOW_TITLE,
-        eframe::NativeOptions::default(),
-        Box::new(|creation_context| {
-            configure_desktop_theme(&creation_context.egui_ctx);
-            Ok(Box::<DesktopApp>::default())
-        }),
-    )
+    // The session is enabled only after the first window is running. This
+    // boundary is recorded only when a Trace session is already active.
+    trace_desktop_call!("desktop::main", fields [
+        "window_title" => trace_desktop_text(WINDOW_TITLE),
+        "native_options" => TraceValue::Omitted(TraceOmission::ExternalComponent),
+    ], output |result: &eframe::Result| match result {
+        Ok(()) => TraceValue::data("success"),
+        Err(error) => trace_desktop_text(&error.to_string()),
+    }, || {
+        eframe::run_native(
+            WINDOW_TITLE,
+            eframe::NativeOptions::default(),
+            Box::new(|creation_context| {
+                configure_desktop_theme(&creation_context.egui_ctx);
+                Ok(Box::<DesktopApp>::default())
+            }),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -5434,6 +5619,9 @@ mod tests {
             status: "Stato sintetico\napi_key = \"synthetic-view-secret\"".to_owned(),
             ..DesktopApp::default()
         };
+        session.scoped(|| {
+            let _ = app.trace_status_text();
+        });
         let context = egui::Context::default();
         let mut frame = eframe::Frame::_new_kittest();
         run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
@@ -5443,6 +5631,7 @@ mod tests {
         let contents = fs::read_to_string(path).expect("log Trace sintetico");
         assert!(contents.contains("desktop::eframe::App::ui"));
         assert!(contents.contains("desktop::DesktopApp::show_contents"));
+        assert!(contents.contains("desktop::DesktopApp::trace_status_text"));
         assert!(contents.contains("desktop::eframe::App::on_exit"));
         assert!(contents.contains("desktop::DesktopApp::finish_log_session"));
         assert!(contents.contains("\"type\":\"function_enter\""));
@@ -5494,6 +5683,21 @@ mod tests {
         let context = egui::Context::default();
 
         session.scoped(|| {
+            assert_eq!(
+                super::AifaCandidateCategory::Exact.label(),
+                "Candidati esatti"
+            );
+            assert_eq!(
+                super::AifaCandidateCategory::Review.label(),
+                "Candidati da rivedere"
+            );
+            let mut absent_session_failure = false;
+            record_native_dialog_omission(
+                None,
+                &mut absent_session_failure,
+                super::NativeDialog::PathFolder,
+            );
+            assert!(!absent_session_failure);
             app.set_status_with_trace_projection(
                 "stato-sintetico".into(),
                 super::TraceValue::data("stato-sintetico"),
@@ -5547,6 +5751,7 @@ mod tests {
             .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
             .collect::<Vec<_>>();
         for function in [
+            "desktop::AifaCandidateCategory::label",
             "desktop::DesktopApp::set_status_with_trace_projection",
             "desktop::DesktopApp::invalidate_status_trace_if_changed",
             "desktop::selected_aifa_candidate",
@@ -5555,6 +5760,7 @@ mod tests {
             "desktop::DesktopApp::start_aifa_candidate_confirmation",
             "desktop::DesktopApp::start_aifa_candidate_confirmation_with_probe",
             "desktop::choose_folder_with_picker",
+            "desktop::record_native_dialog_omission",
             "desktop::DesktopApp::begin_shutdown",
             "desktop::DesktopApp::force_incomplete_shutdown",
         ] {
@@ -5568,6 +5774,26 @@ mod tests {
                 }),
                 "uscita correlata mancante: {function}"
             );
+        }
+        for (category, expected) in [
+            ("exact", "Candidati esatti"),
+            ("review", "Candidati da rivedere"),
+        ] {
+            let entry = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "desktop::AifaCandidateCategory::label"
+                        && record["arguments"].to_string().contains(category)
+                })
+                .expect("category entry");
+            let exit = records
+                .iter()
+                .find(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                })
+                .expect("correlated category exit");
+            assert_eq!(exit["result"]["value"], expected);
         }
         #[cfg(target_os = "linux")]
         {
@@ -5966,7 +6192,7 @@ mod tests {
             .iter()
             .filter(|record| {
                 record["type"] == "function_enter"
-                    && record["function"] == "desktop::invoke_usb_target_picker"
+                    && record["function"] == "desktop::DesktopApp::invoke_usb_target_picker"
             })
             .collect::<Vec<_>>();
         assert_eq!(enters.len(), 2);
@@ -5979,7 +6205,7 @@ mod tests {
                 .iter()
                 .find(|record| {
                     record["type"] == "function_exit"
-                        && record["function"] == "desktop::invoke_usb_target_picker"
+                        && record["function"] == "desktop::DesktopApp::invoke_usb_target_picker"
                         && record["call_id"] == entry["call_id"]
                 })
                 .expect("uscita correlata del picker");
@@ -7457,7 +7683,7 @@ enabled = false
             .iter()
             .find(|record| {
                 record["type"] == "function_exit"
-                    && record["function"] == "operation::run_operation"
+                    && record["function"] == "operation::run_operation_with_trace_result"
             })
             .expect("risultato span build.generate");
         assert_eq!(operation_result["result"]["value"]["outcome"], "succeeded");

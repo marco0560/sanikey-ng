@@ -42,137 +42,262 @@ macro_rules! trace_dicom_call {
     }};
 }
 
+macro_rules! trace_dicom_projection {
+    ($function:literal, [$($field:expr),* $(,)?], $body:expr, $output:expr) => {{
+        let trace = trace_current(Component::Core, $function, || vec![$($field),*]);
+        let result = $body;
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(json!({
+                "output": ($output)(&result),
+            })));
+        }
+        result
+    }};
+}
+
 fn run_dicom_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(Component::Core, "dicom::run_dicom_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+        })));
+    }
+    result
 }
 
 fn trace_path_list(paths: &[PathBuf]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                json!({
-                    "index": index,
-                    "path": TraceValue::path(path).to_json(),
+    trace_dicom_projection!(
+        "dicom::trace_path_list",
+        [TraceField::new(
+            "paths",
+            TraceValue::Data(Value::Array(
+                paths
+                    .iter()
+                    .map(|path| TraceValue::path(path).to_json())
+                    .collect()
+            )),
+        )],
+        TraceValue::Data(Value::Array(
+            paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    json!({
+                        "index": index,
+                        "path": TraceValue::path(path).to_json(),
+                    })
                 })
-            })
-            .collect(),
-    ))
+                .collect(),
+        )),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_file_ids(file_ids: &HashMap<PathBuf, PathBuf>) -> TraceValue {
-    let mut entries = file_ids.iter().collect::<Vec<_>>();
-    entries.sort_by_key(|(left, _)| *left);
-    TraceValue::Data(Value::Array(
-        entries
-            .into_iter()
-            .map(|(source, file_id)| {
-                json!({
-                    "source": TraceValue::path(source).to_json(),
-                    "file_id": TraceValue::path(file_id).to_json(),
-                })
-            })
-            .collect(),
-    ))
+    trace_dicom_projection!(
+        "dicom::trace_file_ids",
+        [TraceField::new(
+            "file_ids",
+            TraceValue::Data(Value::Array({
+                let mut entries = file_ids.iter().collect::<Vec<_>>();
+                entries.sort_by_key(|(source, _)| *source);
+                entries
+                    .into_iter()
+                    .map(|(source, file_id)| {
+                        json!({
+                            "source": TraceValue::path(source).to_json(),
+                            "file_id": TraceValue::path(file_id).to_json(),
+                        })
+                    })
+                    .collect()
+            })),
+        )],
+        {
+            let mut entries = file_ids.iter().collect::<Vec<_>>();
+            entries.sort_by_key(|(left, _)| *left);
+            TraceValue::Data(Value::Array(
+                entries
+                    .into_iter()
+                    .map(|(source, file_id)| {
+                        json!({
+                            "source": TraceValue::path(source).to_json(),
+                            "file_id": TraceValue::path(file_id).to_json(),
+                        })
+                    })
+                    .collect(),
+            ))
+        },
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_warnings(warnings: &[String]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        warnings
-            .iter()
-            .map(|warning| trace_sensitive_text(warning).to_json())
-            .collect(),
-    ))
+    trace_dicom_projection!(
+        "dicom::trace_warnings",
+        [TraceField::new(
+            "warnings",
+            TraceValue::Data(Value::Array(
+                warnings
+                    .iter()
+                    .map(|warning| trace_sensitive_text(warning).to_json())
+                    .collect(),
+            )),
+        )],
+        TraceValue::Data(Value::Array(
+            warnings
+                .iter()
+                .map(|warning| trace_sensitive_text(warning).to_json())
+                .collect(),
+        )),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_person_paths(person: &PersonConfig) -> TraceValue {
-    TraceValue::Data(json!({
-        "source_documents": TraceValue::path(&person.source_documents).to_json(),
-        "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
-        "local_build": TraceValue::path(&person.local_build).to_json(),
-        "background_image": person.ui.background_image.as_deref().map(|path| TraceValue::path(path).to_json()),
-        "search_dictionary": person.search.dictionary.as_deref().map(|path| TraceValue::path(path).to_json()),
-    }))
+    trace_dicom_projection!(
+        "dicom::trace_person_paths",
+        [TraceField::new(
+            "person",
+            trace_sensitive_text(&format!("{person:#?}"))
+        )],
+        TraceValue::Data(json!({
+            "source_documents": TraceValue::path(&person.source_documents).to_json(),
+            "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
+            "local_build": TraceValue::path(&person.local_build).to_json(),
+            "background_image": person.ui.background_image.as_deref().map(|path| TraceValue::path(path).to_json()),
+            "search_dictionary": person.search.dictionary.as_deref().map(|path| TraceValue::path(path).to_json()),
+        })),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_document(document: &DocumentRecord) -> Value {
-    trace_json_value(&json!({
-        "document_id": document.document_id,
-        "patient_id": document.patient_id,
-        "path": TraceValue::path(&document.path).to_json(),
-        "title": document.title,
-        "category": document.category,
-        "kind": document.kind,
-        "sha256": document.sha256,
-        "date": document.date,
-        "series": document.series,
-        "tags": document.tags,
-        "origin": document.origin,
-        "container_id": document.container_id,
-        "internal_path": document.internal_path,
-    }))
-    .to_json()
+    trace_dicom_projection!(
+        "dicom::trace_document",
+        [TraceField::new(
+            "document",
+            trace_sensitive_text(&format!("{document:#?}"))
+        )],
+        trace_json_value(&json!({
+            "document_id": document.document_id,
+            "patient_id": document.patient_id,
+            "path": TraceValue::path(&document.path).to_json(),
+            "title": document.title,
+            "category": document.category,
+            "kind": document.kind,
+            "sha256": document.sha256,
+            "date": document.date,
+            "series": document.series,
+            "tags": document.tags,
+            "origin": document.origin,
+            "container_id": document.container_id,
+            "internal_path": document.internal_path,
+        }))
+        .to_json(),
+        |result: &Value| result.clone()
+    )
 }
 
 fn trace_documents(documents: &[DocumentRecord]) -> TraceValue {
-    TraceValue::Data(Value::Array(documents.iter().map(trace_document).collect()))
+    trace_dicom_projection!(
+        "dicom::trace_documents",
+        [TraceField::new(
+            "documents",
+            TraceValue::Data(Value::Array(documents.iter().map(trace_document).collect())),
+        )],
+        TraceValue::Data(Value::Array(documents.iter().map(trace_document).collect())),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_study(study: &DicomStudy) -> Value {
-    trace_json_value(&json!({
-        "study_id": study.study_id,
-        "patient_id": study.patient_id,
-        "support_path": TraceValue::path(&study.support_path).to_json(),
-        "support_kind": study.support_kind,
-        "extracted_path": study.extracted_path.as_deref().map(|path| TraceValue::path(path).to_json()),
-        "viewer_paths": trace_path_list(&study.viewer_paths).to_json(),
-        "html_viewer_path": study.html_viewer_path.as_deref().map(|path| TraceValue::path(path).to_json()),
-        "warnings": study.warnings,
-        "study_instance_uid": study.study_instance_uid,
-        "study_date": study.study_date,
-        "study_description": study.study_description,
-        "instance_count": study.instance_count,
-        "support_paths": trace_path_list(&study.support_paths).to_json(),
-    }))
-    .to_json()
+    trace_dicom_projection!(
+        "dicom::trace_study",
+        [TraceField::new("study", trace_sensitive_text(&format!("{study:#?}")))],
+        trace_json_value(&json!({
+            "study_id": study.study_id,
+            "patient_id": study.patient_id,
+            "support_path": TraceValue::path(&study.support_path).to_json(),
+            "support_kind": study.support_kind,
+            "extracted_path": study.extracted_path.as_deref().map(|path| TraceValue::path(path).to_json()),
+            "viewer_paths": trace_path_list(&study.viewer_paths).to_json(),
+            "html_viewer_path": study.html_viewer_path.as_deref().map(|path| TraceValue::path(path).to_json()),
+            "warnings": study.warnings,
+            "study_instance_uid": study.study_instance_uid,
+            "study_date": study.study_date,
+            "study_description": study.study_description,
+            "instance_count": study.instance_count,
+            "support_paths": trace_path_list(&study.support_paths).to_json(),
+        })).to_json(),
+        |result: &Value| result.clone()
+    )
 }
 
 fn trace_studies(studies: &[DicomStudy]) -> TraceValue {
-    TraceValue::Data(Value::Array(studies.iter().map(trace_study).collect()))
+    trace_dicom_projection!(
+        "dicom::trace_studies",
+        [TraceField::new(
+            "studies",
+            TraceValue::Data(Value::Array(studies.iter().map(trace_study).collect())),
+        )],
+        TraceValue::Data(Value::Array(studies.iter().map(trace_study).collect())),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_media(media: &[DicomMedia]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        media
-            .iter()
-            .map(|entry| {
-                trace_json_value(&json!({
-                    "media_id": entry.media_id,
-                    "study_ids": entry.study_ids,
-                    "directory": TraceValue::path(&entry.directory).to_json(),
-                    "instance_count": entry.instance_count,
-                    "warnings": entry.warnings,
-                }))
-                .to_json()
-            })
-            .collect(),
-    ))
+    trace_dicom_projection!(
+        "dicom::trace_media",
+        [TraceField::new(
+            "media",
+            trace_sensitive_text(&format!("{media:#?}"))
+        )],
+        TraceValue::Data(Value::Array(
+            media
+                .iter()
+                .map(|entry| {
+                    trace_json_value(&json!({
+                        "media_id": entry.media_id,
+                        "study_ids": entry.study_ids,
+                        "directory": TraceValue::path(&entry.directory).to_json(),
+                        "instance_count": entry.instance_count,
+                        "warnings": entry.warnings,
+                    }))
+                    .to_json()
+                })
+                .collect(),
+        )),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn trace_previews(previews: &[DicomPreview]) -> TraceValue {
-    trace_json_value(&json!(
-        previews
-            .iter()
-            .map(|entry| {
-                json!({
-                    "study_id": entry.study_id,
-                    "instance_count": entry.instance_count,
-                    "warnings": entry.warnings,
+    trace_dicom_projection!(
+        "dicom::trace_previews",
+        [TraceField::new(
+            "previews",
+            trace_sensitive_text(&format!("{previews:#?}"))
+        )],
+        trace_json_value(&json!(
+            previews
+                .iter()
+                .map(|entry| {
+                    json!({
+                        "study_id": entry.study_id,
+                        "instance_count": entry.instance_count,
+                        "warnings": entry.warnings,
+                    })
                 })
-            })
-            .collect::<Vec<_>>()
-    ))
+                .collect::<Vec<_>>()
+        )),
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 /// Metadati DICOM usati per identificare e descrivere uno studio.
@@ -1513,7 +1638,7 @@ fn viewer_is_offline_compatible(path: &Path) -> bool {
             "output": {
                 "compatible": result,
                 "source_contents": source_contents
-                    .map(|contents| TraceValue::data(contents).to_json())
+                    .map(|contents| trace_sensitive_text(&contents).to_json())
                     .unwrap_or_else(|| TraceValue::Omitted(TraceOmission::ExternalComponent).to_json()),
             },
         })));
@@ -1944,10 +2069,21 @@ fn short_digest(bytes: &[u8]) -> String {
 }
 
 fn trace_dicom_bytes(bytes: &[u8]) -> TraceValue {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => trace_sensitive_text(text),
-        Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
-    }
+    trace_dicom_projection!(
+        "dicom::trace_dicom_bytes",
+        [TraceField::new(
+            "bytes",
+            match std::str::from_utf8(bytes) {
+                Ok(text) => trace_sensitive_text(text),
+                Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+            },
+        )],
+        match std::str::from_utf8(bytes) {
+            Ok(text) => trace_sensitive_text(text),
+            Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        },
+        |result: &TraceValue| result.to_json()
+    )
 }
 
 fn preview_html(images: &[String]) -> String {

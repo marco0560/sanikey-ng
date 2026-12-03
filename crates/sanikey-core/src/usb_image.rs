@@ -6,7 +6,8 @@ mod tests;
 use crate::config::{AccountsConfig, PersonConfig};
 use crate::inventory::scan_document_inventory;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
+    trace_current,
 };
 use crate::operation::{ErrorCode, OperationError};
 use crate::{build::PatientBuildResult, version};
@@ -33,7 +34,7 @@ macro_rules! trace_usb_call {
         let result = run_usb_body($body);
         if let Some(trace) = trace {
             let _ = trace.finish(TraceValue::Data(json!({
-                "value": trace_usb_result(&result),
+                "value": match trace_usb_result(&result) { TraceValue::Data(value) => value, other => other.to_json() },
                 "native_paths": $result_paths(&result).to_json(),
             })));
         }
@@ -74,152 +75,466 @@ macro_rules! trace_usb_call {
     };
 }
 
+macro_rules! trace_usb_projection {
+    ($function:literal, $arguments:expr, $body:expr, $project:expr) => {{
+        let trace = trace_current(LogComponent::Core, $function, $arguments);
+        let result = $body;
+        if let Some(trace) = trace {
+            let _ = trace.finish(($project)(&result));
+        }
+        result
+    }};
+}
+
 fn run_usb_body<R>(body: impl FnOnce() -> R) -> R {
-    body()
+    let trace = trace_current(LogComponent::Core, "usb_image::run_usb_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::Data(
-        json!({"format":"rust_debug","value":redact_secret_assignments(&format!("{value:#?}"))}),
+    trace_usb_projection!(
+        "usb_image::trace_debug",
+        || vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )],
+        TraceValue::Data(json!({
+            "format":"rust_debug",
+            "value":redact_secret_assignments(&format!("{value:#?}")),
+        })),
+        |value: &TraceValue| value.clone()
     )
 }
 
-fn trace_usb_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
-    match result {
-        Ok(value) => json!({
-            "format": "rust_debug",
-            "value": redact_secret_assignments(&format!("{value:#?}")),
-        }),
-        Err(error) => json!({
-            "state": "error",
-            "code": error.code().as_str(),
-            "message": error.trace_message_projection().to_json(),
-        }),
-    }
+fn trace_usb_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
+    trace_usb_projection!(
+        "usb_image::trace_usb_result",
+        || vec![TraceField::new(
+            "result",
+            match result {
+                Ok(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            },
+        )],
+        match result {
+            Ok(value) => TraceValue::Data(json!({
+                "format": "rust_debug",
+                "value": redact_secret_assignments(&format!("{value:#?}")),
+            })),
+            Err(error) => TraceValue::Data(json!({
+                "state": "error",
+                "code": error.code().as_str(),
+                "message": error.trace_message_projection().to_json(),
+            })),
+        },
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_no_paths<T: ?Sized>(_: &T) -> TraceValue {
-    TraceValue::Data(json!([]))
+    trace_usb_projection!(
+        "usb_image::trace_no_paths",
+        || vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )],
+        TraceValue::Data(json!([])),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_person_paths(person: &PersonConfig) -> TraceValue {
-    TraceValue::Data(json!([
+    trace_usb_projection!(
+        "usb_image::trace_person_paths",
+        || vec![
+            TraceField::new("person", trace_debug(person)),
+            TraceField::new(
+                "person_native_paths",
+                TraceValue::Data(json!([
+                    {"name":"source_documents","path":TraceValue::path(&person.source_documents).to_json()},
+                    {"name":"metadata_directory","path":TraceValue::path(&person.metadata_directory).to_json()},
+                    {"name":"local_build","path":TraceValue::path(&person.local_build).to_json()},
+                    {"name":"ui.background_image","path":person.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json())},
+                    {"name":"search.dictionary","path":person.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())}
+                ]))
+            ),
+        ],
+        TraceValue::Data(json!([
         {"name":"source_documents","path":TraceValue::path(&person.source_documents).to_json()},
         {"name":"metadata_directory","path":TraceValue::path(&person.metadata_directory).to_json()},
         {"name":"local_build","path":TraceValue::path(&person.local_build).to_json()},
         {"name":"ui.background_image","path":person.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json())},
         {"name":"search.dictionary","path":person.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())}
-    ]))
+        ])),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
-    TraceValue::Data(json!({
+    trace_usb_projection!(
+        "usb_image::trace_config_paths",
+        || vec![
+            TraceField::new("config", trace_debug(config)),
+            TraceField::new(
+                "config_native_paths",
+                TraceValue::Data(json!({
+                    "config_path": TraceValue::path(&config.path).to_json(),
+                    "people": config.people.iter().enumerate().map(|(index, person)| json!({
+                        "index": index,
+                        "id": redact_secret_assignments(&person.id),
+                        "paths": [
+                            TraceValue::path(&person.source_documents).to_json(),
+                            TraceValue::path(&person.metadata_directory).to_json(),
+                            TraceValue::path(&person.local_build).to_json(),
+                            person.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+                            person.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+                        ],
+                    })).collect::<Vec<_>>(),
+                    "background_image": config.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+                    "dictionary": config.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+                }))
+            ),
+        ],
+        TraceValue::Data(json!({
         "config_path": TraceValue::path(&config.path).to_json(),
         "people": config.people.iter().enumerate().map(|(index, person)| json!({"index":index,"id":redact_secret_assignments(&person.id),"paths":trace_person_paths(person).to_json()})).collect::<Vec<_>>(),
         "ui.background_image": config.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
         "search.dictionary": config.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())
-    }))
+        })),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_build_result_paths(build: &PatientBuildResult) -> Value {
-    json!({"patient_id":redact_secret_assignments(&build.patient_id),"paths":[
+    trace_usb_projection!(
+        "usb_image::trace_build_result_paths",
+        || vec![
+            TraceField::new("build", trace_debug(build)),
+            TraceField::new(
+                "build_native_paths",
+                TraceValue::Data(json!([
+                    {"name":"build_root","path":TraceValue::path(&build.build_root).to_json()},
+                    {"name":"database","path":TraceValue::path(&build.database).to_json()},
+                    {"name":"manifest","path":TraceValue::path(&build.manifest).to_json()},
+                    {"name":"checksums","path":TraceValue::path(&build.checksums).to_json()},
+                    {"name":"report","path":TraceValue::path(&build.report).to_json()}
+                ]))
+            ),
+        ],
+        json!({"patient_id":redact_secret_assignments(&build.patient_id),"paths":[
         {"name":"build_root","path":TraceValue::path(&build.build_root).to_json()},
         {"name":"database","path":TraceValue::path(&build.database).to_json()},
         {"name":"manifest","path":TraceValue::path(&build.manifest).to_json()},
         {"name":"checksums","path":TraceValue::path(&build.checksums).to_json()},
         {"name":"report","path":TraceValue::path(&build.report).to_json()}
-    ]})
+        ]}),
+        |value: &Value| TraceValue::Data(value.clone())
+    )
 }
 
 fn trace_builds_paths(builds: &[PatientBuildResult]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    trace_usb_projection!(
+        "usb_image::trace_builds_paths",
+        || vec![TraceField::new(
+            "build_paths",
+            TraceValue::Data(Value::Array(
+                builds.iter().enumerate().map(|(index, build)| json!({
+                    "index": index,
+                    "build": trace_debug(build).to_json(),
+                    "paths": [
+                        TraceValue::path(&build.build_root).to_json(),
+                        TraceValue::path(&build.database).to_json(),
+                        TraceValue::path(&build.manifest).to_json(),
+                        TraceValue::path(&build.checksums).to_json(),
+                        TraceValue::path(&build.report).to_json(),
+                    ],
+                })).collect(),
+            )),
+        )],
+        TraceValue::Data(Value::Array(
         builds
             .iter()
             .enumerate()
-            .map(|(index, build)| json!({"index":index,"paths":trace_build_result_paths(build)}))
+            .map(|(index, build)| json!({
+                "index": index,
+                "paths": {
+                    "patient_id": redact_secret_assignments(&build.patient_id),
+                    "paths": [
+                        {"name":"build_root","path":TraceValue::path(&build.build_root).to_json()},
+                        {"name":"database","path":TraceValue::path(&build.database).to_json()},
+                        {"name":"manifest","path":TraceValue::path(&build.manifest).to_json()},
+                        {"name":"checksums","path":TraceValue::path(&build.checksums).to_json()},
+                        {"name":"report","path":TraceValue::path(&build.report).to_json()},
+                    ],
+                },
+            }))
             .collect(),
-    ))
+        )),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_usb_result_paths(result: &Result<UsbImageResult, OperationError>) -> TraceValue {
-    TraceValue::Data(
-        result
-            .as_ref()
-            .map(|image| {
-                json!([
-                    {"name":"root","path":TraceValue::path(&image.root).to_json()},
-                    {"name":"manifest","path":TraceValue::path(&image.manifest).to_json()}
-                ])
-            })
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+    trace_usb_projection!(
+        "usb_image::trace_usb_result_paths",
+        || vec![TraceField::new(
+            "result",
+            match result {
+                Ok(image) => TraceValue::record(&[
+                    TraceField::new("image", trace_debug(image)),
+                    TraceField::new("root", TraceValue::path(&image.root)),
+                    TraceField::new("manifest", TraceValue::path(&image.manifest)),
+                ]),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            }
+        )],
+        TraceValue::Data(
+            result
+                .as_ref()
+                .map(|image| {
+                    json!([
+                        {"name":"root","path":TraceValue::path(&image.root).to_json()},
+                        {"name":"manifest","path":TraceValue::path(&image.manifest).to_json()}
+                    ])
+                })
+                .unwrap_or_else(|error| json!({
+                    "state":"error",
+                    "code":error.code().as_str(),
+                    "message":error.trace_message_projection().to_json(),
+                    "paths":[],
+                })),
+        ),
+        |value: &TraceValue| value.clone()
     )
 }
 
 fn trace_path_result(result: &Result<PathBuf, OperationError>) -> TraceValue {
-    TraceValue::Data(
-        json!({"state":if result.is_ok(){"complete"}else{"error"},"path":result.as_ref().ok().map(|path|TraceValue::path(path).to_json())}),
+    trace_usb_projection!(
+        "usb_image::trace_path_result",
+        || vec![TraceField::new(
+            "result",
+            match result {
+                Ok(path) => TraceValue::path(path),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            }
+        )],
+        TraceValue::Data(
+            result
+                .as_ref()
+                .map(|path| json!({
+                    "state":"complete",
+                    "path":TraceValue::path(path).to_json(),
+                }))
+                .unwrap_or_else(|error| json!({
+                    "state":"error",
+                    "code":error.code().as_str(),
+                    "message":error.trace_message_projection().to_json(),
+                    "path":null,
+                })),
+        ),
+        |value: &TraceValue| value.clone()
     )
 }
 
 fn trace_assemble_staging_paths(
     result: &Result<(PathBuf, usize, u64), OperationError>,
 ) -> TraceValue {
-    TraceValue::Data(
-        result
-            .as_ref()
-            .map(|(manifest, _, _)| {
-                json!({
-                    "manifest_relative_path":TraceValue::path(manifest).to_json()
+    trace_usb_projection!(
+        "usb_image::trace_assemble_staging_paths",
+        || vec![TraceField::new(
+            "result",
+            match result {
+                Ok((manifest, files, bytes)) => TraceValue::Data(json!({
+                    "manifest": TraceValue::path(manifest).to_json(), "files": files, "bytes": bytes,
+                })),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            }
+        )],
+        TraceValue::Data(
+            result
+                .as_ref()
+                .map(|(manifest, _, _)| {
+                    json!({
+                        "manifest_relative_path":TraceValue::path(manifest).to_json()
+                    })
                 })
-            })
-            .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+                .unwrap_or_else(|error| json!({
+                    "state":"error",
+                    "code":error.code().as_str(),
+                    "message":error.trace_message_projection().to_json(),
+                    "paths":[],
+                })),
+        ),
+        |value: &TraceValue| value.clone()
     )
 }
 
 fn trace_path_results(result: &Result<Vec<PathBuf>, OperationError>) -> TraceValue {
-    TraceValue::Data(json!({
-        "state": if result.is_ok() {"complete"} else {"error"},
-        "paths": result.as_ref().ok().map(|paths| trace_path_slice(paths).to_json())
-    }))
+    trace_usb_projection!(
+        "usb_image::trace_path_results",
+        || vec![TraceField::new(
+            "result",
+            match result {
+                Ok(paths) => TraceValue::Data(Value::Array(
+                    paths
+                        .iter()
+                        .enumerate()
+                        .map(|(index, path)| json!({
+                            "index": index, "path": TraceValue::path(path).to_json(),
+                        }))
+                        .collect()
+                )),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            }
+        )],
+        TraceValue::Data(match result {
+            Ok(paths) => json!({"state":"complete", "paths":trace_path_slice(paths).to_json()}),
+            Err(error) =>
+                json!({"state":"error", "paths":null, "code":error.code().as_str(), "message":error.trace_message_projection().to_json()}),
+        }),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_documents_paths(documents: &[crate::metadata::DocumentRecord]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        documents
-            .iter()
-            .enumerate()
-            .map(|(index, document)| {
-                json!({
-                    "index":index,
-                    "document_id":redact_secret_assignments(&document.document_id),
-                    "path":TraceValue::path(&document.path).to_json(),
+    trace_usb_projection!(
+        "usb_image::trace_documents_paths",
+        || vec![TraceField::new(
+            "documents",
+            TraceValue::Data(json!({
+                "items": documents.iter().enumerate().map(|(index, document)| json!({
+                    "index": index,
+                    "document": trace_debug(document).to_json(),
+                    "path": TraceValue::path(&document.path).to_json(),
+                })).collect::<Vec<_>>(),
+            }))
+        )],
+        TraceValue::Data(Value::Array(
+            documents
+                .iter()
+                .enumerate()
+                .map(|(index, document)| {
+                    json!({
+                        "index":index,
+                        "document_id":redact_secret_assignments(&document.document_id),
+                        "path":TraceValue::path(&document.path).to_json(),
+                    })
                 })
-            })
-            .collect(),
-    ))
+                .collect(),
+        )),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_documents_result_projection(
     result: &Result<Vec<crate::metadata::DocumentRecord>, OperationError>,
 ) -> Value {
-    result
-        .as_ref()
-        .map(|documents| trace_documents_paths(documents).to_json())
-        .unwrap_or_else(|_| json!({"state":"error","paths":[]}))
+    trace_usb_projection!(
+        "usb_image::trace_documents_result_projection",
+        || vec![TraceField::new(
+            "result",
+            match result {
+                Ok(documents) => TraceValue::Data(Value::Array(
+                    documents
+                        .iter()
+                        .enumerate()
+                        .map(|(index, document)| json!({
+                            "index": index,
+                            "document": trace_debug(document).to_json(),
+                            "path": TraceValue::path(&document.path).to_json(),
+                        }))
+                        .collect()
+                )),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            }
+        )],
+        result
+            .as_ref()
+            .map(|documents| json!({
+                "state":"complete",
+                "paths": documents.iter().enumerate().map(|(index, document)| json!({
+                    "index": index,
+                    "document_id": redact_secret_assignments(&document.document_id),
+                    "path": TraceValue::path(&document.path).to_json(),
+                })).collect::<Vec<_>>(),
+            }))
+            .unwrap_or_else(|error| json!({
+                "state":"error",
+                "code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+                "paths":[],
+            })),
+        |value: &Value| TraceValue::Data(value.clone())
+    )
 }
 
 fn trace_path_slice(paths: &[PathBuf]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| json!({"index":index,"path":TraceValue::path(path).to_json()}))
-            .collect(),
-    ))
+    trace_usb_projection!(
+        "usb_image::trace_path_slice",
+        || vec![TraceField::new(
+            "paths",
+            TraceValue::Data(Value::Array(
+                paths
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| json!({
+                        "index": index,
+                        "path": TraceValue::path(path).to_json(),
+                    }))
+                    .collect(),
+            )),
+        )],
+        TraceValue::Data(Value::Array(
+            paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| json!({"index":index,"path":TraceValue::path(path).to_json()}))
+                .collect(),
+        )),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 fn trace_string_path(value: &str) -> TraceValue {
-    TraceValue::path(Path::new(value))
+    trace_usb_projection!(
+        "usb_image::trace_string_path",
+        || vec![TraceField::new("path", TraceValue::path(Path::new(value)))],
+        TraceValue::path(Path::new(value)),
+        |value: &TraceValue| value.clone()
+    )
 }
 
 /// Riepilogo di un'immagine USB completa per le persone abilitate.
@@ -566,7 +881,7 @@ fn copy_source_documents(person: &PersonConfig, destination: &Path) -> Result<()
         },
     ) {
         let result = json!({
-            "value":trace_usb_result(&inventory_result),
+            "value":match trace_usb_result(&inventory_result) { TraceValue::Data(value) => value, other => other.to_json() },
             "native_paths":trace_documents_result_projection(&inventory_result),
         });
         let _ = trace.finish(TraceValue::Data(result));
@@ -1108,8 +1423,20 @@ fn filesystem_error(context: &str, path: &Path, error: std::io::Error) -> Operat
 }
 
 fn configuration_error(message: impl Into<String>) -> OperationError {
+    let trace = trace_current(LogComponent::Core, "usb_image::configuration_error", || {
+        vec![TraceField::new(
+            "message",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
     let message = message.into();
-    trace_usb_call!("usb_image::configuration_error", ["message" => &message], || {
-        OperationError::new(ErrorCode::Configuration, message)
-    })
+    let result = OperationError::new(ErrorCode::Configuration, message);
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "state": "error",
+            "code": result.code().as_str(),
+            "message": result.trace_message_projection().to_json(),
+        })));
+    }
+    result
 }

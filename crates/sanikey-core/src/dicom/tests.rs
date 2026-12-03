@@ -366,13 +366,29 @@ fn traced<R>(directory: &TempDir, operation: impl FnOnce() -> R) -> (R, String, 
     (result, contents, records)
 }
 
-fn function_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'a Value) {
+fn logical_parent_call_id(records: &[Value], parent_call_id: Option<u64>) -> Option<u64> {
+    let mut parent = parent_call_id;
+    while let Some(call_id) = parent {
+        let Some(entry) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(call_id)
+        }) else {
+            break;
+        };
+        if entry["function"] != "dicom::run_dicom_body" {
+            break;
+        }
+        parent = entry["parent_call_id"].as_u64();
+    }
+    parent
+}
+
+fn function_span(records: &[Value], function: &str) -> (Value, Value) {
     let enters: Vec<_> = records
         .iter()
         .filter(|record| record["type"] == "function_enter" && record["function"] == function)
         .collect();
     assert_eq!(enters.len(), 1, "ingresso univoco di {function}");
-    let enter = enters[0];
+    let mut enter = enters[0].clone();
     let call_id = enter["call_id"]
         .as_u64()
         .unwrap_or_else(|| panic!("call_id ingresso non numerico: {function}"));
@@ -385,18 +401,22 @@ fn function_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'a Va
         })
         .collect();
     assert_eq!(exits.len(), 1, "uscita correlata di {function}");
-    let exit = exits[0];
+    let mut exit = exits[0].clone();
     assert_eq!(exit["outcome"], "returned");
     assert!(exit["duration_ms"].as_u64().is_some());
+    enter["parent_call_id"] =
+        logical_parent_call_id(records, enter["parent_call_id"].as_u64()).into();
+    exit["parent_call_id"] =
+        logical_parent_call_id(records, exit["parent_call_id"].as_u64()).into();
     (enter, exit)
 }
 
-fn function_span_for_path<'a>(
-    records: &'a [Value],
+fn function_span_for_path(
+    records: &[Value],
     function: &str,
     argument_name: &str,
     path: &Path,
-) -> (&'a Value, &'a Value) {
+) -> (Value, Value) {
     let path_value = TraceValue::path(path).to_json();
     let enters: Vec<_> = records
         .iter()
@@ -416,7 +436,7 @@ fn function_span_for_path<'a>(
         "ingresso univoco di {function} per {}",
         path.display()
     );
-    let enter = enters[0];
+    let mut enter = enters[0].clone();
     let call_id = enter["call_id"]
         .as_u64()
         .unwrap_or_else(|| panic!("call_id ingresso non numerico: {function}"));
@@ -429,9 +449,13 @@ fn function_span_for_path<'a>(
         })
         .collect();
     assert_eq!(exits.len(), 1, "uscita correlata di {function}#{call_id}");
-    let exit = exits[0];
+    let mut exit = exits[0].clone();
     assert_eq!(exit["outcome"], "returned");
     assert!(exit["duration_ms"].as_u64().is_some());
+    enter["parent_call_id"] =
+        logical_parent_call_id(records, enter["parent_call_id"].as_u64()).into();
+    exit["parent_call_id"] =
+        logical_parent_call_id(records, exit["parent_call_id"].as_u64()).into();
     (enter, exit)
 }
 
@@ -717,7 +741,10 @@ fn coalesce_trace_captures_merged_values_and_append_unique_calls() {
         let child_call_id = entry["call_id"]
             .as_u64()
             .expect("call_id append_unique numerico");
-        assert_eq!(entry["parent_call_id"].as_u64(), Some(call_id));
+        assert_eq!(
+            logical_parent_call_id(&records, entry["parent_call_id"].as_u64()),
+            Some(call_id)
+        );
         let args = entry["arguments"]
             .as_array()
             .expect("argomenti append_unique");
@@ -1757,7 +1784,7 @@ fn synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters() {
     let preferred = stage.join("IHE_PDI/PAGES/STUDIES/STUDY1.HTM");
     fs::create_dir_all(preferred.parent().expect("directory viewer IHE"))
         .expect("directory viewer IHE sintetica");
-    let preferred_source = "<html>viewer offline sintetico</html>";
+    let preferred_source = "<html>api_key=synthetic-viewer-secret</html>";
     fs::write(&preferred, preferred_source).expect("viewer IHE offline sintetico");
 
     let fallback = stage.join("index.html");
@@ -1783,7 +1810,7 @@ fn synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters() {
     let mut person = person(temp.path());
     person.ingestion.exclude_patterns = vec!["**/Help/**".to_owned()];
 
-    let (studies, _log, records) = traced(&temp, || {
+    let (studies, log, records) = traced(&temp, || {
         catalog_dicom_studies(&person, &[support.clone(), instance.clone()])
     });
     let support_study = studies
@@ -1991,8 +2018,12 @@ fn synthetic_trace_catalogs_offline_viewers_and_traces_recursive_filters() {
         assert_eq!(output["compatible"], compatible);
         assert_eq!(
             output["source_contents"],
-            TraceValue::data(source).to_json()
+            crate::logging::trace_sensitive_text(source).to_json()
         );
+        assert!(!log.contains("synthetic-viewer-secret"));
+        if source.contains("api_key=") {
+            assert!(log.contains("secret_omitted"));
+        }
         assert_eq!(exit["result"]["value"]["return"], compatible);
     }
 
@@ -2752,6 +2783,113 @@ fn short_digest_and_preview_html_trace_inputs_outputs_and_correlation() {
 }
 
 #[test]
+fn dicom_projection_helpers_and_body_runner_trace_inputs_and_finish() {
+    use std::collections::HashMap;
+
+    let temp = TempDir::new();
+    let path = temp.path().join("instance.dcm");
+    let config = person(temp.path());
+    let record = document(path.clone(), "dicom_file", "synthetic-document", None);
+    let study = super::DicomStudy {
+        study_id: "synthetic-study".to_owned(),
+        patient_id: "synthetic-person".to_owned(),
+        support_path: path.clone(),
+        support_kind: "dicom_file".to_owned(),
+        extracted_path: None,
+        viewer_paths: vec![],
+        html_viewer_path: None,
+        warnings: vec!["api_key=synthetic-warning-secret".to_owned()],
+        study_instance_uid: Some("1.2.3".to_owned()),
+        study_date: None,
+        study_description: None,
+        instance_count: 1,
+        support_paths: vec![path.clone()],
+    };
+    let media = super::DicomMedia {
+        media_id: "synthetic-media".to_owned(),
+        study_ids: vec![study.study_id.clone()],
+        directory: temp.path().join("media"),
+        instance_count: 1,
+        warnings: vec![],
+    };
+    let preview = super::DicomPreview {
+        study_id: study.study_id.clone(),
+        instance_count: 1,
+        warnings: vec![],
+    };
+    let mut file_ids = HashMap::new();
+    file_ids.insert(path.clone(), PathBuf::from("IM000001"));
+
+    let (digest, log, records) = traced(&temp, || {
+        super::trace_path_list(std::slice::from_ref(&path));
+        super::trace_file_ids(&file_ids);
+        super::trace_warnings(&study.warnings);
+        super::trace_person_paths(&config);
+        super::trace_document(&record);
+        super::trace_documents(std::slice::from_ref(&record));
+        super::trace_study(&study);
+        super::trace_studies(std::slice::from_ref(&study));
+        super::trace_media(std::slice::from_ref(&media));
+        super::trace_previews(std::slice::from_ref(&preview));
+        super::trace_dicom_bytes(b"api_key=synthetic-byte-secret");
+        super::short_digest(b"runner input").to_owned()
+    });
+
+    assert_eq!(digest.len(), 16);
+    assert!(!log.contains("synthetic-warning-secret"));
+    assert!(!log.contains("synthetic-byte-secret"));
+    for function in [
+        "trace_path_list",
+        "trace_file_ids",
+        "trace_warnings",
+        "trace_person_paths",
+        "trace_document",
+        "trace_documents",
+        "trace_study",
+        "trace_studies",
+        "trace_media",
+        "trace_previews",
+        "trace_dicom_bytes",
+        "run_dicom_body",
+    ] {
+        let name = format!("dicom::{function}");
+        let enters = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == name)
+            .collect::<Vec<_>>();
+        assert!(!enters.is_empty(), "span d'ingresso per {name}");
+        for enter in enters {
+            let call_id = enter["call_id"].as_u64().expect("call_id numerico");
+            let exits = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == name
+                        && record["call_id"].as_u64() == Some(call_id)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(exits.len(), 1, "uscita correlata per {name}#{call_id}");
+            assert!(exits[0]["duration_ms"].as_u64().is_some());
+        }
+    }
+
+    let (digest_entry, _) = function_span(&records, "dicom::short_digest");
+    let (runner_entry, runner_exit) = function_span(&records, "dicom::run_dicom_body");
+    assert_eq!(
+        runner_entry["parent_call_id"].as_u64(),
+        digest_entry["call_id"].as_u64()
+    );
+    assert_eq!(
+        runner_entry["arguments"][0]["content"],
+        TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType).to_json()
+    );
+    assert_eq!(
+        runner_exit["result"]["value"]["output"],
+        TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType).to_json()
+    );
+}
+
+#[test]
 fn copy_file_missing_source_traces_warning_and_failure_result() {
     let temp = TempDir::new();
     let source = temp.path().join("missing-source.dcm");
@@ -3018,7 +3156,7 @@ fn synthetic_trace_records_dicom_boundaries_and_events_omit_private_details() {
                     .as_u64()
                     .expect("call_id pixel_decoder_boundary numerico");
                 assert_eq!(
-                    decoder_entry["parent_call_id"].as_u64(),
+                    logical_parent_call_id(&records, decoder_entry["parent_call_id"].as_u64()),
                     Some(previews_call_id)
                 );
                 let decoder_exits: Vec<_> = records
@@ -3320,7 +3458,10 @@ fn dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_ter
         let call_id = entry["call_id"]
             .as_u64()
             .expect("call_id element_text numerico");
-        assert_eq!(entry["parent_call_id"].as_u64(), Some(parser_call_id));
+        assert_eq!(
+            logical_parent_call_id(&records, entry["parent_call_id"].as_u64()),
+            Some(parser_call_id)
+        );
         assert_eq!(entry["arguments"].as_array().unwrap().len(), 2);
         assert_eq!(
             entry["arguments"][1]["content"],

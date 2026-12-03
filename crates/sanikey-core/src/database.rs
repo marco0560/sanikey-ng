@@ -48,44 +48,135 @@ trait DatabaseTraceOutput {
 /// Registra risultato o errore con redazione dei testi sensibili.
 impl<T: std::fmt::Debug> DatabaseTraceOutput for Result<T, OperationError> {
     fn trace_value(&self) -> TraceValue {
-        match self {
+        let trace = trace_current(
+            LogComponent::Core,
+            "database::DatabaseTraceOutput<Result>::trace_value",
+            || {
+                vec![match self {
+                    Ok(_) => TraceField::new(
+                        "result",
+                        TraceValue::Omitted(TraceOmission::UnsupportedType),
+                    ),
+                    Err(error) => TraceField::new(
+                        "result",
+                        TraceValue::Data(json!({
+                            "state":"error",
+                            "code":error.code().as_str(),
+                            "message":error.trace_message_projection().to_json(),
+                        })),
+                    ),
+                }]
+            },
+        );
+        let value = match self {
             Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
             Err(error) => TraceValue::Data(json!({
                 "state":"error",
                 "code":error.code().as_str(),
                 "message":error.trace_message_projection().to_json(),
             })),
+        };
+        if let Some(trace) = trace {
+            let _ = trace.finish(value.clone());
         }
+        value
     }
 }
 
 /// Registra un percorso usando la codifica nativa lossless.
 impl DatabaseTraceOutput for PathBuf {
     fn trace_value(&self) -> TraceValue {
-        TraceValue::path(self)
+        let trace = trace_current(
+            LogComponent::Core,
+            "database::DatabaseTraceOutput<PathBuf>::trace_value",
+            || vec![TraceField::new("path", TraceValue::path(self))],
+        );
+        let value = TraceValue::path(self);
+        if let Some(trace) = trace {
+            let _ = trace.finish(value.clone());
+        }
+        value
     }
 }
 
 /// Redige le assegnazioni note nel testo restituito.
 impl DatabaseTraceOutput for String {
     fn trace_value(&self) -> TraceValue {
-        trace_sensitive_text(self)
+        let trace = trace_current(
+            LogComponent::Core,
+            "database::DatabaseTraceOutput<String>::trace_value",
+            || vec![TraceField::new("text", trace_sensitive_text(self))],
+        );
+        let value = trace_sensitive_text(self);
+        if let Some(trace) = trace {
+            let _ = trace.finish(value.clone());
+        }
+        value
     }
 }
 
 /// Registra codice e messaggio redatto dell'errore.
 impl DatabaseTraceOutput for OperationError {
     fn trace_value(&self) -> TraceValue {
-        TraceValue::Data(json!({
+        let trace = trace_current(
+            LogComponent::Core,
+            "database::DatabaseTraceOutput<OperationError>::trace_value",
+            || {
+                vec![TraceField::new(
+                    "error",
+                    TraceValue::Data(json!({
+                        "code": self.code().as_str(),
+                        "message": self.trace_message_projection().to_json(),
+                    })),
+                )]
+            },
+        );
+        let value = TraceValue::Data(json!({
             "state":"error",
             "code":self.code().as_str(),
             "message":self.trace_message_projection().to_json(),
-        }))
+        }));
+        if let Some(trace) = trace {
+            let _ = trace.finish(value.clone());
+        }
+        value
     }
 }
 
 fn trace_database_build_result(result: &Result<DatabaseBuildResult, OperationError>) -> TraceValue {
-    match result {
+    let trace = trace_current(
+        LogComponent::Core,
+        "database::trace_database_build_result",
+        || {
+            vec![match result {
+                Ok(result) => TraceField::new(
+                    "result",
+                    TraceValue::record(&[
+                        TraceField::new("state", TraceValue::data("succeeded")),
+                        TraceField::new("database_path", TraceValue::path(&result.path)),
+                        TraceField::new("documents", TraceValue::data(result.documents as u64)),
+                        TraceField::new(
+                            "timeline_events",
+                            TraceValue::data(result.timeline_events as u64),
+                        ),
+                        TraceField::new(
+                            "dicom_studies",
+                            TraceValue::data(result.dicom_studies as u64),
+                        ),
+                    ]),
+                ),
+                Err(error) => TraceField::new(
+                    "result",
+                    TraceValue::Data(json!({
+                        "state":"error",
+                        "code":error.code().as_str(),
+                        "message":error.trace_message_projection().to_json(),
+                    })),
+                ),
+            }]
+        },
+    );
+    let value = match result {
         Ok(result) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("succeeded")),
             TraceField::new("database_path", TraceValue::path(&result.path)),
@@ -100,11 +191,25 @@ fn trace_database_build_result(result: &Result<DatabaseBuildResult, OperationErr
             ),
         ]),
         Err(error) => error.trace_value(),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
     }
+    value
 }
 
 fn run_database_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(LogComponent::Core, "database::run_database_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn run_traced_sqlite_call<T, E>(
@@ -113,16 +218,49 @@ fn run_traced_sqlite_call<T, E>(
     call: impl FnOnce() -> Result<T, E>,
     result_projection: impl FnOnce(&Result<T, E>) -> TraceValue,
 ) -> Result<T, E> {
+    let runner_trace = trace_current(
+        LogComponent::Core,
+        "database::run_traced_sqlite_call",
+        || {
+            vec![
+                TraceField::new("function", TraceValue::data(function)),
+                TraceField::new(
+                    "arguments_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "call_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "result_projection",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
     let trace = trace_current(LogComponent::Core, function, arguments);
     let result = call();
     if let Some(trace) = trace {
-        let _ = trace.finish(result_projection(&result));
+        let projection = result_projection(&result);
+        let _ = trace.finish(projection.clone());
+        if let Some(trace) = runner_trace {
+            let _ = trace.finish(projection);
+        }
+    } else if let Some(trace) = runner_trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
     }
     result
 }
 
 fn trace_sqlite_result<T, E: std::fmt::Display>(result: &Result<T, E>) -> TraceValue {
-    match result {
+    let trace = trace_current(LogComponent::Core, "database::trace_sqlite_result", || {
+        vec![TraceField::new(
+            "result",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let value = match result {
         Ok(_) => TraceValue::Data(json!({
             "outcome": "succeeded",
             "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
@@ -132,18 +270,44 @@ fn trace_sqlite_result<T, E: std::fmt::Display>(result: &Result<T, E>) -> TraceV
             "error": trace_sensitive_text(&error.to_string()).to_json(),
             "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
         })),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
     }
+    value
 }
 
 fn trace_sqlite_execute_result(result: &Result<usize, rusqlite::Error>) -> TraceValue {
-    match result {
+    let trace = trace_current(
+        LogComponent::Core,
+        "database::trace_sqlite_execute_result",
+        || {
+            vec![match result {
+                Ok(rows_affected) => TraceField::new(
+                    "result",
+                    TraceValue::record(&[
+                        TraceField::new("outcome", TraceValue::data("succeeded")),
+                        TraceField::new("rows_affected", TraceValue::data(*rows_affected as u64)),
+                    ]),
+                ),
+                Err(error) => {
+                    TraceField::new("result", trace_sensitive_text(&format!("{error:#?}")))
+                }
+            }]
+        },
+    );
+    let value = match result {
         Ok(rows_affected) => TraceValue::Data(json!({
             "outcome": "succeeded",
             "rows_affected": rows_affected,
             "sqlite_runtime": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
         })),
         Err(_) => trace_sqlite_result(result),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
     }
+    value
 }
 
 fn execute_document_insert(
@@ -316,17 +480,97 @@ fn execute_traced_sqlite<P: Params>(
 }
 
 fn trace_sqlite_text(value: &str) -> serde_json::Value {
-    trace_sensitive_text(value).to_json()
+    let trace = trace_current(LogComponent::Core, "database::trace_sqlite_text", || {
+        vec![TraceField::new("text", trace_sensitive_text(value))]
+    });
+    let projected = trace_sensitive_text(value).to_json();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(projected.clone()));
+    }
+    projected
 }
 
 fn trace_sqlite_optional_text(value: Option<&str>) -> serde_json::Value {
-    value
+    let trace = trace_current(
+        LogComponent::Core,
+        "database::trace_sqlite_optional_text",
+        || {
+            vec![TraceField::new(
+                "text",
+                value
+                    .map(trace_sensitive_text)
+                    .unwrap_or(TraceValue::Data(serde_json::Value::Null)),
+            )]
+        },
+    );
+    let projected = value
         .map(trace_sqlite_text)
-        .unwrap_or(serde_json::Value::Null)
+        .unwrap_or(serde_json::Value::Null);
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(projected.clone()));
+    }
+    projected
 }
 
 fn trace_document(document: &DocumentRecord) -> TraceValue {
-    TraceValue::Data(serde_json::json!({
+    let trace = trace_current(LogComponent::Core, "database::trace_document", || {
+        vec![TraceField::new(
+            "document",
+            TraceValue::record(&[
+                TraceField::new("document_id", trace_sensitive_text(&document.document_id)),
+                TraceField::new("patient_id", trace_sensitive_text(&document.patient_id)),
+                TraceField::new("path", TraceValue::path(&document.path)),
+                TraceField::new("title", trace_sensitive_text(&document.title)),
+                TraceField::new("category", trace_sensitive_text(&document.category)),
+                TraceField::new("kind", trace_sensitive_text(&document.kind)),
+                TraceField::new("sha256", trace_sensitive_text(&document.sha256)),
+                TraceField::new(
+                    "date",
+                    document
+                        .date
+                        .as_deref()
+                        .map(trace_sensitive_text)
+                        .unwrap_or(TraceValue::Data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "series",
+                    document
+                        .series
+                        .as_deref()
+                        .map(trace_sensitive_text)
+                        .unwrap_or(TraceValue::Data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "tags",
+                    TraceValue::Data(json!(
+                        document
+                            .tags
+                            .iter()
+                            .map(|value| trace_sensitive_text(value).to_json())
+                            .collect::<Vec<_>>()
+                    )),
+                ),
+                TraceField::new("origin", trace_sensitive_text(&document.origin)),
+                TraceField::new(
+                    "container_id",
+                    document
+                        .container_id
+                        .as_deref()
+                        .map(trace_sensitive_text)
+                        .unwrap_or(TraceValue::Data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "internal_path",
+                    document
+                        .internal_path
+                        .as_deref()
+                        .map(trace_sensitive_text)
+                        .unwrap_or(TraceValue::Data(serde_json::Value::Null)),
+                ),
+            ]),
+        )]
+    });
+    let value = TraceValue::Data(serde_json::json!({
         "document_id": trace_sensitive_text(&document.document_id).to_json(),
         "patient_id": trace_sensitive_text(&document.patient_id).to_json(),
         "path": TraceValue::path(&document.path).to_json(),
@@ -342,20 +586,40 @@ fn trace_document(document: &DocumentRecord) -> TraceValue {
         "origin": trace_sensitive_text(&document.origin).to_json(),
         "container_id": document.container_id.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
         "internal_path": document.internal_path.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 fn trace_documents(documents: &[DocumentRecord]) -> TraceValue {
-    TraceValue::Data(serde_json::Value::Array(
+    let trace = trace_current(LogComponent::Core, "database::trace_documents", || {
+        vec![TraceField::new(
+            "documents",
+            trace_sensitive_text(&format!("{documents:#?}")),
+        )]
+    });
+    let value = TraceValue::Data(serde_json::Value::Array(
         documents
             .iter()
             .map(|document| trace_document(document).to_json())
             .collect(),
-    ))
+    ));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 fn trace_studies(studies: &[DicomStudy]) -> TraceValue {
-    TraceValue::Data(serde_json::Value::Array(
+    let trace = trace_current(LogComponent::Core, "database::trace_studies", || {
+        vec![TraceField::new(
+            "dicom_studies",
+            trace_sensitive_text(&format!("{studies:#?}")),
+        )]
+    });
+    let value = TraceValue::Data(serde_json::Value::Array(
         studies
             .iter()
             .map(|study| {
@@ -378,7 +642,11 @@ fn trace_studies(studies: &[DicomStudy]) -> TraceValue {
                 })
             })
             .collect(),
-    ))
+    ));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 /// Riepilogo della generazione dell'archivio SQLite di una persona.
@@ -621,10 +889,27 @@ impl DatabaseStage {
 /// Serializza il percorso temporaneo e lo stato di commit.
 impl DatabaseTraceOutput for DatabaseStage {
     fn trace_value(&self) -> TraceValue {
-        TraceValue::record(&[
+        let trace = trace_current(
+            LogComponent::Core,
+            "database::DatabaseTraceOutput<DatabaseStage>::trace_value",
+            || {
+                vec![TraceField::new(
+                    "stage",
+                    TraceValue::record(&[
+                        TraceField::new("path", TraceValue::path(&self.path)),
+                        TraceField::new("committed", TraceValue::data(self.committed)),
+                    ]),
+                )]
+            },
+        );
+        let value = TraceValue::record(&[
             TraceField::new("path", TraceValue::path(&self.path)),
             TraceField::new("committed", TraceValue::data(self.committed)),
-        ])
+        ]);
+        if let Some(trace) = trace {
+            let _ = trace.finish(value.clone());
+        }
+        value
     }
 }
 

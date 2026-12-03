@@ -4,10 +4,10 @@ use super::{
     ExtractedText, PdfExtractionOptions, PdfiumBindingError, PdfiumBindingResult,
     PdfiumSystemAttempt, TextPageSpan, bind_pdfium, bind_pdfium_candidates, extract_pdf_text,
     extract_pdf_text_with_options, find_tesseract, join_tesseract_reader, pdf_page_count,
-    pdfium_binding_error, read_tesseract_pipe, run_tesseract,
+    pdfium_binding_error, read_tesseract_pipe, run_pdf_body, run_tesseract,
     test_support::{synthetic_pdf, synthetic_scanned_pdf, synthetic_scanned_pdf_with_digital_text},
 };
-use crate::logging::{Component, Level, Session};
+use crate::logging::{Component, Level, Session, TraceValue, trace_current};
 use crate::metadata::DocumentRecord;
 use serde_json::{Value, json};
 use std::fs;
@@ -17,6 +17,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+/// Finds the nearest parent outside the PDF tracing runner.
+fn application_parent(records: &[Value], entry: &Value) -> Option<u64> {
+    let mut parent = entry["parent_call_id"].as_u64();
+    while let Some(id) = parent {
+        let Some(span) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+        }) else {
+            break;
+        };
+        if span["function"] != "pdf::run_pdf_body" {
+            break;
+        }
+        parent = span["parent_call_id"].as_u64();
+    }
+    parent
+}
 
 struct TestDirectory(PathBuf);
 
@@ -549,6 +566,16 @@ fn pdfium_and_tesseract_internal_helpers_trace_inputs_outputs_and_failures() {
         join_error,
         Err(super::TesseractFailure::BeforeOutput(_))
     ));
+    let panic_error = session.scoped(|| {
+        join_tesseract_reader(
+            std::thread::spawn(|| panic!("synthetic reader panic")),
+            "stdout",
+        )
+    });
+    assert!(matches!(
+        panic_error,
+        Err(super::TesseractFailure::BeforeOutput(_))
+    ));
 
     drop(session);
     let records: Vec<Value> = fs::read_to_string(trace_path)
@@ -610,7 +637,8 @@ fn pdfium_and_tesseract_internal_helpers_trace_inputs_outputs_and_failures() {
             record["type"] == "function_exit" && record["function"] == "pdf::join_tesseract_reader"
         })
         .collect::<Vec<_>>();
-    assert_eq!(join_exits.len(), 2);
+    assert_eq!(join_exits.len(), 3);
+    assert!(join_exits.iter().all(|exit| exit["outcome"] == "returned"));
     assert!(join_exits.iter().any(|exit| {
         exit["result"]["value"]["output"]["outcome"] == "read"
             && exit["result"]["value"]["output"]["bytes"]["value"]["value"] == "SYNTHETIC_STDOUT"
@@ -665,7 +693,7 @@ fn run_tesseract_with_timeout(
 #[test]
 fn tesseract_trace_captures_both_streams_on_success_and_failure_without_deadlock() {
     let directory = TestDirectory::new();
-    let ppm = b"P6\n1 1\n255\n\0\0\0".to_vec();
+    let ppm = b"P6\n1 1\n255\n\xff password=synthetic-binary-secret".to_vec();
     let glossary = directory.0.join("synthetic-glossary");
     fs::write(&glossary, "synthetic\n").expect("glossario sintetico");
     let successful = write_tesseract_fixture(&directory, "tesseract-success", 0);
@@ -693,6 +721,30 @@ fn tesseract_trace_captures_both_streams_on_success_and_failure_without_deadlock
         .lines()
         .map(|line| serde_json::from_str(line).expect("record Trace JSON valido"))
         .collect();
+    let failure_entry = trace_records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "pdf::TesseractFailure::into_message"
+        })
+        .expect("ingresso conversione errore OCR");
+    let failure_exit = trace_records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit" && record["call_id"] == failure_entry["call_id"]
+        })
+        .expect("uscita correlata conversione errore OCR");
+    assert!(
+        failure_entry["arguments"]
+            .to_string()
+            .contains("exit status: 7")
+    );
+    assert!(
+        failure_exit["result"]
+            .to_string()
+            .contains("exit status: 7")
+    );
+    assert!(failure_exit["duration_ms"].is_number());
     let entries: Vec<_> = trace_records
         .iter()
         .filter(|record| {
@@ -700,6 +752,14 @@ fn tesseract_trace_captures_both_streams_on_success_and_failure_without_deadlock
         })
         .collect();
     assert_eq!(entries.len(), 2);
+    assert!(
+        entries.iter().all(
+            |entry| entry["arguments"].as_array().is_some_and(|fields| fields
+                .iter()
+                .any(|field| field["name"] == "stdin_ppm_bytes"
+                    && field["content"]["kind"] == "secret_omitted"))
+        )
+    );
     let reader_entries = trace_records
         .iter()
         .filter(|record| {
@@ -1080,32 +1140,44 @@ fn synthetic_pdf_spans_match_full_arguments_outputs_ids_durations_and_omissions(
         })),
     );
     assert_eq!(
-        records
-            .iter()
-            .find(|record| record["call_id"] == options_id)
-            .unwrap()["parent_call_id"],
-        extract_id
+        application_parent(
+            &records,
+            records
+                .iter()
+                .find(|record| record["call_id"] == options_id)
+                .unwrap()
+        ),
+        Some(extract_id)
     );
     assert_eq!(
-        records
-            .iter()
-            .find(|record| record["call_id"] == digital_id)
-            .unwrap()["parent_call_id"],
-        options_id
+        application_parent(
+            &records,
+            records
+                .iter()
+                .find(|record| record["call_id"] == digital_id)
+                .unwrap()
+        ),
+        Some(options_id)
     );
     assert_eq!(
-        records
-            .iter()
-            .find(|record| record["call_id"] == threshold_ids[0])
-            .unwrap()["parent_call_id"],
-        digital_id
+        application_parent(
+            &records,
+            records
+                .iter()
+                .find(|record| record["call_id"] == threshold_ids[0])
+                .unwrap()
+        ),
+        Some(digital_id)
     );
     assert_eq!(
-        records
-            .iter()
-            .find(|record| record["call_id"] == threshold_ids[1])
-            .unwrap()["parent_call_id"],
-        options_id
+        application_parent(
+            &records,
+            records
+                .iter()
+                .find(|record| record["call_id"] == threshold_ids[1])
+                .unwrap()
+        ),
+        Some(options_id)
     );
     assert!(records.iter().any(|record| {
         record["call_id"] == threshold_ids[2] && record["parent_call_id"].is_null()
@@ -1132,4 +1204,185 @@ fn synthetic_pdf_spans_match_full_arguments_outputs_ids_durations_and_omissions(
     let event_log = fs::read_to_string(event_path).expect("log eventi PDF sintetico");
     assert!(!event_log.contains("function_enter"));
     assert!(!event_log.contains(secret));
+}
+
+#[test]
+fn pdf_projection_helpers_trace_classified_values_and_correlate_nested_spans() {
+    let directory = TestDirectory::new();
+    let (session, trace_path) = Session::create_in_directory_with_level(
+        &directory.0.join("projection-helper-trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione helper Trace sintetica");
+    let secret = "synthetic-projection-secret";
+    session.scoped(|| {
+        let mut document = document(Path::new("synthetic-report.pdf"));
+        document.title = format!("password = {secret}; synthetic report");
+        let extracted = ExtractedText {
+            document_id: document.document_id.clone(),
+            text: format!("api_key = {secret}; synthetic OCR text"),
+            warnings: vec!["synthetic warning".to_owned()],
+            page_spans: vec![TextPageSpan {
+                page_number: 1,
+                character_start: 0,
+                character_end: 37,
+            }],
+        };
+        let _ = super::trace_document(&document);
+        let _ = super::trace_spans(&extracted.page_spans);
+        let _ = super::trace_extracted(&extracted);
+        let _ = super::trace_ocr_result(&Ok(super::OcrExtraction {
+            extracted: extracted.clone(),
+            warnings: vec!["synthetic OCR warning".to_owned()],
+            attempted: true,
+        }));
+        let _ = super::trace_ocr_result(&Err(format!("password = {secret}")));
+        let _ = super::trace_pdf_bytes(
+            format!("password = {secret}; retained synthetic bytes").as_bytes(),
+        );
+        let _ = super::trace_pdf_bytes(&[0xff, 0x00, 0x7f]);
+        assert_eq!(
+            super::trace_pdf_bytes(b"\xff password=synthetic-binary-secret").to_json()["kind"],
+            "secret_omitted"
+        );
+
+        let attempt = super::PdfiumCandidateAttempt {
+            path: PathBuf::from("synthetic-pdfium.so"),
+            outcome: "failed",
+            error: Some("synthetic binding error".to_owned()),
+        };
+        let _ = attempt.to_json();
+        let _ = super::PdfiumSystemAttempt::Failed("synthetic system error".to_owned()).to_json();
+        let report = super::PdfiumBindingReport {
+            result: super::PdfiumBindingResult::<()>::Failed("synthetic final error".to_owned()),
+            candidates: vec![attempt],
+            system: super::PdfiumSystemAttempt::NotAttempted,
+        };
+        let parent =
+            crate::logging::trace_current(Component::Core, "pdf::synthetic_binding_parent", || {
+                Vec::new()
+            });
+        let parent_result = super::pdfium_binding_trace_result(&report);
+        if let Some(parent) = parent {
+            let _ = parent.finish(parent_result);
+        }
+    });
+    drop(session);
+
+    let log = fs::read_to_string(trace_path).expect("log helper sintetico");
+    assert!(!log.contains(secret));
+    assert!(log.contains("secret_omitted"));
+    assert!(log.contains("retained synthetic bytes"));
+    assert!(log.contains("\"encoding\":\"bytes\""));
+    assert!(!log.contains("synthetic-binary-secret"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record Trace JSON valido"))
+        .collect();
+    assert!(
+        records
+            .iter()
+            .any(|record| record["type"] == "function_enter"
+                && record["function"] == "pdf::trace_pdf_bytes"
+                && record["arguments"][0]["content"]["kind"] == "secret_omitted")
+    );
+    for function in [
+        "pdf::trace_document",
+        "pdf::trace_spans",
+        "pdf::trace_extracted",
+        "pdf::trace_ocr_result",
+        "pdf::trace_pdf_bytes",
+        "pdf::PdfiumCandidateAttempt::to_json",
+        "pdf::PdfiumSystemAttempt::to_json",
+        "pdf::pdfium_binding_trace_result",
+    ] {
+        let (_, _) = traced_exit(&records, function);
+    }
+    let extracted_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "pdf::trace_extracted"
+        })
+        .expect("ingresso helper estrazione");
+    let extracted_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit" && record["call_id"] == extracted_entry["call_id"]
+        })
+        .expect("uscita correlata helper estrazione");
+    assert_eq!(extracted_exit["result"]["kind"], "data");
+    assert!(
+        extracted_exit["result"]
+            .to_string()
+            .contains("synthetic OCR text")
+    );
+    let extracted_call_id = extracted_entry["call_id"].as_u64().expect("call id helper");
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "pdf::trace_spans"
+            && record["parent_call_id"] == extracted_call_id
+    }));
+    let binding_parent = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "pdf::synthetic_binding_parent"
+        })
+        .expect("ingresso parent binding sintetico");
+    let binding_parent_id = binding_parent["call_id"].as_u64().expect("call id parent");
+    let binding_helper = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "pdf::pdfium_binding_trace_result"
+        })
+        .expect("ingresso helper binding");
+    assert_eq!(binding_helper["parent_call_id"], binding_parent_id);
+    let helper_exit_index = records
+        .iter()
+        .position(|record| {
+            record["type"] == "function_exit" && record["call_id"] == binding_helper["call_id"]
+        })
+        .expect("uscita helper binding");
+    let parent_exit_index = records
+        .iter()
+        .position(|record| {
+            record["type"] == "function_exit" && record["call_id"] == binding_parent_id
+        })
+        .expect("uscita parent binding");
+    assert!(helper_exit_index < parent_exit_index);
+}
+
+#[test]
+fn pdf_trace_call_keeps_result_projection_lazy_when_trace_is_disabled() {
+    let directory = TestDirectory::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.0.join("events-only"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Events sintetica");
+    let body_ran = std::sync::atomic::AtomicBool::new(false);
+    let projector_ran = std::sync::atomic::AtomicBool::new(false);
+    let result = session.scoped(|| {
+        trace_pdf_call!(
+            "pdf::lazy_projection_probe",
+            [],
+            {
+                body_ran.store(true, Ordering::Relaxed);
+                true
+            },
+            |value: &bool| {
+                projector_ran.store(true, Ordering::Relaxed);
+                crate::logging::TraceValue::data(*value)
+            }
+        )
+    });
+    assert!(result);
+    assert!(body_ran.load(Ordering::Relaxed));
+    assert!(!projector_ran.load(Ordering::Relaxed));
+    drop(session);
+    let log = fs::read_to_string(log_path).expect("log Events sintetico");
+    assert!(!log.contains("function_enter"));
 }

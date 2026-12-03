@@ -32,14 +32,36 @@ pub fn prepare_people_metadata(
     config: &AccountsConfig,
     repo_root: impl AsRef<Path>,
 ) -> Result<Vec<PersonMetadata>, OperationError> {
-    prepare_people_metadata_inner(config, repo_root.as_ref(), false)
+    let repo_root = repo_root.as_ref();
+    trace_metadata_call(
+        "metadata::prepare_people_metadata",
+        || {
+            vec![
+                TraceField::new("repo_root", TraceValue::path(repo_root)),
+                TraceField::new("config_path", TraceValue::path(&config.path)),
+            ]
+        },
+        || prepare_people_metadata_inner(config, repo_root, false),
+        trace_metadata_result,
+    )
 }
 
 pub(crate) fn prepare_people_metadata_for_build(
     config: &AccountsConfig,
     repo_root: impl AsRef<Path>,
 ) -> Result<Vec<PersonMetadata>, OperationError> {
-    prepare_people_metadata_inner(config, repo_root.as_ref(), true)
+    let repo_root = repo_root.as_ref();
+    trace_metadata_call(
+        "metadata::prepare_people_metadata_for_build",
+        || {
+            vec![
+                TraceField::new("repo_root", TraceValue::path(repo_root)),
+                TraceField::new("config_path", TraceValue::path(&config.path)),
+            ]
+        },
+        || prepare_people_metadata_inner(config, repo_root, true),
+        trace_metadata_result,
+    )
 }
 
 fn prepare_people_metadata_inner(
@@ -48,15 +70,15 @@ fn prepare_people_metadata_inner(
     require_current_imports: bool,
 ) -> Result<Vec<PersonMetadata>, OperationError> {
     trace_metadata_call(
-        if require_current_imports {
-            "metadata::prepare_people_metadata_for_build"
-        } else {
-            "metadata::prepare_people_metadata"
-        },
+        "metadata::prepare_people_metadata_inner",
         || {
             let mut fields = vec![
                 TraceField::new("repo_root", TraceValue::path(repo_root)),
                 TraceField::new("config_path", TraceValue::path(&config.path)),
+                TraceField::new(
+                    "require_current_imports",
+                    TraceValue::data(require_current_imports),
+                ),
             ];
             for person in config.enabled_people() {
                 fields.push(TraceField::new(

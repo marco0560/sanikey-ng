@@ -145,6 +145,19 @@ fn function_span<'a>(records: &'a [JsonValue], function: &str) -> (&'a JsonValue
     (enter, exit)
 }
 
+fn assert_any_function_span(records: &[JsonValue], function: &str) {
+    let enter = records
+        .iter()
+        .find(|record| record["type"] == "function_enter" && record["function"] == function)
+        .unwrap_or_else(|| panic!("ingresso Trace assente: {function}"));
+    let exit = records.iter().find(|record| {
+        record["type"] == "function_exit"
+            && record["function"] == function
+            && record["call_id"] == enter["call_id"]
+    });
+    assert!(exit.is_some(), "uscita Trace correlata assente: {function}");
+}
+
 fn expected_data(value: JsonValue) -> JsonValue {
     json!({"kind":"data", "value":value})
 }
@@ -596,10 +609,12 @@ fn parses_compound_blood_pressure_values() {
         "Data,Misura\n2026-01-02,113/65 54\n",
         "[[series]]\nid='pressione'\nname='Pressione'\nvalue_type='blood_pressure'\n\n[[source]]\npath='input.csv'\nseries_id='pressione'\n[source.columns]\ndate='Data'\n[source.compound_value]\ncolumn='Misura'\npattern='^(?P<systolic>\\d+)/(?P<diastolic>\\d+)\\s+(?P<pulse>\\d+)$'\n",
     );
-    let result = import_observations(&metadata, &documents).expect("importazione riuscita");
+    let (result, _, records) = traced(|| import_observations(&metadata, &documents));
+    let result = result.expect("importazione riuscita");
     assert_eq!(result.points[0].systolic, Some(113.0));
     assert_eq!(result.points[0].diastolic, Some(65.0));
     assert_eq!(result.points[0].pulse, Some(54.0));
+    assert_any_function_span(&records, "observation_imports::trace_compound_result");
 }
 
 #[test]
@@ -923,9 +938,76 @@ fn trace_records_private_import_content_but_redacts_identified_secrets() {
         "observation_imports::required_string",
         "observation_imports::write_outputs_inner",
         "observation_imports::atomic_write_inner",
+        "observation_imports::trace_operation_result",
+        "observation_imports::trace_import_summary",
+        "observation_imports::trace_points_result",
+        "observation_imports::trace_date_result",
+        "observation_imports::trace_number_result",
+        "observation_imports::trace_named_toml_value",
+        "observation_imports::trace_rows",
+        "observation_imports::trace_unmapped_cells_omission",
+        "observation_imports::trace_omission",
+        "observation_imports::trace_cell",
+        "observation_imports::trace_source_value",
+        "observation_imports::trace_source_value_classified",
+        "observation_imports::trace_contains_secret",
+        "observation_imports::trace_imported_point",
+        "observation_imports::trace_duplicate_warnings",
+        "observation_imports::trace_import_warnings",
     ] {
         assert!(log.contains(function), "missing trace span {function}");
+        assert_any_function_span(&records, function);
     }
+    let (summary_entry, _) = function_span(&records, "observation_imports::trace_import_summary");
+    let summary_arguments = summary_entry["arguments"].to_string();
+    assert!(summary_arguments.contains("result_details"));
+    assert!(summary_arguments.contains("series"));
+    assert!(summary_arguments.contains("warnings"));
+    let wrapper_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "observation_imports::trace_observation_call"
+        })
+        .expect("ingresso wrapper Trace dinamico");
+    let wrapper_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "observation_imports::trace_observation_call"
+                && record["call_id"] == wrapper_entry["call_id"]
+        })
+        .expect("uscita correlata wrapper Trace dinamico");
+    let wrapper_arguments = wrapper_entry["arguments"]
+        .as_array()
+        .expect("argomenti wrapper");
+    let target_function = wrapper_arguments
+        .iter()
+        .find(|field| field["name"] == "function")
+        .expect("nome funzione dinamico")["content"]["value"]["value"]
+        .as_str()
+        .expect("valore funzione dinamico");
+    let target_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == target_function
+                && record["parent_call_id"] == wrapper_entry["call_id"]
+        })
+        .expect("ingresso funzione figlia del wrapper");
+    let target_exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit" && record["call_id"] == target_entry["call_id"]
+        })
+        .expect("uscita funzione figlia del wrapper");
+    assert!(wrapper_entry["arguments"].to_string().contains("function"));
+    assert!(
+        wrapper_entry["arguments"]
+            .to_string()
+            .contains("observation_imports::")
+    );
+    assert_eq!(wrapper_exit["result"], target_exit["result"]);
     assert!(
         !log.contains(secret),
         "secret escaped through trace record(s): {}",
@@ -953,6 +1035,7 @@ fn trace_import_error_preserves_safe_context_and_omits_secret_source_value() {
     );
     assert!(log.contains(private_note));
     assert!(log.contains("secret_omitted"));
+    assert_any_function_span(&records, "observation_imports::config_error_from_cell");
     assert!(
         !log.contains(secret),
         "valore segreto presente nel JSONL: {}",
@@ -963,6 +1046,11 @@ fn trace_import_error_preserves_safe_context_and_omits_secret_source_value() {
     );
 
     let (_, import_exit) = function_span(&records, "observation_imports::import_observations");
+    assert_any_function_span(&records, "observation_imports::trace_error");
+    assert_any_function_span(
+        &records,
+        "observation_imports::trace_error_message_from_cell",
+    );
     let import_result = import_exit["result"]["value"].to_string();
     assert!(import_result.contains("valore numerico osservazione non valido"));
     assert!(import_result.contains("secret_omitted"));

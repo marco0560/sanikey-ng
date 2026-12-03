@@ -164,40 +164,46 @@ fn operation_lifecycle_traces_complete_calls_progress_and_omission_contract() {
             ]
         }
     });
-    let operation_ids = assert_spans(
+    let expected_operations = [
+        (
+            json!([
+                argument(
+                    "operation",
+                    json!({"kind": "data", "value": "synthetic.legacy"})
+                ),
+                argument(
+                    "cancellation_requested",
+                    json!({"kind": "data", "value": false})
+                ),
+                argument("action", action_omitted.clone())
+            ]),
+            legacy_result,
+        ),
+        (
+            json!([
+                argument(
+                    "operation",
+                    json!({"kind": "data", "value": "synthetic.progress"})
+                ),
+                argument(
+                    "cancellation_requested",
+                    json!({"kind": "data", "value": false})
+                ),
+                argument("action", action_omitted)
+            ]),
+            projected_result,
+        ),
+    ];
+    let mut operation_ids = assert_spans(
+        &trace,
+        "operation::run_operation_with_trace_result",
+        &expected_operations,
+    );
+    operation_ids.extend(assert_spans(
         &trace,
         "operation::run_operation",
-        &[
-            (
-                json!([
-                    argument(
-                        "operation",
-                        json!({"kind": "data", "value": "synthetic.legacy"})
-                    ),
-                    argument(
-                        "cancellation_requested",
-                        json!({"kind": "data", "value": false})
-                    ),
-                    argument("action", action_omitted.clone())
-                ]),
-                legacy_result,
-            ),
-            (
-                json!([
-                    argument(
-                        "operation",
-                        json!({"kind": "data", "value": "synthetic.progress"})
-                    ),
-                    argument(
-                        "cancellation_requested",
-                        json!({"kind": "data", "value": false})
-                    ),
-                    argument("action", action_omitted)
-                ]),
-                projected_result,
-            ),
-        ],
-    );
+        &expected_operations[..1],
+    ));
     let phase_ids = assert_spans(
         &trace,
         "operation::logging_phase",
@@ -224,7 +230,7 @@ fn operation_lifecycle_traces_complete_calls_progress_and_omission_contract() {
     ids.dedup();
     assert_eq!(
         ids.len(),
-        4,
+        5,
         "call_id distinti per tutte le span verificate"
     );
 }

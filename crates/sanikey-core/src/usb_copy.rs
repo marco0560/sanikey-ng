@@ -244,10 +244,18 @@ enum CopyMode {
 /// Traduce la strategia pubblica nel comportamento interno della copia.
 impl From<UsbCopyStrategy> for CopyMode {
     fn from(strategy: UsbCopyStrategy) -> Self {
-        match strategy {
-            UsbCopyStrategy::Python => Self::AlwaysCopy,
-            UsbCopyStrategy::RsyncPreferred => Self::RsyncPreferred,
-        }
+        trace_usb_call!(
+            "usb_copy::CopyMode::from",
+            [TraceField::new(
+                "strategy",
+                TraceValue::data(format!("{strategy:?}"))
+            )],
+            match strategy {
+                UsbCopyStrategy::Python => Self::AlwaysCopy,
+                UsbCopyStrategy::RsyncPreferred => Self::RsyncPreferred,
+            },
+            |result: &Self| TraceValue::data(format!("{result:?}"))
+        )
     }
 }
 
@@ -1314,14 +1322,48 @@ fn run_rsync_mirror(
 
 #[cfg(not(target_os = "linux"))]
 fn run_rsync_mirror(
-    _executable: &Path,
-    _source: &Path,
-    _target: &Path,
-    _source_tree: &SourceTree,
-    _target_tree: &TargetTree,
+    executable: &Path,
+    source: &Path,
+    target: &Path,
+    source_tree: &SourceTree,
+    target_tree: &TargetTree,
     _context: &mut OperationContext<'_>,
 ) -> Result<Option<UsbCopyResult>, OperationError> {
-    Ok(None)
+    trace_usb_call!(
+        "usb_copy::run_rsync_mirror",
+        [
+            TraceField::new("executable", TraceValue::path(executable)),
+            TraceField::new("source", TraceValue::path(source)),
+            TraceField::new("target", TraceValue::path(target)),
+            TraceField::new("source_tree", trace_source_tree(source_tree)),
+            TraceField::new("target_tree", trace_target_tree(target_tree)),
+            TraceField::new(
+                "operation_context_callbacks",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ],
+        Ok(None),
+        |result: &Result<Option<UsbCopyResult>, OperationError>| {
+            TraceValue::Data(match result {
+                Ok(None) => json!({
+                    "state": "fallback_to_portable_copy",
+                    "reason": "unsupported_platform",
+                }),
+                Ok(Some(copy)) => json!({
+                    "state": "succeeded",
+                    "root": TraceValue::path(&copy.root).to_json(),
+                    "copied_files": copy.copied_files,
+                    "reused_files": copy.reused_files,
+                    "removed_files": copy.removed_files,
+                    "bytes_copied": copy.bytes_copied,
+                }),
+                Err(error) => json!({
+                    "state": "failed",
+                    "error": trace_error(error).to_json(),
+                }),
+            })
+        }
+    )
 }
 
 fn collect_source_tree(

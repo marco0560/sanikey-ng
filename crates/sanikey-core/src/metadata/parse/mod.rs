@@ -5,7 +5,7 @@ mod observations;
 mod timeline;
 
 use super::{trace_metadata_call, trace_metadata_result};
-use crate::logging::{TraceField, TraceValue, trace_toml_table};
+use crate::logging::{TraceField, TraceOmission, TraceValue, trace_toml_table};
 use crate::operation::OperationError;
 use std::fmt::Debug;
 use std::path::Path;
@@ -19,15 +19,33 @@ pub(super) fn trace_parse_call<T: Debug>(
     action: impl FnOnce() -> Result<T, OperationError>,
 ) -> Result<T, OperationError> {
     trace_metadata_call(
-        function,
+        "metadata::trace_parse_call",
         || {
             vec![
+                TraceField::new("function", TraceValue::data(function)),
                 TraceField::new("raw_item", trace_toml_table(item)),
                 TraceField::new("path", TraceValue::path(path)),
                 TraceField::new("index", TraceValue::data(index as u64)),
+                TraceField::new(
+                    "action",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
             ]
         },
-        action,
+        || {
+            trace_metadata_call(
+                function,
+                || {
+                    vec![
+                        TraceField::new("raw_item", trace_toml_table(item)),
+                        TraceField::new("path", TraceValue::path(path)),
+                        TraceField::new("index", TraceValue::data(index as u64)),
+                    ]
+                },
+                action,
+                trace_metadata_result,
+            )
+        },
         trace_metadata_result,
     )
 }

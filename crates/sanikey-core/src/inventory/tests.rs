@@ -1032,3 +1032,120 @@ fn inventory_trace_classifies_operation_errors_and_preserves_ordinary_message_da
     assert!(!log.contains(secret));
     assert!(!log.contains("OperationError {"));
 }
+
+#[test]
+fn inventory_projection_helpers_are_correlated_classified_and_lazy() {
+    let directory = TestDirectory::new();
+    let secret = "SYNTHETIC-INVENTORY-TRACE-SECRET";
+    let documents = vec![
+        DocumentRecord {
+            document_id: format!("api_key={secret}"),
+            patient_id: "synthetic-patient".to_owned(),
+            path: PathBuf::from("first/report.txt"),
+            title: "Primo documento".to_owned(),
+            category: "laboratorio".to_owned(),
+            kind: "text".to_owned(),
+            sha256: "shared-digest".to_owned(),
+            date: None,
+            series: None,
+            tags: Vec::new(),
+            origin: "source".to_owned(),
+            container_id: None,
+            internal_path: None,
+        },
+        DocumentRecord {
+            document_id: "ordinary-id".to_owned(),
+            patient_id: "synthetic-patient".to_owned(),
+            path: PathBuf::from("second/report.txt"),
+            title: "Secondo documento".to_owned(),
+            category: "laboratorio".to_owned(),
+            kind: "text".to_owned(),
+            sha256: "shared-digest".to_owned(),
+            date: None,
+            series: None,
+            tags: Vec::new(),
+            origin: "source".to_owned(),
+            container_id: None,
+            internal_path: None,
+        },
+    ];
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("trace-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione trace sintetica");
+    let duplicates = session.scoped(|| find_duplicate_documents(&documents));
+    assert_eq!(duplicates.len(), 1);
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log sintetico leggibile");
+    assert!(log.contains("secret_omitted"));
+    assert!(!log.contains(secret));
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("JSON valido"))
+        .collect::<Vec<_>>();
+    let root = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "inventory::find_duplicate_documents"
+        })
+        .expect("span aggregatore presente");
+    let root_id = root["call_id"].as_u64().expect("call id aggregatore");
+    let projection = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"]
+                    == "inventory::TraceInventoryReturn<BTreeMap>::trace_projection"
+        })
+        .expect("span di proiezione presente");
+    assert_eq!(projection["parent_call_id"].as_u64(), Some(root_id));
+    let projection_id = projection["call_id"].as_u64().expect("call id proiezione");
+    let debug_return = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "inventory::trace_debug_return"
+        })
+        .expect("span Debug di ritorno presente");
+    assert_eq!(debug_return["parent_call_id"].as_u64(), Some(projection_id));
+    let duplicate_paths = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "inventory::trace_duplicate_paths"
+        })
+        .expect("span dei percorsi duplicati presente");
+    assert_eq!(duplicate_paths["parent_call_id"].as_u64(), Some(root_id));
+    let duplicate_paths_id = duplicate_paths["call_id"]
+        .as_u64()
+        .expect("call id percorsi duplicati");
+    let document_paths = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "inventory::trace_document_paths"
+                && record["parent_call_id"].as_u64() == Some(duplicate_paths_id)
+        })
+        .expect("span dei percorsi documento correlato");
+    assert_eq!(
+        document_paths["parent_call_id"].as_u64(),
+        Some(duplicate_paths_id)
+    );
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("event-logs"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione eventi sintetica");
+    let (result, projector_calls) = session.scoped(super::trace_disabled_projector_for_test);
+    drop(session);
+    assert!(result);
+    assert_eq!(projector_calls, 0, "proiettore non invocato senza trace");
+    let log = fs::read_to_string(log_path).expect("log eventi sintetico leggibile");
+    assert!(!log.contains("function_enter"));
+}

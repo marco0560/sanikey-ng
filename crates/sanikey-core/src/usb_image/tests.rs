@@ -649,7 +649,7 @@ fn usb_image_trace_uses_classified_operation_error_projection() {
             .expect("span trace sintetica");
         trace
             .finish(TraceValue::Data(
-                json!({"value": trace_usb_result(&result)}),
+                json!({"value": trace_usb_result(&result).to_json()}),
             ))
             .expect("chiusura span sintetica");
         let trace = trace_current(
@@ -660,7 +660,7 @@ fn usb_image_trace_uses_classified_operation_error_projection() {
         .expect("span trace sintetica con proiezione mista");
         trace
             .finish(TraceValue::Data(json!({
-                "value": trace_usb_result(&mixed_result),
+                "value": trace_usb_result(&mixed_result).to_json(),
             })))
             .expect("chiusura span sintetica con proiezione mista");
     });
@@ -671,4 +671,90 @@ fn usb_image_trace_uses_classified_operation_error_projection() {
     assert!(log.contains("\"code\":\"usb\""));
     assert!(log.contains("dettaglio ordinario sintetico"));
     assert!(!log.contains(secret));
+}
+
+#[test]
+fn usb_image_projection_helpers_trace_correlated_classified_values() {
+    use super::trace_config_paths;
+    use crate::logging::{Component, Level, Session};
+
+    let directory = TestDirectory::new();
+    let mut config = profile(&directory).accounts().clone();
+    config.people[0].id = "api_key = synthetic-helper-secret".to_owned();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione helper sintetica");
+    let projected = session.scoped(|| trace_config_paths(&config));
+    assert!(projected.to_json().to_string().contains("patient-b"));
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log helper leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let config_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "usb_image::trace_config_paths"
+        })
+        .expect("ingresso proiezione configurazione");
+    let parent_id = config_entry["call_id"]
+        .as_u64()
+        .expect("call id configurazione");
+    let nested_people: Vec<_> = records
+        .iter()
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "usb_image::trace_person_paths"
+                && record["parent_call_id"].as_u64() == Some(parent_id)
+        })
+        .collect();
+    assert_eq!(nested_people.len(), config.people.len());
+    for entry in nested_people {
+        let call_id = entry["call_id"].as_u64().expect("call id persona");
+        assert!(records.iter().any(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_image::trace_person_paths"
+                && record["call_id"].as_u64() == Some(call_id)
+                && record["result"]["kind"] == "data"
+        }));
+    }
+    let serialized = serde_json::to_string(&records).expect("serializzazione trace");
+    assert!(serialized.contains("secret_omitted"));
+    assert!(!serialized.contains("synthetic-helper-secret"));
+}
+
+#[test]
+fn usb_image_generic_debug_projection_runs_once_without_trace() {
+    use super::trace_debug;
+    use crate::logging::{Component, Level, Session};
+    use std::fmt;
+
+    struct CountedDebug<'a>(&'a AtomicUsize);
+
+    /// Conta le valutazioni della rappresentazione usata dalla fixture.
+    impl fmt::Debug for CountedDebug<'_> {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            formatter.write_str("synthetic")
+        }
+    }
+
+    let directory = TestDirectory::new();
+    let (session, _) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione non-trace sintetica");
+    let calls = AtomicUsize::new(0);
+    let value = CountedDebug(&calls);
+    let projected = session.scoped(|| trace_debug(&value));
+    assert_eq!(projected.to_json()["value"]["value"], "synthetic");
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }

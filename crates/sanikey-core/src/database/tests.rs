@@ -1,6 +1,11 @@
 //! Fixture sintetiche per la persistenza del database.
 
-use super::{DatabaseTraceOutput, build_database, database_path, execute_problem_insert};
+use super::{
+    DatabaseBuildResult, DatabaseStage, DatabaseTraceOutput, build_database, database_path,
+    execute_problem_insert, run_database_body, run_traced_sqlite_call, trace_database_build_result,
+    trace_document, trace_documents, trace_sqlite_execute_result, trace_sqlite_optional_text,
+    trace_sqlite_result, trace_sqlite_text, trace_studies,
+};
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::dicom::DicomStudy;
 use crate::logging::{Component, Level, Session};
@@ -12,6 +17,7 @@ use crate::operation::{ErrorCode, OperationError};
 use crate::pdf::ExtractedText;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -898,6 +904,148 @@ fn database_trace_preserves_explicit_secret_error_projection() {
     );
     assert!(!projected_error.to_string().contains(secret));
     assert!(!projected_result.to_string().contains(secret));
+}
+
+#[test]
+fn database_trace_helpers_emit_correlated_classified_spans() {
+    let directory = TestDirectory::new();
+    let doc = document(directory.path());
+    let dicom_study = study(directory.path());
+    let database_build = DatabaseBuildResult {
+        path: directory.path().join("archive.db"),
+        documents: 1,
+        timeline_events: 2,
+        dicom_studies: 1,
+    };
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    session.scoped(|| {
+        let output: Result<&str, OperationError> = Ok("api_key=SYNTHETIC-TRACE-SECRET");
+        let _ = output.trace_value();
+        let _ = database_build.path.clone().trace_value();
+        let _ = "token=SYNTHETIC-TRACE-SECRET".to_owned().trace_value();
+        let _ = OperationError::new_secret(ErrorCode::Configuration, "SYNTHETIC-TRACE-SECRET")
+            .trace_value();
+        let _ = trace_database_build_result(&Ok(database_build.clone()));
+        assert_eq!(run_database_body(|| 17_u8), 17);
+
+        let connection = Connection::open_in_memory().expect("SQLite in memoria");
+        let sql_result = run_traced_sqlite_call(
+            "database::test::select_one",
+            Vec::new,
+            || connection.execute("SELECT 1", []),
+            trace_sqlite_execute_result,
+        );
+        assert!(sql_result.is_err(), "SELECT non è un comando execute");
+        let _ = trace_sqlite_result::<(), _>(&Err("password=SYNTHETIC-TRACE-SECRET"));
+        let _ = trace_sqlite_execute_result(&Err(rusqlite::Error::InvalidQuery));
+        let _ = trace_sqlite_text("api_key=SYNTHETIC-TRACE-SECRET");
+        let _ = trace_sqlite_optional_text(Some("token=SYNTHETIC-TRACE-SECRET"));
+        let projected_document = trace_document(&doc);
+        assert!(projected_document.to_json().to_string().contains("doc-a"));
+        let projected_documents = trace_documents(std::slice::from_ref(&doc));
+        assert!(projected_documents.to_json().to_string().contains("doc-a"));
+        let projected_studies = trace_studies(std::slice::from_ref(&dicom_study));
+        assert!(projected_studies.to_json().to_string().contains("study-a"));
+
+        let stage = DatabaseStage::new(&database_build.path);
+        let _ = stage.trace_value();
+        drop(stage);
+    });
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(!log.contains("SYNTHETIC-TRACE-SECRET"));
+    assert!(log.contains("secret_omitted"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entered: Vec<_> = records
+        .iter()
+        .filter(|record| record["type"] == "function_enter")
+        .collect();
+    for entry in &entered {
+        let call_id = entry["call_id"].as_u64().expect("call id");
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == call_id
+                })
+                .count(),
+            1,
+            "unica uscita correlata per {}#{call_id}",
+            entry["function"]
+        );
+    }
+    for function in [
+        "database::DatabaseTraceOutput<Result>::trace_value",
+        "database::DatabaseTraceOutput<PathBuf>::trace_value",
+        "database::DatabaseTraceOutput<String>::trace_value",
+        "database::DatabaseTraceOutput<OperationError>::trace_value",
+        "database::DatabaseTraceOutput<DatabaseStage>::trace_value",
+        "database::trace_database_build_result",
+        "database::run_database_body",
+        "database::run_traced_sqlite_call",
+        "database::trace_sqlite_result",
+        "database::trace_sqlite_execute_result",
+        "database::trace_sqlite_text",
+        "database::trace_sqlite_optional_text",
+        "database::trace_document",
+        "database::trace_documents",
+        "database::trace_studies",
+    ] {
+        assert!(
+            entered.iter().any(|entry| entry["function"] == function),
+            "span {function}"
+        );
+    }
+}
+
+#[test]
+fn database_trace_helpers_preserve_lazy_projectors_when_trace_is_disabled() {
+    let directory = TestDirectory::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione eventi sintetica");
+    let argument_calls = Cell::new(0);
+    let result_projection_calls = Cell::new(0);
+    let operation_calls = Cell::new(0);
+    let result = session.scoped(|| {
+        run_traced_sqlite_call(
+            "database::test::disabled",
+            || {
+                argument_calls.set(argument_calls.get() + 1);
+                vec![]
+            },
+            || {
+                operation_calls.set(operation_calls.get() + 1);
+                Ok::<_, rusqlite::Error>(1_u8)
+            },
+            |_| {
+                result_projection_calls.set(result_projection_calls.get() + 1);
+                crate::logging::TraceValue::data("projected")
+            },
+        )
+    });
+    assert_eq!(result.expect("esito sintetico"), 1);
+    assert_eq!(argument_calls.get(), 0);
+    assert_eq!(result_projection_calls.get(), 0);
+    assert_eq!(operation_calls.get(), 1);
+    session.finish(Component::Core).expect("chiusura eventi");
+    drop(session);
+    let log = fs::read_to_string(log_path).expect("log eventi");
+    assert!(!log.contains("function_enter"));
 }
 
 #[test]

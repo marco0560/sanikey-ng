@@ -5,7 +5,7 @@ use super::{
     validate_txt_simulation,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
-use crate::logging::{Component, Level, Session};
+use crate::logging::{Component, Level, Session, TraceValue};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,60 @@ impl Drop for TestDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+struct CountedDebug<'a>(&'a AtomicUsize);
+
+/// Conta le valutazioni della rappresentazione usata dalla fixture.
+impl std::fmt::Debug for CountedDebug<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        formatter.write_str("counted")
+    }
+}
+
+#[test]
+fn trace_result_projections_are_lazy_when_trace_is_disabled() {
+    use crate::operation::OperationError;
+
+    let directory = TestDirectory::new();
+    let (session, _) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Info sintetica");
+    let projection_calls = AtomicUsize::new(0);
+    let action_calls = AtomicUsize::new(0);
+
+    let (call_value, operation_value) = session.scoped(|| {
+        let call_value = super::trace_export_call(
+            "simulated_export::test_call_projection",
+            Vec::new,
+            || {
+                action_calls.fetch_add(1, Ordering::Relaxed);
+                11
+            },
+            |_| {
+                projection_calls.fetch_add(1, Ordering::Relaxed);
+                TraceValue::data("result")
+            },
+        );
+        let operation_value = super::trace_export_operation(
+            "simulated_export::test_operation_projection",
+            Vec::new,
+            || {
+                action_calls.fetch_add(1, Ordering::Relaxed);
+                Ok::<_, OperationError>(CountedDebug(&projection_calls))
+            },
+        );
+        (call_value, operation_value)
+    });
+
+    assert_eq!(call_value, 11);
+    assert!(operation_value.is_ok());
+    assert_eq!(action_calls.load(Ordering::Relaxed), 2);
+    assert_eq!(projection_calls.load(Ordering::Relaxed), 0);
 }
 
 fn repository_root() -> PathBuf {
@@ -347,6 +401,7 @@ fn trace_records_private_export_data_and_redacts_identified_assignments() {
     let exported = session.scoped(|| {
         let exported = export_txt_simulation(&person, &target).expect("export sintetico");
         validate_txt_simulation(&exported.root).expect("validazione sintetica");
+        assert!(export_txt_simulation(&person, &person.local_build).is_err());
         exported
     });
     let manifest: serde_json::Value =
@@ -374,6 +429,23 @@ fn trace_records_private_export_data_and_redacts_identified_assignments() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON valido"))
         .collect::<Vec<_>>();
+    let manifest_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "simulated_export::write_manifest_inner"
+        })
+        .expect("ingresso manifest");
+    let version = manifest_entry["arguments"]
+        .as_array()
+        .expect("argomenti manifest")
+        .iter()
+        .find(|field| field["name"] == "manifest_sanikey_version")
+        .expect("versione nel Trace del chiamante");
+    assert_eq!(
+        version["content"],
+        TraceValue::data(crate::version()).to_json()
+    );
     let inner_functions = [
         "simulated_export::export_txt_simulation_inner",
         "simulated_export::validate_txt_simulation_inner",
@@ -411,6 +483,85 @@ fn trace_records_private_export_data_and_redacts_identified_assignments() {
             );
         }
     }
+    let trace_helpers = [
+        "simulated_export::trace_export_call",
+        "simulated_export::trace_export_operation",
+        "simulated_export::trace_debug",
+        "simulated_export::trace_result",
+        "simulated_export::trace_error",
+        "simulated_export::trace_omission",
+        "simulated_export::trace_json",
+        "simulated_export::trace_path",
+    ];
+    for function in trace_helpers {
+        let entries = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect::<Vec<_>>();
+        assert!(!entries.is_empty(), "span helper assente: {function}");
+        for entry in entries {
+            let call_id = entry["call_id"].as_u64().expect("call ID helper");
+            assert!(
+                records.iter().any(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == call_id
+                        && record["duration_ms"].as_u64().is_some()
+                }),
+                "helper senza exit/durata: {function} #{call_id}"
+            );
+        }
+    }
+    for entry in records.iter().filter(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "simulated_export::trace_export_call"
+    }) {
+        for callback in ["arguments_callback", "action_callback", "result_callback"] {
+            assert_eq!(
+                entry["arguments"]
+                    .as_array()
+                    .expect("argomenti helper")
+                    .iter()
+                    .find(|field| field["name"] == callback)
+                    .expect("callback omesso")["content"],
+                json!({"kind": "omitted", "reason": "unsupported_type"}),
+                "callback generico serializzato: {callback}"
+            );
+        }
+    }
+    for entry in records.iter().filter(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "simulated_export::trace_export_operation"
+    }) {
+        for callback in ["arguments_callback", "action_callback"] {
+            assert_eq!(
+                entry["arguments"]
+                    .as_array()
+                    .expect("argomenti helper")
+                    .iter()
+                    .find(|field| field["name"] == callback)
+                    .expect("callback omesso")["content"],
+                json!({"kind": "omitted", "reason": "unsupported_type"}),
+                "callback generico serializzato: {callback}"
+            );
+        }
+    }
+    let dynamic_wrappers = [
+        "simulated_export::parse_manifest_json",
+        "simulated_export::read_root_index",
+        "simulated_export::parse_document_export_json",
+        "simulated_export::read_patient_index",
+        "simulated_export::write_manifest_file",
+        "simulated_export::write_root_index_file",
+    ];
+    for function in dynamic_wrappers {
+        assert!(
+            records.iter().any(|record| {
+                record["type"] == "function_enter" && record["function"] == function
+            }),
+            "wrapper dinamico senza span: {function}"
+        );
+    }
     let outer_call_id = records
         .iter()
         .find(|record| {
@@ -420,9 +571,22 @@ fn trace_records_private_export_data_and_redacts_identified_assignments() {
         .expect("span wrapper export")["call_id"]
         .as_u64()
         .expect("call ID wrapper");
+    let export_operation_helper = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "simulated_export::trace_export_operation"
+                && record["arguments"][0]["content"]["value"]
+                    == "simulated_export::export_txt_simulation_inner"
+        })
+        .expect("span helper operazione export");
+    let export_operation_call_id = export_operation_helper["call_id"]
+        .as_u64()
+        .expect("call ID helper operazione");
+    assert_eq!(export_operation_helper["parent_call_id"], outer_call_id);
     assert!(records.iter().any(|record| {
         record["type"] == "function_enter"
             && record["function"] == "simulated_export::export_txt_simulation_inner"
-            && record["parent_call_id"] == outer_call_id
+            && record["parent_call_id"] == export_operation_call_id
     }));
 }

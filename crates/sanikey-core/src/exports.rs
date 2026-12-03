@@ -3,8 +3,8 @@
 use crate::config::PersonConfig;
 use crate::dicom::DicomStudy;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceValue, trace_current, trace_json_value,
-    trace_sensitive_text,
+    Component as LogComponent, TraceField, TraceOmission, TraceValue, trace_current,
+    trace_json_value, trace_sensitive_text,
 };
 use crate::metadata::{CuratedMetadata, DocumentRecord, TimelineEvent};
 use crate::operation::{ErrorCode, OperationError};
@@ -95,38 +95,87 @@ macro_rules! trace_exports_projected_call {
     }};
 }
 
+// Traccia direttamente il trampoline senza riutilizzare i macro che lo invocano.
 fn run_exports_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(LogComponent::Core, "exports::run_exports_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+        })));
+    }
+    result
 }
 
 fn trace_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
-    match result {
+    let projected = match result {
         Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
         Err(error) => TraceValue::Data(json!({
             "state": "error",
             "code": error.code().as_str(),
             "message": error.trace_message_projection().to_json(),
         })),
+    };
+    let trace = trace_current(LogComponent::Core, "exports::trace_result", || {
+        vec![TraceField::new(
+            "result_projection",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
     }
+    projected
 }
 
 fn trace_json_result(result: &Result<Value, OperationError>) -> TraceValue {
-    match result {
+    let projected = match result {
         Ok(value) => trace_json_value(value),
         Err(error) => TraceValue::Data(json!({
             "state": "error",
             "code": error.code().as_str(),
             "message": error.trace_message_projection().to_json(),
         })),
+    };
+    let trace = trace_current(LogComponent::Core, "exports::trace_json_result", || {
+        vec![TraceField::new(
+            "result_projection",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
     }
+    projected
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    trace_sensitive_text(&format!("{value:#?}"))
+    let projected = trace_sensitive_text(&format!("{value:#?}"));
+    let trace = trace_current(LogComponent::Core, "exports::trace_debug", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
+    }
+    projected
 }
 
 fn trace_document(document: &DocumentRecord) -> TraceValue {
-    trace_json_value(&json!({
+    let projected = trace_json_value(&json!({
         "document_id": document.document_id,
         "patient_id": document.patient_id,
         "path": TraceValue::path(&document.path).to_json(),
@@ -140,20 +189,44 @@ fn trace_document(document: &DocumentRecord) -> TraceValue {
         "origin": document.origin,
         "container_id": document.container_id,
         "internal_path": document.internal_path,
-    }))
+    }));
+    let trace = trace_current(LogComponent::Core, "exports::trace_document", || {
+        vec![TraceField::new(
+            "document",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
+    }
+    projected
 }
 
 fn trace_documents(documents: &[DocumentRecord]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    let projected = TraceValue::Data(Value::Array(
         documents
             .iter()
             .map(|document| trace_document(document).to_json())
             .collect(),
-    ))
+    ));
+    let trace = trace_current(LogComponent::Core, "exports::trace_documents", || {
+        vec![TraceField::new(
+            "documents",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
+    }
+    projected
 }
 
 fn trace_studies(studies: &[DicomStudy]) -> TraceValue {
-    trace_json_value(&Value::Array(studies.iter().map(|study| json!({
+    let projected = trace_json_value(&Value::Array(studies.iter().map(|study| json!({
         "study_id": study.study_id,
         "patient_id": study.patient_id,
         "support_path": TraceValue::path(&study.support_path).to_json(),
@@ -167,11 +240,23 @@ fn trace_studies(studies: &[DicomStudy]) -> TraceValue {
         "study_description": study.study_description,
         "instance_count": study.instance_count,
         "support_paths": study.support_paths.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
-    })).collect()))
+    })).collect()));
+    let trace = trace_current(LogComponent::Core, "exports::trace_studies", || {
+        vec![TraceField::new(
+            "studies",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
+    }
+    projected
 }
 
 fn trace_person(person: &PersonConfig) -> TraceValue {
-    trace_json_value(&json!({
+    let projected = trace_json_value(&json!({
         "id": person.id,
         "display_name": person.display_name,
         "source_documents": TraceValue::path(&person.source_documents).to_json(),
@@ -180,7 +265,19 @@ fn trace_person(person: &PersonConfig) -> TraceValue {
         "advanced_index_warning_mb": person.search.advanced_index_warning_mb,
         "search_dictionary_terms": trace_debug(&person.search.dictionary_data.terms).to_json(),
         "search_dictionary_months": trace_debug(&person.search.dictionary_data.months).to_json(),
-    }))
+    }));
+    let trace = trace_current(LogComponent::Core, "exports::trace_person", || {
+        vec![TraceField::new(
+            "person",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
+    }
+    projected
 }
 
 /// Percorsi degli export generati per una singola persona.
@@ -1790,7 +1887,7 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), OperationError> {
 }
 
 fn trace_export_bytes(bytes: &[u8]) -> TraceValue {
-    match std::str::from_utf8(bytes) {
+    let projected = match std::str::from_utf8(bytes) {
         Ok(text) => trace_sensitive_text(text),
         Err(_) => {
             let lossy = String::from_utf8_lossy(bytes);
@@ -1801,7 +1898,19 @@ fn trace_export_bytes(bytes: &[u8]) -> TraceValue {
                 TraceValue::Data(json!({"encoding": "bytes", "value": bytes}))
             }
         }
+    };
+    let trace = trace_current(LogComponent::Core, "exports::trace_export_bytes", || {
+        vec![TraceField::new(
+            "contents_projection",
+            TraceValue::Data(projected.to_json()),
+        )]
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(json!({
+            "output": projected.to_json(),
+        })));
     }
+    projected
 }
 
 fn write_bytes_impl(path: &Path, bytes: &[u8]) -> Result<(), OperationError> {

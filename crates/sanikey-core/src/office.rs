@@ -30,24 +30,54 @@ macro_rules! trace_office_call {
 }
 
 fn run_office_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(Component::Core, "office::run_office_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_office_error(error: &OperationError) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(Component::Core, "office::trace_office_error", || {
+        vec![
+            TraceField::new("code", TraceValue::data(error.code().as_str())),
+            TraceField::new("message", error.trace_message_projection()),
+        ]
+    });
+    let result = TraceValue::Data(json!({
         "state":"error",
         "code":error.code().as_str(),
         "message":error.trace_message_projection().to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_path_list(paths: impl IntoIterator<Item = PathBuf>) -> Value {
-    Value::Array(
+    let trace = trace_current(Component::Core, "office::trace_path_list", || {
+        vec![TraceField::new(
+            "paths",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = Value::Array(
         paths
             .into_iter()
             .map(|path| TraceValue::path(&path).to_json())
             .collect(),
-    )
+    );
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(result.clone()));
+    }
+    result
 }
 
 /// Esito non fatale della conversione di un originale Office.
@@ -473,7 +503,13 @@ pub(crate) enum ProcessFailure {
 }
 
 fn trace_process_result(result: &Result<ExitStatus, ProcessFailure>) -> TraceValue {
-    match result {
+    let trace = trace_current(Component::Core, "office::trace_process_result", || {
+        vec![TraceField::new(
+            "result",
+            trace_sensitive_text(&format!("{result:?}")),
+        )]
+    });
+    let projected = match result {
         Ok(status) => TraceValue::Data(json!({
             "state":"exited",
             "success":status.success(),
@@ -483,27 +519,57 @@ fn trace_process_result(result: &Result<ExitStatus, ProcessFailure>) -> TraceVal
         Err(ProcessFailure::Launch) => TraceValue::Data(json!({"state":"launch_failed"})),
         Err(ProcessFailure::Timeout) => TraceValue::Data(json!({"state":"timed_out"})),
         Err(ProcessFailure::Wait) => TraceValue::Data(json!({"state":"wait_failed"})),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
     }
+    projected
 }
 
 fn trace_run_process_result(result: &Result<ExitStatus, ProcessFailure>) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(Component::Core, "office::trace_run_process_result", || {
+        vec![TraceField::new(
+            "result",
+            trace_sensitive_text(&format!("{result:?}")),
+        )]
+    });
+    let projected = TraceValue::Data(json!({
         "process": trace_process_result(result).to_json(),
         "stdout_bytes": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
         "stderr_bytes": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 #[cfg(unix)]
 fn process_exit_signal(status: &ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
 
-    status.signal()
+    trace_office_call!(
+        "office::process_exit_signal",
+        [TraceField::new(
+            "status",
+            trace_sensitive_text(&format!("{status:?}"))
+        )],
+        || status.signal(),
+        |signal: &Option<i32>| TraceValue::data(*signal)
+    )
 }
 
 #[cfg(not(unix))]
-fn process_exit_signal(_status: &ExitStatus) -> Option<i32> {
-    None
+fn process_exit_signal(status: &ExitStatus) -> Option<i32> {
+    trace_office_call!(
+        "office::process_exit_signal",
+        [TraceField::new(
+            "status",
+            trace_sensitive_text(&format!("{status:?}"))
+        )],
+        || None::<i32>,
+        |signal: &Option<i32>| TraceValue::data(*signal)
+    )
 }
 
 fn run_process(program: &Path, arguments: &[OsString]) -> Result<ExitStatus, ProcessFailure> {

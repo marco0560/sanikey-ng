@@ -126,7 +126,7 @@ mod tests {
             .iter()
             .find(|record| {
                 record["type"] == "function_exit"
-                    && record["function"] == "operation::run_operation"
+                    && record["function"] == "operation::run_operation_with_trace_result"
             })
             .expect("risultato span operazione info");
         assert_eq!(operation_result["result"]["value"]["outcome"], "succeeded");

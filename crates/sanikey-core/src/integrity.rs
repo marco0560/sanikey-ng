@@ -22,72 +22,146 @@ macro_rules! trace_integrity_call {
 }
 
 fn trace_io_error(error: &io::Error) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("state", TraceValue::data("error")),
-        TraceField::new("kind", TraceValue::data(format!("{:?}", error.kind()))),
-        TraceField::new("message", trace_sensitive_text(&error.to_string())),
-    ])
+    let message = || {
+        error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<crate::operation::OperationError>())
+            .map_or_else(
+                || trace_sensitive_text(&error.to_string()),
+                |inner| inner.trace_message_projection(),
+            )
+    };
+    trace_integrity_call!(
+        "integrity::trace_io_error",
+        [TraceField::new("error", message())],
+        |value: &TraceValue| value.clone(),
+        TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("kind", TraceValue::data(format!("{:?}", error.kind()))),
+            TraceField::new("message", message()),
+        ])
+    )
 }
 
 fn trace_paths(paths: &[PathBuf]) -> TraceValue {
-    TraceValue::Data(Value::Array(
-        paths
-            .iter()
-            .map(|path| TraceValue::path(path).to_json())
-            .collect(),
-    ))
+    trace_integrity_call!(
+        "integrity::trace_paths",
+        [TraceField::new(
+            "paths",
+            TraceValue::Data(Value::Array(
+                paths
+                    .iter()
+                    .map(|path| TraceValue::path(path).to_json())
+                    .collect()
+            ))
+        )],
+        |value: &TraceValue| value.clone(),
+        TraceValue::Data(Value::Array(
+            paths
+                .iter()
+                .map(|path| TraceValue::path(path).to_json())
+                .collect(),
+        ))
+    )
 }
 
 fn trace_snapshot_result(result: &io::Result<SourceIntegrityResult>) -> TraceValue {
-    match result {
-        Ok(snapshot) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new("patient_id", trace_sensitive_text(&snapshot.patient_id)),
-            TraceField::new("sha256_path", TraceValue::path(&snapshot.sha256_path)),
-            TraceField::new("mtime_path", TraceValue::path(&snapshot.mtime_path)),
-            TraceField::new("status", TraceValue::data(snapshot.status)),
-        ]),
-        Err(error) => trace_io_error(error),
-    }
+    trace_integrity_call!(
+        "integrity::trace_snapshot_result",
+        [TraceField::new(
+            "result",
+            match result {
+                Ok(snapshot) => TraceValue::record(&[
+                    TraceField::new("patient_id", trace_sensitive_text(&snapshot.patient_id)),
+                    TraceField::new("sha256_path", TraceValue::path(&snapshot.sha256_path)),
+                    TraceField::new("mtime_path", TraceValue::path(&snapshot.mtime_path)),
+                    TraceField::new("status", TraceValue::data(snapshot.status)),
+                ]),
+                Err(error) => trace_io_error(error),
+            }
+        )],
+        |value: &TraceValue| value.clone(),
+        match result {
+            Ok(snapshot) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new("patient_id", trace_sensitive_text(&snapshot.patient_id)),
+                TraceField::new("sha256_path", TraceValue::path(&snapshot.sha256_path)),
+                TraceField::new("mtime_path", TraceValue::path(&snapshot.mtime_path)),
+                TraceField::new("status", TraceValue::data(snapshot.status)),
+            ]),
+            Err(error) => trace_io_error(error),
+        }
+    )
 }
 
 fn trace_snapshot_write_result(
     result: &io::Result<SourceIntegrityResult>,
     generated_contents: Option<&(String, String)>,
 ) -> TraceValue {
-    let (hashes, mtimes) = match generated_contents {
-        Some((hashes, mtimes)) => (trace_sensitive_text(hashes), trace_sensitive_text(mtimes)),
-        None => (
-            trace_omission("not_generated_before_io_failure"),
-            trace_omission("not_generated_before_io_failure"),
-        ),
-    };
-    TraceValue::record(&[
-        TraceField::new("operation_result", trace_snapshot_result(result)),
-        TraceField::new(
-            "source_bytes",
-            trace_omission("source_file_bytes_not_captured"),
-        ),
-        TraceField::new("sha256_snapshot_contents", hashes),
-        TraceField::new("mtime_snapshot_contents", mtimes),
-    ])
+    trace_integrity_call!(
+        "integrity::trace_snapshot_write_result",
+        [
+            TraceField::new("result", trace_snapshot_result(result)),
+            TraceField::new(
+                "generated_contents",
+                match generated_contents {
+                    Some((hashes, mtimes)) => TraceValue::record(&[
+                        TraceField::new("hashes", trace_sensitive_text(hashes)),
+                        TraceField::new("mtimes", trace_sensitive_text(mtimes)),
+                    ]),
+                    None => TraceValue::data("not_generated"),
+                }
+            ),
+        ],
+        |value: &TraceValue| value.clone(),
+        {
+            let (hashes, mtimes) = match generated_contents {
+                Some((hashes, mtimes)) => {
+                    (trace_sensitive_text(hashes), trace_sensitive_text(mtimes))
+                }
+                None => (
+                    trace_omission("not_generated_before_io_failure"),
+                    trace_omission("not_generated_before_io_failure"),
+                ),
+            };
+            TraceValue::record(&[
+                TraceField::new("operation_result", trace_snapshot_result(result)),
+                TraceField::new(
+                    "source_bytes",
+                    trace_omission("source_file_bytes_not_captured"),
+                ),
+                TraceField::new("sha256_snapshot_contents", hashes),
+                TraceField::new("mtime_snapshot_contents", mtimes),
+            ])
+        }
+    )
 }
 
 fn trace_snapshot_check_result(result: &io::Result<SourceIntegrityResult>) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("operation_result", trace_snapshot_result(result)),
-        TraceField::new(
-            "snapshot_file_bytes",
-            trace_omission("compared_bytes_not_captured"),
-        ),
-    ])
+    trace_integrity_call!(
+        "integrity::trace_snapshot_check_result",
+        [TraceField::new("result", trace_snapshot_result(result))],
+        |value: &TraceValue| value.clone(),
+        TraceValue::record(&[
+            TraceField::new("operation_result", trace_snapshot_result(result)),
+            TraceField::new(
+                "snapshot_file_bytes",
+                trace_omission("compared_bytes_not_captured"),
+            ),
+        ])
+    )
 }
 
 fn trace_omission(reason: &'static str) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("state", TraceValue::data("omitted")),
-        TraceField::new("reason", TraceValue::data(reason)),
-    ])
+    trace_integrity_call!(
+        "integrity::trace_omission",
+        [TraceField::new("reason", TraceValue::data(reason))],
+        |value: &TraceValue| value.clone(),
+        TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("omitted")),
+            TraceField::new("reason", TraceValue::data(reason)),
+        ])
+    )
 }
 
 /// Percorsi e stato di uno snapshot delle sorgenti.
@@ -369,6 +443,19 @@ mod tests {
         .unwrap();
 
         session.scoped(|| {
+            let secret_error = Err(std::io::Error::other("password=synthetic-integrity-secret"));
+            let classified_error = Err(std::io::Error::other(
+                crate::operation::OperationError::new_secret(
+                    crate::operation::ErrorCode::Configuration,
+                    "synthetic-integrity-classified-secret",
+                ),
+            ));
+            let _ = super::trace_snapshot_result(&classified_error);
+            let secret_contents = (
+                "token=synthetic-integrity-secret".to_owned(),
+                "time".to_owned(),
+            );
+            let _ = super::trace_snapshot_write_result(&secret_error, Some(&secret_contents));
             let paths = source_snapshot_paths("patient-synthetic", "before", &output);
             assert!(paths.0.ends_with("patient-synthetic-before.sha256"));
             let before =
@@ -412,21 +499,29 @@ mod tests {
             .map(Value::to_string)
             .collect::<Vec<_>>()
             .join("\n");
+        assert!(!log.contains("synthetic-integrity-secret"));
+        assert!(!log.contains("synthetic-integrity-classified-secret"));
         for function in [
             "integrity::source_snapshot_paths",
             "integrity::write_source_snapshot",
             "integrity::check_source_snapshots",
             "integrity::collect_files",
+            "integrity::trace_io_error",
+            "integrity::trace_paths",
+            "integrity::trace_snapshot_result",
+            "integrity::trace_snapshot_write_result",
+            "integrity::trace_snapshot_check_result",
+            "integrity::trace_omission",
         ] {
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .unwrap_or_else(|| panic!("manca la span di ingresso per {function}"));
             assert!(
                 records.iter().any(|record| {
-                    record["type"] == "function_enter" && record["function"] == function
-                }),
-                "manca la span di ingresso per {function}"
-            );
-            assert!(
-                records.iter().any(|record| {
-                    record["type"] == "function_exit" && record["function"] == function
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == entry["call_id"]
                 }),
                 "manca la span di uscita per {function}"
             );

@@ -15,6 +15,215 @@ fn container_error_projection_keeps_explicit_secret_classification() {
     assert!(encoded.contains("secret_omitted"));
 }
 
+#[test]
+fn trace_projections_have_spans_redact_secrets_and_work_without_trace() {
+    use super::{
+        ContainerStagingResult, ContainerTraceOutput, StagedContainerMember, run_container_body,
+        trace_document, trace_documents, trace_member_result, trace_process_output,
+        trace_staging_result,
+    };
+    use crate::operation::{ErrorCode, OperationError};
+
+    let secret = "api_key=SYNTHETIC-CONTAINER-PROJECTION-SECRET";
+    let document = DocumentRecord {
+        document_id: secret.to_owned(),
+        patient_id: "patient-a".to_owned(),
+        path: PathBuf::from("synthetic/report.txt"),
+        title: secret.to_owned(),
+        category: "reports".to_owned(),
+        kind: "text".to_owned(),
+        sha256: "synthetic-digest".to_owned(),
+        date: None,
+        series: None,
+        tags: vec![secret.to_owned()],
+        origin: "container".to_owned(),
+        container_id: Some("container-id".to_owned()),
+        internal_path: Some("report.txt".to_owned()),
+    };
+    let staging = ContainerStagingResult {
+        documents: vec![document.clone()],
+        members: vec![StagedContainerMember {
+            container_id: "container-id".to_owned(),
+            document_id: secret.to_owned(),
+            internal_path: "report.txt".to_owned(),
+            path: "synthetic/report.txt".to_owned(),
+            kind: "text".to_owned(),
+            sha256: "synthetic-digest".to_owned(),
+            size: 12,
+            mtime_ns: 34,
+        }],
+        warning_messages: vec![],
+        manifest: PathBuf::from("synthetic/manifest.json"),
+        nested_containers: vec![],
+    };
+    let directory = TestDirectory::new();
+    let (session, path) =
+        Session::create_in_directory_with_level(directory.path(), Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    session.scoped(|| {
+        assert!(
+            trace_document(&document)
+                .to_json()
+                .to_string()
+                .contains("secret_omitted")
+        );
+        assert!(
+            trace_documents(std::slice::from_ref(&document))
+                .to_json()
+                .to_string()
+                .contains("secret_omitted")
+        );
+        let staged = trace_staging_result(&Ok(staging));
+        assert!(staged.to_json().to_string().contains("secret_omitted"));
+        let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+        assert!(
+            trace_member_result(&Err(error), Path::new("synthetic/report.txt"))
+                .to_json()
+                .to_string()
+                .contains("secret_omitted")
+        );
+        assert!(
+            trace_process_output(secret.as_bytes())
+                .to_json()
+                .to_string()
+                .contains("secret_omitted")
+        );
+        let result: Result<u64, OperationError> = Ok(42);
+        assert!(result.trace_value().to_json().to_string().contains("42"));
+        let error: Result<u64, OperationError> =
+            Err(OperationError::new_secret(ErrorCode::Configuration, secret));
+        assert!(
+            error
+                .trace_value()
+                .to_json()
+                .to_string()
+                .contains("secret_omitted")
+        );
+        assert_eq!(run_container_body(|| 7), 7);
+    });
+    drop(session);
+
+    let log = fs::read_to_string(path).expect("log Trace sintetico");
+    assert!(!log.contains("SYNTHETIC-CONTAINER-PROJECTION-SECRET"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON"))
+        .collect();
+    for function in [
+        "containers::trace_document",
+        "containers::trace_documents",
+        "containers::trace_staging_result",
+        "containers::trace_member_result",
+        "containers::trace_process_output",
+        "containers::ContainerTraceOutput<Result<T, OperationError>>::trace_value",
+        "containers::run_container_body",
+    ] {
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .unwrap_or_else(|| panic!("span assente: {function}"));
+        assert!(
+            records
+                .iter()
+                .any(|record| record["type"] == "function_exit"
+                    && record["call_id"] == entry["call_id"]),
+            "uscita correlata {function}"
+        );
+    }
+    let generic_error_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"]
+                    == "containers::ContainerTraceOutput<Result<T, OperationError>>::trace_value"
+                && record["arguments"][0]["content"]["kind"] == "data"
+        })
+        .expect("input errore classificato");
+    let error_fields = generic_error_entry["arguments"][0]["content"]["value"]
+        .as_array()
+        .expect("campi input errore");
+    assert!(
+        error_fields
+            .iter()
+            .any(|field| field["name"] == "code" && field["content"]["value"] == "configuration")
+    );
+    assert!(error_fields.iter().any(|field| {
+        field["name"] == "message" && field["content"]["kind"] == "secret_omitted"
+    }));
+
+    let calls = std::cell::Cell::new(0);
+    assert_eq!(
+        run_container_body(|| {
+            calls.set(calls.get() + 1);
+            9
+        }),
+        9
+    );
+    assert_eq!(calls.get(), 1, "callback eseguita una volta senza Trace");
+}
+
+#[cfg(unix)]
+#[test]
+fn process_outcome_helpers_trace_results_and_redact_known_secrets() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    let directory = TestDirectory::new();
+    let (session, path) =
+        Session::create_in_directory_with_level(directory.path(), Component::Core, Level::Trace)
+            .expect("sessione sintetica");
+    session.scoped(|| {
+        assert!(
+            super::ProcessExtractionOutcome::before_start("api_key=SYNTHETIC-SECRET".into())
+                .into_result()
+                .is_err()
+        );
+        assert!(
+            super::ProcessExtractionOutcome::status_unknown("unavailable".into())
+                .into_result()
+                .is_err()
+        );
+        assert!(
+            super::ProcessExtractionOutcome::exited(ExitStatus::from_raw(0), Ok(()))
+                .into_result()
+                .is_ok()
+        );
+        assert!(
+            super::ProcessExtractionOutcome::timed_out(None)
+                .into_result()
+                .is_err()
+        );
+    });
+    session.finish(Component::Core).expect("chiusura sessione");
+    let log = fs::read_to_string(path).expect("lettura log sintetico");
+    assert!(!log.contains("SYNTHETIC-SECRET"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for name in [
+        "before_start",
+        "status_unknown",
+        "exited",
+        "timed_out",
+        "into_result",
+    ] {
+        let function = format!("containers::ProcessExtractionOutcome::{name}");
+        let entry = records
+            .iter()
+            .find(|r| r["type"] == "function_enter" && r["function"] == function)
+            .expect("ingresso");
+        let exit = records
+            .iter()
+            .find(|r| r["type"] == "function_exit" && r["call_id"] == entry["call_id"])
+            .expect("uscita correlata");
+        assert!(exit["duration_ms"].is_number());
+    }
+    assert!(records.iter().any(
+        |r| r["function"] == "containers::process_exit_signal" && r["type"] == "function_exit"
+    ));
+}
+
 use super::{
     copy_member_stream, extract_7z_external_fallback, extract_disk_image_with_programs,
     extract_process_to_file, extract_rar_with_program, is_container_path, parse_7z_listing,
@@ -1003,7 +1212,7 @@ fn disk_image_listing_trace_captures_success_failure_and_bsdtar_fallback() {
         .iter()
         .filter(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "containers::disk_image_listing"
+                && record["function"] == "containers::run_disk_image_listing"
         })
         .collect();
     assert_eq!(listings.len(), 5, "tre tentativi primari e due fallback");
@@ -1070,7 +1279,7 @@ fn disk_image_listing_trace_captures_success_failure_and_bsdtar_fallback() {
             .iter()
             .find(|record| {
                 record["type"] == "function_exit"
-                    && record["function"] == "containers::disk_image_listing"
+                    && record["function"] == "containers::run_disk_image_listing"
                     && record["call_id"] == call_id
             })
             .expect("uscita listing correlata");
@@ -1199,7 +1408,7 @@ fn seven_zip_and_rar_process_boundaries_trace_capture_and_omissions() {
         .iter()
         .filter(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "containers::archive_process_output"
+                && record["function"] == "containers::run_archive_process_output"
         })
         .collect();
     assert_eq!(output_entries.len(), 4);
@@ -1226,7 +1435,7 @@ fn seven_zip_and_rar_process_boundaries_trace_capture_and_omissions() {
                 .iter()
                 .find(|record| {
                     record["type"] == "function_exit"
-                        && record["function"] == "containers::archive_process_output"
+                        && record["function"] == "containers::run_archive_process_output"
                         && record["call_id"] == call_id
                 })
                 .expect("uscita listing correlata");
@@ -1245,7 +1454,7 @@ fn seven_zip_and_rar_process_boundaries_trace_capture_and_omissions() {
         .iter()
         .filter(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "containers::archive_process_status"
+                && record["function"] == "containers::run_archive_process_status"
         })
         .collect();
     assert_eq!(status_entries.len(), 3);
@@ -1273,7 +1482,7 @@ fn seven_zip_and_rar_process_boundaries_trace_capture_and_omissions() {
                 .iter()
                 .find(|record| {
                     record["type"] == "function_exit"
-                        && record["function"] == "containers::archive_process_status"
+                        && record["function"] == "containers::run_archive_process_status"
                         && record["call_id"] == call_id
                 })
                 .expect("uscita validation correlata");

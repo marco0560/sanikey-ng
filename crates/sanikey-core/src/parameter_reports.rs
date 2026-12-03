@@ -1,8 +1,8 @@
 //! Report locali e artefatti statici delle slice dei parametri.
 
 use crate::logging::{
-    Component, TraceField, TraceValue, redact_secret_assignments, trace_current, trace_json_value,
-    trace_sensitive_text,
+    Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
+    trace_json_value, trace_sensitive_text,
 };
 use crate::operation::{ErrorCode, OperationError};
 use crate::parameter_rules::ParameterBuildResult;
@@ -36,48 +36,146 @@ macro_rules! trace_parameter_report_call {
 }
 
 fn run_parameter_report_body<R>(body: impl FnOnce() -> R) -> R {
-    body()
+    let trace = trace_current(
+        Component::Core,
+        "parameter_reports::run_parameter_report_body",
+        || {
+            vec![TraceField::new(
+                "body",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            )]
+        },
+    );
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(Component::Core, "parameter_reports::trace_debug", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = TraceValue::Data(json!({
         "format":"rust_debug",
         "value":redact_secret_assignments(&format!("{value:#?}")),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_path(path: &Path) -> TraceValue {
-    TraceValue::path(path)
+    let trace = trace_current(Component::Core, "parameter_reports::trace_path", || {
+        vec![TraceField::new("path", TraceValue::path(path))]
+    });
+    let result = TraceValue::path(path);
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_text(value: &str) -> TraceValue {
-    trace_sensitive_text(value)
+    let trace = trace_current(Component::Core, "parameter_reports::trace_text", || {
+        vec![TraceField::new("value", trace_sensitive_text(value))]
+    });
+    let result = trace_sensitive_text(value);
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_parameter_report_paths(
     result: &Result<ParameterReportPaths, OperationError>,
 ) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(
+        Component::Core,
+        "parameter_reports::trace_parameter_report_paths",
+        || {
+            vec![TraceField::new(
+                "result",
+                match result {
+                    Ok(paths) => TraceValue::record(&[
+                        TraceField::new("candidates", TraceValue::path(&paths.candidates)),
+                        TraceField::new("proposed_rules", TraceValue::path(&paths.proposed_rules)),
+                        TraceField::new(
+                            "slices_json",
+                            paths
+                                .slices_json
+                                .as_deref()
+                                .map_or_else(|| TraceValue::data(Value::Null), TraceValue::path),
+                        ),
+                        TraceField::new(
+                            "slices_javascript",
+                            paths
+                                .slices_javascript
+                                .as_deref()
+                                .map_or_else(|| TraceValue::data(Value::Null), TraceValue::path),
+                        ),
+                    ]),
+                    Err(error) => TraceValue::record(&[
+                        TraceField::new("code", TraceValue::data(error.code().as_str())),
+                        TraceField::new("message", error.trace_message_projection()),
+                    ]),
+                },
+            )]
+        },
+    );
+    let projected = TraceValue::Data(json!({
         "state":if result.is_ok(){"complete"}else{"error"},
-        "value":trace_debug(result).to_json(),
+        "value":match result { Ok(_) => trace_debug(result), Err(error) => TraceValue::record(&[TraceField::new("code", TraceValue::data(error.code().as_str())), TraceField::new("message", error.trace_message_projection())]) }.to_json(),
         "paths":result.as_ref().ok().map(|paths| json!({
             "candidates":trace_path(&paths.candidates).to_json(),
             "proposed_rules":trace_path(&paths.proposed_rules).to_json(),
             "slices_json":paths.slices_json.as_deref().map(trace_path).map(|path|path.to_json()),
             "slices_javascript":paths.slices_javascript.as_deref().map(trace_path).map(|path|path.to_json()),
         })),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 fn trace_two_paths(result: &Result<(PathBuf, PathBuf), OperationError>) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(
+        Component::Core,
+        "parameter_reports::trace_two_paths",
+        || {
+            vec![TraceField::new(
+                "result",
+                match result {
+                    Ok((first, second)) => TraceValue::record(&[
+                        TraceField::new("first", TraceValue::path(first)),
+                        TraceField::new("second", TraceValue::path(second)),
+                    ]),
+                    Err(error) => TraceValue::record(&[
+                        TraceField::new("code", TraceValue::data(error.code().as_str())),
+                        TraceField::new("message", error.trace_message_projection()),
+                    ]),
+                },
+            )]
+        },
+    );
+    let projected = TraceValue::Data(json!({
         "state":if result.is_ok(){"complete"}else{"error"},
-        "value":trace_debug(result).to_json(),
+        "value":match result { Ok(_) => trace_debug(result), Err(error) => TraceValue::record(&[TraceField::new("code", TraceValue::data(error.code().as_str())), TraceField::new("message", error.trace_message_projection())]) }.to_json(),
         "paths":result.as_ref().ok().map(|(first, second)| json!({
             "first":trace_path(first).to_json(),
             "second":trace_path(second).to_json(),
         })),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 /// Percorsi degli artefatti generati dai report dei parametri.

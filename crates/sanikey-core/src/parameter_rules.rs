@@ -2,7 +2,7 @@
 
 use crate::config::SearchDictionary;
 use crate::logging::{
-    Component, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
     trace_sensitive_text, trace_toml_value,
 };
 use crate::metadata::{ObservationPoint, ObservationSeries};
@@ -49,37 +49,112 @@ macro_rules! trace_parameter_rules_call {
 }
 
 fn run_parameter_rules_body<R>(body: impl FnOnce() -> R) -> R {
-    body()
+    let trace = trace_current(
+        Component::Core,
+        "parameter_rules::run_parameter_rules_body",
+        || {
+            vec![TraceField::new(
+                "body",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            )]
+        },
+    );
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::Data(serde_json::json!({
+    let trace = trace_current(Component::Core, "parameter_rules::trace_debug", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = TraceValue::Data(serde_json::json!({
         "format":"rust_debug",
         "value":redact_secret_assignments(&format!("{value:#?}")),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_operation_error(error: &OperationError) -> TraceValue {
-    TraceValue::data(serde_json::json!({
+    let trace = trace_current(
+        Component::Core,
+        "parameter_rules::trace_operation_error",
+        || {
+            let projection = error.trace_message_projection();
+            vec![TraceField::new(
+                "error",
+                TraceValue::record(&[
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", projection),
+                ]),
+            )]
+        },
+    );
+    let result = TraceValue::data(serde_json::json!({
         "state": "error",
         "code": error.code().as_str(),
         "message": error.trace_message_projection().to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
-    match result {
+    let trace = trace_current(
+        Component::Core,
+        "parameter_rules::trace_operation_result",
+        || {
+            let value = match result {
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+                Ok(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+            };
+            vec![TraceField::new("result", value)]
+        },
+    );
+    let projected = match result {
         Err(error) => trace_operation_error(error),
         Ok(_) => trace_debug(result),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
     }
+    projected
 }
 
 fn trace_path(path: &Path) -> TraceValue {
-    TraceValue::path(path)
+    let trace = trace_current(Component::Core, "parameter_rules::trace_path", || {
+        vec![TraceField::new("path", TraceValue::path(path))]
+    });
+    let result = TraceValue::path(path);
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_text(value: &str) -> TraceValue {
-    trace_sensitive_text(value)
+    let trace = trace_current(Component::Core, "parameter_rules::trace_text", || {
+        vec![TraceField::new("value", trace_sensitive_text(value))]
+    });
+    let result = trace_sensitive_text(value);
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 const FORMATS: &[&str] = &[
@@ -1189,10 +1264,18 @@ fn canonical_number(value: Decimal) -> String {
 }
 
 fn config_error(message: impl Into<String>) -> OperationError {
+    let trace = trace_current(Component::Core, "parameter_rules::config_error", || {
+        vec![TraceField::new(
+            "message",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
     let message = message.into();
-    trace_parameter_rules_call!("parameter_rules::config_error", [], fields ["message" => trace_text(&message)], result trace_operation_error, || {
-        OperationError::new(ErrorCode::Configuration, message)
-    })
+    let error = OperationError::new(ErrorCode::Configuration, message);
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_operation_error(&error));
+    }
+    error
 }
 
 #[cfg(test)]

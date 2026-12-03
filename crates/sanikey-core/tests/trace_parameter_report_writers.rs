@@ -101,7 +101,13 @@ fn assert_child_span(
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == function
-                && record["parent_call_id"] == parent_call_id
+                && (record["parent_call_id"] == parent_call_id
+                    || records.iter().any(|parent| {
+                        parent["type"] == "function_enter"
+                            && parent["function"] == "parameter_reports::run_parameter_report_body"
+                            && parent["call_id"] == record["parent_call_id"]
+                            && parent["parent_call_id"] == parent_call_id
+                    }))
         })
         .collect();
     assert_eq!(entries.len(), 1, "una span figlia di {function}");

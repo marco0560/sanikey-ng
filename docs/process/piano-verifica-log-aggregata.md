@@ -74,6 +74,40 @@ La vista aggregata è consultabile con:
 cargo xtask log-inventory | jq '.compact_view'
 ```
 
+Gli identificatori e le revisioni correnti sono conservati insieme in
+[`log-inventory.json`](log-inventory.json): ogni voce può avere un campo
+`review`, distinto dalla presenza di istruzioni di trace nel sorgente. Il
+file conserva anche gli identificatori di voci non più presenti. Il registro
+storico separato conserva soltanto le revisioni precedentemente archiviate.
+Per riprodurre la sola conversione dei due file originari, dalla radice del
+repository si possono estrarre le versioni dal commit precedente e scrivere
+il risultato in una directory temporanea:
+
+```bash
+trace_merge_dir="${TMPDIR:-/tmp}/sanikey-merge-check"
+mkdir -p "$trace_merge_dir"
+git show 59e317c:docs/process/log-inventory-ids.json > "$trace_merge_dir/ids.json"
+git show 59e317c:docs/process/log-inventory-review.json > "$trace_merge_dir/reviews.json"
+python3 scripts/trace_inventory_ids.py --unify --ids "$trace_merge_dir/ids.json" --reviews "$trace_merge_dir/reviews.json" --output "$trace_merge_dir/inventory.json"
+```
+
+La destinazione non deve esistere già; il risultato riproduce i dati al
+momento della conversione, prima delle successive aggiunte al registro.
+Il campo facoltativo `instrumented` indica una verifica esplicita della
+presenza (`true`) o assenza (`false`) delle istruzioni per la voce; la sua
+assenza significa che non è stata verificata. `trace_tests` elenca invece i
+test individuati e non viene dedotto dal primo campo. Un riferimento a un test
+non dimostra automaticamente che sia passato o che controlli ogni comportamento.
+Una voce con `instrumented: false` può indicare `instrumentation_exception`
+quando esiste una ragione specifica, ad esempio una firma `const` che non può
+invocare il logger runtime conservando l'API attuale. Le funzioni senza span e
+senza eccezione restano lacune da correggere, non eccezioni automatiche.
+Il report derivato espone anche `outer_trace_macro` quando l'intero corpo è una
+singola macro di trace riconosciuta e la sua etichetta corrisponde al nome
+della funzione. `outer_trace_wrapper` applica lo stesso controllo a un insieme
+definito di funzioni wrapper. Sono riscontri sintattici: non verificano il tipo
+proprietario completo, le espansioni, gli argomenti, i risultati o i test.
+
 Quando si aggiungono elementi sorgente, aggiornare il registro con
 `python3 scripts/trace_inventory_ids.py`. Il comando assegna numeri nuovi alle
 sole chiavi non ancora registrate e non riutilizza quelli precedenti. Il

@@ -325,6 +325,78 @@ fn synthetic_trace_checks_usb_normalization_empty_result_and_secret_error() {
     assert!(!serialized.contains("synthetic-usb-secret"));
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn unsupported_rsync_fallback_traces_call_and_platform_reason() {
+    use crate::logging::{Component, Level, Session, TraceValue};
+
+    let temp = TestDirectory::new();
+    let executable = temp.0.join("synthetic-rsync");
+    let source = temp.0.join("synthetic-source");
+    let target = temp.0.join("synthetic-target");
+    let cancellation = CancellationToken::default();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione trace sintetica");
+    let run = session.scoped(|| {
+        run_operation_with_trace_result(
+            "usb.copy.synthetic",
+            &cancellation,
+            |context| {
+                super::run_rsync_mirror(
+                    &executable,
+                    &source,
+                    &target,
+                    &super::SourceTree::default(),
+                    &super::TargetTree::default(),
+                    context,
+                )
+            },
+            |result| TraceValue::Data(json!(result.is_some())),
+        )
+    });
+    assert!(matches!(run.outcome, OperationOutcome::Succeeded(None)));
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "usb_copy::run_rsync_mirror"
+        })
+        .expect("ingresso rsync fallback");
+    let exit = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "usb_copy::run_rsync_mirror"
+                && record["call_id"] == entry["call_id"]
+        })
+        .expect("uscita rsync fallback correlata");
+    assert_eq!(exit["outcome"], "returned");
+    assert!(exit["duration_ms"].is_number());
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["state"],
+        "fallback_to_portable_copy"
+    );
+    assert_eq!(
+        exit["result"]["value"]["output"]["value"]["reason"],
+        "unsupported_platform"
+    );
+    let arguments = entry["arguments"].as_array().expect("argomenti registrati");
+    assert_eq!(arguments.len(), 6);
+    assert_eq!(arguments[0]["name"], "executable");
+    assert_eq!(arguments[1]["name"], "source");
+    assert_eq!(arguments[2]["name"], "target");
+}
+
 #[test]
 fn mirrors_a_manifest_verified_image_and_reuses_unchanged_files() {
     let temp = TestDirectory::new();
@@ -582,7 +654,7 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
         .iter()
         .find(|record| {
             record["type"] == "function_enter"
-                && record["function"] == "operation::run_operation"
+                && record["function"] == "operation::run_operation_with_trace_result"
                 && record["arguments"][0]["content"]["value"] == "usb.copy.validate_linux_volume"
         })
         .expect("entry operazione USB");
@@ -594,7 +666,7 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
         .iter()
         .find(|record| {
             record["type"] == "function_exit"
-                && record["function"] == "operation::run_operation"
+                && record["function"] == "operation::run_operation_with_trace_result"
                 && record["call_id"].as_u64() == Some(operation_id)
         })
         .expect("exit operazione correlata");
@@ -762,8 +834,11 @@ fn missing_linux_usb_image_source_traces_wrapper_and_correlated_failure() {
         "failed"
     );
 
-    let (operation_id, operation_entry, operation_exit) =
-        correlated_span(&records, "operation::run_operation", Some(wrapper_id));
+    let (operation_id, operation_entry, operation_exit) = correlated_span(
+        &records,
+        "operation::run_operation_with_trace_result",
+        Some(wrapper_id),
+    );
     assert_eq!(
         operation_entry["arguments"][0]["content"]["value"],
         "usb.copy.validate_image_linux_volume"
@@ -1362,7 +1437,7 @@ fn synthetic_rsync_boundary_trace_correlates_result_and_keeps_events_private() {
             let serialized = serde_json::to_string(&records).expect("log serializzabile");
             if level == Level::Trace {
                 let (operation_id, _, _) =
-                    correlated_span(&records, "operation::run_operation", None);
+                    correlated_span(&records, "operation::run_operation_with_trace_result", None);
                 let (inner_id, _, _) = correlated_span(
                     &records,
                     "usb_copy::mirror_directory_inner",
@@ -1639,6 +1714,14 @@ fn synthetic_trace_records_rsync_discovery_and_private_target_checks() {
     )
     .expect("sessione Trace sintetica");
     let (rsync, overlap, safe, protected) = session.scoped(|| {
+        assert_eq!(
+            CopyMode::from(UsbCopyStrategy::Python),
+            CopyMode::AlwaysCopy
+        );
+        assert_eq!(
+            CopyMode::from(UsbCopyStrategy::RsyncPreferred),
+            CopyMode::RsyncPreferred
+        );
         (
             rsync_executable(),
             paths_overlap(&safe_target, &patient.metadata_directory),
@@ -1656,6 +1739,31 @@ fn synthetic_trace_records_rsync_discovery_and_private_target_checks() {
     assert!(log.contains("usb_copy::rsync_executable"));
     assert!(log.contains("usb_copy::paths_overlap"));
     assert!(log.contains("usb_copy::ensure_target_disjoint_from_config"));
+    let records: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for (strategy, expected) in [
+        ("Python", "AlwaysCopy"),
+        ("RsyncPreferred", "RsyncPreferred"),
+    ] {
+        let entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "usb_copy::CopyMode::from"
+                    && record["arguments"].to_string().contains(strategy)
+            })
+            .expect("strategy entry");
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+            })
+            .expect("correlated exit");
+        assert_eq!(exit["result"]["value"]["output"]["value"], expected);
+        assert!(exit["duration_ms"].is_number());
+    }
     assert!(log.contains("SYNTHETIC-PRIVATE-PERSON-ID"));
     assert!(log.contains("private-source-image"));
     assert!(log.contains("secret_omitted"));

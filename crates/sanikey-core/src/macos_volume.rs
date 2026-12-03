@@ -195,11 +195,21 @@ fn trace_macos_observation(observation: MacVolumeObservation) {
 
 #[cfg(any(target_os = "macos", test))]
 fn trace_volume_config(config: &AccountsConfig) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("format", TraceValue::data("rust_debug")),
-        TraceField::new("value", trace_sensitive_text(&format!("{config:#?}"))),
-        TraceField::new("native_paths", trace_accounts_paths(config)),
-    ])
+    let project = || {
+        TraceValue::record(&[
+            TraceField::new("format", TraceValue::data("rust_debug")),
+            TraceField::new("value", trace_sensitive_text(&format!("{config:#?}"))),
+            TraceField::new("native_paths", trace_accounts_paths(config)),
+        ])
+    };
+    let trace = trace_current(Component::Core, "macos_volume::trace_volume_config", || {
+        vec![TraceField::new("config", project())]
+    });
+    let result = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -498,6 +508,24 @@ mod tests {
 
             let contents = fs::read_to_string(&path).expect("log sintetico");
             if level == Level::Trace {
+                let records: Vec<serde_json::Value> = contents
+                    .lines()
+                    .map(|line| serde_json::from_str(line).expect("record sintetico"))
+                    .collect();
+                let entry = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_enter"
+                            && record["function"] == "macos_volume::trace_volume_config"
+                    })
+                    .expect("ingresso proiezione configurazione");
+                let exit = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                    })
+                    .expect("uscita correlata");
+                assert_eq!(entry["arguments"][0]["content"], exit["result"]);
                 assert!(contents.contains("macos_volume::expected_volume_uuid"));
                 assert!(contents.contains("macos_volume::validate_volume_info"));
                 assert!(contents.contains("macos_volume::usb_error"));

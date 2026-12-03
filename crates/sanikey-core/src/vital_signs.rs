@@ -1,6 +1,8 @@
 //! Estrazione stretta di peso e pressione dal testo dei documenti.
 
-use crate::logging::{Component, TraceField, TraceValue, trace_current, trace_sensitive_text};
+use crate::logging::{
+    Component, TraceField, TraceOmission, TraceValue, trace_current, trace_sensitive_text,
+};
 use crate::metadata::{CuratedMetadata, DocumentRecord, ObservationPoint, ObservationSeries};
 use crate::parameter_reports::ParameterDiagnosticExtra;
 use crate::pdf::{ExtractedText, TextPageSpan};
@@ -15,16 +17,54 @@ fn trace_vital_call<T>(
     action: impl FnOnce() -> T,
     result: impl FnOnce(&T) -> TraceValue,
 ) -> T {
+    let wrapper = trace_current(Component::Core, "vital_signs::trace_vital_call", || {
+        vec![
+            TraceField::new("function", TraceValue::data(function)),
+            TraceField::new(
+                "arguments",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+            TraceField::new(
+                "action",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+            TraceField::new(
+                "result_projector",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ]
+    });
     let trace = trace_current(Component::Core, function, arguments);
     let value = action();
-    if let Some(trace) = trace {
-        let _ = trace.finish(result(&value));
+    match (trace, wrapper) {
+        (Some(trace), Some(wrapper)) => {
+            let projected = result(&value);
+            let _ = trace.finish(projected.clone());
+            let _ = wrapper.finish(projected);
+        }
+        (Some(trace), None) => {
+            let _ = trace.finish(result(&value));
+        }
+        (None, Some(wrapper)) => {
+            let _ = wrapper.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+        }
+        (None, None) => {}
     }
     value
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    trace_sensitive_text(&format!("{value:#?}"))
+    let trace = trace_current(Component::Core, "vital_signs::trace_debug", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = trace_sensitive_text(&format!("{value:#?}"));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 /// Segni vitali estratti e righe riconosciute ma rifiutate.

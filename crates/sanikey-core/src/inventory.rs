@@ -9,7 +9,8 @@ mod tests;
 use crate::config::PersonConfig;
 use crate::inventory::filters::IngestionMatcher;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
+    trace_current,
 };
 use crate::metadata::DocumentRecord;
 use crate::operation::{ErrorCode, OperationError};
@@ -29,7 +30,7 @@ macro_rules! trace_inventory_call {
                 $(TraceField::new($field_name, $field_value),)*
             ])
         });
-        let result = run_inventory_body($body);
+        let result = $body();
         if let Some(trace) = trace {
             let result_trace = result.trace_projection();
             let _ = trace.finish(TraceValue::Data(json!({
@@ -57,13 +58,63 @@ macro_rules! trace_inventory_call {
     };
 }
 
-fn run_inventory_body<R>(body: impl FnOnce() -> R) -> R {
-    body()
+macro_rules! trace_inventory_projection {
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], $body:expr) => {{
+        let trace = trace_current(LogComponent::Core, $function, || {
+            Vec::from([$(TraceField::new($name, $value),)*])
+        });
+        let result = $body;
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(result.clone()));
+        }
+        result
+    }};
+}
+
+macro_rules! trace_inventory_value {
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], $body:expr) => {{
+        let trace = trace_current(LogComponent::Core, $function, || {
+            Vec::from([$(TraceField::new($name, $value),)*])
+        });
+        let result: TraceValue = $body;
+        if let Some(trace) = trace {
+            let _ = trace.finish(result.clone());
+        }
+        result
+    }};
+}
+
+macro_rules! trace_document_fields {
+    ($document:expr) => {{
+        let document = $document;
+        json!({
+            "document_id":redact_secret_assignments(&document.document_id),
+            "patient_id":redact_secret_assignments(&document.patient_id),
+            "path":TraceValue::path(&document.path).to_json(),
+            "title":redact_secret_assignments(&document.title),
+            "category":redact_secret_assignments(&document.category),
+            "kind":redact_secret_assignments(&document.kind),
+            "sha256":redact_secret_assignments(&document.sha256),
+            "date":document.date.as_deref().map(redact_secret_assignments),
+            "series":document.series.as_deref().map(redact_secret_assignments),
+            "tags":document.tags.iter().map(|tag| redact_secret_assignments(tag)).collect::<Vec<_>>(),
+            "origin":redact_secret_assignments(&document.origin),
+            "container_id":document.container_id.as_deref().map(redact_secret_assignments),
+            "internal_path":document.internal_path.as_deref().map(redact_secret_assignments),
+        })
+    }};
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::Data(
+    trace_inventory_value!(
+        "inventory::trace_debug",
+        [
+            "input" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+            "input_type" => TraceValue::data(std::any::type_name::<T>()),
+        ],
+        TraceValue::Data(
         json!({"format":"rust_debug","value":redact_secret_assignments(&format!("{value:#?}"))}),
+        )
     )
 }
 
@@ -75,61 +126,161 @@ trait TraceInventoryReturn {
 /// Projects successful results and classified operation errors.
 impl<T: std::fmt::Debug> TraceInventoryReturn for Result<T, OperationError> {
     fn trace_projection(&self) -> Value {
-        trace_operation_result(self)
+        let trace = trace_current(
+            LogComponent::Core,
+            "inventory::TraceInventoryReturn<Result>::trace_projection",
+            || match self {
+                Ok(_) => vec![
+                    TraceField::new("result_state", TraceValue::data("ok")),
+                    TraceField::new(
+                        "ok_value",
+                        TraceValue::Omitted(TraceOmission::UnsupportedType),
+                    ),
+                    TraceField::new("ok_type", TraceValue::data(std::any::type_name::<T>())),
+                ],
+                Err(error) => vec![
+                    TraceField::new("result_state", TraceValue::data("error")),
+                    TraceField::new("error_code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("error_message", error.trace_message_projection()),
+                ],
+            },
+        );
+        let result = trace_operation_result(self);
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(result.clone()));
+        }
+        result
     }
 }
 
 fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
-    match result {
+    let trace = trace_current(
+        LogComponent::Core,
+        "inventory::trace_operation_result",
+        || match result {
+            Ok(_) => vec![
+                TraceField::new("result_state", TraceValue::data("ok")),
+                TraceField::new(
+                    "ok_value",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new("ok_type", TraceValue::data(std::any::type_name::<T>())),
+            ],
+            Err(error) => vec![
+                TraceField::new("result_state", TraceValue::data("error")),
+                TraceField::new("error_code", TraceValue::data(error.code().as_str())),
+                TraceField::new("error_message", error.trace_message_projection()),
+            ],
+        },
+    );
+    let result = match result {
         Ok(_) => json!({
             "format":"rust_debug",
             "value":redact_secret_assignments(&format!("{result:#?}")),
         }),
         Err(error) => trace_operation_error(error),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(result.clone()));
     }
+    result
 }
 
 fn trace_operation_error(error: &OperationError) -> Value {
-    json!({
+    trace_inventory_projection!(
+        "inventory::trace_operation_error",
+        [
+            "error_code" => TraceValue::data(error.code().as_str()),
+            "error_message" => error.trace_message_projection(),
+        ],
+        json!({
         "format":"classified_operation_error",
         "value":{
             "state":"error",
             "code":error.code().as_str(),
             "message":error.trace_message_projection().to_json(),
         },
-    })
+        })
+    )
 }
 
 /// Projects grouped inventory documents.
 impl TraceInventoryReturn for BTreeMap<String, Vec<DocumentRecord>> {
     fn trace_projection(&self) -> Value {
-        trace_debug_return(self)
+        trace_inventory_projection!(
+            "inventory::TraceInventoryReturn<BTreeMap>::trace_projection",
+            ["groups" => TraceValue::Data(Value::Array(self.iter().map(|(digest, documents)| json!({
+                "digest":digest,
+                "documents":documents.iter().map(|document| trace_document_fields!(document)).collect::<Vec<_>>(),
+            })).collect()))],
+            trace_debug_return(self)
+        )
     }
 }
 
 /// Projects an inventory error without exposing identified secrets.
 impl TraceInventoryReturn for OperationError {
     fn trace_projection(&self) -> Value {
-        trace_operation_error(self)
+        trace_inventory_projection!(
+            "inventory::TraceInventoryReturn<OperationError>::trace_projection",
+            [
+                "error_code" => TraceValue::data(self.code().as_str()),
+                "error_message" => self.trace_message_projection(),
+            ],
+            trace_operation_error(self)
+        )
     }
 }
 
 /// Projects a boolean inventory decision.
 impl TraceInventoryReturn for bool {
     fn trace_projection(&self) -> Value {
-        trace_debug_return(self)
+        trace_inventory_projection!(
+            "inventory::TraceInventoryReturn<bool>::trace_projection",
+            ["value" => TraceValue::data(*self)],
+            trace_debug_return(self)
+        )
     }
 }
 
 fn trace_debug_return<T: std::fmt::Debug + ?Sized>(value: &T) -> Value {
-    json!({
+    trace_inventory_projection!(
+        "inventory::trace_debug_return",
+        [
+            "input" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+            "input_type" => TraceValue::data(std::any::type_name::<T>()),
+        ],
+        json!({
         "format":"rust_debug",
         "value":redact_secret_assignments(&format!("{value:#?}")),
-    })
+        })
+    )
 }
 
 #[cfg(test)]
 fn trace_operation_errors_for_test(ordinary: OperationError, secret: OperationError) {
+    let trace = trace_current(
+        LogComponent::Core,
+        "inventory::trace_operation_errors_for_test",
+        || {
+            vec![
+                TraceField::new(
+                    "ordinary_error",
+                    TraceValue::Data(json!({
+                        "code":ordinary.code().as_str(),
+                        "message":ordinary.trace_message_projection().to_json(),
+                    })),
+                ),
+                TraceField::new(
+                    "explicit_secret_error",
+                    TraceValue::Data(json!({
+                        "code":secret.code().as_str(),
+                        "message":secret.trace_message_projection().to_json(),
+                    })),
+                ),
+            ]
+        },
+    );
     let ordinary_result =
         trace_inventory_call!("inventory::test_ordinary_operation_error", [], || Err::<
             (),
@@ -156,24 +307,66 @@ fn trace_operation_errors_for_test(ordinary: OperationError, secret: OperationEr
     assert!(secret_result.is_err());
     assert_eq!(ordinary_direct.code(), ErrorCode::Configuration);
     assert_eq!(secret_direct.code(), ErrorCode::Configuration);
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::data(json!({
+            "ordinary_error":trace_operation_error(&ordinary_direct),
+            "explicit_secret_error":trace_operation_error(&secret_direct),
+        })));
+    }
 }
 
-fn trace_no_paths<T: ?Sized>(_: &T) -> TraceValue {
-    TraceValue::Data(json!([]))
+#[cfg(test)]
+fn trace_disabled_projector_for_test() -> (bool, usize) {
+    static PROJECTOR_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    PROJECTOR_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+    let result = trace_inventory_call!(
+        "inventory::test_lazy_trace_projector",
+        [],
+        result_paths |_: &bool| {
+            PROJECTOR_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            TraceValue::Data(json!([]))
+        },
+        || true
+    );
+    (
+        result,
+        PROJECTOR_CALLS.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+fn trace_no_paths<T: std::fmt::Debug + ?Sized>(_value: &T) -> TraceValue {
+    trace_inventory_value!(
+        "inventory::trace_no_paths",
+        ["value" => TraceValue::Omitted(TraceOmission::UnsupportedType)],
+        TraceValue::Data(json!([]))
+    )
 }
 
 fn trace_person_paths(person: &PersonConfig) -> TraceValue {
-    TraceValue::Data(json!([
+    trace_inventory_value!(
+        "inventory::trace_person_paths",
+        ["person_paths" => TraceValue::Data(json!([
+            TraceValue::path(&person.source_documents).to_json(),
+            TraceValue::path(&person.metadata_directory).to_json(),
+            TraceValue::path(&person.local_build).to_json(),
+            person.ui.background_image.as_deref().map(TraceValue::path).map(|path|path.to_json()),
+            person.search.dictionary.as_deref().map(TraceValue::path).map(|path|path.to_json()),
+        ]))],
+        TraceValue::Data(json!([
         {"name":"source_documents","path":TraceValue::path(&person.source_documents).to_json()},
         {"name":"metadata_directory","path":TraceValue::path(&person.metadata_directory).to_json()},
         {"name":"local_build","path":TraceValue::path(&person.local_build).to_json()},
         {"name":"ui.background_image","path":person.ui.background_image.as_deref().map(TraceValue::path).map(|path|path.to_json())},
         {"name":"search.dictionary","path":person.search.dictionary.as_deref().map(TraceValue::path).map(|path|path.to_json())}
-    ]))
+        ]))
+    )
 }
 
 fn trace_document_paths(documents: &[DocumentRecord]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    trace_inventory_value!(
+        "inventory::trace_document_paths",
+        ["documents" => TraceValue::Data(Value::Array(documents.iter().map(|document| trace_document_fields!(document)).collect()))],
+        TraceValue::Data(Value::Array(
         documents
             .iter()
             .enumerate()
@@ -185,63 +378,124 @@ fn trace_document_paths(documents: &[DocumentRecord]) -> TraceValue {
                 })
             })
             .collect(),
-    ))
+        ))
+    )
 }
 
 fn trace_document_result(result: &Result<Vec<DocumentRecord>, OperationError>) -> TraceValue {
-    TraceValue::Data(
+    trace_inventory_value!(
+        "inventory::trace_document_result",
+        ["input" => TraceValue::Data(match result {
+            Ok(documents) => json!({
+                "state":"ok",
+                "documents":documents.iter().map(|document| trace_document_fields!(document)).collect::<Vec<_>>(),
+            }),
+            Err(error) => json!({
+                "state":"error",
+                "code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            }),
+        })],
+        TraceValue::Data(
         result
             .as_ref()
             .map(|documents| trace_document_paths(documents).to_json())
             .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+        )
     )
 }
 
 fn trace_document(result: &Result<DocumentRecord, OperationError>) -> TraceValue {
-    TraceValue::Data(
+    trace_inventory_value!(
+        "inventory::trace_document",
+        ["input" => TraceValue::Data(match result {
+            Ok(document) => json!({
+                "state":"ok",
+                "document":trace_document_fields!(document),
+            }),
+            Err(error) => json!({
+                "state":"error",
+                "code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            }),
+        })],
+        TraceValue::Data(
         result
             .as_ref()
             .map(|document| json!({"path":TraceValue::path(&document.path).to_json()}))
             .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+        )
     )
 }
 
 fn trace_duplicate_paths(duplicates: &BTreeMap<String, Vec<DocumentRecord>>) -> TraceValue {
-    TraceValue::Data(Value::Array(duplicates.iter().map(|(digest, documents)| json!({"digest":digest,"documents":trace_document_paths(documents).to_json()})).collect()))
+    trace_inventory_value!(
+        "inventory::trace_duplicate_paths",
+            ["duplicate_groups" => TraceValue::Data(Value::Array(duplicates.iter().map(|(digest, documents)| json!({
+            "digest":digest,
+                "documents":documents.iter().map(|document| trace_document_fields!(document)).collect::<Vec<_>>(),
+        })).collect()))],
+        TraceValue::Data(Value::Array(duplicates.iter().map(|(digest, documents)| json!({"digest":digest,"documents":trace_document_paths(documents).to_json()})).collect()))
+    )
 }
 
 fn trace_collected_paths(files: &[(String, PathBuf)]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    trace_inventory_value!(
+        "inventory::trace_collected_paths",
+        ["files" => TraceValue::Data(Value::Array(files.iter().map(|(relative, path)| json!({
+            "relative_path":redact_secret_assignments(relative),
+            "path":TraceValue::path(path).to_json(),
+        })).collect()))],
+        TraceValue::Data(Value::Array(
         files
             .iter()
             .enumerate()
             .map(|(index, (relative, path))| {
                 json!({
                     "index":index,
-                    "relative_path":relative,
+                    "relative_path":redact_secret_assignments(relative),
                     "path":TraceValue::path(path).to_json(),
                 })
             })
             .collect(),
-    ))
+        ))
+    )
 }
 
 fn trace_source_paths(paths: &[PathBuf]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    trace_inventory_value!(
+        "inventory::trace_source_paths",
+        ["paths" => TraceValue::Data(Value::Array(paths.iter().map(|path| TraceValue::path(path).to_json()).collect()))],
+        TraceValue::Data(Value::Array(
         paths
             .iter()
             .enumerate()
             .map(|(index, path)| json!({"index":index,"path":TraceValue::path(path).to_json()}))
             .collect(),
-    ))
+        ))
+    )
 }
 
 fn trace_source_path_result(result: &Result<Vec<PathBuf>, OperationError>) -> TraceValue {
-    TraceValue::Data(
+    trace_inventory_value!(
+        "inventory::trace_source_path_result",
+        ["input" => TraceValue::Data(match result {
+            Ok(paths) => json!({
+                "state":"ok",
+                "paths":paths.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+            }),
+            Err(error) => json!({
+                "state":"error",
+                "code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            }),
+        })],
+        TraceValue::Data(
         result
             .as_ref()
             .map(|paths| trace_source_paths(paths).to_json())
             .unwrap_or_else(|_| json!({"state":"error","paths":[]})),
+        )
     )
 }
 
@@ -415,7 +669,7 @@ fn collect_files(
     });
     let trace_enabled = trace.is_some();
     let mut paths_added = Vec::new();
-    let result = run_inventory_body(|| {
+    let result = (|| {
         let entries = fs::read_dir(directory).map_err(|error| {
             filesystem_error("impossibile scandire la directory", directory, error)
         })?;
@@ -474,7 +728,7 @@ fn collect_files(
             }
         }
         Ok(())
-    });
+    })();
     if let Some(trace) = trace {
         let _ = trace.finish(TraceValue::Data(json!({
             "format":"rust_debug_with_reconstructible_path_delta",
@@ -526,7 +780,7 @@ fn collect_all_file_paths(
     );
     let trace_enabled = trace.is_some();
     let mut paths_added = Vec::new();
-    let result = run_inventory_body(|| {
+    let result = (|| {
         for entry in fs::read_dir(directory).map_err(|error| {
             filesystem_error("impossibile scandire la directory", directory, error)
         })? {
@@ -581,7 +835,7 @@ fn collect_all_file_paths(
             }
         }
         Ok(())
-    });
+    })();
     if let Some(trace) = trace {
         let _ = trace.finish(TraceValue::Data(json!({
             "format":"rust_debug_with_reconstructible_path_delta",

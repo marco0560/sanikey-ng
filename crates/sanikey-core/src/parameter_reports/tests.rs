@@ -16,6 +16,42 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn trace_helpers_preserve_classified_errors_and_correlate_spans() {
+    let secret = "synthetic-report-secret";
+    let (_, log, records) = traced(|| {
+        let error = crate::operation::OperationError::new_secret(
+            crate::operation::ErrorCode::Configuration,
+            secret,
+        );
+        let report_error = Err::<super::ParameterReportPaths, _>(error.clone());
+        let pair_error = Err::<(PathBuf, PathBuf), _>(error);
+        let _ = super::run_parameter_report_body(|| 1);
+        let _ = super::trace_debug(&"testo sintetico");
+        let _ = super::trace_path(std::path::Path::new("/tmp/synthetic"));
+        let _ = super::trace_text("testo sintetico");
+        let _ = super::trace_parameter_report_paths(&report_error);
+        let _ = super::trace_two_paths(&pair_error);
+    });
+    assert!(!log.contains(secret));
+    for function in [
+        "run_parameter_report_body",
+        "trace_debug",
+        "trace_path",
+        "trace_text",
+        "trace_parameter_report_paths",
+        "trace_two_paths",
+    ] {
+        let name = format!("parameter_reports::{function}");
+        let (entry, exit) = function_span(&records, &name);
+        assert_eq!(entry["call_id"], exit["call_id"]);
+    }
+    for function in ["trace_parameter_report_paths", "trace_two_paths"] {
+        let (_, exit) = function_span(&records, &format!("parameter_reports::{function}"));
+        assert!(exit["result"].to_string().contains("secret_omitted"));
+    }
+}
+
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
 
 struct TestDirectory(PathBuf);

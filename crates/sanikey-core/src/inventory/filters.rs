@@ -54,10 +54,22 @@ impl IngestionMatcher {
     }
 
     pub(super) fn trace_summary(&self) -> serde_json::Value {
-        json!({
-            "include": self.include.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
-            "exclude": self.exclude.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
-        })
+        let project = || {
+            json!({
+                "include": self.include.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
+                "exclude": self.exclude.iter().map(|pattern| redact_secret_assignments(&format!("{:?}", pattern.0))).collect::<Vec<_>>(),
+            })
+        };
+        let trace = trace_current(
+            Component::Core,
+            "inventory::filters::IngestionMatcher::trace_summary",
+            || vec![TraceField::new("matcher", TraceValue::Data(project()))],
+        );
+        let result = project();
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(result.clone()));
+        }
+        result
     }
 
     pub(super) fn is_excluded(&self, relative_path: &str) -> bool {
@@ -386,6 +398,24 @@ mod tests {
         assert!(contents.contains("inventory::filters::GlobPattern::parse"));
         assert!(contents.contains("inventory::filters::parse_class"));
         assert!(contents.contains("inventory::filters::IngestionMatcher::is_excluded"));
+        let records: Vec<serde_json::Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record sintetico"))
+            .collect();
+        let entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "inventory::filters::IngestionMatcher::trace_summary"
+            })
+            .expect("ingresso proiezione matcher");
+        let exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+            })
+            .expect("uscita correlata matcher");
+        assert_eq!(entry["arguments"][0]["content"], exit["result"]);
         assert!(contents.contains("inventory::filters::any_match"));
         assert!(contents.contains("inventory::filters::GlobPattern::is_match"));
         assert!(contents.contains("synthetic.private"));

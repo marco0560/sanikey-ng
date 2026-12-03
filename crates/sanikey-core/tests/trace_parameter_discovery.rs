@@ -12,6 +12,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Finds the nearest parent outside the parameter tracing runner.
+fn application_parent(records: &[Value], entry: &Value) -> Option<u64> {
+    let mut parent = entry["parent_call_id"].as_u64();
+    while let Some(id) = parent {
+        let Some(span) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+        }) else {
+            break;
+        };
+        if span["function"] != "parameter_slices::run_parameter_body" {
+            break;
+        }
+        parent = span["parent_call_id"].as_u64();
+    }
+    parent
+}
+
 struct TestDirectory(PathBuf);
 
 /// Creates and exposes the synthetic directory used by the test.
@@ -422,7 +439,7 @@ fn parameter_discovery_trace_batch_exercises_each_candidate_parser_and_validatio
         let branch = completed_calls(&records, expected_function)
             .into_iter()
             .find(|(entry, exit)| {
-                entry["parent_call_id"] == root_id
+                application_parent(&records, entry) == Some(root_id)
                     && debug_result(exit).contains(&format!("normalized_label: {expected_label:?}"))
             })
             .unwrap_or_else(|| panic!("ramo {expected_function} non esercitato con esito utile"));
@@ -438,7 +455,7 @@ fn parameter_discovery_trace_batch_exercises_each_candidate_parser_and_validatio
                 completed_calls(&records, "parameter_slices::finish_table_candidate")
                     .iter()
                     .any(|(entry, exit)| {
-                        entry["parent_call_id"] == branch_id
+                        application_parent(&records, entry) == Some(branch_id)
                             && debug_result(exit)
                                 .contains(&format!("normalized_label: {expected_label:?}"))
                     }),
@@ -460,7 +477,7 @@ fn parameter_discovery_trace_batch_exercises_each_candidate_parser_and_validatio
         completed_calls(&records, "parameter_slices::validate_settings")
             .iter()
             .any(|(entry, exit)| {
-                entry["parent_call_id"] == invalid_root_id
+                application_parent(&records, entry) == Some(invalid_root_id)
                     && debug_result(exit).contains("min_label_length deve essere positivo")
             })
     );

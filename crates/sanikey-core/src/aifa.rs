@@ -39,313 +39,699 @@ macro_rules! trace_aifa_call {
 }
 
 fn run_aifa_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(Component::Core, "aifa::run_aifa_body", || {
+        vec![TraceField::new(
+            "body_callback",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_aifa_json_body(body: &str) -> TraceValue {
-    match serde_json::from_str::<Value>(body) {
-        Ok(value) => trace_aifa_json_value(&value),
-        Err(_) => trace_sensitive_text(body),
-    }
+    trace_aifa_call!(
+        "aifa::trace_aifa_json_body",
+        [TraceField::new(
+            "body",
+            match serde_json::from_str::<Value>(body) {
+                Ok(value) => trace_aifa_json_value(&value),
+                Err(_) => trace_sensitive_text(body),
+            }
+        )],
+        match serde_json::from_str::<Value>(body) {
+            Ok(value) => trace_aifa_json_value(&value),
+            Err(_) => trace_sensitive_text(body),
+        },
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn trace_aifa_json_value(value: &Value) -> TraceValue {
-    let projected = trace_json_value(value).to_json()["value"].clone();
-    let mut secret_values = Vec::new();
-    collect_aifa_secret_values(value, &projected, &mut secret_values);
-    TraceValue::Data(redact_aifa_derived_values(
-        value,
-        &projected,
-        &secret_values,
-    ))
+    trace_aifa_call!(
+        "aifa::trace_aifa_json_value",
+        [TraceField::new("value", {
+            let projected = trace_json_value(value).to_json()["value"].clone();
+            let mut secret_values = Vec::new();
+            let source_has_secret_marker = projected.to_string().contains("secret_omitted");
+            collect_aifa_secret_values(
+                value,
+                &projected,
+                &mut secret_values,
+                source_has_secret_marker,
+            );
+            TraceValue::Data(redact_aifa_derived_values(
+                value,
+                &projected,
+                &secret_values,
+            ))
+        })],
+        {
+            let projected = trace_json_value(value).to_json()["value"].clone();
+            let mut secret_values = Vec::new();
+            let source_has_secret_marker = projected.to_string().contains("secret_omitted");
+            collect_aifa_secret_values(
+                value,
+                &projected,
+                &mut secret_values,
+                source_has_secret_marker,
+            );
+            TraceValue::Data(redact_aifa_derived_values(
+                value,
+                &projected,
+                &secret_values,
+            ))
+        },
+        |result: &TraceValue| result.clone()
+    )
 }
 
-fn collect_aifa_secret_values(value: &Value, projected: &Value, secrets: &mut Vec<String>) {
-    if projected.get("kind").and_then(Value::as_str) == Some("secret_omitted") {
-        collect_aifa_string_values(value, secrets);
-        return;
-    }
-    match (value, projected) {
-        (Value::Array(values), Value::Array(projected_values)) => {
-            for (value, projected) in values.iter().zip(projected_values) {
-                collect_aifa_secret_values(value, projected, secrets);
-            }
-        }
-        (Value::Object(values), Value::Object(projected_values)) => {
-            for (key, value) in values {
-                if let Some(projected) = projected_values.get(key) {
-                    collect_aifa_secret_values(value, projected, secrets);
+fn collect_aifa_secret_values(
+    value: &Value,
+    projected: &Value,
+    secrets: &mut Vec<String>,
+    source_has_secret_marker: bool,
+) {
+    trace_aifa_call!(
+        "aifa::collect_aifa_secret_values",
+        [
+            TraceField::new("value", TraceValue::Omitted(TraceOmission::UnsupportedType),),
+            TraceField::new(
+                "projected",
+                if source_has_secret_marker {
+                    TraceValue::Omitted(TraceOmission::UnsupportedType)
+                } else {
+                    TraceValue::Data(projected.clone())
                 }
+            ),
+            TraceField::new("secret_values", TraceValue::Secret),
+            TraceField::new(
+                "source_has_secret_marker",
+                TraceValue::data(source_has_secret_marker)
+            ),
+        ],
+        {
+            if projected.get("kind").and_then(Value::as_str) == Some("secret_omitted") {
+                collect_aifa_string_values(value, secrets);
+                return;
             }
-        }
-        _ => {}
-    }
+            match (value, projected) {
+                (Value::Array(values), Value::Array(projected_values)) => {
+                    for (value, projected) in values.iter().zip(projected_values) {
+                        collect_aifa_secret_values(
+                            value,
+                            projected,
+                            secrets,
+                            source_has_secret_marker,
+                        );
+                    }
+                }
+                (Value::Object(values), Value::Object(projected_values)) => {
+                    for (key, value) in values {
+                        if let Some(projected) = projected_values.get(key) {
+                            collect_aifa_secret_values(
+                                value,
+                                projected,
+                                secrets,
+                                source_has_secret_marker,
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        },
+        |_: &()| TraceValue::data(())
+    );
 }
 
 fn collect_aifa_string_values(value: &Value, secrets: &mut Vec<String>) {
-    match value {
-        Value::String(value) if !value.is_empty() => secrets.push(value.clone()),
-        Value::Array(values) => {
-            for value in values {
-                collect_aifa_string_values(value, secrets);
+    trace_aifa_call!(
+        "aifa::collect_aifa_string_values",
+        [
+            TraceField::new("value", TraceValue::Secret),
+            TraceField::new("secret_values", TraceValue::Secret),
+        ],
+        {
+            match value {
+                Value::String(value) if !value.is_empty() => secrets.push(value.clone()),
+                Value::Array(values) => {
+                    for value in values {
+                        collect_aifa_string_values(value, secrets);
+                    }
+                }
+                Value::Object(values) => {
+                    for value in values.values() {
+                        collect_aifa_string_values(value, secrets);
+                    }
+                }
+                _ => {}
             }
-        }
-        Value::Object(values) => {
-            for value in values.values() {
-                collect_aifa_string_values(value, secrets);
-            }
-        }
-        _ => {}
-    }
+        },
+        |_: &()| TraceValue::data(())
+    );
 }
 
 fn redact_aifa_derived_values(value: &Value, projected: &Value, secrets: &[String]) -> Value {
-    match (value, projected) {
-        (Value::Array(values), Value::Array(projected_values)) => Value::Array(
-            values
-                .iter()
-                .zip(projected_values)
-                .map(|(value, projected)| redact_aifa_derived_values(value, projected, secrets))
-                .collect(),
-        ),
-        (Value::Object(values), Value::Object(projected_values)) => Value::Object(
-            values
-                .iter()
-                .filter_map(|(key, value)| {
-                    let projected = projected_values.get(key)?;
-                    let key_contains_secret = secrets
+    trace_aifa_call!(
+        "aifa::redact_aifa_derived_values",
+        [
+            TraceField::new("value", TraceValue::Omitted(TraceOmission::UnsupportedType)),
+            TraceField::new(
+                "projected",
+                if secrets.is_empty() {
+                    TraceValue::Data(projected.clone())
+                } else {
+                    TraceValue::Omitted(TraceOmission::UnsupportedType)
+                }
+            ),
+            TraceField::new("secret_values", TraceValue::Secret),
+        ],
+        {
+            match (value, projected) {
+                (Value::Array(values), Value::Array(projected_values)) => Value::Array(
+                    values
                         .iter()
-                        .any(|secret| key == secret || (secret.len() >= 4 && key.contains(secret)));
-                    let key = if key_contains_secret {
-                        "[secret omitted]".to_owned()
+                        .zip(projected_values)
+                        .map(|(value, projected)| {
+                            redact_aifa_derived_values(value, projected, secrets)
+                        })
+                        .collect(),
+                ),
+                (Value::Object(values), Value::Object(projected_values)) => Value::Object(
+                    values
+                        .iter()
+                        .filter_map(|(key, value)| {
+                            let projected = projected_values.get(key)?;
+                            let key_contains_secret = secrets.iter().any(|secret| {
+                                key == secret || (secret.len() >= 4 && key.contains(secret))
+                            });
+                            let key = if key_contains_secret {
+                                "[secret omitted]".to_owned()
+                            } else {
+                                redact_secret_assignments(key)
+                            };
+                            let value = if projected.get("kind").and_then(Value::as_str)
+                                == Some("secret_omitted")
+                            {
+                                projected.clone()
+                            } else {
+                                redact_aifa_derived_values(value, projected, secrets)
+                            };
+                            Some((key, value))
+                        })
+                        .collect(),
+                ),
+                (Value::String(value), _) => {
+                    if secrets.iter().any(|secret| {
+                        value == secret.as_str() || (secret.len() >= 4 && value.contains(secret))
+                    }) {
+                        TraceValue::Secret.to_json()
                     } else {
-                        redact_secret_assignments(key)
-                    };
-                    let value = if projected.get("kind").and_then(Value::as_str)
-                        == Some("secret_omitted")
-                    {
                         projected.clone()
-                    } else {
-                        redact_aifa_derived_values(value, projected, secrets)
-                    };
-                    Some((key, value))
-                })
-                .collect(),
-        ),
-        (Value::String(value), _) => {
-            if secrets.iter().any(|secret| {
-                value == secret.as_str() || (secret.len() >= 4 && value.contains(secret))
-            }) {
-                TraceValue::Secret.to_json()
-            } else {
-                projected.clone()
+                    }
+                }
+                (_, projected) => projected.clone(),
             }
-        }
-        (_, projected) => projected.clone(),
-    }
+        },
+        |result: &Value| TraceValue::Data(result.clone())
+    )
 }
 
 fn trace_medication(medication: &Medication) -> TraceValue {
-    trace_json_value(&serde_json::json!({
-        "id": medication.id,
-        "name": medication.name,
-        "active_ingredient": medication.active_ingredient,
-        "form": medication.form,
-        "strength_per_unit": medication.strength_per_unit,
-    }))
+    trace_aifa_call!(
+        "aifa::trace_medication",
+        [TraceField::new(
+            "medication",
+            trace_json_value(&serde_json::json!({
+                "id": medication.id,
+                "name": medication.name,
+                "active_ingredient": medication.active_ingredient,
+                "form": medication.form,
+                "strength_per_unit": medication.strength_per_unit,
+            }))
+        )],
+        trace_json_value(&serde_json::json!({
+            "id": medication.id,
+            "name": medication.name,
+            "active_ingredient": medication.active_ingredient,
+            "form": medication.form,
+            "strength_per_unit": medication.strength_per_unit,
+        })),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn text_contains_identified_secret(value: &str) -> bool {
-    redact_secret_assignments(value) != value
+    trace_aifa_call!(
+        "aifa::text_contains_identified_secret",
+        [TraceField::new("value", trace_sensitive_text(value))],
+        redact_secret_assignments(value) != value,
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn bytes_contain_identified_secret(value: &[u8]) -> bool {
-    text_contains_identified_secret(&String::from_utf8_lossy(value))
+    trace_aifa_call!(
+        "aifa::bytes_contain_identified_secret",
+        [TraceField::new(
+            "bytes",
+            if text_contains_identified_secret(&String::from_utf8_lossy(value)) {
+                TraceValue::Secret
+            } else {
+                TraceValue::Data(serde_json::json!(value))
+            }
+        )],
+        text_contains_identified_secret(&String::from_utf8_lossy(value)),
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn request_path_contains_identified_secret(path: &str) -> bool {
-    let Some((_, query)) = path.split_once("query=") else {
-        return false;
-    };
-    let encoded = query.split('&').next().unwrap_or_default();
-    let bytes = encoded.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'+' => {
-                decoded.push(b' ');
-                index += 1;
-            }
-            b'%' if index + 2 < bytes.len() => {
-                let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) else {
-                    return false;
-                };
-                let Ok(byte) = u8::from_str_radix(hex, 16) else {
-                    return false;
-                };
-                decoded.push(byte);
-                index += 3;
-            }
-            byte => {
-                decoded.push(byte);
-                index += 1;
+    let identifies_secret = |path: &str| {
+        let Some((_, query)) = path.split_once("query=") else {
+            return false;
+        };
+        let encoded = query.split('&').next().unwrap_or_default();
+        let bytes = encoded.as_bytes();
+        let mut decoded = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'+' => {
+                    decoded.push(b' ');
+                    index += 1;
+                }
+                b'%' if index + 2 < bytes.len() => {
+                    let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) else {
+                        return false;
+                    };
+                    let Ok(byte) = u8::from_str_radix(hex, 16) else {
+                        return false;
+                    };
+                    decoded.push(byte);
+                    index += 3;
+                }
+                byte => {
+                    decoded.push(byte);
+                    index += 1;
+                }
             }
         }
-    }
-    String::from_utf8(decoded)
-        .ok()
-        .is_some_and(|query| text_contains_identified_secret(&query))
+        String::from_utf8(decoded)
+            .ok()
+            .is_some_and(|query| text_contains_identified_secret(&query))
+    };
+    trace_aifa_call!(
+        "aifa::request_path_contains_identified_secret",
+        [TraceField::new(
+            "path",
+            if identifies_secret(path) {
+                TraceValue::Secret
+            } else {
+                trace_sensitive_text(path)
+            }
+        )],
+        identifies_secret(path),
+        |result: &bool| TraceValue::data(*result)
+    )
 }
 
 fn trace_aifa_request_url(url: &str, path: &str) -> TraceValue {
-    if request_path_contains_identified_secret(path) {
-        TraceValue::Secret
-    } else {
-        trace_sensitive_text(url)
-    }
+    trace_aifa_call!(
+        "aifa::trace_aifa_request_url",
+        [
+            TraceField::new(
+                "url",
+                if request_path_contains_identified_secret(path) {
+                    TraceValue::Secret
+                } else {
+                    trace_sensitive_text(url)
+                }
+            ),
+            TraceField::new(
+                "path",
+                if request_path_contains_identified_secret(path) {
+                    TraceValue::Secret
+                } else {
+                    trace_sensitive_text(path)
+                }
+            ),
+        ],
+        if request_path_contains_identified_secret(path) {
+            TraceValue::Secret
+        } else {
+            trace_sensitive_text(url)
+        },
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn json_contains_identified_secret(value: &Value) -> bool {
-    trace_json_value(value).to_json() != TraceValue::data(value.clone()).to_json()
+    trace_aifa_call!(
+        "aifa::json_contains_identified_secret",
+        [TraceField::new("value", trace_aifa_json_value(value))],
+        trace_json_value(value).to_json() != TraceValue::data(value.clone()).to_json(),
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn medication_contains_identified_secret(medication: &Medication) -> bool {
-    [
-        medication.id.as_str(),
-        medication.name.as_str(),
-        medication.active_ingredient.as_deref().unwrap_or_default(),
-        medication.form.as_deref().unwrap_or_default(),
-        medication.strength_per_unit.as_deref().unwrap_or_default(),
-    ]
-    .into_iter()
-    .any(text_contains_identified_secret)
+    trace_aifa_call!(
+        "aifa::medication_contains_identified_secret",
+        [TraceField::new("medication", trace_medication(medication))],
+        [
+            medication.id.as_str(),
+            medication.name.as_str(),
+            medication.active_ingredient.as_deref().unwrap_or_default(),
+            medication.form.as_deref().unwrap_or_default(),
+            medication.strength_per_unit.as_deref().unwrap_or_default(),
+        ]
+        .into_iter()
+        .any(text_contains_identified_secret),
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn date_map_contains_identified_secret(values: &BTreeMap<String, String>) -> bool {
-    values.iter().any(|(key, value)| {
-        text_contains_identified_secret(key) || text_contains_identified_secret(value)
-    })
+    trace_aifa_call!(
+        "aifa::date_map_contains_identified_secret",
+        [TraceField::new(
+            "dates",
+            trace_json_value(&serde_json::json!(values))
+        )],
+        values.iter().any(|(key, value)| {
+            text_contains_identified_secret(key) || text_contains_identified_secret(value)
+        }),
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn trace_reference(reference: &MedicationLeaflet) -> TraceValue {
-    trace_json_value(&serde_json::json!({
-        "medication_id": reference.medication_id,
-        "codice_sis": reference.codice_sis,
-        "aic6": reference.aic6,
-        "downloaded_at": reference.downloaded_at,
-        "source_fingerprint": reference.source_fingerprint,
-    }))
+    trace_aifa_call!(
+        "aifa::trace_reference",
+        [TraceField::new(
+            "reference",
+            trace_json_value(&serde_json::json!({
+                "medication_id": reference.medication_id,
+                "codice_sis": reference.codice_sis,
+                "aic6": reference.aic6,
+                "downloaded_at": reference.downloaded_at,
+                "source_fingerprint": reference.source_fingerprint,
+            }))
+        )],
+        trace_json_value(&serde_json::json!({
+            "medication_id": reference.medication_id,
+            "codice_sis": reference.codice_sis,
+            "aic6": reference.aic6,
+            "downloaded_at": reference.downloaded_at,
+            "source_fingerprint": reference.source_fingerprint,
+        })),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn trace_references(references: &[MedicationLeaflet]) -> TraceValue {
-    TraceValue::Data(serde_json::Value::Array(
-        references
-            .iter()
-            .map(|reference| trace_reference(reference).to_json())
-            .collect(),
-    ))
+    trace_aifa_call!(
+        "aifa::trace_references",
+        [TraceField::new(
+            "references",
+            TraceValue::Data(serde_json::json!(
+                references
+                    .iter()
+                    .map(|reference| {
+                        trace_json_value(&serde_json::json!({
+                            "medication_id":reference.medication_id,
+                            "codice_sis":reference.codice_sis,
+                            "aic6":reference.aic6,
+                            "downloaded_at":reference.downloaded_at,
+                            "source_fingerprint":reference.source_fingerprint,
+                        }))
+                        .to_json()
+                    })
+                    .collect::<Vec<_>>()
+            ))
+        )],
+        TraceValue::Data(serde_json::Value::Array(
+            references
+                .iter()
+                .map(|reference| trace_reference(reference).to_json())
+                .collect(),
+        )),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn references_contain_identified_secret(references: &[MedicationLeaflet]) -> bool {
-    references.iter().any(|reference| {
-        [
-            reference.medication_id.as_str(),
-            reference.codice_sis.as_str(),
-            reference.aic6.as_str(),
-            reference.downloaded_at.as_deref().unwrap_or_default(),
-            reference.source_fingerprint.as_deref().unwrap_or_default(),
-        ]
-        .into_iter()
-        .any(text_contains_identified_secret)
-    })
+    trace_aifa_call!(
+        "aifa::references_contain_identified_secret",
+        [TraceField::new("references", trace_references(references))],
+        references.iter().any(|reference| {
+            [
+                reference.medication_id.as_str(),
+                reference.codice_sis.as_str(),
+                reference.aic6.as_str(),
+                reference.downloaded_at.as_deref().unwrap_or_default(),
+                reference.source_fingerprint.as_deref().unwrap_or_default(),
+            ]
+            .into_iter()
+            .any(text_contains_identified_secret)
+        }),
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn trace_candidate(candidate: &AifaCandidate) -> TraceValue {
-    trace_json_value(&serde_json::json!({
-        "title": candidate.title,
-        "codice_sis": candidate.codice_sis,
-        "aic6": candidate.aic6,
-        "active_ingredients": candidate.active_ingredients,
-        "form": candidate.form,
-        "strength": candidate.strength,
-        "company": candidate.company,
-        "atc": candidate.atc,
-        "routes": candidate.routes,
-        "packages": candidate.packages,
-        "mismatches": candidate.mismatches,
-    }))
+    trace_aifa_call!(
+        "aifa::trace_candidate",
+        [TraceField::new(
+            "candidate",
+            trace_json_value(&serde_json::json!({
+                "title": candidate.title,
+                "codice_sis": candidate.codice_sis,
+                "aic6": candidate.aic6,
+                "active_ingredients": candidate.active_ingredients,
+                "form": candidate.form,
+                "strength": candidate.strength,
+                "company": candidate.company,
+                "atc": candidate.atc,
+                "routes": candidate.routes,
+                "packages": candidate.packages,
+                "mismatches": candidate.mismatches,
+            }))
+        )],
+        trace_json_value(&serde_json::json!({
+            "title": candidate.title,
+            "codice_sis": candidate.codice_sis,
+            "aic6": candidate.aic6,
+            "active_ingredients": candidate.active_ingredients,
+            "form": candidate.form,
+            "strength": candidate.strength,
+            "company": candidate.company,
+            "atc": candidate.atc,
+            "routes": candidate.routes,
+            "packages": candidate.packages,
+            "mismatches": candidate.mismatches,
+        })),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn candidate_contains_identified_secret(candidate: &AifaCandidate) -> bool {
-    std::iter::once(candidate.title.as_str())
-        .chain(std::iter::once(candidate.codice_sis.as_str()))
-        .chain(std::iter::once(candidate.aic6.as_str()))
-        .chain(candidate.active_ingredients.iter().map(String::as_str))
-        .chain(candidate.form.iter().map(String::as_str))
-        .chain(candidate.strength.iter().map(String::as_str))
-        .chain(candidate.company.iter().map(String::as_str))
-        .chain(candidate.atc.iter().map(String::as_str))
-        .chain(candidate.routes.iter().map(String::as_str))
-        .chain(candidate.packages.iter().map(String::as_str))
-        .chain(candidate.mismatches.iter().map(String::as_str))
-        .any(text_contains_identified_secret)
+    trace_aifa_call!(
+        "aifa::candidate_contains_identified_secret",
+        [TraceField::new("candidate", trace_candidate(candidate))],
+        std::iter::once(candidate.title.as_str())
+            .chain(std::iter::once(candidate.codice_sis.as_str()))
+            .chain(std::iter::once(candidate.aic6.as_str()))
+            .chain(candidate.active_ingredients.iter().map(String::as_str))
+            .chain(candidate.form.iter().map(String::as_str))
+            .chain(candidate.strength.iter().map(String::as_str))
+            .chain(candidate.company.iter().map(String::as_str))
+            .chain(candidate.atc.iter().map(String::as_str))
+            .chain(candidate.routes.iter().map(String::as_str))
+            .chain(candidate.packages.iter().map(String::as_str))
+            .chain(candidate.mismatches.iter().map(String::as_str))
+            .any(text_contains_identified_secret),
+        |result: &bool| if *result {
+            TraceValue::data(true)
+        } else {
+            TraceValue::data(false)
+        }
+    )
 }
 
 fn trace_candidates(candidates: &[AifaCandidate]) -> TraceValue {
-    TraceValue::Data(serde_json::Value::Array(
-        candidates
-            .iter()
-            .map(|candidate| trace_candidate(candidate).to_json())
-            .collect(),
-    ))
+    trace_aifa_call!(
+        "aifa::trace_candidates",
+        [TraceField::new(
+            "candidates",
+            TraceValue::Data(serde_json::Value::Array(
+                candidates
+                    .iter()
+                    .map(|candidate| {
+                        trace_json_value(&serde_json::json!({
+                            "title":candidate.title,
+                            "codice_sis":candidate.codice_sis,
+                            "aic6":candidate.aic6,
+                            "active_ingredients":candidate.active_ingredients,
+                            "form":candidate.form,
+                            "strength":candidate.strength,
+                            "company":candidate.company,
+                            "atc":candidate.atc,
+                            "routes":candidate.routes,
+                            "packages":candidate.packages,
+                            "mismatches":candidate.mismatches,
+                        }))
+                        .to_json()
+                    })
+                    .collect()
+            ))
+        )],
+        TraceValue::Data(serde_json::Value::Array(
+            candidates
+                .iter()
+                .map(|candidate| trace_candidate(candidate).to_json())
+                .collect(),
+        )),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn trace_search_result(result: &Option<AifaCandidateSearch>) -> TraceValue {
-    result.as_ref().map_or_else(
-        || TraceValue::data(serde_json::Value::Null),
-        |search| {
-            TraceValue::Data(serde_json::json!({
+    trace_aifa_call!(
+        "aifa::trace_search_result",
+        [TraceField::new(
+            "search",
+            result.as_ref().map_or_else(
+                || TraceValue::data(Value::Null),
+                |search| TraceValue::Data(serde_json::json!({
+                    "exact":search.exact.iter().map(|item| trace_json_value(&serde_json::json!({"title":item.title,"codice_sis":item.codice_sis,"aic6":item.aic6})).to_json()).collect::<Vec<_>>(),
+                    "review":search.review.iter().map(|item| trace_json_value(&serde_json::json!({"title":item.title,"codice_sis":item.codice_sis,"aic6":item.aic6})).to_json()).collect::<Vec<_>>(),
+                    "all_candidates":search.all_candidates.iter().map(|item| trace_json_value(&serde_json::json!({"title":item.title,"codice_sis":item.codice_sis,"aic6":item.aic6})).to_json()).collect::<Vec<_>>(),
+                }))
+            )
+        )],
+        result.as_ref().map_or_else(
+            || TraceValue::data(Value::Null),
+            |search| TraceValue::Data(serde_json::json!({
                 "exact": trace_candidates(&search.exact).to_json(),
                 "review": trace_candidates(&search.review).to_json(),
                 "all_candidates": trace_candidates(&search.all_candidates).to_json(),
             }))
-        },
+        ),
+        |result: &TraceValue| result.clone()
     )
 }
 
 fn trace_download_failures(failures: &[LeafletDownloadFailure]) -> TraceValue {
-    trace_json_value(&serde_json::Value::Array(
-        failures
-            .iter()
-            .map(|failure| {
-                serde_json::json!({
+    trace_aifa_call!(
+        "aifa::trace_download_failures",
+        [TraceField::new(
+            "failures",
+            trace_json_value(&serde_json::Value::Array(
+                failures
+                    .iter()
+                    .map(|failure| {
+                        serde_json::json!({
+                            "medication_id":failure.medication_id,
+                            "kind":failure.kind,
+                            "url":failure.url,
+                            "reason":failure.reason,
+                        })
+                    })
+                    .collect()
+            ))
+        )],
+        trace_json_value(&serde_json::Value::Array(
+            failures
+                .iter()
+                .map(|failure| serde_json::json!({
                     "medication_id": failure.medication_id,
                     "kind": failure.kind,
                     "url": failure.url,
                     "reason": failure.reason,
-                })
-            })
-            .collect(),
-    ))
+                }))
+                .collect(),
+        )),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn trace_download_result(result: &LeafletDownloadResult) -> TraceValue {
-    trace_json_value(&serde_json::json!({
-        "downloaded_at": result.downloaded_at,
-        "failures": trace_download_failures(&result.failures).to_json(),
-    }))
+    trace_aifa_call!(
+        "aifa::trace_download_result",
+        [TraceField::new(
+            "download_result",
+            trace_json_value(&serde_json::json!({
+                "downloaded_at": result.downloaded_at,
+                "failures": result.failures.iter().map(|failure| serde_json::json!({
+                    "medication_id":failure.medication_id,
+                    "kind":failure.kind,
+                    "url":failure.url,
+                    "reason":failure.reason,
+                })).collect::<Vec<_>>(),
+            }))
+        )],
+        trace_json_value(&serde_json::json!({
+            "downloaded_at": result.downloaded_at,
+            "failures": trace_download_failures(&result.failures).to_json(),
+        })),
+        |result: &TraceValue| result.clone()
+    )
 }
 
 fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
-    match result {
-        Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
-        Err(error) => TraceValue::Data(serde_json::json!({
-            "state":"error",
-            "code":error.code().as_str(),
-            "message":error.trace_message_projection().to_json(),
-        })),
-    }
+    trace_aifa_call!(
+        "aifa::trace_operation_result",
+        [TraceField::new(
+            "result",
+            match result {
+                Ok(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+                Err(error) => TraceValue::Data(serde_json::json!({
+                    "state":"error",
+                    "code":error.code().as_str(),
+                    "message":error.trace_message_projection().to_json(),
+                })),
+            }
+        )],
+        match result {
+            Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
+            Err(error) => TraceValue::Data(serde_json::json!({
+                "state":"error",
+                "code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            })),
+        },
+        |result: &TraceValue| result.clone()
+    )
 }
 
 /// Modifica confermata da applicare al riferimento AIFA di un farmaco.

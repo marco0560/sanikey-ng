@@ -20,59 +20,178 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_STAGE: AtomicUsize = AtomicUsize::new(0);
 
+// Le closure generiche descrivono il lavoro e il proiettore del risultato: non
+// sono dati serializzabili e vengono intenzionalmente omesse dalla traccia.
 fn trace_export_call<T>(
     function: &'static str,
     arguments: impl FnOnce() -> Vec<TraceField>,
     action: impl FnOnce() -> T,
     result: impl FnOnce(&T) -> TraceValue,
 ) -> T {
+    let helper_trace = trace_current(
+        LogComponent::Core,
+        "simulated_export::trace_export_call",
+        || {
+            vec![
+                TraceField::new("function", TraceValue::data(function)),
+                TraceField::new(
+                    "arguments_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "action_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "result_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
     let trace = trace_current(LogComponent::Core, function, arguments);
     let value = action();
     if let Some(trace) = trace {
-        let _ = trace.finish(result(&value));
+        let projected_result = result(&value);
+        let _ = trace.finish(projected_result.clone());
+        if let Some(trace) = helper_trace {
+            let _ = trace.finish(projected_result);
+        }
+    } else if let Some(trace) = helper_trace {
+        let _ = trace.finish(TraceValue::Omitted(
+            crate::logging::TraceOmission::UnsupportedType,
+        ));
     }
     value
 }
 
+// Anche qui la closure dell'operazione resta fuori dalla traccia; vengono
+// registrati gli argomenti proiettati dal chiamante e l'esito classificato.
 fn trace_export_operation<T: std::fmt::Debug>(
     function: &'static str,
     arguments: impl FnOnce() -> Vec<TraceField>,
     action: impl FnOnce() -> Result<T, OperationError>,
 ) -> Result<T, OperationError> {
-    trace_export_call(function, arguments, action, trace_result)
+    let helper_trace = trace_current(
+        LogComponent::Core,
+        "simulated_export::trace_export_operation",
+        || {
+            vec![
+                TraceField::new("function", TraceValue::data(function)),
+                TraceField::new(
+                    "arguments_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "action_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
+    let trace = trace_current(LogComponent::Core, function, arguments);
+    let value = action();
+    if let Some(trace) = trace {
+        let projected_result = trace_result(&value);
+        let _ = trace.finish(projected_result.clone());
+        if let Some(trace) = helper_trace {
+            let _ = trace.finish(projected_result);
+        }
+    } else if let Some(trace) = helper_trace {
+        let _ = trace.finish(TraceValue::Omitted(
+            crate::logging::TraceOmission::UnsupportedType,
+        ));
+    }
+    value
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    trace_sensitive_text(&format!("{value:#?}"))
+    let trace = trace_current(LogComponent::Core, "simulated_export::trace_debug", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+        )]
+    });
+    let projected = trace_sensitive_text(&format!("{value:#?}"));
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 fn trace_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
-    match result {
+    let trace = trace_current(LogComponent::Core, "simulated_export::trace_result", || {
+        vec![TraceField::new(
+            "state",
+            TraceValue::data(if result.is_ok() { "ok" } else { "error" }),
+        )]
+    });
+    let projected = match result {
         Ok(value) => trace_debug(value),
         Err(error) => trace_error(error),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
     }
+    projected
 }
 
 fn trace_error(error: &OperationError) -> TraceValue {
-    TraceValue::record(&[
+    let trace = trace_current(LogComponent::Core, "simulated_export::trace_error", || {
+        vec![
+            TraceField::new("code", TraceValue::data(error.code().as_str())),
+            TraceField::new("message", error.trace_message_projection()),
+        ]
+    });
+    let projected = TraceValue::record(&[
         TraceField::new("code", TraceValue::data(error.code().as_str())),
         TraceField::new("message", error.trace_message_projection()),
-    ])
+    ]);
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 fn trace_omission(reason: &'static str) -> TraceValue {
-    TraceValue::record(&[
+    let trace = trace_current(
+        LogComponent::Core,
+        "simulated_export::trace_omission",
+        || vec![TraceField::new("reason", TraceValue::data(reason))],
+    );
+    let projected = TraceValue::record(&[
         TraceField::new("state", TraceValue::data("omitted")),
         TraceField::new("reason", TraceValue::data(reason)),
-    ])
+    ]);
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 fn trace_json(value: &Value) -> TraceValue {
-    trace_json_value(value)
+    let trace = trace_current(LogComponent::Core, "simulated_export::trace_json", || {
+        vec![TraceField::new("value", trace_json_value(value))]
+    });
+    let projected = trace_json_value(value);
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 fn trace_path(path: &Path) -> TraceValue {
-    trace_json_value(&TraceValue::path(path).to_json())
+    let trace = trace_current(LogComponent::Core, "simulated_export::trace_path", || {
+        vec![TraceField::new(
+            "path",
+            trace_json_value(&TraceValue::path(path).to_json()),
+        )]
+    });
+    let projected = trace_json_value(&TraceValue::path(path).to_json());
+    if let Some(trace) = trace {
+        let _ = trace.finish(projected.clone());
+    }
+    projected
 }
 
 /// Risultato dell'esportazione del sottoinsieme TXT.
@@ -553,6 +672,10 @@ fn write_manifest_inner(
                 TraceField::new("root", trace_path(root)),
                 TraceField::new("person", trace_debug(person)),
                 TraceField::new("checksums", trace_debug(checksums)),
+                TraceField::new(
+                    "manifest_sanikey_version",
+                    TraceValue::data(crate::version()),
+                ),
             ]
         },
         || {

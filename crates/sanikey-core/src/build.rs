@@ -109,11 +109,45 @@ macro_rules! trace_build_operation_call {
     };
 }
 
+macro_rules! trace_build_projection_call {
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], data $body:expr) => {{
+        let trace = trace_current(Component::Core, $function, || {
+            Vec::from([$(TraceField::new($name, $value),)*])
+        });
+        let projected = ($body)();
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(projected.clone()));
+        }
+        projected
+    }};
+    ($function:literal, [$($name:literal => $value:expr),* $(,)?], $body:expr) => {{
+        let trace = trace_current(Component::Core, $function, || {
+            Vec::from([$(TraceField::new($name, $value),)*])
+        });
+        let projected = ($body)();
+        if let Some(trace) = trace {
+            let _ = trace.finish(projected.clone());
+        }
+        projected
+    }};
+    ($function:literal, $body:expr) => {
+        trace_build_projection_call!($function, [], $body)
+    };
+}
+
 #[cfg(test)]
 use trace_build_operation_call;
 
 fn trace_build_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
-    match result {
+    trace_build_projection_call!("build::trace_build_operation_result", [
+        "result" => match result {
+            Ok(_) => TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ]),
+        }
+    ], data || match result {
         Ok(_) => json!({
             "format": "rust_debug",
             "value": redact_secret_assignments(&format!("{result:#?}")),
@@ -123,28 +157,65 @@ fn trace_build_operation_result<T: std::fmt::Debug>(result: &Result<T, Operation
             "code": error.code().as_str(),
             "message": error.trace_message_projection().to_json(),
         }),
-    }
+    })
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    TraceValue::Data(json!({
-        "format": "rust_debug",
-        "value": redact_secret_assignments(&format!("{value:#?}")),
-    }))
+    trace_build_projection_call!("build::trace_debug", [
+        "value" => TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType)
+    ], || {
+        TraceValue::Data(json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{value:#?}")),
+        }))
+    })
 }
 
 fn trace_person_paths(person: &PersonConfig) -> TraceValue {
-    TraceValue::Data(json!([
+    trace_build_projection_call!("build::trace_person_paths", [
+        "person" => TraceValue::Data(json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{person:#?}"))
+        })),
+        "source_documents" => TraceValue::path(&person.source_documents),
+        "metadata_directory" => TraceValue::path(&person.metadata_directory),
+        "local_build" => TraceValue::path(&person.local_build),
+        "optional_paths" => TraceValue::Data(json!({
+            "ui.background_image": person.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+            "search.dictionary": person.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())
+        }))
+    ], || TraceValue::Data(json!([
         {"name":"source_documents","path":TraceValue::path(&person.source_documents).to_json()},
         {"name":"metadata_directory","path":TraceValue::path(&person.metadata_directory).to_json()},
         {"name":"local_build","path":TraceValue::path(&person.local_build).to_json()},
         {"name":"ui.background_image","path":person.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json())},
         {"name":"search.dictionary","path":person.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())}
-    ]))
+    ])))
 }
 
 fn trace_accounts_paths(config: &AccountsConfig) -> TraceValue {
-    TraceValue::Data(json!({
+    trace_build_projection_call!("build::trace_accounts_paths", [
+        "config" => TraceValue::Data(json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{config:#?}"))
+        })),
+        "config_path" => TraceValue::path(&config.path),
+        "global_optional_paths" => TraceValue::Data(json!({
+            "ui.background_image": config.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+            "search.dictionary": config.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())
+        })),
+        "people" => TraceValue::Data(json!(config.people.iter().enumerate().map(|(index, person)| json!({
+            "index": index,
+            "id": redact_secret_assignments(&person.id),
+            "paths": {
+                "source_documents": TraceValue::path(&person.source_documents).to_json(),
+                "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
+                "local_build": TraceValue::path(&person.local_build).to_json(),
+                "ui.background_image": person.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
+                "search.dictionary": person.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())
+            }
+        })).collect::<Vec<_>>()))
+    ], || TraceValue::Data(json!({
         "config_path": TraceValue::path(&config.path).to_json(),
         "people": config.people.iter().enumerate().map(|(index, person)| json!({
             "index": index,
@@ -153,11 +224,21 @@ fn trace_accounts_paths(config: &AccountsConfig) -> TraceValue {
         })).collect::<Vec<_>>(),
         "ui.background_image": config.ui.background_image.as_deref().map(TraceValue::path).map(|path| path.to_json()),
         "search.dictionary": config.search.dictionary.as_deref().map(TraceValue::path).map(|path| path.to_json())
-    }))
+    })))
 }
 
 fn trace_document_paths(documents: &[DocumentRecord]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    trace_build_projection_call!("build::trace_document_paths", [
+        "documents_debug" => TraceValue::Data(json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{documents:#?}"))
+        })),
+        "documents" => TraceValue::Data(Value::Array(documents.iter().enumerate().map(|(index, document)| json!({
+            "index": index,
+            "document_id": redact_secret_assignments(&document.document_id),
+            "path": TraceValue::path(&document.path).to_json()
+        })).collect()))
+    ], || TraceValue::Data(Value::Array(
         documents
             .iter()
             .enumerate()
@@ -169,36 +250,102 @@ fn trace_document_paths(documents: &[DocumentRecord]) -> TraceValue {
                 })
             })
             .collect(),
-    ))
+    )))
 }
 
 fn trace_path_vector(paths: &[PathBuf]) -> TraceValue {
-    TraceValue::Data(json!({
+    trace_build_projection_call!("build::trace_path_vector", [
+        "paths" => TraceValue::Data(Value::Array(paths.iter().enumerate().map(|(index, path)| json!({
+            "index": index,
+            "path": TraceValue::path(path).to_json()
+        })).collect()))
+    ], || TraceValue::Data(json!({
         "format": "rust_debug_with_native_paths",
         "rust_debug": redact_secret_assignments(&format!("{paths:#?}")),
         "paths": paths.iter().enumerate().map(|(index, path)| json!({
             "index": index,
             "path": TraceValue::path(path).to_json(),
         })).collect::<Vec<_>>(),
-    }))
+    })))
 }
 
 fn trace_path_result(result: &Result<PathBuf, OperationError>) -> TraceValue {
-    TraceValue::Data(json!({
+    trace_build_projection_call!("build::trace_path_result", [
+        "result" => match result {
+            Ok(path) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("complete")),
+                TraceField::new("path", TraceValue::path(path)),
+            ]),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ]),
+        }
+    ], || TraceValue::Data(json!({
         "state": if result.is_ok() {"complete"} else {"error"},
         "path": result.as_ref().ok().map(|path| TraceValue::path(path).to_json())
-    }))
+    })))
 }
 
 fn trace_path<T: AsRef<Path>>(path: &T) -> TraceValue {
-    TraceValue::path(path.as_ref())
+    trace_build_projection_call!("build::trace_path", [
+        "path" => TraceValue::path(path.as_ref())
+    ], || TraceValue::path(path.as_ref()))
 }
 
 fn trace_document_result_paths<T: AsRef<[DocumentRecord]>>(documents: &T) -> TraceValue {
-    trace_document_paths(documents.as_ref())
+    trace_build_projection_call!("build::trace_document_result_paths", [
+        "documents_debug" => TraceValue::Data(json!({
+            "format": "rust_debug",
+            "value": redact_secret_assignments(&format!("{:#?}", documents.as_ref()))
+        })),
+        "documents" => TraceValue::Data(Value::Array(documents.as_ref().iter().enumerate().map(|(index, document)| json!({
+            "index": index,
+            "document_id": redact_secret_assignments(&document.document_id),
+            "path": TraceValue::path(&document.path).to_json()
+        })).collect()))
+    ], || {
+        let documents = documents.as_ref();
+        TraceValue::Data(Value::Array(documents.iter().enumerate().map(|(index, document)| json!({
+            "index": index,
+            "document_id": redact_secret_assignments(&document.document_id),
+            "path": TraceValue::path(&document.path).to_json(),
+        })).collect()))
+    })
 }
 
 fn trace_patient_result_paths(result: &Result<PatientBuildResult, OperationError>) -> TraceValue {
+    trace_build_projection_call!("build::trace_patient_result_paths", [
+        "result" => match result {
+            Ok(patient) => TraceValue::Data(json!({
+                "format": "rust_debug",
+                "value": redact_secret_assignments(&format!("{patient:#?}"))
+            })),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ]),
+        },
+        "error" => result.as_ref().err().map_or_else(
+            || TraceValue::data(Value::Null),
+            |error| TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ])
+        ),
+        "patient_id" => result.as_ref().ok().map_or_else(
+            || TraceValue::data(Value::Null),
+            |patient| TraceValue::data(redact_secret_assignments(&patient.patient_id))
+        ),
+        "paths" => TraceValue::Data(result.as_ref().ok().map_or(Value::Null, |patient| json!([
+            TraceValue::path(&patient.build_root).to_json(),
+            TraceValue::path(&patient.database).to_json(),
+            TraceValue::path(&patient.manifest).to_json(),
+            TraceValue::path(&patient.checksums).to_json(),
+            TraceValue::path(&patient.report).to_json()
+        ])))
+    ], || {
     let paths = result.as_ref().ok().map(|result| {
         json!([
             {"name":"build_root","path":TraceValue::path(&result.build_root).to_json()},
@@ -211,12 +358,42 @@ fn trace_patient_result_paths(result: &Result<PatientBuildResult, OperationError
     TraceValue::Data(
         json!({"state": if result.is_ok() {"complete"} else {"error"}, "paths": paths}),
     )
+    })
 }
 
 fn trace_patient_results_paths(
     result: &Result<Vec<PatientBuildResult>, OperationError>,
 ) -> TraceValue {
-    TraceValue::Data(json!({
+    trace_build_projection_call!("build::trace_patient_results_paths", [
+        "result" => match result {
+            Ok(patients) => TraceValue::Data(json!({
+                "format": "rust_debug",
+                "value": redact_secret_assignments(&format!("{patients:#?}"))
+            })),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ]),
+        },
+        "error" => result.as_ref().err().map_or_else(
+            || TraceValue::data(Value::Null),
+            |error| TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ])
+        ),
+        "patients" => TraceValue::Data(json!(result.as_ref().ok().map(|patients| patients.iter().enumerate().map(|(index, patient)| json!({
+            "index": index,
+            "patient_id": redact_secret_assignments(&patient.patient_id),
+            "paths": [
+                TraceValue::path(&patient.build_root).to_json(),
+                TraceValue::path(&patient.database).to_json(),
+                TraceValue::path(&patient.manifest).to_json(),
+                TraceValue::path(&patient.checksums).to_json(),
+                TraceValue::path(&patient.report).to_json()
+            ]
+        })).collect::<Vec<_>>())))
+    ], || TraceValue::Data(json!({
         "state": if result.is_ok() {"complete"} else {"error"},
         "patients": result.as_ref().ok().map(|patients| patients.iter().enumerate().map(|(index, patient)| json!({
             "index": index,
@@ -229,7 +406,7 @@ fn trace_patient_results_paths(
                 {"name":"report","path":TraceValue::path(&patient.report).to_json()}
             ]
         })).collect::<Vec<_>>())
-    }))
+    })))
 }
 
 /// Modalità di build disponibili.
@@ -779,10 +956,29 @@ where
 }
 
 fn trace_build_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> Value {
-    match result {
+    let trace = trace_current(Component::Core, "build::trace_build_result", || {
+        vec![TraceField::new(
+            "result",
+            match result {
+                Ok(_) => TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            },
+        )]
+    });
+    let projected = match result {
         Ok(value) => json!({"state":"ok", "value":trace_debug(value).to_json()}),
-        Err(error) => json!({"state":"error", "error":trace_debug(error).to_json()}),
+        Err(error) => json!({"state":"error", "error":TraceValue::record(&[
+            TraceField::new("code", TraceValue::data(error.code().as_str())),
+            TraceField::new("message", error.trace_message_projection()),
+        ]).to_json()}),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(projected.clone()));
     }
+    projected
 }
 
 /// Carica dalla cache solo i testi ancora validi per i documenti correnti.

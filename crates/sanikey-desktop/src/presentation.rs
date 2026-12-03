@@ -227,21 +227,65 @@ impl<'a> PresentedText<'a> {
     }
 
     fn trace_text(&self) -> TraceValue {
-        self.trace_projection.as_ref().map_or_else(
+        let trace = trace_current(
+            Component::Desktop,
+            "desktop::presentation::PresentedText::trace_text",
+            || {
+                vec![
+                    TraceField::new(
+                        "classification",
+                        TraceValue::data(self.classification.name()),
+                    ),
+                    TraceField::new(
+                        "text",
+                        self.trace_projection.as_ref().map_or_else(
+                            || trace_classified_text(self.text, self.classification),
+                            classified_projection,
+                        ),
+                    ),
+                ]
+            },
+        );
+        let result = self.trace_projection.as_ref().map_or_else(
             || classified_projection(self.classified_text()),
             classified_projection,
-        )
+        );
+        if let Some(trace) = trace {
+            let _ = trace.finish(result.clone());
+        }
+        result
     }
 
     fn classified_text(&self) -> &Value {
-        self.classified_text
-            .get_or_init(|| trace_classified_text(self.text, self.classification).to_json())
+        let trace = trace_current(
+            Component::Desktop,
+            "desktop::presentation::PresentedText::classified_text",
+            || {
+                vec![
+                    TraceField::new(
+                        "classification",
+                        TraceValue::data(self.classification.name()),
+                    ),
+                    TraceField::new(
+                        "text",
+                        trace_classified_text(self.text, self.classification),
+                    ),
+                ]
+            },
+        );
+        let result = self
+            .classified_text
+            .get_or_init(|| trace_classified_text(self.text, self.classification).to_json());
+        if let Some(trace) = trace {
+            let _ = trace.finish(classified_projection(result));
+        }
+        result
     }
 }
 
 /// Restores supported classifications without treating an unknown value as secret.
 pub(crate) fn classified_projection(value: &Value) -> TraceValue {
-    match value["kind"].as_str() {
+    let project = || match value["kind"].as_str() {
         Some("data") => TraceValue::Data(value["value"].clone()),
         Some("secret_omitted") => TraceValue::Secret,
         Some("omitted") => TraceValue::Omitted(match value["reason"].as_str() {
@@ -250,12 +294,32 @@ pub(crate) fn classified_projection(value: &Value) -> TraceValue {
             _ => TraceOmission::UnsupportedType,
         }),
         _ => TraceValue::Omitted(TraceOmission::UnsupportedType),
+    };
+    let trace = trace_current(
+        Component::Desktop,
+        "desktop::presentation::classified_projection",
+        || vec![TraceField::new("value", project())],
+    );
+    let result = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
     }
+    result
 }
 
 /// Reconstructs only known text projections, retaining classified omissions.
 fn diagnostic_projection_text(projection: &Value) -> Option<String> {
-    match projection["kind"].as_str()? {
+    let trace = trace_current(
+        Component::Desktop,
+        "desktop::presentation::diagnostic_projection_text",
+        || {
+            vec![TraceField::new(
+                "projection",
+                classified_projection(projection),
+            )]
+        },
+    );
+    let result = (|| match projection["kind"].as_str()? {
         "secret_omitted" => Some("[secret_omitted]".to_owned()),
         "data" => {
             let value = &projection["value"];
@@ -272,17 +336,40 @@ fn diagnostic_projection_text(projection: &Value) -> Option<String> {
             }
         }
         _ => None,
+    })();
+    if let Some(trace) = trace {
+        let projected = result.as_deref().map_or(
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+            trace_sensitive_text,
+        );
+        let _ = trace.finish(projected);
     }
+    result
 }
 
 fn trace_classified_text(text: &str, classification: Classification) -> TraceValue {
-    match classification {
+    let project = || match classification {
         Classification::Secret => TraceValue::Secret,
         Classification::Projection => TraceValue::Secret,
         Classification::Public | Classification::Private | Classification::Unclassified => {
             trace_sensitive_text(text)
         }
+    };
+    let trace = trace_current(
+        Component::Desktop,
+        "desktop::presentation::trace_classified_text",
+        || {
+            vec![
+                TraceField::new("classification", TraceValue::data(classification.name())),
+                TraceField::new("text", project()),
+            ]
+        },
+    );
+    let result = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
     }
+    result
 }
 
 /// Maps presentation classifications to stable identifiers.
@@ -509,6 +596,25 @@ mod tests {
             .lines()
             .map(|line| serde_json::from_str(line).expect("record JSON sintetico"))
             .collect();
+        for function in [
+            "desktop::presentation::PresentedText::trace_text",
+            "desktop::presentation::PresentedText::classified_text",
+            "desktop::presentation::classified_projection",
+            "desktop::presentation::diagnostic_projection_text",
+            "desktop::presentation::trace_classified_text",
+        ] {
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .unwrap_or_else(|| panic!("ingresso {function}"));
+            assert!(
+                records
+                    .iter()
+                    .any(|record| record["type"] == "function_exit"
+                        && record["call_id"] == entry["call_id"]),
+                "uscita correlata {function}"
+            );
+        }
         for method in ["new", "displayed", "diagnostic", "capture"] {
             let function = format!("desktop::presentation::PresentedText::{method}");
             for classification in ["unclassified", "secret"] {

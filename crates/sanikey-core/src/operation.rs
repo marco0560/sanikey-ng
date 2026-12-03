@@ -49,7 +49,19 @@ impl OperationError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         let message = message.into();
         let trace_message = trace_sensitive_text(&message);
-        Self::new_with_trace_projection(code, message, trace_message)
+        let trace = trace_current(Component::Core, "operation::OperationError::new", || {
+            vec![
+                TraceField::new("code", TraceValue::data(code.as_str())),
+                TraceField::new("message", trace_message.clone()),
+            ]
+        });
+        let error = Self::new_with_trace_projection(code, message, trace_message);
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(json!({
+                "code": error.code.as_str(), "message": error.trace_message.to_json(),
+            })));
+        }
+        error
     }
 
     /// Creates an error with an explicitly classified Trace-only message.
@@ -63,12 +75,16 @@ impl OperationError {
         trace_message: TraceValue,
     ) -> Self {
         let message = message.into();
-        let trace = trace_current(Component::Core, "operation::OperationError::new", || {
-            vec![
-                TraceField::new("code", TraceValue::Data(json!(code.as_str()))),
-                TraceField::new("message", trace_message.clone()),
-            ]
-        });
+        let trace = trace_current(
+            Component::Core,
+            "operation::OperationError::new_with_trace_projection",
+            || {
+                vec![
+                    TraceField::new("code", TraceValue::Data(json!(code.as_str()))),
+                    TraceField::new("message", trace_message.clone()),
+                ]
+            },
+        );
         let error = Self {
             code,
             message,
@@ -85,7 +101,23 @@ impl OperationError {
     /// Creates an error whose complete message is a known secret in Trace.
     #[must_use]
     pub fn new_secret(code: ErrorCode, message: impl Into<String>) -> Self {
-        Self::new_with_trace_projection(code, message, TraceValue::Secret)
+        let trace = trace_current(
+            Component::Core,
+            "operation::OperationError::new_secret",
+            || {
+                vec![
+                    TraceField::new("code", TraceValue::data(code.as_str())),
+                    TraceField::new("message", TraceValue::Secret),
+                ]
+            },
+        );
+        let error = Self::new_with_trace_projection(code, message, TraceValue::Secret);
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(json!({
+                "code": error.code.as_str(), "message": error.trace_message.to_json(),
+            })));
+        }
+        error
     }
 
     /// Returns the machine-readable category.
@@ -118,14 +150,40 @@ impl OperationError {
     /// Returns the already classified Trace-only projection of the message.
     #[must_use]
     pub fn trace_message_projection(&self) -> TraceValue {
-        self.trace_message.clone()
+        let trace = trace_current(
+            Component::Core,
+            "operation::OperationError::trace_message_projection",
+            || {
+                vec![
+                    TraceField::new("code", TraceValue::data(self.code.as_str())),
+                    TraceField::new("message", self.trace_message.clone()),
+                ]
+            },
+        );
+        let result = self.trace_message.clone();
+        if let Some(trace) = trace {
+            let _ = trace.finish(result.clone());
+        }
+        result
     }
 }
 
 /// Keeps Trace-only classification out of public error identity and Debug.
 impl PartialEq for OperationError {
     fn eq(&self, other: &Self) -> bool {
-        self.code == other.code && self.message == other.message
+        let trace = trace_current(Component::Core, "operation::OperationError::eq", || {
+            vec![
+                TraceField::new("left_code", TraceValue::data(self.code.as_str())),
+                TraceField::new("left_message", self.trace_message.clone()),
+                TraceField::new("right_code", TraceValue::data(other.code.as_str())),
+                TraceField::new("right_message", other.trace_message.clone()),
+            ]
+        });
+        let result = self.code == other.code && self.message == other.message;
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::data(result));
+        }
+        result
     }
 }
 
@@ -135,11 +193,29 @@ impl Eq for OperationError {}
 /// Formats the operator-facing error fields without the Trace-only projection.
 impl fmt::Debug for OperationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
+        let trace = trace_current(
+            Component::Core,
+            "operation::OperationError::debug_fmt",
+            || {
+                vec![
+                    TraceField::new("code", TraceValue::data(self.code.as_str())),
+                    TraceField::new("message", self.trace_message.clone()),
+                    TraceField::new(
+                        "formatter",
+                        TraceValue::Omitted(TraceOmission::UnsupportedType),
+                    ),
+                ]
+            },
+        );
+        let result = formatter
             .debug_struct("OperationError")
             .field("code", &self.code)
             .field("message", &self.message)
-            .finish()
+            .finish();
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::data(result.is_ok()));
+        }
+        result
     }
 }
 
@@ -202,37 +278,47 @@ pub enum OperationEvent {
 }
 
 fn trace_operation_events(events: &[OperationEvent]) -> Value {
-    Value::Array(
-        events
-            .iter()
-            .map(|event| match event {
-                OperationEvent::Started { operation } => {
-                    json!({"kind": "started", "operation": operation})
-                }
-                OperationEvent::Progress {
-                    phase,
-                    completed,
-                    total,
-                } => json!({
-                    "kind": "progress",
-                    "phase": match phase {
-                        OperationPhase::Preparing => "preparing",
-                        OperationPhase::Processing => "processing",
-                        OperationPhase::Finalizing => "finalizing",
-                    },
-                    "completed": completed,
-                    "total": total,
-                }),
-                OperationEvent::Succeeded => json!({"kind": "succeeded"}),
-                OperationEvent::Failed(error) => json!({
-                    "kind": "failed",
-                    "code": error.code().as_str(),
-                    "message": error.trace_message_projection().to_json(),
-                }),
-                OperationEvent::Cancelled => json!({"kind": "cancelled"}),
-            })
-            .collect(),
-    )
+    let project = || {
+        Value::Array(
+            events
+                .iter()
+                .map(|event| match event {
+                    OperationEvent::Started { operation } => {
+                        json!({"kind": "started", "operation": operation})
+                    }
+                    OperationEvent::Progress {
+                        phase,
+                        completed,
+                        total,
+                    } => json!({
+                        "kind": "progress",
+                        "phase": match phase {
+                            OperationPhase::Preparing => "preparing",
+                            OperationPhase::Processing => "processing",
+                            OperationPhase::Finalizing => "finalizing",
+                        },
+                        "completed": completed,
+                        "total": total,
+                    }),
+                    OperationEvent::Succeeded => json!({"kind": "succeeded"}),
+                    OperationEvent::Failed(error) => json!({
+                        "kind": "failed",
+                        "code": error.code().as_str(),
+                        "message": error.trace_message_projection().to_json(),
+                    }),
+                    OperationEvent::Cancelled => json!({"kind": "cancelled"}),
+                })
+                .collect(),
+        )
+    };
+    let trace = trace_current(Component::Core, "operation::trace_operation_events", || {
+        vec![TraceField::new("events", TraceValue::Data(project()))]
+    });
+    let result = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(result.clone()));
+    }
+    result
 }
 
 /// The terminal result of an operation.
@@ -437,9 +523,36 @@ pub fn run_operation<T>(
     cancellation: &CancellationToken,
     action: impl FnOnce(&mut OperationContext<'_>) -> Result<T, OperationError>,
 ) -> OperationRun<T> {
-    run_operation_with_trace_result(operation, cancellation, action, |_| {
+    let trace = trace_current(Component::Core, "operation::run_operation", || {
+        vec![
+            TraceField::new("operation", TraceValue::data(operation)),
+            TraceField::new(
+                "cancellation_requested",
+                TraceValue::data(cancellation.is_cancelled()),
+            ),
+            TraceField::new(
+                "action",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ]
+    });
+    let result = run_operation_with_trace_result(operation, cancellation, action, |_| {
         TraceValue::Omitted(TraceOmission::UnsupportedType)
-    })
+    });
+    if let Some(trace) = trace {
+        let events = trace_operation_events(&result.events);
+        let value = match &result.outcome {
+            OperationOutcome::Succeeded(_) => {
+                json!({"outcome":"succeeded", "value":TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(), "events":events})
+            }
+            OperationOutcome::Failed(error) => {
+                json!({"outcome":"failed", "code":error.code().as_str(), "message":error.trace_message_projection().to_json(), "events":events})
+            }
+            OperationOutcome::Cancelled => json!({"outcome":"cancelled", "events":events}),
+        };
+        let _ = trace.finish(TraceValue::Data(value));
+    }
+    result
 }
 
 /// Runs an operation and projects successful results into the full trace.
@@ -455,19 +568,23 @@ pub fn run_operation_with_trace_result<T>(
     action: impl FnOnce(&mut OperationContext<'_>) -> Result<T, OperationError>,
     project_result: impl FnOnce(&T) -> TraceValue,
 ) -> OperationRun<T> {
-    let trace = trace_current(Component::Core, "operation::run_operation", || {
-        vec![
-            TraceField::new("operation", TraceValue::Data(json!(operation))),
-            TraceField::new(
-                "cancellation_requested",
-                TraceValue::Data(json!(cancellation.is_cancelled())),
-            ),
-            TraceField::new(
-                "action",
-                TraceValue::Omitted(TraceOmission::UnsupportedType),
-            ),
-        ]
-    });
+    let trace = trace_current(
+        Component::Core,
+        "operation::run_operation_with_trace_result",
+        || {
+            vec![
+                TraceField::new("operation", TraceValue::Data(json!(operation))),
+                TraceField::new(
+                    "cancellation_requested",
+                    TraceValue::Data(json!(cancellation.is_cancelled())),
+                ),
+                TraceField::new(
+                    "action",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
     let activity = match operation {
         "cli.info" => Activity::CliInfo,
         "build.generate" => Activity::Build,
@@ -628,8 +745,17 @@ mod tests {
             Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
                 .expect("sessione trace sintetica");
         const MESSAGE: &str = "errore sintetico";
+        const SECRET: &str = "synthetic-classified-error-secret";
         let error = session.scoped(|| {
             let error = OperationError::new(ErrorCode::Configuration, MESSAGE);
+            let secret_error = OperationError::new_secret(ErrorCode::Usb, SECRET);
+            assert_ne!(error, secret_error);
+            assert!(format!("{secret_error:?}").contains(SECRET));
+            assert_eq!(
+                secret_error.trace_message_projection().to_json()["kind"],
+                "secret_omitted"
+            );
+            assert_eq!(secret_error.code(), ErrorCode::Usb);
             assert_eq!(error.message(), MESSAGE);
             assert_eq!(error.to_string(), MESSAGE);
             error
@@ -638,6 +764,66 @@ mod tests {
         drop(session);
 
         let records = trace_records(&path);
+        assert!(
+            !records
+                .iter()
+                .any(|record| record.to_string().contains(SECRET))
+        );
+        for function in [
+            "operation::OperationError::debug_fmt",
+            "operation::OperationError::trace_message_projection",
+        ] {
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .expect("ingresso funzione errore");
+            assert!(
+                records
+                    .iter()
+                    .any(|record| record["type"] == "function_exit"
+                        && record["call_id"] == entry["call_id"])
+            );
+        }
+        assert_trace_spans(
+            &records,
+            "operation::OperationError::eq",
+            &[(
+                expected_arguments(vec![
+                    trace_data("left_code", json!("configuration")),
+                    trace_data(
+                        "left_message",
+                        json!({"format":"text_redacted_known_secret_assignments","value":MESSAGE}),
+                    ),
+                    trace_data("right_code", json!("usb")),
+                    json!({"name":"right_message","content":{"kind":"secret_omitted"}}),
+                ]),
+                json!({"kind":"data","value":false}),
+            )],
+        );
+        assert_trace_spans(
+            &records,
+            "operation::OperationError::new_secret",
+            &[(
+                expected_arguments(vec![
+                    trace_data("code", json!("usb")),
+                    json!({"name":"message","content":{"kind":"secret_omitted"}}),
+                ]),
+                json!({"kind":"data","value":{"code":"usb","message":{"kind":"secret_omitted"}}}),
+            )],
+        );
+        let projected_entries: Vec<_> = records
+            .iter()
+            .filter(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "operation::OperationError::new_with_trace_projection"
+            })
+            .collect();
+        assert_eq!(projected_entries.len(), 2);
+        for entry in projected_entries {
+            assert!(records.iter().any(|exit| exit["type"] == "function_exit"
+                && exit["call_id"] == entry["call_id"]
+                && exit["duration_ms"].is_number()));
+        }
         let message = json!({
             "format": "text_redacted_known_secret_assignments",
             "value": MESSAGE,
@@ -911,11 +1097,28 @@ mod tests {
         assert!(matches!(result.outcome, OperationOutcome::Succeeded(_)));
         drop(session);
         let records = trace_records(&path);
+        let events_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "operation::trace_operation_events"
+            })
+            .expect("ingresso proiezione eventi");
+        let events_exit = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit" && record["call_id"] == events_entry["call_id"]
+            })
+            .expect("uscita correlata proiezione eventi");
+        assert_eq!(
+            events_entry["arguments"][0]["content"],
+            events_exit["result"]
+        );
         let operation_result = records
             .iter()
             .find(|record| {
                 record["type"] == "function_exit"
-                    && record["function"] == "operation::run_operation"
+                    && record["function"] == "operation::run_operation_with_trace_result"
             })
             .expect("risultato span operazione");
         assert_eq!(operation_result["result"]["kind"], "data");

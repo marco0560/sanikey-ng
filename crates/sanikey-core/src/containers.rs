@@ -40,6 +40,17 @@ macro_rules! trace_container_call {
     }};
 }
 
+macro_rules! trace_container_projection {
+    ($name:literal, $input:expr, $body:expr) => {
+        trace_container_call!(
+            $name,
+            [TraceField::new("input", $input)],
+            result |value: &TraceValue| value.clone(),
+            $body
+        )
+    };
+}
+
 /// Converte gli esiti dei helper contenitori nella forma registrabile in Trace.
 trait ContainerTraceOutput {
     fn trace_value(&self) -> TraceValue;
@@ -48,148 +59,294 @@ trait ContainerTraceOutput {
 /// Registra il valore o l'errore con redazione del testo sensibile.
 impl<T: std::fmt::Debug> ContainerTraceOutput for Result<T, OperationError> {
     fn trace_value(&self) -> TraceValue {
-        match self {
-            Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
-            Err(error) => TraceValue::Data(json!({
-                "state":"error",
-                "code":error.code().as_str(),
-                "message":error.trace_message_projection().to_json(),
-            })),
-        }
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<Result<T, OperationError>>::trace_value",
+            match self {
+                Ok(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("code", TraceValue::data(error.code().as_str())),
+                    TraceField::new("message", error.trace_message_projection()),
+                ]),
+            },
+            {
+                match self {
+                    Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
+                    Err(error) => TraceValue::Data(json!({
+                        "state":"error",
+                        "code":error.code().as_str(),
+                        "message":error.trace_message_projection().to_json(),
+                    })),
+                }
+            }
+        )
     }
 }
 
 /// Rappresenta l'esito di un'operazione senza valore di ritorno.
 impl ContainerTraceOutput for Result<(), String> {
     fn trace_value(&self) -> TraceValue {
-        match self {
-            Ok(()) => TraceValue::data("succeeded"),
-            Err(error) => TraceValue::Data(
-                json!({"state":"error","message":trace_sensitive_text(error).to_json()}),
-            ),
-        }
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<Result<(), String>>::trace_value",
+            match self {
+                Ok(()) => TraceValue::data("succeeded"),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("message", trace_sensitive_text(error)),
+                ]),
+            },
+            {
+                match self {
+                    Ok(()) => TraceValue::data("succeeded"),
+                    Err(error) => TraceValue::Data(
+                        json!({"state":"error","message":trace_sensitive_text(error).to_json()}),
+                    ),
+                }
+            }
+        )
     }
 }
 
 /// Registra un percorso di risultato senza perderne la codifica nativa.
 impl ContainerTraceOutput for Result<PathBuf, String> {
     fn trace_value(&self) -> TraceValue {
-        match self {
-            Ok(path) => TraceValue::path(path),
-            Err(error) => TraceValue::Data(
-                json!({"state":"error","message":trace_sensitive_text(error).to_json()}),
-            ),
-        }
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<Result<PathBuf, String>>::trace_value",
+            match self {
+                Ok(path) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("succeeded")),
+                    TraceField::new("path", TraceValue::path(path)),
+                ]),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("message", trace_sensitive_text(error)),
+                ]),
+            },
+            {
+                match self {
+                    Ok(path) => TraceValue::path(path),
+                    Err(error) => TraceValue::Data(
+                        json!({"state":"error","message":trace_sensitive_text(error).to_json()}),
+                    ),
+                }
+            }
+        )
     }
 }
 
 /// Registra l'esito senza serializzare l'handle del file.
 impl ContainerTraceOutput for Result<File, String> {
     fn trace_value(&self) -> TraceValue {
-        match self {
-            Ok(_) => TraceValue::record(&[
-                TraceField::new("state", TraceValue::data("succeeded")),
-                TraceField::new(
-                    "file_handle",
-                    TraceValue::Omitted(TraceOmission::UnsupportedType),
-                ),
-            ]),
-            Err(error) => TraceValue::record(&[
-                TraceField::new("state", TraceValue::data("error")),
-                TraceField::new("message", trace_sensitive_text(error)),
-            ]),
-        }
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<Result<File, String>>::trace_value",
+            match self {
+                Ok(_) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("succeeded")),
+                    TraceField::new(
+                        "file_handle",
+                        TraceValue::Omitted(TraceOmission::UnsupportedType)
+                    ),
+                ]),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("message", trace_sensitive_text(error)),
+                ]),
+            },
+            {
+                match self {
+                    Ok(_) => TraceValue::record(&[
+                        TraceField::new("state", TraceValue::data("succeeded")),
+                        TraceField::new(
+                            "file_handle",
+                            TraceValue::Omitted(TraceOmission::UnsupportedType),
+                        ),
+                    ]),
+                    Err(error) => TraceValue::record(&[
+                        TraceField::new("state", TraceValue::data("error")),
+                        TraceField::new("message", trace_sensitive_text(error)),
+                    ]),
+                }
+            }
+        )
     }
 }
 
 /// Registra l'elenco dei percorsi o l'errore di I/O.
 impl ContainerTraceOutput for io::Result<Vec<PathBuf>> {
     fn trace_value(&self) -> TraceValue {
-        match self {
-            Ok(paths) => TraceValue::Data(Value::Array(
-                paths
-                    .iter()
-                    .map(|path| TraceValue::path(path).to_json())
-                    .collect(),
-            )),
-            Err(error) => TraceValue::record(&[
-                TraceField::new("state", TraceValue::data("error")),
-                TraceField::new("message", trace_sensitive_text(&error.to_string())),
-            ]),
-        }
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<io::Result<Vec<PathBuf>>>::trace_value",
+            match self {
+                Ok(paths) => TraceValue::Data(Value::Array(
+                    paths
+                        .iter()
+                        .map(|path| TraceValue::path(path).to_json())
+                        .collect()
+                )),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("message", trace_sensitive_text(&error.to_string())),
+                ]),
+            },
+            {
+                match self {
+                    Ok(paths) => TraceValue::Data(Value::Array(
+                        paths
+                            .iter()
+                            .map(|path| TraceValue::path(path).to_json())
+                            .collect(),
+                    )),
+                    Err(error) => TraceValue::record(&[
+                        TraceField::new("state", TraceValue::data("error")),
+                        TraceField::new("message", trace_sensitive_text(&error.to_string())),
+                    ]),
+                }
+            }
+        )
     }
 }
 
 /// Registra il completamento o l'errore di un'operazione di I/O.
 impl ContainerTraceOutput for io::Result<()> {
     fn trace_value(&self) -> TraceValue {
-        match self {
-            Ok(()) => TraceValue::data("succeeded"),
-            Err(error) => TraceValue::record(&[
-                TraceField::new("state", TraceValue::data("error")),
-                TraceField::new("message", trace_sensitive_text(&error.to_string())),
-            ]),
-        }
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<io::Result<()>>::trace_value",
+            match self {
+                Ok(()) => TraceValue::data("succeeded"),
+                Err(error) => TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("message", trace_sensitive_text(&error.to_string())),
+                ]),
+            },
+            {
+                match self {
+                    Ok(()) => TraceValue::data("succeeded"),
+                    Err(error) => TraceValue::record(&[
+                        TraceField::new("state", TraceValue::data("error")),
+                        TraceField::new("message", trace_sensitive_text(&error.to_string())),
+                    ]),
+                }
+            }
+        )
     }
 }
 
 /// Redige le assegnazioni di segreti nel testo restituito.
 impl ContainerTraceOutput for String {
     fn trace_value(&self) -> TraceValue {
-        trace_sensitive_text(self)
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<String>::trace_value",
+            trace_sensitive_text(self),
+            trace_sensitive_text(self)
+        )
     }
 }
 
 /// Registra la presenza e il percorso nativo facoltativo.
 impl ContainerTraceOutput for Option<PathBuf> {
     fn trace_value(&self) -> TraceValue {
-        self.as_deref()
-            .map_or_else(|| TraceValue::data(false), TraceValue::path)
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<Option<PathBuf>>::trace_value",
+            self.as_deref()
+                .map_or_else(|| TraceValue::data(false), TraceValue::path),
+            self.as_deref()
+                .map_or_else(|| TraceValue::data(false), TraceValue::path)
+        )
     }
 }
 
 /// Registra codice e messaggio redatto dell'errore operativo.
 impl ContainerTraceOutput for OperationError {
     fn trace_value(&self) -> TraceValue {
-        TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("error")),
-            TraceField::new("code", TraceValue::data(self.code().as_str())),
-            TraceField::new("message", self.trace_message_projection()),
-        ])
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<OperationError>::trace_value",
+            TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(self.code().as_str())),
+                TraceField::new("message", self.trace_message_projection()),
+            ]),
+            TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("code", TraceValue::data(self.code().as_str())),
+                TraceField::new("message", self.trace_message_projection()),
+            ])
+        )
     }
 }
 
 /// Redige la rappresentazione diagnostica dell'errore sevenz.
 impl ContainerTraceOutput for sevenz_rust2::Error {
     fn trace_value(&self) -> TraceValue {
-        trace_sensitive_text(&format!("{self:?}"))
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<sevenz_rust2::Error>::trace_value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+            trace_sensitive_text(&format!("{self:?}"))
+        )
     }
 }
 
 /// Registra direttamente il risultato booleano.
 impl ContainerTraceOutput for bool {
     fn trace_value(&self) -> TraceValue {
-        TraceValue::data(*self)
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<bool>::trace_value",
+            TraceValue::data(*self),
+            TraceValue::data(*self)
+        )
     }
 }
 
 /// Redige e registra ciascuna stringa del risultato.
 impl ContainerTraceOutput for Vec<String> {
     fn trace_value(&self) -> TraceValue {
-        TraceValue::Data(Value::Array(
-            self.iter()
-                .map(|value| trace_sensitive_text(value).to_json())
-                .collect(),
-        ))
+        trace_container_projection!(
+            "containers::ContainerTraceOutput<Vec<String>>::trace_value",
+            TraceValue::Data(Value::Array(
+                self.iter()
+                    .map(|value| trace_sensitive_text(value).to_json())
+                    .collect(),
+            )),
+            TraceValue::Data(Value::Array(
+                self.iter()
+                    .map(|value| trace_sensitive_text(value).to_json())
+                    .collect(),
+            ))
+        )
     }
 }
 
 fn run_container_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(LogComponent::Core, "containers::run_container_body", || {
+        vec![TraceField::new(
+            "body_callback",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_document(document: &DocumentRecord) -> TraceValue {
-    TraceValue::Data(json!({
+    trace_container_call!(
+        "containers::trace_document",
+        [
+            TraceField::new("document_id", trace_sensitive_text(&document.document_id)),
+            TraceField::new("patient_id", trace_sensitive_text(&document.patient_id)),
+            TraceField::new("path", TraceValue::path(&document.path)),
+            TraceField::new("title", trace_sensitive_text(&document.title)),
+            TraceField::new("category", trace_sensitive_text(&document.category)),
+            TraceField::new("kind", trace_sensitive_text(&document.kind)),
+            TraceField::new("sha256", trace_sensitive_text(&document.sha256)),
+            TraceField::new("date", document.date.as_deref().map_or(TraceValue::Data(Value::Null), trace_sensitive_text)),
+            TraceField::new("series", document.series.as_deref().map_or(TraceValue::Data(Value::Null), trace_sensitive_text)),
+            TraceField::new("tags", TraceValue::Data(Value::Array(document.tags.iter().map(|tag| trace_sensitive_text(tag).to_json()).collect()))),
+            TraceField::new("origin", trace_sensitive_text(&document.origin)),
+            TraceField::new("container_id", document.container_id.as_deref().map_or(TraceValue::Data(Value::Null), trace_sensitive_text)),
+            TraceField::new("internal_path", document.internal_path.as_deref().map_or(TraceValue::Data(Value::Null), trace_sensitive_text)),
+        ],
+        result |value: &TraceValue| value.clone(),
+        TraceValue::Data(json!({
         "document_id": trace_sensitive_text(&document.document_id).to_json(),
         "patient_id": trace_sensitive_text(&document.patient_id).to_json(),
         "path": TraceValue::path(&document.path).to_json(),
@@ -203,20 +360,48 @@ fn trace_document(document: &DocumentRecord) -> TraceValue {
         "origin": trace_sensitive_text(&document.origin).to_json(),
         "container_id": document.container_id.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
         "internal_path": document.internal_path.as_deref().map(trace_sensitive_text).map(|value| value.to_json()),
-    }))
+        }))
+    )
 }
 
 fn trace_documents(documents: &[DocumentRecord]) -> TraceValue {
+    trace_container_call!(
+    "containers::trace_documents",
+    [TraceField::new("documents", TraceValue::Data(Value::Array(documents.iter().map(|document| trace_document(document).to_json()).collect())))],
+    result |value: &TraceValue| value.clone(),
     TraceValue::Data(Value::Array(
-        documents
-            .iter()
-            .map(|document| trace_document(document).to_json())
-            .collect(),
-    ))
+    documents
+        .iter()
+        .map(|document| trace_document(document).to_json())
+        .collect(),
+    )))
 }
 
 fn trace_staging_result(result: &Result<ContainerStagingResult, OperationError>) -> TraceValue {
-    match result {
+    trace_container_call!(
+        "containers::trace_staging_result",
+        [TraceField::new("result", match result {
+            Ok(value) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("succeeded")),
+                TraceField::new("documents", trace_documents(&value.documents)),
+                TraceField::new("nested_containers", trace_documents(&value.nested_containers)),
+                TraceField::new("members", TraceValue::Data(Value::Array(value.members.iter().map(|member| json!({
+                    "container_id": trace_sensitive_text(&member.container_id).to_json(),
+                    "document_id": trace_sensitive_text(&member.document_id).to_json(),
+                    "internal_path": trace_sensitive_text(&member.internal_path).to_json(),
+                    "path": trace_sensitive_text(&member.path).to_json(),
+                    "kind": trace_sensitive_text(&member.kind).to_json(),
+                    "sha256": trace_sensitive_text(&member.sha256).to_json(),
+                    "size": member.size,
+                    "mtime_ns": member.mtime_ns,
+                })).collect()))),
+                TraceField::new("manifest", TraceValue::path(&value.manifest)),
+                TraceField::new("warning_messages", TraceValue::Data(Value::Array(value.warning_messages.iter().map(|warning| trace_sensitive_text(warning).to_json()).collect()))),
+            ]),
+            Err(error) => error.trace_value(),
+        })],
+        result |value: &TraceValue| value.clone(),
+        match result {
         Ok(result) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("succeeded")),
             TraceField::new("documents", trace_documents(&result.documents)),
@@ -245,14 +430,34 @@ fn trace_staging_result(result: &Result<ContainerStagingResult, OperationError>)
             ),
         ]),
         Err(error) => error.trace_value(),
-    }
+        }
+    )
 }
 
 fn trace_member_result(
     result: &Result<StagedContainerMember, OperationError>,
     source_path: &Path,
 ) -> TraceValue {
-    match result {
+    trace_container_call!(
+        "containers::trace_member_result",
+        [
+            TraceField::new("result", match result {
+                Ok(member) => TraceValue::record(&[
+                    TraceField::new("container_id", trace_sensitive_text(&member.container_id)),
+                    TraceField::new("document_id", trace_sensitive_text(&member.document_id)),
+                    TraceField::new("internal_path", trace_sensitive_text(&member.internal_path)),
+                    TraceField::new("path", trace_sensitive_text(&member.path)),
+                    TraceField::new("kind", trace_sensitive_text(&member.kind)),
+                    TraceField::new("sha256", trace_sensitive_text(&member.sha256)),
+                    TraceField::new("size", TraceValue::data(member.size)),
+                    TraceField::new("mtime_ns", TraceValue::data(member.mtime_ns.to_string())),
+                ]),
+                Err(error) => error.trace_value(),
+            }),
+            TraceField::new("source_path", TraceValue::path(source_path)),
+        ],
+        result |value: &TraceValue| value.clone(),
+        match result {
         Ok(result) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("succeeded")),
             TraceField::new("value_debug", trace_sensitive_text(&format!("{result:#?}"))),
@@ -263,7 +468,8 @@ fn trace_member_result(
             ),
         ]),
         Err(error) => error.trace_value(),
-    }
+        }
+    )
 }
 
 /// Rappresenta un file derivato da un membro estratto.
@@ -993,23 +1199,27 @@ fn run_disk_image_listing(
     arguments: &[&str],
     source: &Path,
 ) -> std::io::Result<std::process::Output> {
-    let trace = trace_current(LogComponent::Core, "containers::disk_image_listing", || {
-        let mut argv = arguments
-            .iter()
-            .map(|argument| json!(argument))
-            .collect::<Vec<_>>();
-        argv.push(TraceValue::path(source).to_json());
-        vec![
-            TraceField::new("strategy", TraceValue::data(strategy)),
-            TraceField::new("fallback", TraceValue::data(strategy == "bsdtar_fallback")),
-            TraceField::new("program", TraceValue::path(program)),
-            TraceField::new("argv", TraceValue::Data(Value::Array(argv))),
-            TraceField::new(
-                "external_internal_execution",
-                TraceValue::Omitted(TraceOmission::ExternalComponent),
-            ),
-        ]
-    });
+    let trace = trace_current(
+        LogComponent::Core,
+        "containers::run_disk_image_listing",
+        || {
+            let mut argv = arguments
+                .iter()
+                .map(|argument| json!(argument))
+                .collect::<Vec<_>>();
+            argv.push(TraceValue::path(source).to_json());
+            vec![
+                TraceField::new("strategy", TraceValue::data(strategy)),
+                TraceField::new("fallback", TraceValue::data(strategy == "bsdtar_fallback")),
+                TraceField::new("program", TraceValue::path(program)),
+                TraceField::new("argv", TraceValue::Data(Value::Array(argv))),
+                TraceField::new(
+                    "external_internal_execution",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent),
+                ),
+            ]
+        },
+    );
     let output = Command::new(program).args(arguments).arg(source).output();
     if let Some(trace) = trace {
         let result = match &output {
@@ -1044,23 +1254,28 @@ fn run_disk_image_listing(
 }
 
 fn trace_process_output(bytes: &[u8]) -> TraceValue {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return trace_sensitive_text(text);
-    }
-    let lossy = String::from_utf8_lossy(bytes);
-    let redacted = redact_secret_assignments(&lossy);
-    if redacted == lossy {
-        TraceValue::Data(json!({ "encoding": "bytes", "value": bytes }))
-    } else {
-        TraceValue::record(&[
-            TraceField::new("redacted_text", trace_sensitive_text(&redacted)),
-            TraceField::new("byte_length", TraceValue::data(bytes.len() as u64)),
-            TraceField::new(
-                "raw_bytes",
-                TraceValue::Omitted(TraceOmission::UnsupportedType),
-            ),
-        ])
-    }
+    trace_container_call!(
+        "containers::trace_process_output",
+        [TraceField::new(
+            "bytes",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )],
+        result |value: &TraceValue| value.clone(),
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            trace_sensitive_text(text)
+        } else {
+            let lossy = String::from_utf8_lossy(bytes);
+            let redacted = redact_secret_assignments(&lossy);
+            TraceValue::record(&[
+                TraceField::new("redacted_text", trace_sensitive_text(&redacted)),
+                TraceField::new("byte_length", TraceValue::data(bytes.len() as u64)),
+                TraceField::new(
+                    "raw_bytes",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ])
+        }
+    )
 }
 
 fn run_archive_process_output(
@@ -1071,7 +1286,7 @@ fn run_archive_process_output(
 ) -> std::io::Result<std::process::Output> {
     let trace = trace_current(
         LogComponent::Core,
-        "containers::archive_process_output",
+        "containers::run_archive_process_output",
         || {
             let mut argv = arguments
                 .iter()
@@ -1139,7 +1354,7 @@ fn run_archive_process_status(
 ) -> std::io::Result<ExitStatus> {
     let trace = trace_current(
         LogComponent::Core,
-        "containers::archive_process_status",
+        "containers::run_archive_process_status",
         || {
             let mut argv = arguments
                 .iter()
@@ -1435,58 +1650,91 @@ struct ProcessExtractionOutcome {
 /// Mantiene separati l'esito applicativo e i dettagli di processo destinati alla traccia.
 impl ProcessExtractionOutcome {
     fn before_start(message: String) -> Self {
-        Self {
+        trace_container_call!("containers::ProcessExtractionOutcome::before_start",
+            [TraceField::new("message", trace_sensitive_text(&message))],
+            result |outcome: &Self| outcome.trace_value(), Self {
             result: Err(message),
             state: "not_started",
             status: None,
-        }
+        })
     }
 
     fn status_unknown(message: String) -> Self {
-        Self {
+        trace_container_call!("containers::ProcessExtractionOutcome::status_unknown",
+            [TraceField::new("message", trace_sensitive_text(&message))],
+            result |outcome: &Self| outcome.trace_value(), Self {
             result: Err(message),
             state: "status_unknown",
             status: None,
-        }
+        })
     }
 
     fn exited(status: ExitStatus, result: Result<(), String>) -> Self {
-        Self {
+        trace_container_call!("containers::ProcessExtractionOutcome::exited",
+            [TraceField::new("status", trace_sensitive_text(&format!("{status:?}"))), TraceField::new("result", result.trace_value())],
+            result |outcome: &Self| outcome.trace_value(), Self {
             result,
             state: "exited",
             status: Some(status),
-        }
+        })
     }
 
     fn timed_out(status: Option<ExitStatus>) -> Self {
-        Self {
+        trace_container_call!("containers::ProcessExtractionOutcome::timed_out",
+            [TraceField::new("status", trace_sensitive_text(&format!("{status:?}")))],
+            result |outcome: &Self| outcome.trace_value(), Self {
             result: Err("timeout durante l'estrazione del membro".to_owned()),
             state: "timed_out",
             status,
-        }
+        })
     }
 
     fn trace_value(&self) -> TraceValue {
-        let status = self.status.as_ref();
-        TraceValue::Data(json!({
-            "process_state": self.state,
-            "exit_code": status.and_then(ExitStatus::code),
-            "signal": status.and_then(process_exit_signal),
-            "stdout": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-            "stderr": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-            "member_file_contents": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-            "result": match &self.result {
-                Ok(()) => json!({"state": "succeeded"}),
-                Err(error) => json!({
-                    "state": "error",
-                    "message": trace_sensitive_text(error).to_json(),
-                }),
-            },
-        }))
+        trace_container_call!(
+            "containers::ProcessExtractionOutcome::trace_value",
+            [
+                TraceField::new("process_state", TraceValue::data(self.state)),
+                TraceField::new(
+                    "exit_code",
+                    TraceValue::data(self.status.as_ref().and_then(ExitStatus::code)),
+                ),
+                TraceField::new(
+                    "signal",
+                    TraceValue::data(self.status.as_ref().and_then(process_exit_signal)),
+                ),
+                TraceField::new(
+                    "result_input",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ],
+            result |value: &TraceValue| value.clone(),
+            {
+                let status = self.status.as_ref();
+                TraceValue::Data(json!({
+                    "process_state": self.state,
+                    "exit_code": status.and_then(ExitStatus::code),
+                    "signal": status.and_then(process_exit_signal),
+                    "stdout": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    "stderr": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    "member_file_contents": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                    "result": match &self.result {
+                        Ok(()) => json!({"state": "succeeded"}),
+                        Err(error) => json!({
+                            "state": "error",
+                            "message": trace_sensitive_text(error).to_json(),
+                        }),
+                    },
+                }))
+            }
+        )
     }
 
     fn into_result(self) -> Result<(), String> {
-        self.result
+        trace_container_call!(
+            "containers::ProcessExtractionOutcome::into_result",
+            [TraceField::new("outcome", self.trace_value())],
+            self.result
+        )
     }
 }
 
@@ -1494,12 +1742,16 @@ impl ProcessExtractionOutcome {
 fn process_exit_signal(status: &ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;
 
-    status.signal()
+    trace_container_call!("containers::process_exit_signal",
+        [TraceField::new("status", trace_sensitive_text(&format!("{status:?}")))],
+        result |signal: &Option<i32>| TraceValue::data(*signal), status.signal())
 }
 
 #[cfg(not(unix))]
-fn process_exit_signal(_status: &ExitStatus) -> Option<i32> {
-    None
+fn process_exit_signal(status: &ExitStatus) -> Option<i32> {
+    trace_container_call!("containers::process_exit_signal",
+        [TraceField::new("status", trace_sensitive_text(&format!("{status:?}")))],
+        result |signal: &Option<i32>| TraceValue::data(*signal), None::<i32>)
 }
 
 fn safe_member_path(target: &Path, name: &str) -> Result<PathBuf, String> {

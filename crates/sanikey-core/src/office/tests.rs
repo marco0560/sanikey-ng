@@ -184,6 +184,12 @@ fn process_trace_captures_native_command_and_exit_but_events_stay_terse() {
             Session::create_in_directory_with_level(&logs, Component::Core, level)
                 .expect("sessione sintetica");
         session.scoped(|| {
+            let error = crate::operation::OperationError::new_secret(
+                crate::operation::ErrorCode::Configuration,
+                "synthetic-office-secret",
+            );
+            let _ = super::trace_office_error(&error);
+            let _ = super::trace_path_list([PathBuf::from("synthetic-private-path")]);
             for (command, expected_code, expected_signal) in [
                 ("exit 0", Some(0), None),
                 (
@@ -214,10 +220,32 @@ fn process_trace_captures_native_command_and_exit_but_events_stay_terse() {
             assert!(log.contains("external_component"));
             assert!(!log.contains("api_key=synthetic-output"));
             assert!(!log.contains("passwordprivate-output"));
+            assert!(!log.contains("synthetic-office-secret"));
             let records: Vec<Value> = log
                 .lines()
                 .map(|line| serde_json::from_str(line).expect("record JSON sintetico"))
                 .collect();
+            for function in [
+                "office::run_office_body",
+                "office::trace_office_error",
+                "office::trace_path_list",
+                "office::trace_process_result",
+                "office::trace_run_process_result",
+            ] {
+                let entry = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_enter" && record["function"] == function
+                    })
+                    .expect("ingresso helper Office");
+                assert!(
+                    records
+                        .iter()
+                        .any(|record| record["type"] == "function_exit"
+                            && record["call_id"] == entry["call_id"]),
+                    "uscita correlata {function}"
+                );
+            }
             let entries: Vec<_> = records
                 .iter()
                 .filter(|record| {
@@ -226,6 +254,27 @@ fn process_trace_captures_native_command_and_exit_but_events_stay_terse() {
                 })
                 .collect();
             assert_eq!(entries.len(), 3);
+            let signals: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter"
+                        && record["function"] == "office::process_exit_signal"
+                })
+                .collect();
+            assert!(!signals.is_empty());
+            let mut observed = Vec::new();
+            for entry in &signals {
+                let exit = records
+                    .iter()
+                    .find(|record| {
+                        record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                    })
+                    .expect("uscita signal correlata");
+                observed.push(exit["result"]["value"].clone());
+                assert!(exit["duration_ms"].is_number());
+            }
+            assert!(observed.iter().any(Value::is_null));
+            assert!(observed.iter().any(|value| *value == 15));
             for (entry, (expected_code, expected_signal)) in entries.into_iter().zip([
                 (serde_json::json!(0), Value::Null),
                 (serde_json::json!(7), Value::Null),

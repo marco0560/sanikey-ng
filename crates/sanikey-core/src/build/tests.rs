@@ -13,7 +13,8 @@ use serde_json::Value;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -50,6 +51,101 @@ fn build_projections_redact_recognizable_secrets_in_person_identifiers() {
     assert!(!encoded_document.contains("SYNTHETIC-DOCUMENT-ID-SECRET"));
     assert!(encoded_config.contains("secret_omitted"));
     assert!(encoded_result.contains("secret_omitted"));
+}
+
+#[test]
+fn build_projection_helpers_trace_classified_values_and_preserve_lazy_debug() {
+    let temp = TestDirectory::new();
+    let marker = "synthetic-build-projection-api-key-3841";
+    let patient = person(&temp.0, &format!("api_key={marker}"));
+    let config = accounts_config(&temp.0, vec![patient]);
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("projection-trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace per helper build");
+    let debug_calls = Arc::new(AtomicUsize::new(0));
+    let projected = session.scoped(|| {
+        let config_projection = super::trace_accounts_paths(&config);
+        let debug_projection = super::trace_debug(&CountingDebug(debug_calls.clone()));
+        (config_projection, debug_projection)
+    });
+    assert_eq!(debug_calls.load(Ordering::Relaxed), 1);
+    assert!(projected.0.to_json().to_string().contains("secret_omitted"));
+    assert!(projected.1.to_json().to_string().contains("secret_omitted"));
+    assert!(
+        !projected
+            .1
+            .to_json()
+            .to_string()
+            .contains("synthetic-build-projection-debug-secret")
+    );
+    drop(session);
+
+    let log = fs::read_to_string(log_path).expect("log helper build");
+    assert!(!log.contains(marker));
+    assert!(log.contains("secret_omitted"));
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record helper build"))
+        .collect::<Vec<_>>();
+    for function in [
+        "build::trace_accounts_paths",
+        "build::trace_person_paths",
+        "build::trace_debug",
+    ] {
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .unwrap_or_else(|| panic!("ingresso helper mancante: {function}"));
+        assert!(records.iter().any(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == function
+                && record["call_id"] == entry["call_id"]
+        }));
+    }
+    let accounts_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "build::trace_accounts_paths"
+        })
+        .expect("ingresso accounts paths");
+    let person_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "build::trace_person_paths"
+        })
+        .expect("ingresso person paths");
+    assert_eq!(person_entry["parent_call_id"], accounts_entry["call_id"]);
+
+    let (disabled_session, disabled_log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("projection-diagnostic"),
+        Component::Core,
+        Level::Diagnostic,
+    )
+    .expect("sessione Diagnostic per helper build");
+    let disabled_projection =
+        disabled_session.scoped(|| super::trace_person_paths(&config.people[0]));
+    assert!(
+        disabled_projection
+            .to_json()
+            .to_string()
+            .contains("source_documents")
+    );
+    drop(disabled_session);
+    let disabled_log = fs::read_to_string(disabled_log_path).expect("log Diagnostic helper build");
+    assert!(!disabled_log.contains("build::trace_person_paths"));
+}
+
+struct CountingDebug(Arc<AtomicUsize>);
+
+impl std::fmt::Debug for CountingDebug {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        formatter.write_str("api_key=synthetic-build-projection-debug-secret")
+    }
 }
 
 struct TestDirectory(PathBuf);
@@ -1381,6 +1477,13 @@ fn build_wrappers_keep_classified_observation_errors_out_of_debug_output() {
             classified_result
         });
         assert!(result.is_err());
+        let tagged = Err::<(), _>(OperationError::new_secret(
+            crate::operation::ErrorCode::Configuration,
+            classified_marker,
+        ));
+        let projection = super::trace_build_result(&tagged).to_string();
+        assert!(projection.contains("secret_omitted"));
+        assert!(!projection.contains(classified_marker));
     });
     drop(synthetic_session);
     let synthetic_log =

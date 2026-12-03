@@ -247,6 +247,25 @@ fn expected_result(path: &Path) -> Value {
     })
 }
 
+/// Finds the nearest parent outside the database tracing runners.
+fn application_parent(records: &[Value], entry: &Value) -> Option<u64> {
+    let mut parent = entry["parent_call_id"].as_u64();
+    while let Some(id) = parent {
+        let Some(span) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+        }) else {
+            break;
+        };
+        if span["function"] != "database::run_database_body"
+            && span["function"] != "database::run_traced_sqlite_call"
+        {
+            break;
+        }
+        parent = span["parent_call_id"].as_u64();
+    }
+    parent
+}
+
 fn assert_span(
     records: &[Value],
     function: &str,
@@ -259,7 +278,7 @@ fn assert_span(
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == function
-                && record["parent_call_id"].as_u64() == expected_parent
+                && application_parent(records, record) == expected_parent
         })
         .collect();
     assert_eq!(entries.len(), 1, "un ingresso {function}");

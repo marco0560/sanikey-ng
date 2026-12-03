@@ -11,6 +11,131 @@ fn export_error_projection_keeps_explicit_secret_classification() {
     assert!(encoded.contains("secret_omitted"));
 }
 
+#[test]
+fn export_projection_helpers_trace_safely_and_runner_executes_once() {
+    let directory = TestDirectory::new();
+    let secret = "SYNTHETIC-CLASSIFIED-EXPORT-PROJECTION-SECRET";
+    let patient = person(directory.path(), "patient-projection");
+    let document = document(&patient, "synthetic.txt");
+    let classified_error = OperationError::new_secret(ErrorCode::Configuration, secret);
+    let binary = b"\xffapi_key=synthetic-export-projection-secret";
+    let executions = AtomicUsize::new(0);
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione trace sintetica");
+    let (
+        error_projection,
+        json_error_projection,
+        binary_projection,
+        person_projection,
+        document_projection,
+        documents_projection,
+        studies_projection,
+        runner_result,
+    ) = session.scoped(|| {
+        let error_projection = super::trace_result::<()>(&Err(classified_error));
+        let json_error_projection = super::trace_json_result(&Err(OperationError::new_secret(
+            ErrorCode::Configuration,
+            secret,
+        )));
+        let binary_projection = super::trace_export_bytes(binary);
+        let person_projection = super::trace_person(&patient);
+        let document_projection = super::trace_document(&document);
+        let documents_projection = super::trace_documents(std::slice::from_ref(&document));
+        let studies_projection = super::trace_studies(&[]);
+        let runner_result = super::run_exports_body(|| {
+            executions.fetch_add(1, Ordering::Relaxed);
+            29_u8
+        });
+        (
+            error_projection,
+            json_error_projection,
+            binary_projection,
+            person_projection,
+            document_projection,
+            documents_projection,
+            studies_projection,
+            runner_result,
+        )
+    });
+    assert_eq!(executions.load(Ordering::Relaxed), 1);
+    assert_eq!(runner_result, 29);
+    assert_eq!(
+        error_projection.to_json()["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+    assert_eq!(
+        json_error_projection.to_json()["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+    assert_eq!(
+        binary_projection.to_json(),
+        json!({"kind":"secret_omitted"})
+    );
+    assert!(person_projection.to_json().is_object());
+    assert!(document_projection.to_json().is_object());
+    assert!(documents_projection.to_json()["value"].is_array());
+    assert!(studies_projection.to_json()["value"].is_array());
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log proiezioni sintetiche")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    for function in ["exports::trace_result", "exports::trace_json_result"] {
+        let entries = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .count();
+        let exits = records
+            .iter()
+            .filter(|record| record["type"] == "function_exit" && record["function"] == function)
+            .count();
+        assert_eq!(entries, 1, "una sola entry per {function}");
+        assert_eq!(exits, 1, "una sola exit per {function}");
+    }
+    for (function, count) in [
+        ("exports::trace_person", 1),
+        ("exports::trace_document", 2),
+        ("exports::trace_documents", 1),
+        ("exports::trace_studies", 1),
+        ("exports::trace_debug", 3),
+    ] {
+        assert_eq!(
+            records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                })
+                .count(),
+            count,
+            "conteggio entry per {function}"
+        );
+    }
+    assert_export_span(
+        &records,
+        "exports::run_exports_body",
+        json!([{"name":"body", "content":{"kind":"omitted", "reason":"unsupported_type"}}]),
+        expected_data(json!({
+            "output": {"kind":"omitted", "reason":"unsupported_type"}
+        })),
+        None,
+    );
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit"
+            && record["function"] == "exports::trace_export_bytes"
+            && record["result"]["value"]["output"]["kind"] == "secret_omitted"
+    }));
+    let log = serde_json::to_string(&records).expect("log serializzabile");
+    assert!(log.contains("secret_omitted"));
+    assert!(!log.contains(secret));
+    assert!(!log.contains("synthetic-export-projection-secret"));
+}
+
 use super::{generate_exports, render_markdown, write_bytes, write_json, write_script};
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, SearchDictionary, UiConfig};
 use crate::dicom::DicomStudy;
@@ -124,7 +249,11 @@ fn assert_export_span(
 ) -> u64 {
     let entries: Vec<_> = records
         .iter()
-        .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+        .filter(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == function
+                && record["parent_call_id"].as_u64() == parent_call_id
+        })
         .collect();
     assert_eq!(entries.len(), 1, "una sola entrata per {function}");
     assert_eq!(
@@ -1111,6 +1240,15 @@ fn synthetic_export_spans_match_complete_arguments_results_and_binary_contents()
         expected_text("()"),
         None,
     );
+    let runner_id = assert_export_span(
+        &records,
+        "exports::run_exports_body",
+        json!([{"name":"body", "content":{"kind":"omitted", "reason":"unsupported_type"}}]),
+        expected_data(json!({
+            "output": {"kind":"omitted", "reason":"unsupported_type"}
+        })),
+        Some(write_id),
+    );
     let impl_id = assert_export_span(
         &records,
         "exports::write_bytes_impl",
@@ -1120,10 +1258,10 @@ fn synthetic_export_spans_match_complete_arguments_results_and_binary_contents()
             {"name": "contents", "content": expected_data(json!({"encoding":"bytes", "value":[0, 255, 128]}))},
         ]),
         expected_text("()"),
-        Some(write_id),
+        Some(runner_id),
     );
     let call_ids = [
-        join_id, visible_id, number_id, aifa_id, unsafe_id, escape_id, write_id, impl_id,
+        join_id, visible_id, number_id, aifa_id, unsafe_id, escape_id, write_id, runner_id, impl_id,
     ];
     let mut unique_call_ids = call_ids.to_vec();
     unique_call_ids.sort_unstable();

@@ -1,7 +1,9 @@
 //! Validazione dei tipi primitivi nei metadati TOML.
 
 use super::{trace_metadata_call, trace_metadata_result};
-use crate::logging::{TraceField, TraceValue, trace_toml_table, trace_toml_value};
+use crate::logging::{
+    TraceField, TraceValue, trace_sensitive_text, trace_toml_table, trace_toml_value,
+};
 use crate::operation::{ErrorCode, OperationError};
 use std::path::Path;
 use toml::{Table, Value};
@@ -187,11 +189,27 @@ pub(super) fn string_tuple(
 }
 
 fn trace_named_toml_value(field: &str, value: Option<&Value>) -> TraceValue {
-    let mut table = Table::new();
-    if let Some(value) = value {
-        table.insert(field.to_owned(), value.clone());
-    }
-    trace_toml_table(&table)
+    trace_metadata_call(
+        "metadata::trace_named_toml_value",
+        || {
+            let mut table = Table::new();
+            if let Some(value) = value {
+                table.insert(field.to_owned(), value.clone());
+            }
+            vec![
+                TraceField::new("field", trace_sensitive_text(field)),
+                TraceField::new("value", trace_toml_table(&table)),
+            ]
+        },
+        || {
+            let mut table = Table::new();
+            if let Some(value) = value {
+                table.insert(field.to_owned(), value.clone());
+            }
+            trace_toml_table(&table)
+        },
+        TraceValue::clone,
+    )
 }
 
 pub(super) fn value_error(message: impl Into<String>) -> OperationError {

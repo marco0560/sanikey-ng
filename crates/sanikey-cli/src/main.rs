@@ -105,7 +105,21 @@ impl std::fmt::Debug for CommandResult {
 /// Compares the operator-facing output and status independently of Trace metadata.
 impl PartialEq for CommandResult {
     fn eq(&self, other: &Self) -> bool {
-        self.stdout == other.stdout && self.stderr == other.stderr && self.status == other.status
+        trace_cli_call(
+            "cli::CommandResult::eq",
+            || {
+                vec![
+                    TraceField::new("left", command_result_trace(self, &[])),
+                    TraceField::new("right", command_result_trace(other, &[])),
+                ]
+            },
+            || {
+                self.stdout == other.stdout
+                    && self.stderr == other.stderr
+                    && self.status == other.status
+            },
+            |equal| TraceValue::data(*equal),
+        )
     }
 }
 
@@ -199,50 +213,103 @@ trait CommandOperationError {
     fn message(&self) -> &str;
 
     fn trace_projection(&self) -> Option<TraceValue> {
-        None
+        trace_cli_call(
+            "cli::CommandOperationError::trace_projection",
+            || {
+                vec![TraceField::new(
+                    "self",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                )]
+            },
+            || None,
+            |_| TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )
     }
 }
 
 /// Preserves the classified projection of an owned operation error.
 impl CommandOperationError for OperationError {
     fn message(&self) -> &str {
-        OperationError::message(self)
+        trace_cli_call(
+            "cli::OperationError::message",
+            || vec![TraceField::new("message", self.trace_message_projection())],
+            || OperationError::message(self),
+            |_| self.trace_message_projection(),
+        )
     }
 
     fn trace_projection(&self) -> Option<TraceValue> {
-        Some(self.trace_message_projection())
+        trace_cli_call(
+            "cli::OperationError::trace_projection",
+            || vec![TraceField::new("message", self.trace_message_projection())],
+            || Some(self.trace_message_projection()),
+            |value| {
+                value
+                    .clone()
+                    .unwrap_or(TraceValue::Omitted(TraceOmission::UnsupportedType))
+            },
+        )
     }
 }
 
 /// Preserves the classified projection of a borrowed operation error.
 impl CommandOperationError for &OperationError {
     fn message(&self) -> &str {
-        OperationError::message(self)
+        trace_cli_call(
+            "cli::BorrowedOperationError::message",
+            || vec![TraceField::new("message", self.trace_message_projection())],
+            || OperationError::message(self),
+            |_| self.trace_message_projection(),
+        )
     }
 
     fn trace_projection(&self) -> Option<TraceValue> {
-        Some(self.trace_message_projection())
+        trace_cli_call(
+            "cli::BorrowedOperationError::trace_projection",
+            || vec![TraceField::new("message", self.trace_message_projection())],
+            || Some(self.trace_message_projection()),
+            |value| {
+                value
+                    .clone()
+                    .unwrap_or(TraceValue::Omitted(TraceOmission::UnsupportedType))
+            },
+        )
     }
 }
 
 /// Uses ordinary text when no classified projection is available.
 impl CommandOperationError for String {
     fn message(&self) -> &str {
-        self
+        trace_cli_call(
+            "cli::String::message",
+            || vec![TraceField::new("message", trace_text(self))],
+            || self.as_str(),
+            |value| trace_text(value),
+        )
     }
 }
 
 /// Uses borrowed text when no classified projection is available.
 impl CommandOperationError for &str {
     fn message(&self) -> &str {
-        self
+        trace_cli_call(
+            "cli::BorrowedStr::message",
+            || vec![TraceField::new("message", trace_text(self))],
+            || *self,
+            |value| trace_text(value),
+        )
     }
 }
 
 /// Uses a borrowed string when no classified projection is available.
 impl CommandOperationError for &String {
     fn message(&self) -> &str {
-        self
+        trace_cli_call(
+            "cli::BorrowedString::message",
+            || vec![TraceField::new("message", trace_text(self))],
+            || self.as_str(),
+            |value| trace_text(value),
+        )
     }
 }
 
@@ -533,10 +600,38 @@ fn trace_cli_call<T>(
     action: impl FnOnce() -> T,
     result: impl FnOnce(&T) -> TraceValue,
 ) -> T {
+    let wrapper_trace = trace_current(Component::Cli, "cli::trace_cli_call", || {
+        vec![
+            TraceField::new("function", TraceValue::data(function)),
+            TraceField::new(
+                "arguments",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+            TraceField::new(
+                "action",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+            TraceField::new(
+                "result_projector",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ]
+    });
     let trace = trace_current(Component::Cli, function, arguments);
     let value = action();
-    if let Some(trace) = trace {
-        let _ = trace.finish(result(&value));
+    match (trace, wrapper_trace) {
+        (Some(trace), Some(wrapper_trace)) => {
+            let projected = result(&value);
+            let _ = trace.finish(projected.clone());
+            let _ = wrapper_trace.finish(projected);
+        }
+        (Some(trace), None) => {
+            let _ = trace.finish(result(&value));
+        }
+        (None, Some(wrapper_trace)) => {
+            let _ = wrapper_trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+        }
+        (None, None) => {}
     }
     value
 }
@@ -1432,6 +1527,23 @@ mod tests {
         validate_usb_image,
     };
     use serde_json::{Value, json};
+
+    /// Finds the nearest parent outside the CLI tracing helper.
+    fn application_parent(records: &[Value], entry: &Value) -> Option<u64> {
+        let mut parent = entry["parent_call_id"].as_u64();
+        while let Some(id) = parent {
+            let Some(span) = records.iter().find(|record| {
+                record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+            }) else {
+                break;
+            };
+            if span["function"] != "cli::trace_cli_call" {
+                break;
+            }
+            parent = span["parent_call_id"].as_u64();
+        }
+        parent
+    }
     use std::fs;
     use std::io::Write;
     use std::path::{Path, PathBuf};
@@ -1591,7 +1703,7 @@ mod tests {
         let log = read_log(&temp.0);
         assert!(log.contains("\"function\":\"cli::execute_command\""));
         assert!(log.contains("\"function\":\"project_info\""));
-        assert!(log.contains("\"function\":\"operation::run_operation\""));
+        assert!(log.contains("\"function\":\"operation::run_operation_with_trace_result\""));
         assert!(log.contains("\"parent_call_id\":2"));
         assert!(log.contains("\"parent_operation_id\":1"));
     }
@@ -1894,11 +2006,11 @@ mod tests {
             let entry = entries[0];
             match parent {
                 Some(parent_id) => assert_eq!(
-                    entry["parent_call_id"].as_u64(),
+                    application_parent(&records, entry),
                     Some(parent_id),
                     "parent di {function}"
                 ),
-                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+                None => assert_eq!(application_parent(&records, entry), None),
             }
             let call_id = entry["call_id"].as_u64().expect("call_id numerico");
             let exits: Vec<_> = records
@@ -2031,6 +2143,44 @@ mod tests {
             .unwrap();
         assert!(exit["duration_ms"].is_number());
         assert!(exit["result"].to_string().contains("scan-documents"));
+        let helper = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "cli::trace_cli_call"
+                    && record["call_id"] == entry["parent_call_id"]
+            })
+            .expect("span helper correlata");
+        assert!(
+            records
+                .iter()
+                .any(|record| record["type"] == "function_exit"
+                    && record["call_id"] == helper["call_id"])
+        );
+        let wrapper = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "cli::commands::trace_command_call_extra"
+                    && record["call_id"].as_u64() == application_parent(&records, entry)
+            })
+            .expect("wrapper interno correlato");
+        let outer = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "cli::commands::trace_command_call"
+                    && record["call_id"].as_u64() == application_parent(&records, wrapper)
+            })
+            .expect("wrapper esterno correlato");
+        for parent in [wrapper, outer] {
+            assert!(
+                records
+                    .iter()
+                    .any(|record| record["type"] == "function_exit"
+                        && record["call_id"] == parent["call_id"])
+            );
+        }
     }
 
     #[test]
@@ -2470,6 +2620,31 @@ mod tests {
             usage_result.stderr,
             "sanikey: errore: comando non supportato: COMANDO-SINTETICO-UNKNOWN\n"
         );
+        assert!(session.scoped(|| help_result != usage_result));
+        const SECRET: &str = "synthetic-comparison-secret";
+        let secret_result = session.scoped(|| {
+            CommandResult::operation_error(super::OperationError::new_secret(
+                sanikey_core::operation::ErrorCode::Configuration,
+                SECRET,
+            ))
+        });
+        assert!(session.scoped(|| secret_result != help_result));
+        session.scoped(|| {
+            let error = super::OperationError::new_secret(
+                sanikey_core::operation::ErrorCode::Configuration,
+                SECRET,
+            );
+            let text = String::from("errore sintetico");
+            assert_eq!(super::CommandOperationError::message(&error), SECRET);
+            assert_eq!(super::CommandOperationError::message(&&error), SECRET);
+            assert!(super::CommandOperationError::trace_projection(&&error).is_some());
+            assert_eq!(super::CommandOperationError::message(&text), text);
+            assert_eq!(super::CommandOperationError::message(&&text), text);
+            assert_eq!(
+                super::CommandOperationError::message(&"errore sintetico"),
+                text
+            );
+        });
 
         let operation_result =
             session.scoped(|| CommandResult::operation_error("errore sintetico operativo"));
@@ -2489,6 +2664,39 @@ mod tests {
             .lines()
             .map(|record| serde_json::from_str(record).expect("record JSON valido"))
             .collect();
+        assert!(!log.contains(SECRET));
+        for function in [
+            "cli::OperationError::message",
+            "cli::BorrowedOperationError::message",
+            "cli::String::message",
+            "cli::BorrowedString::message",
+            "cli::BorrowedStr::message",
+            "cli::CommandOperationError::trace_projection",
+            "cli::OperationError::trace_projection",
+            "cli::BorrowedOperationError::trace_projection",
+        ] {
+            let entry = records
+                .iter()
+                .find(|record| record["type"] == "function_enter" && record["function"] == function)
+                .expect("ingresso messaggio CLI");
+            assert!(
+                records.iter().any(|record| {
+                    record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+                }),
+                "uscita correlata {function}"
+            );
+        }
+        let equality_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter" && record["function"] == "cli::CommandResult::eq"
+            })
+            .expect("ingresso confronto risultati");
+        assert!(records.iter().any(|record| {
+            record["type"] == "function_exit"
+                && record["call_id"] == equality_entry["call_id"]
+                && record["result"] == json!({"kind":"data","value":false})
+        }));
 
         let assert_span = |function: &str,
                            expected_arguments: Value,
@@ -2506,11 +2714,11 @@ mod tests {
             let entry = entries[0];
             match parent {
                 Some(parent_id) => assert_eq!(
-                    entry["parent_call_id"].as_u64(),
+                    application_parent(&records, entry),
                     Some(parent_id),
                     "parent di {function}"
                 ),
-                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+                None => assert_eq!(application_parent(&records, entry), None),
             }
             let call_id = entry["call_id"].as_u64().expect("call_id numerico");
             let exits: Vec<_> = records
@@ -2704,7 +2912,7 @@ mod tests {
                 .collect();
             assert_eq!(entries.len(), 1, "entry univoca {function}");
             let entry = entries[0];
-            assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+            assert_eq!(application_parent(&records, entry), None);
             let call_id = entry["call_id"].as_u64().expect("call_id numerico");
             let exits: Vec<_> = records
                 .iter()
@@ -2832,7 +3040,7 @@ mod tests {
                 .filter(|record| {
                     record["type"] == "function_enter"
                         && record["function"] == "cli::parse_mode"
-                        && record["parent_call_id"].as_u64() == Some(parent_id)
+                        && application_parent(&records, record) == Some(parent_id)
                         && record["arguments"]
                             == json!([{
                                 "name":"mode",
@@ -2945,7 +3153,7 @@ mod tests {
                     .map(|record| &record["arguments"])
                     .collect::<Vec<_>>()
             );
-            assert_eq!(entries[0].get("parent_call_id"), Some(&Value::Null));
+            assert_eq!(application_parent(&records, entries[0]), None);
             entries[0]["call_id"]
                 .as_u64()
                 .expect("call_id parser numerico")
@@ -2958,7 +3166,7 @@ mod tests {
                         record["type"] == "function_enter"
                             && record["function"] == function
                             && record["arguments"] == expected_arguments
-                            && record["parent_call_id"].as_u64() == Some(parent_id)
+                            && application_parent(&records, record) == Some(parent_id)
                     })
                     .collect();
                 assert_eq!(
@@ -3270,9 +3478,9 @@ mod tests {
             let entry = entries[0];
             match parent {
                 Some(parent_id) => {
-                    assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id))
+                    assert_eq!(application_parent(&records, entry), Some(parent_id))
                 }
-                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+                None => assert_eq!(application_parent(&records, entry), None),
             }
             let call_id = entry["call_id"].as_u64().expect("call_id numerico");
             let exits: Vec<_> = records
@@ -4933,9 +5141,9 @@ mod tests {
             let entry = entries[0];
             match parent {
                 Some(parent_id) => {
-                    assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id))
+                    assert_eq!(application_parent(&records, entry), Some(parent_id))
                 }
-                None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
+                None => assert_eq!(application_parent(&records, entry), None),
             }
             let call_id = entry["call_id"].as_u64().expect("call_id numerico");
             let exits: Vec<_> = records
@@ -4972,7 +5180,7 @@ mod tests {
             .iter()
             .zip([1, 1, 0])
             .map(|(entry, status)| {
-                assert_eq!(entry.get("parent_call_id"), Some(&Value::Null));
+                assert_eq!(application_parent(&records, entry), None);
                 let call_id = entry["call_id"].as_u64().expect("call_id numerico");
                 let exits: Vec<_> = records
                     .iter()

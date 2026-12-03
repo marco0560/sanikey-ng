@@ -31,6 +31,23 @@ impl Drop for Temp {
     }
 }
 
+/// Finds the nearest parent outside the text tracing helper.
+fn application_parent(records: &[Value], entry: &Value) -> Value {
+    let mut parent = entry["parent_call_id"].clone();
+    while let Some(id) = parent.as_u64() {
+        let Some(span) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+        }) else {
+            break;
+        };
+        if span["function"] != "text_extraction::finish_text_trace" {
+            break;
+        }
+        parent = span["parent_call_id"].clone();
+    }
+    parent
+}
+
 fn trace_field<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     match value {
         Value::Array(values) => values.iter().find_map(|value| trace_field(value, name)),
@@ -230,8 +247,14 @@ fn zip_extraction_trace_captures_success_error_and_declares_omissions() {
     let extract_entry = entry("text_extraction::extract", "archivio-sintetico.zip");
     let archive_entry = entry("text_extraction::extract_archive", "archivio-sintetico.zip");
     let zip_entry = entry("text_extraction::zip_names", "archivio-sintetico.zip");
-    assert_eq!(archive_entry["parent_call_id"], extract_entry["call_id"]);
-    assert_eq!(zip_entry["parent_call_id"], archive_entry["call_id"]);
+    assert_eq!(
+        application_parent(&records, archive_entry),
+        extract_entry["call_id"]
+    );
+    assert_eq!(
+        application_parent(&records, zip_entry),
+        archive_entry["call_id"]
+    );
     assert!(records.iter().any(|record| {
         record["type"] == "function_exit"
             && record["function"] == "text_extraction::extract_archive"
@@ -323,6 +346,243 @@ fn extraction_trace_reports_nested_route_coverage() {
             .to_string()
             .contains("route .xlsx has nested spans")
     );
+}
+
+#[test]
+fn trace_helpers_capture_classified_values_and_finish_before_their_parent() {
+    let temp = Temp::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("helper-trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .unwrap();
+    let projector_calls = AtomicUsize::new(0);
+
+    session.scoped(|| {
+        let parent = crate::logging::trace_current(
+            Component::Core,
+            "text_extraction::synthetic_parent",
+            Vec::new,
+        );
+        let result = finish_text_trace(
+            parent,
+            |value: &String| {
+                projector_calls.fetch_add(1, Ordering::Relaxed);
+                trace_sensitive_text(value)
+            },
+            || "api_key=synthetic-helper-secret".to_owned(),
+        );
+        assert_eq!(result, "api_key=synthetic-helper-secret");
+
+        let _ = trace_debug(&"token=synthetic-debug-secret");
+        let _ = trace_omission("synthetic_unavailable_field");
+        let _ = trace_bytes(b"api_key=synthetic-bytes-secret");
+        let _ = trace_bytes(&[0xff, 0x00, b'A']);
+        let _ = trace_archive_names_result(&Ok(vec!["report-sintetico.txt".to_owned()]));
+        let extracted = ExtractedText {
+            document_id: "synthetic-document".to_owned(),
+            text: "password=synthetic-extracted-secret".to_owned(),
+            warnings: Vec::new(),
+            page_spans: Vec::new(),
+        };
+        let _ = trace_extract_result(".html", &Some(extracted.clone()));
+        let _ = trace_external_text_result(&extracted);
+        let _ = trace_spreadsheet_result(&extracted);
+        let _ = trace_captured_command_result(&Err(CapturedCommandFailure::Launch(
+            io::Error::other("password=synthetic-command-secret"),
+        )));
+        let _ = trace_io_result(&Ok::<_, io::Error>("synthetic-io-value"));
+        let _ = trace_io_result::<String>(&Err(io::Error::other("token=synthetic-io-secret")));
+        let _ = trace_io_error(&io::Error::other("password=synthetic-io-error-secret"));
+        let classified_error = crate::operation::OperationError::new_with_trace_projection(
+            crate::operation::ErrorCode::Privacy,
+            "messaggio privato sintetico",
+            TraceValue::Secret,
+        );
+        let _ = trace_io_result::<String>(&Err(io::Error::other(classified_error)));
+
+        let no_parent_result = finish_text_trace(
+            None,
+            |_| {
+                projector_calls.fetch_add(1, Ordering::Relaxed);
+                TraceValue::data("must not be projected")
+            },
+            || 42_u8,
+        );
+        assert_eq!(no_parent_result, 42);
+    });
+    drop(session);
+
+    let records = read_trace_records(log_path);
+    let entry = |function: &str| {
+        records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .unwrap_or_else(|| panic!("manca ingresso Trace per {function}"))
+    };
+    let exit = |function: &str, call_id: &Value| {
+        records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"] == *call_id
+            })
+            .unwrap_or_else(|| panic!("manca uscita Trace per {function}"))
+    };
+    let parent_entry = entry("text_extraction::synthetic_parent");
+    let parent_exit = exit(
+        "text_extraction::synthetic_parent",
+        &parent_entry["call_id"],
+    );
+    let helper_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "text_extraction::finish_text_trace"
+                && application_parent(&records, record) == parent_entry["call_id"]
+                && record.to_string().contains("parent_span_active")
+        })
+        .unwrap();
+    assert!(helper_entry["arguments"].as_array().is_some_and(|fields| {
+        fields.iter().any(|field| {
+            field["name"] == "parent_span" && field["content"]["reason"] == "unsupported_type"
+        })
+    }));
+    let helper_exit = exit(
+        "text_extraction::finish_text_trace",
+        &helper_entry["call_id"],
+    );
+    let parent_exit_position = records
+        .iter()
+        .position(|record| std::ptr::eq(record, parent_exit))
+        .unwrap();
+    let helper_exit_position = records
+        .iter()
+        .position(|record| std::ptr::eq(record, helper_exit))
+        .unwrap();
+    assert!(helper_exit_position < parent_exit_position);
+    assert_eq!(
+        application_parent(&records, helper_entry),
+        parent_entry["call_id"]
+    );
+    assert_eq!(projector_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        parent_exit["result"]["value"]["value"],
+        "api_key=[secret_omitted]"
+    );
+
+    for function in [
+        "trace_debug",
+        "trace_omission",
+        "trace_bytes",
+        "trace_archive_names_result",
+        "trace_extract_result",
+        "trace_external_text_result",
+        "trace_spreadsheet_result",
+        "trace_captured_command_result",
+        "trace_io_result",
+        "trace_io_error",
+    ] {
+        assert_trace_span(&records, &format!("text_extraction::{function}"));
+    }
+    let debug_exit = exit(
+        "text_extraction::trace_debug",
+        &entry("text_extraction::trace_debug")["call_id"],
+    );
+    assert!(debug_exit["result"].to_string().contains("secret_omitted"));
+    let byte_exit = exit(
+        "text_extraction::trace_bytes",
+        &entry("text_extraction::trace_bytes")["call_id"],
+    );
+    assert!(byte_exit["result"].to_string().contains("secret_omitted"));
+    let archive_exit = exit(
+        "text_extraction::trace_archive_names_result",
+        &entry("text_extraction::trace_archive_names_result")["call_id"],
+    );
+    assert!(
+        archive_exit["result"]
+            .to_string()
+            .contains("report-sintetico.txt")
+    );
+    let binary_bytes_entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "text_extraction::trace_bytes"
+                && trace_field(&record["arguments"], "bytes")
+                    .is_some_and(|bytes| *bytes == serde_json::json!([255, 0, 65]))
+        })
+        .unwrap();
+    let binary_bytes_exit = exit(
+        "text_extraction::trace_bytes",
+        &binary_bytes_entry["call_id"],
+    );
+    assert_eq!(
+        binary_bytes_exit["result"]["value"],
+        serde_json::json!([255, 0, 65])
+    );
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "text_extraction::trace_io_result"
+            && record["arguments"]
+                .to_string()
+                .contains("\"kind\":\"secret_omitted\"")
+    }));
+
+    let log = records
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for secret in [
+        "synthetic-helper-secret",
+        "synthetic-debug-secret",
+        "synthetic-bytes-secret",
+        "synthetic-extracted-secret",
+        "synthetic-command-secret",
+        "synthetic-io-secret",
+        "synthetic-io-error-secret",
+    ] {
+        assert!(!log.contains(secret), "il trace ha esposto {secret}");
+    }
+    let unparented_finish = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_exit"
+                && record["function"] == "text_extraction::finish_text_trace"
+                && record["result"]["reason"] == "unsupported_type"
+        })
+        .unwrap();
+    assert_eq!(unparented_finish["outcome"], "returned");
+}
+
+#[test]
+fn trace_completion_projector_stays_lazy_when_trace_is_disabled() {
+    let temp = Temp::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &temp.0.join("events"),
+        Component::Core,
+        Level::Events,
+    )
+    .unwrap();
+    let projector_calls = AtomicUsize::new(0);
+    session.scoped(|| {
+        let result = finish_text_trace(
+            None,
+            |_| {
+                projector_calls.fetch_add(1, Ordering::Relaxed);
+                TraceValue::data("unexpected")
+            },
+            || "body ran".to_owned(),
+        );
+        assert_eq!(result, "body ran");
+    });
+    drop(session);
+    assert_eq!(projector_calls.load(Ordering::Relaxed), 0);
+    let log = std::fs::read_to_string(log_path).unwrap();
+    assert!(!log.contains("text_extraction::finish_text_trace"));
 }
 
 #[test]
@@ -447,7 +707,7 @@ fn xlsx_extraction_matches_python_baseline_sheet_and_tab_separated_cells() {
         record["type"] == "function_enter"
             && record["function"] == "text_extraction::extract_spreadsheet"
             && record["call_id"] == spreadsheet_id
-            && record["parent_call_id"] == extract_id
+            && application_parent(&records, record) == extract_id
     }));
     assert!(records.iter().any(|record| {
         record["type"] == "function_exit"
@@ -494,7 +754,7 @@ fn html_extraction_returns_plain_text_or_the_baseline_dependency_warning() {
         record["type"] == "function_enter"
             && record["function"] == "text_extraction::extract_with_pandoc"
             && record["call_id"] == pandoc_id
-            && record["parent_call_id"] == extract_id
+            && application_parent(&records, record) == extract_id
     }));
     if has_pandoc {
         assert_trace_span(&records, "text_extraction::run_captured");
@@ -615,7 +875,7 @@ fn legacy_word_extraction_uses_private_temp_and_always_cleans_it() {
         record["type"] == "function_enter"
             && record["function"] == "text_extraction::run_captured"
             && record["call_id"] == process_id
-            && record["parent_call_id"] == conversion_id
+            && application_parent(&records, record) == conversion_id
     }));
     let process_readers = records
         .iter()
@@ -627,7 +887,7 @@ fn legacy_word_extraction_uses_private_temp_and_always_cleans_it() {
     assert!(
         process_readers
             .iter()
-            .all(|record| record["parent_call_id"] == process_id)
+            .all(|record| application_parent(&records, record) == process_id)
     );
 }
 
@@ -733,7 +993,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         "text_extraction::extract_with_pandoc",
         "batch-report.html",
     );
-    assert_eq!(html_pandoc_entry["parent_call_id"], html_dispatch_id);
+    assert_eq!(
+        application_parent(&records, html_pandoc_entry),
+        html_dispatch_id
+    );
     assert!(
         trace_field(&html_pandoc_entry["arguments"], "document")
             .unwrap()
@@ -751,7 +1014,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
     );
     let (pandoc_discovery_id, pandoc_discovery_entry, pandoc_discovery_exit) =
         trace_call_for_input(&records, "text_extraction::find_program", "pandoc");
-    assert_eq!(pandoc_discovery_entry["parent_call_id"], html_pandoc_id);
+    assert_eq!(
+        application_parent(&records, pandoc_discovery_entry),
+        html_pandoc_id
+    );
     assert!(
         trace_field(&pandoc_discovery_entry["arguments"], "name")
             .unwrap()
@@ -793,7 +1059,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         "text_extraction::run_captured",
         "fake-libreoffice",
     );
-    assert_eq!(office_process_entry["parent_call_id"], office_id);
+    assert_eq!(
+        application_parent(&records, office_process_entry),
+        office_id
+    );
     assert!(
         office_process_entry["arguments"]
             .to_string()
@@ -806,7 +1075,7 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
     for reader in records.iter().filter(|record| {
         record["type"] == "function_enter"
             && record["function"] == "text_extraction::read_pipe"
-            && record["parent_call_id"] == office_process_id
+            && application_parent(&records, record) == office_process_id
     }) {
         let reader_id = reader["call_id"].as_u64().unwrap();
         assert!(reader["arguments"].to_string().contains("unsupported_type"));
@@ -827,7 +1096,7 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
             .filter(|record| {
                 record["type"] == "function_enter"
                     && record["function"] == "text_extraction::read_pipe"
-                    && record["parent_call_id"] == office_process_id
+                    && application_parent(&records, record) == office_process_id
             })
             .count(),
         2
@@ -837,7 +1106,7 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         "text_extraction::read_text_file",
         "batch-legacy.final.txt",
     );
-    assert_eq!(office_read_entry["parent_call_id"], office_id);
+    assert_eq!(application_parent(&records, office_read_entry), office_id);
     assert!(
         office_read_exit["result"]
             .to_string()
@@ -862,7 +1131,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
                 && record["call_id"] == workspace_create_id
         })
         .unwrap();
-    assert_eq!(workspace_create_entry["parent_call_id"], office_id);
+    assert_eq!(
+        application_parent(&records, workspace_create_entry),
+        office_id
+    );
     assert!(
         workspace_create_entry["arguments"]
             .to_string()
@@ -878,7 +1150,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         "text_extraction::PrivateOfficeWorkspace::drop",
         "sanikey-text-",
     );
-    assert_eq!(workspace_drop_entry["parent_call_id"], office_id);
+    assert_eq!(
+        application_parent(&records, workspace_drop_entry),
+        office_id
+    );
     assert!(workspace_drop_exit["result"].to_string().contains("ok"));
     assert!(workspace_drop_exit["result"].to_string().contains("()"));
     assert!(workspace_drop_id > office_id);
@@ -888,7 +1163,7 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         "text_extraction::result",
         "Office sintetico batch",
     );
-    assert_eq!(office_result_entry["parent_call_id"], office_id);
+    assert_eq!(application_parent(&records, office_result_entry), office_id);
     assert!(
         office_result_exit["result"]
             .to_string()
@@ -932,7 +1207,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         "text_extraction::extract_spreadsheet",
         "batch-workbook.xlsx",
     );
-    assert_eq!(spreadsheet_entry["parent_call_id"], workbook_dispatch_id);
+    assert_eq!(
+        application_parent(&records, spreadsheet_entry),
+        workbook_dispatch_id
+    );
     assert!(
         spreadsheet_exit["result"]
             .to_string()
@@ -945,7 +1223,7 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         .find(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "text_extraction::cell_text"
-                && record["parent_call_id"] == spreadsheet_id
+                && application_parent(&records, record) == spreadsheet_id
                 && record.to_string().contains("70.0")
         })
         .unwrap();
@@ -958,7 +1236,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
     }));
     let (workbook_result_id, workbook_result_entry, workbook_result_exit) =
         trace_call_for_input(&records, "text_extraction::result", "[Vitals]");
-    assert_eq!(workbook_result_entry["parent_call_id"], spreadsheet_id);
+    assert_eq!(
+        application_parent(&records, workbook_result_entry),
+        spreadsheet_id
+    );
     assert!(
         workbook_result_exit["result"]
             .to_string()
@@ -972,7 +1253,10 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
             "text_extraction::run_captured",
             "batch-report.html",
         );
-        assert_eq!(pandoc_process_entry["parent_call_id"], html_pandoc_id);
+        assert_eq!(
+            application_parent(&records, pandoc_process_entry),
+            html_pandoc_id
+        );
         assert!(
             pandoc_process_entry["arguments"]
                 .to_string()
@@ -990,7 +1274,7 @@ fn office_html_and_spreadsheet_trace_batch_links_inputs_results_and_children() {
         assert!(records.iter().any(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "text_extraction::read_pipe"
-                && record["parent_call_id"] == pandoc_process_id
+                && application_parent(&records, record) == pandoc_process_id
         }));
     }
     assert_ne!(pandoc_discovery_id, workbook_dispatch_id);

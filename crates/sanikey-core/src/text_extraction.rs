@@ -22,6 +22,10 @@ use std::time::Duration;
 static NEXT_OFFICE_TEMP: AtomicUsize = AtomicUsize::new(0);
 
 macro_rules! trace_text_call {
+    ($function:literal, $fields:block, $project:expr, $body:expr) => {{
+        let trace = trace_current(Component::Core, $function, || $fields);
+        finish_text_trace(trace, $project, || $body)
+    }};
     ($function:literal, [$($field:expr),* $(,)?], $project:expr, $body:expr) => {{
         let trace = trace_current(Component::Core, $function, || vec![$($field),*]);
         finish_text_trace(trace, $project, || $body)
@@ -33,143 +37,337 @@ fn finish_text_trace<T>(
     project: impl FnOnce(&T) -> TraceValue,
     body: impl FnOnce() -> T,
 ) -> T {
+    let helper = trace_current(
+        Component::Core,
+        "text_extraction::finish_text_trace",
+        || {
+            vec![
+                TraceField::new("parent_span_active", TraceValue::data(trace.is_some())),
+                TraceField::new(
+                    "parent_span",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "projector",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+                TraceField::new("body", TraceValue::Omitted(TraceOmission::UnsupportedType)),
+            ]
+        },
+    );
     let result = body();
     if let Some(trace) = trace {
-        let _ = trace.finish(project(&result));
+        let projected = project(&result);
+        if let Some(helper) = helper {
+            let _ = helper.finish(projected.clone());
+        }
+        let _ = trace.finish(projected);
+    } else if let Some(helper) = helper {
+        let _ = helper.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
     }
     result
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    trace_sensitive_text(&format!("{value:#?}"))
+    trace_text_call!(
+        "text_extraction::trace_debug",
+        [TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )],
+        TraceValue::clone,
+        trace_sensitive_text(&format!("{value:#?}"))
+    )
 }
 
 fn trace_omission(reason: &'static str) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("state", TraceValue::data("omitted")),
-        TraceField::new("reason", TraceValue::data(reason)),
-    ])
+    trace_text_call!(
+        "text_extraction::trace_omission",
+        [TraceField::new("reason", TraceValue::data(reason))],
+        TraceValue::clone,
+        TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("omitted")),
+            TraceField::new("reason", TraceValue::data(reason)),
+        ])
+    )
 }
 
 fn trace_bytes(bytes: &[u8]) -> TraceValue {
-    let lossy = String::from_utf8_lossy(bytes);
-    let redacted = redact_secret_assignments(&lossy);
-    if redacted == lossy {
-        TraceValue::Data(json!(bytes))
-    } else if let Ok(text) = std::str::from_utf8(bytes) {
-        trace_sensitive_text(text)
-    } else {
-        TraceValue::record(&[
-            TraceField::new("text_redacted", trace_sensitive_text(&redacted)),
-            TraceField::new("byte_length", TraceValue::data(bytes.len() as u64)),
-            TraceField::new(
-                "raw_bytes",
-                trace_omission("non_utf8_bytes_redacted_via_lossy_text"),
-            ),
-        ])
-    }
+    let project = |bytes: &[u8]| {
+        let lossy = String::from_utf8_lossy(bytes);
+        let redacted = redact_secret_assignments(&lossy);
+        if redacted == lossy {
+            TraceValue::Data(json!(bytes))
+        } else if let Ok(text) = std::str::from_utf8(bytes) {
+            trace_sensitive_text(text)
+        } else {
+            TraceValue::record(&[
+                TraceField::new("text_redacted", trace_sensitive_text(&redacted)),
+                TraceField::new("byte_length", TraceValue::data(bytes.len() as u64)),
+                TraceField::new(
+                    "raw_bytes",
+                    trace_omission("non_utf8_bytes_redacted_via_lossy_text"),
+                ),
+            ])
+        }
+    };
+    let trace = trace_current(Component::Core, "text_extraction::trace_bytes", || {
+        vec![TraceField::new("bytes", project(bytes))]
+    });
+    finish_text_trace(trace, TraceValue::clone, || project(bytes))
 }
 
 fn trace_archive_names_result(result: &Result<Vec<String>, String>) -> TraceValue {
-    let (state, names, error) = match result {
-        Ok(names) => (
-            "ok",
-            trace_json_value(&json!(names)),
-            TraceValue::data(Value::Null),
-        ),
-        Err(error) => (
-            "error",
-            TraceValue::data(Value::Null),
-            trace_sensitive_text(error),
-        ),
-    };
-    TraceValue::record(&[
-        TraceField::new("state", TraceValue::data(state)),
-        TraceField::new("member_names", names),
-        TraceField::new("error", error),
-        TraceField::new(
-            "archive_bytes",
-            trace_omission("binary_archive_bytes_not_captured"),
-        ),
-        TraceField::new(
-            "parser_internals",
-            trace_omission("archive_parser_internals_not_observed"),
-        ),
-    ])
+    trace_text_call!(
+        "text_extraction::trace_archive_names_result",
+        [TraceField::new(
+            "archive_names_result",
+            match result {
+                Ok(names) => trace_json_value(&json!(names)),
+                Err(error) => trace_sensitive_text(error),
+            },
+        )],
+        TraceValue::clone,
+        {
+            let (state, names, error) = match result {
+                Ok(names) => (
+                    "ok",
+                    trace_json_value(&json!(names)),
+                    TraceValue::data(Value::Null),
+                ),
+                Err(error) => (
+                    "error",
+                    TraceValue::data(Value::Null),
+                    trace_sensitive_text(error),
+                ),
+            };
+            TraceValue::record(&[
+                TraceField::new("state", TraceValue::data(state)),
+                TraceField::new("member_names", names),
+                TraceField::new("error", error),
+                TraceField::new(
+                    "archive_bytes",
+                    trace_omission("binary_archive_bytes_not_captured"),
+                ),
+                TraceField::new(
+                    "parser_internals",
+                    trace_omission("archive_parser_internals_not_observed"),
+                ),
+            ])
+        }
+    )
 }
 
 fn trace_extract_result(suffix: &str, result: &Option<ExtractedText>) -> TraceValue {
-    let helper_details = if result.is_some() {
-        TraceValue::data(format!("route {suffix} has nested spans"))
-    } else {
-        TraceValue::data("not_applicable")
-    };
-    TraceValue::record(&[
-        TraceField::new("extracted_result", trace_debug(result)),
-        TraceField::new("helper_details", helper_details),
-    ])
+    trace_text_call!(
+        "text_extraction::trace_extract_result",
+        {
+            let extracted = result
+                .as_ref()
+                .map_or_else(|| TraceValue::data(Value::Null), extracted_trace_inputs);
+            vec![
+                TraceField::new("suffix", trace_sensitive_text(suffix)),
+                TraceField::new("extracted_result", extracted),
+            ]
+        },
+        TraceValue::clone,
+        {
+            let helper_details = if result.is_some() {
+                TraceValue::data(format!("route {suffix} has nested spans"))
+            } else {
+                TraceValue::data("not_applicable")
+            };
+            TraceValue::record(&[
+                TraceField::new("extracted_result", trace_debug(result)),
+                TraceField::new("helper_details", helper_details),
+            ])
+        }
+    )
 }
 
 fn trace_external_text_result(result: &ExtractedText) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("extracted_result", trace_debug(result)),
-        TraceField::new(
-            "external_process_internals",
-            trace_omission("external_process_internal_execution_not_observed"),
-        ),
-        TraceField::new(
-            "source_file_bytes",
-            trace_omission("binary_source_bytes_consumed_by_external_process"),
-        ),
-    ])
+    trace_text_call!(
+        "text_extraction::trace_external_text_result",
+        [TraceField::new(
+            "extracted_result",
+            extracted_trace_inputs(result)
+        )],
+        TraceValue::clone,
+        TraceValue::record(&[
+            TraceField::new("extracted_result", trace_debug(result)),
+            TraceField::new(
+                "external_process_internals",
+                trace_omission("external_process_internal_execution_not_observed"),
+            ),
+            TraceField::new(
+                "source_file_bytes",
+                trace_omission("binary_source_bytes_consumed_by_external_process"),
+            ),
+        ])
+    )
 }
 
 fn trace_spreadsheet_result(result: &ExtractedText) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("extracted_result", trace_debug(result)),
-        TraceField::new(
-            "workbook_internals",
-            trace_omission("workbook_parser_internals_not_observed"),
-        ),
-    ])
+    trace_text_call!(
+        "text_extraction::trace_spreadsheet_result",
+        [TraceField::new(
+            "extracted_result",
+            extracted_trace_inputs(result)
+        )],
+        TraceValue::clone,
+        TraceValue::record(&[
+            TraceField::new("extracted_result", trace_debug(result)),
+            TraceField::new(
+                "workbook_internals",
+                trace_omission("workbook_parser_internals_not_observed"),
+            ),
+        ])
+    )
 }
 
 fn trace_captured_command_result(result: &Result<Output, CapturedCommandFailure>) -> TraceValue {
-    match result {
-        Ok(output) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new("success", TraceValue::data(output.status.success())),
-            TraceField::new("exit_code", TraceValue::data(output.status.code())),
-            TraceField::new("stdout_bytes", trace_bytes(&output.stdout)),
-            TraceField::new("stderr_bytes", trace_bytes(&output.stderr)),
-        ]),
-        Err(error) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("error")),
-            TraceField::new("error", trace_debug(error)),
-        ]),
-    }
+    trace_text_call!(
+        "text_extraction::trace_captured_command_result",
+        {
+            match result {
+                Ok(output) => vec![
+                    TraceField::new("state", TraceValue::data("ok")),
+                    TraceField::new("success", TraceValue::data(output.status.success())),
+                    TraceField::new("exit_code", TraceValue::data(output.status.code())),
+                    TraceField::new("stdout_bytes", trace_bytes(&output.stdout)),
+                    TraceField::new("stderr_bytes", trace_bytes(&output.stderr)),
+                ],
+                Err(
+                    CapturedCommandFailure::Launch(error) | CapturedCommandFailure::Read(error),
+                ) => vec![TraceField::new("error", trace_io_error(error))],
+                Err(error @ CapturedCommandFailure::Process(_)) => {
+                    vec![TraceField::new("error", trace_debug(error))]
+                }
+            }
+        },
+        TraceValue::clone,
+        match result {
+            Ok(output) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new("success", TraceValue::data(output.status.success())),
+                TraceField::new("exit_code", TraceValue::data(output.status.code())),
+                TraceField::new("stdout_bytes", trace_bytes(&output.stdout)),
+                TraceField::new("stderr_bytes", trace_bytes(&output.stderr)),
+            ]),
+            Err(CapturedCommandFailure::Launch(error) | CapturedCommandFailure::Read(error)) => {
+                TraceValue::record(&[
+                    TraceField::new("state", TraceValue::data("error")),
+                    TraceField::new("error", trace_io_error(error)),
+                ])
+            }
+            Err(error @ CapturedCommandFailure::Process(_)) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("error", trace_debug(error)),
+            ]),
+        }
+    )
 }
 
 fn trace_io_result<T: std::fmt::Debug>(result: &io::Result<T>) -> TraceValue {
-    match result {
-        Ok(value) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new("value", trace_debug(value)),
-        ]),
-        Err(error) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("error")),
-            TraceField::new("kind", TraceValue::data(format!("{:?}", error.kind()))),
-            TraceField::new("message", trace_sensitive_text(&error.to_string())),
-        ]),
-    }
+    trace_text_call!(
+        "text_extraction::trace_io_result",
+        {
+            match result {
+                Ok(_) => vec![
+                    TraceField::new("state", TraceValue::data("ok")),
+                    TraceField::new("value", TraceValue::Omitted(TraceOmission::UnsupportedType)),
+                ],
+                Err(error) => vec![TraceField::new("error", trace_io_error(error))],
+            }
+        },
+        TraceValue::clone,
+        match result {
+            Ok(value) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new("value", trace_debug(value)),
+            ]),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("error", trace_io_error(error)),
+            ]),
+        }
+    )
 }
 
 fn trace_io_error(error: &io::Error) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("state", TraceValue::data("error")),
-        TraceField::new("kind", TraceValue::data(format!("{:?}", error.kind()))),
-        TraceField::new("message", trace_sensitive_text(&error.to_string())),
-    ])
+    let message = || {
+        error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<crate::operation::OperationError>())
+            .map_or_else(
+                || trace_sensitive_text(&error.to_string()),
+                crate::operation::OperationError::trace_message_projection,
+            )
+    };
+    trace_text_call!(
+        "text_extraction::trace_io_error",
+        [
+            TraceField::new("kind", TraceValue::data(format!("{:?}", error.kind()))),
+            TraceField::new("message", message()),
+        ],
+        TraceValue::clone,
+        TraceValue::record(&[
+            TraceField::new("state", TraceValue::data("error")),
+            TraceField::new("kind", TraceValue::data(format!("{:?}", error.kind()))),
+            TraceField::new("message", message()),
+        ])
+    )
+}
+
+fn extracted_trace_inputs(extracted: &ExtractedText) -> TraceValue {
+    trace_text_call!(
+        "text_extraction::extracted_trace_inputs",
+        [
+            TraceField::new("document_id", trace_sensitive_text(&extracted.document_id)),
+            TraceField::new("text", trace_sensitive_text(&extracted.text)),
+            TraceField::new(
+                "warnings",
+                trace_sensitive_text(&format!("{:#?}", extracted.warnings)),
+            ),
+            TraceField::new(
+                "page_spans",
+                trace_json_value(&json!(
+                    extracted
+                        .page_spans
+                        .iter()
+                        .map(|span| json!({
+                            "page_number": span.page_number,
+                            "character_start": span.character_start,
+                            "character_end": span.character_end,
+                        }))
+                        .collect::<Vec<_>>()
+                )),
+            ),
+        ],
+        TraceValue::clone,
+        TraceValue::record(&[
+            TraceField::new("document_id", trace_sensitive_text(&extracted.document_id)),
+            TraceField::new("text", trace_sensitive_text(&extracted.text)),
+            TraceField::new(
+                "warnings",
+                trace_sensitive_text(&format!("{:#?}", extracted.warnings)),
+            ),
+            TraceField::new(
+                "page_spans",
+                trace_json_value(&json!(
+                    extracted
+                        .page_spans
+                        .iter()
+                        .map(|span| json!({
+                            "page_number": span.page_number,
+                            "character_start": span.character_start,
+                            "character_end": span.character_end,
+                        }))
+                        .collect::<Vec<_>>()
+                )),
+            ),
+        ])
+    )
 }
 
 #[derive(Debug)]

@@ -20,6 +20,39 @@ fn trace_directory() -> PathBuf {
     ))
 }
 
+fn config_body_call_id(records: &[Value], parent_call_id: u64) -> Option<u64> {
+    records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::trace::run_config_body"
+                && record["parent_call_id"].as_u64() == Some(parent_call_id)
+        })
+        .and_then(|record| record["call_id"].as_u64())
+}
+
+fn config_trace_parent_matches(
+    records: &[Value],
+    entry: &Value,
+    expected_parent: Option<u64>,
+) -> bool {
+    let Some(actual_parent) = entry["parent_call_id"].as_u64() else {
+        return expected_parent.is_none() && entry["parent_call_id"].is_null();
+    };
+    if Some(actual_parent) == expected_parent {
+        return true;
+    }
+    let Some(expected_parent) = expected_parent else {
+        return false;
+    };
+    records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == "config::trace::run_config_body"
+            && record["call_id"].as_u64() == Some(actual_parent)
+            && record["parent_call_id"].as_u64() == Some(expected_parent)
+    })
+}
+
 fn trace_test_result_paths(
     result: &Result<String, crate::operation::OperationError>,
 ) -> crate::logging::TraceValue {
@@ -578,6 +611,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
                 record["type"] == "function_enter"
                     && record["function"] == function
                     && record["arguments"] == arguments
+                    && config_trace_parent_matches(&records, record, parent)
             })
             .collect();
         assert_eq!(
@@ -586,12 +620,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
             "ingresso univoco per {function} con argomenti {arguments}"
         );
         let entry = entries[0];
-        match parent {
-            Some(parent_id) => {
-                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
-            }
-            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
-        }
+        assert!(config_trace_parent_matches(&records, entry, parent));
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
         let exits: Vec<_> = records
             .iter()
@@ -641,7 +670,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "config::parse_accounts_data"
-                && record["parent_call_id"].as_u64() == Some(load_id)
+                && config_trace_parent_matches(&records, record, Some(load_id))
         })
         .collect();
     assert_eq!(
@@ -698,7 +727,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "config::parse_person"
-                && record["parent_call_id"].as_u64() == Some(parse_id)
+                && config_trace_parent_matches(&records, record, Some(parse_id))
         })
         .collect();
     assert_eq!(person_entries.len(), 1, "parse_person figlio univoco");
@@ -752,7 +781,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
         .find(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "config::parse_accounts_data"
-                && record["parent_call_id"].as_u64() == Some(failed_load_id)
+                && config_trace_parent_matches(&records, record, Some(failed_load_id))
         })
         .expect("parse_accounts_data del caso campo assente");
     let failed_parse_id = failed_parse_entry["call_id"]
@@ -763,7 +792,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
         .find(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "config::parse_person"
-                && record["parent_call_id"].as_u64() == Some(failed_parse_id)
+                && config_trace_parent_matches(&records, record, Some(failed_parse_id))
         })
         .expect("parse_person del caso campo assente");
     let failed_person_id = failed_person_entry["call_id"]
@@ -801,7 +830,7 @@ fn path_helpers_trace_relative_resolution_and_missing_person_fields() {
     assert!(!records.iter().any(|record| {
         record["type"] == "function_enter"
             && record["function"] == "config::resolve_person_path"
-            && record["parent_call_id"].as_u64() == Some(failed_person_id)
+            && config_trace_parent_matches(&records, record, Some(failed_person_id))
     }));
 
     let relative_current_directory =
@@ -960,15 +989,30 @@ fn optional_path_trace_records_defaults_paths_and_validation_errors() {
             "entry optional_path univoca per {context}"
         );
         let entry = entries[0];
-        let parent_id = entry["parent_call_id"]
+        let immediate_parent = entry["parent_call_id"]
             .as_u64()
-            .expect("optional_path figlia di parse_ui");
+            .expect("parent di optional_path");
+        let direct_parent = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["call_id"].as_u64() == Some(immediate_parent)
+            })
+            .expect("span parent di optional_path");
+        let parse_ui_id = if direct_parent["function"] == "config::parse_ui" {
+            immediate_parent
+        } else {
+            assert_eq!(direct_parent["function"], "config::trace::run_config_body");
+            direct_parent["parent_call_id"]
+                .as_u64()
+                .expect("parse_ui parent del runner")
+        };
         let parent_entries: Vec<_> = records
             .iter()
             .filter(|record| {
                 record["type"] == "function_enter"
                     && record["function"] == "config::parse_ui"
-                    && record["call_id"].as_u64() == Some(parent_id)
+                    && record["call_id"].as_u64() == Some(parse_ui_id)
             })
             .collect();
         assert_eq!(parent_entries.len(), 1, "parent parse_ui per {context}");
@@ -1115,10 +1159,7 @@ subtitle = "Sottotitolo override sintetico""##,
                 record["type"] == "function_enter"
                     && record["function"] == "config::parse_ui"
                     && record["arguments"] == expected_arguments
-                    && match parent {
-                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
-                        None => record.get("parent_call_id") == Some(&Value::Null),
-                    }
+                    && config_trace_parent_matches(&records, record, parent)
             })
             .collect();
         assert_eq!(entries.len(), 1, "entry parse_ui univoca");
@@ -1275,20 +1316,12 @@ fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
                 record["type"] == "function_enter"
                     && record["function"] == function
                     && record["arguments"] == arguments
-                    && match parent {
-                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
-                        None => record.get("parent_call_id") == Some(&Value::Null),
-                    }
+                    && config_trace_parent_matches(&records, record, parent)
             })
             .collect();
         assert_eq!(entries.len(), 1, "entry univoca {function}");
         let entry = entries[0];
-        match parent {
-            Some(parent_id) => {
-                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id))
-            }
-            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
-        }
+        assert!(config_trace_parent_matches(&records, entry, parent));
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
         let exits: Vec<_> = records
             .iter()
@@ -1330,12 +1363,14 @@ fn person_validators_trace_ids_duplicates_and_enabled_usb_conflicts() {
         exits[0]["result"].clone()
     };
     let child_entries = |function: &str, parent_id: u64| {
+        let body_parent = config_body_call_id(&records, parent_id).unwrap_or(parent_id);
         records
             .iter()
             .filter(|record| {
                 record["type"] == "function_enter"
                     && record["function"] == function
-                    && record["parent_call_id"].as_u64() == Some(parent_id)
+                    && (record["parent_call_id"].as_u64() == Some(parent_id)
+                        || record["parent_call_id"].as_u64() == Some(body_parent))
             })
             .collect::<Vec<_>>()
     };
@@ -1808,7 +1843,11 @@ fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace
         assert_eq!(entries.len(), 1, "ingresso univoco per {function}");
         let entry = entries[0];
         assert_eq!(entry["component"], "core");
-        assert_eq!(entry["parent_call_id"].as_u64(), expected_parent);
+        assert!(config_trace_parent_matches(
+            &trace_records,
+            entry,
+            expected_parent
+        ));
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
         let exits: Vec<_> = trace_records
             .iter()
@@ -2594,6 +2633,26 @@ usb_uuid = "UUID-SYNTHETIC-1234"
     assert!(contents.contains("nota sintetica conservata"));
     assert!(contents.contains("secret_omitted"));
     assert!(!contents.contains("secret-profile-comment"));
+    let records: Vec<serde_json::Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record sintetico"))
+        .collect();
+    let entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "config::trace::trace_profile_result_paths"
+        })
+        .expect("ingresso proiezione profilo");
+    let source_projection =
+        entry["arguments"][0]["content"]["value"]["source_contents"].to_string();
+    assert!(source_projection.contains("nota sintetica conservata"));
+    assert!(source_projection.contains("secret_omitted"));
+    assert!(
+        records.iter().any(
+            |record| record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+        )
+    );
     fs::remove_file(log_path).expect("rimozione log");
     fs::remove_dir(log_directory).expect("rimozione directory log");
     fs::remove_dir_all(directory).expect("rimozione fixture");
@@ -2644,8 +2703,14 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
         .scoped(|| super::AccountsProfile::import(&source_path))
         .expect("importazione profilo sintetico");
     assert_eq!(profile.accounts().people[0].id, "patient-synthetic");
-    assert_eq!(profile.base_directory(), directory);
-    assert_eq!(profile.source_path(), source_path);
+    let (base_directory, imported_source_path) = session.scoped(|| {
+        (
+            profile.base_directory().to_path_buf(),
+            profile.source_path().to_path_buf(),
+        )
+    });
+    assert_eq!(base_directory, directory);
+    assert_eq!(imported_source_path, source_path);
 
     let exported = session
         .scoped(|| profile.export_copy(&destination))
@@ -2693,12 +2758,10 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
         assert_eq!(entries.len(), 1, "ingresso univoco per {function}");
         let entry = entries[0];
         assert_eq!(entry["component"], "core");
-        match parent {
-            Some(parent_call_id) => {
-                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_call_id));
-            }
-            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
-        }
+        assert!(
+            config_trace_parent_matches(&records, entry, parent),
+            "parent di {function}"
+        );
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
         let exits: Vec<_> = records
             .iter()
@@ -2763,7 +2826,7 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
     let (base_id, base_result) = assert_span(
         "config::AccountsProfile::base_directory",
         json!([{"name":"source_path", "content":path_value(&source_path)}]),
-        Some(profile_trace_id),
+        None,
     );
     ids.push(base_id);
     assert_eq!(base_result, path_value(&directory));
@@ -2771,7 +2834,7 @@ fn profile_import_accessors_export_and_errors_trace_calls_and_results() {
     let (source_id, source_result) = assert_span(
         "config::AccountsProfile::source_path",
         json!([{"name":"base_directory", "content":path_value(&directory)}]),
-        Some(profile_trace_id),
+        None,
     );
     ids.push(source_id);
     assert_eq!(source_result, path_value(&source_path));
@@ -3024,6 +3087,140 @@ fn nested_person_paths_preserve_non_unicode_native_bytes() {
 }
 
 #[test]
+fn trace_projection_helpers_keep_classification_correlation_and_laziness() {
+    use crate::logging::{TraceValue, trace_current};
+    use crate::operation::{ErrorCode, OperationError};
+
+    let directory = trace_directory();
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let secret = "SYNTHETIC-CONFIG-TRACE-SECRET";
+    let person = PersonConfig {
+        id: "patient-synthetic".to_owned(),
+        display_name: "Persona sintetica".to_owned(),
+        source_documents: PathBuf::from("/synthetic/documents"),
+        metadata_directory: PathBuf::from("/synthetic/metadata"),
+        local_build: PathBuf::from("/synthetic/build"),
+        usb_uuid: "UUID-SYNTHETIC".to_owned(),
+        enabled: true,
+        ui: UiConfig::default(),
+        search: SearchConfig::default(),
+        ingestion: IngestionConfig::default(),
+    };
+
+    session.scoped(|| {
+        let parent = trace_current(Component::Core, "config::trace::synthetic_parent", Vec::new)
+            .expect("parent Trace");
+        let error = OperationError::new_secret(ErrorCode::Configuration, secret);
+        let projected = super::trace::trace_path_result(&Err(error));
+        assert!(projected.to_json().to_string().contains("secret_omitted"));
+        let debug = super::trace::trace_debug(&format!("api_token = \"{secret}\""));
+        assert!(!debug.to_json().to_string().contains(secret));
+        let paths = super::trace::trace_person_paths(&person);
+        assert!(paths.to_json().to_string().contains("/synthetic/documents"));
+        let _ = parent.finish(TraceValue::Data(json!({"state":"complete"})));
+    });
+    session
+        .finish(Component::Core)
+        .expect("chiusura sessione Trace");
+    drop(session);
+
+    let records: Vec<Value> = fs::read_to_string(&log_path)
+        .expect("log Trace leggibile")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    let entry = |function: &str| {
+        records
+            .iter()
+            .find(|record| record["type"] == "function_enter" && record["function"] == function)
+            .expect("ingresso funzione Trace")
+    };
+    let exit = |function: &str| {
+        let call_id = entry(function)["call_id"].as_u64().expect("ID chiamata");
+        records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_exit"
+                    && record["function"] == function
+                    && record["call_id"].as_u64() == Some(call_id)
+            })
+            .expect("uscita correlata della funzione Trace")
+    };
+    let parent_id = entry("config::trace::synthetic_parent")["call_id"]
+        .as_u64()
+        .expect("ID parent");
+    let path_id = entry("config::trace::trace_path_result")["call_id"]
+        .as_u64()
+        .expect("ID proiettore path");
+    assert_eq!(
+        entry("config::trace::trace_path_result")["parent_call_id"].as_u64(),
+        Some(parent_id)
+    );
+    assert_eq!(
+        entry("config::trace::trace_operation_error")["parent_call_id"].as_u64(),
+        Some(path_id)
+    );
+    assert_eq!(
+        entry("config::trace::trace_person_paths")["parent_call_id"].as_u64(),
+        Some(parent_id)
+    );
+    assert_eq!(
+        exit("config::trace::trace_path_result")["outcome"],
+        "returned"
+    );
+    assert_eq!(
+        exit("config::trace::trace_operation_error")["result"]["value"]["message"]["kind"],
+        "secret_omitted"
+    );
+    assert_eq!(exit("config::trace::trace_debug")["outcome"], "returned");
+    assert_eq!(
+        exit("config::trace::trace_person_paths")["outcome"],
+        "returned"
+    );
+    assert!(
+        !fs::read_to_string(&log_path)
+            .expect("log Trace leggibile")
+            .contains(secret)
+    );
+
+    let (events, events_path) = Session::create_in_directory_with_level(
+        &directory.join("events"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Events sintetica");
+    let projector_calls = AtomicUsize::new(0);
+    let body_calls = AtomicUsize::new(0);
+    let value = events.scoped(|| {
+        super::trace::trace_config_call!(
+            "config::trace::disabled_projector",
+            [],
+            result_paths |value: &usize| {
+                projector_calls.fetch_add(1, Ordering::SeqCst);
+                TraceValue::Data(json!(value))
+            },
+            || {
+                body_calls.fetch_add(1, Ordering::SeqCst);
+                17usize
+            }
+        )
+    });
+    assert_eq!(value, 17);
+    assert_eq!(body_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(projector_calls.load(Ordering::SeqCst), 0);
+    events
+        .finish(Component::Core)
+        .expect("chiusura sessione Events");
+    drop(events);
+    let event_log = fs::read_to_string(events_path).expect("log Events leggibile");
+    assert!(!event_log.contains("disabled_projector"));
+
+    fs::remove_dir_all(directory).expect("rimozione fixture Trace");
+}
+
+#[test]
 fn table_validation_helpers_trace_arguments_results_and_error_parents() {
     use super::validation::{
         error, reject_unknown, require_table, required_string, table_or_empty,
@@ -3113,10 +3310,7 @@ fn table_validation_helpers_trace_arguments_results_and_error_parents() {
             .collect();
         assert_eq!(entries.len(), 1, "entry univoca {function}");
         let entry = entries[0];
-        match parent {
-            Some(parent_id) => assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id)),
-            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
-        }
+        assert!(config_trace_parent_matches(&records, entry, parent));
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
         let exits: Vec<_> = records
             .iter()
@@ -3388,20 +3582,12 @@ fn validation_path_helpers_trace_synthetic_inputs_results_and_parent_calls() {
                 record["type"] == "function_enter"
                     && record["function"] == function
                     && record["arguments"] == arguments
-                    && match parent {
-                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
-                        None => record.get("parent_call_id") == Some(&Value::Null),
-                    }
+                    && config_trace_parent_matches(&records, record, parent)
             })
             .collect();
         assert_eq!(entries.len(), 1, "entry univoca {function}");
         let entry = entries[0];
-        match parent {
-            Some(parent_id) => {
-                assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
-            }
-            None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
-        }
+        assert!(config_trace_parent_matches(&records, entry, parent));
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
         let exits: Vec<_> = records
             .iter()

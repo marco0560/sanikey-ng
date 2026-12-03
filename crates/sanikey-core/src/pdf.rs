@@ -1,8 +1,8 @@
 //! Estrazione del testo digitale PDF e OCR per pagine scansionate.
 
 use crate::logging::{
-    Component, Session, TraceField, TraceOmission, TraceValue, trace_current, trace_json_value,
-    trace_sensitive_text,
+    Component, Session, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
+    trace_current, trace_json_value, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
 use pdfium_render::prelude::{PdfPageObjectCommon, PdfPageObjectsCommon, PdfRenderConfig, Pdfium};
@@ -30,11 +30,41 @@ macro_rules! trace_pdf_call {
 }
 
 fn run_pdf_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(Component::Core, "pdf::run_pdf_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_document(document: &DocumentRecord) -> TraceValue {
-    trace_json_value(&json!({
+    let trace = trace_current(Component::Core, "pdf::trace_document", || {
+        vec![TraceField::new(
+            "document",
+            trace_json_value(&json!({
+                "document_id": document.document_id,
+                "patient_id": document.patient_id,
+                "path": TraceValue::path(&document.path).to_json(),
+                "title": document.title,
+                "category": document.category,
+                "kind": document.kind,
+                "sha256": document.sha256,
+                "date": document.date,
+                "series": document.series,
+                "tags": document.tags,
+                "origin": document.origin,
+                "container_id": document.container_id,
+                "internal_path": document.internal_path,
+            })),
+        )]
+    });
+    let result = trace_json_value(&json!({
         "document_id": document.document_id,
         "patient_id": document.patient_id,
         "path": TraceValue::path(&document.path).to_json(),
@@ -48,11 +78,32 @@ fn trace_document(document: &DocumentRecord) -> TraceValue {
         "origin": document.origin,
         "container_id": document.container_id,
         "internal_path": document.internal_path,
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_spans(spans: &[TextPageSpan]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    let trace = trace_current(Component::Core, "pdf::trace_spans", || {
+        vec![TraceField::new(
+            "spans",
+            TraceValue::Data(Value::Array(
+                spans
+                    .iter()
+                    .map(|span| {
+                        json!({
+                            "page_number": span.page_number,
+                            "character_start": span.character_start,
+                            "character_end": span.character_end,
+                        })
+                    })
+                    .collect(),
+            )),
+        )]
+    });
+    let result = TraceValue::Data(Value::Array(
         spans
             .iter()
             .map(|span| {
@@ -63,16 +114,39 @@ fn trace_spans(spans: &[TextPageSpan]) -> TraceValue {
                 })
             })
             .collect(),
-    ))
+    ));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_extracted(extracted: &ExtractedText) -> TraceValue {
-    trace_json_value(&json!({
+    let trace = trace_current(Component::Core, "pdf::trace_extracted", || {
+        vec![TraceField::new(
+            "extracted",
+            trace_json_value(&json!({
+                "document_id": extracted.document_id,
+                "text": extracted.text,
+                "warnings": extracted.warnings,
+                "page_spans": extracted.page_spans.iter().map(|span| json!({
+                    "page_number": span.page_number,
+                    "character_start": span.character_start,
+                    "character_end": span.character_end,
+                })).collect::<Vec<_>>(),
+            })),
+        )]
+    });
+    let result = trace_json_value(&json!({
         "document_id": extracted.document_id,
         "text": extracted.text,
         "warnings": extracted.warnings,
         "page_spans": trace_spans(&extracted.page_spans).to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 /// Intervallo di testo estratto da una pagina PDF, con offset Unicode.
@@ -269,14 +343,43 @@ struct OcrExtraction {
 }
 
 fn trace_ocr_result(result: &Result<OcrExtraction, String>) -> TraceValue {
-    TraceValue::Data(json!(match result {
+    let trace = trace_current(Component::Core, "pdf::trace_ocr_result", || {
+        vec![TraceField::new(
+            "result",
+            trace_json_value(&match result {
+                Ok(ocr) => json!({
+                    "kind": "ok",
+                    "extracted": {
+                        "document_id": ocr.extracted.document_id,
+                        "text": ocr.extracted.text,
+                        "warnings": ocr.extracted.warnings,
+                        "page_spans": ocr.extracted.page_spans.iter().map(|span| json!({
+                            "page_number": span.page_number,
+                            "character_start": span.character_start,
+                            "character_end": span.character_end,
+                        })).collect::<Vec<_>>(),
+                    },
+                    "warnings": ocr.warnings,
+                    "attempted": ocr.attempted,
+                }),
+                Err(error) => {
+                    json!({"kind": "error", "error": trace_sensitive_text(error).to_json()})
+                }
+            }),
+        )]
+    });
+    let value = TraceValue::Data(json!(match result {
         Ok(ocr) => json!({
             "extracted": trace_extracted(&ocr.extracted).to_json(),
             "warnings": ocr.warnings,
             "attempted": ocr.attempted,
         }),
         Err(error) => json!({"error": trace_sensitive_text(error).to_json()}),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 fn extract_pdf_ocr_text(
@@ -472,11 +575,29 @@ struct PdfiumCandidateAttempt {
 /// Rappresenta un tentativo di binding a una libreria PDFium candidata.
 impl PdfiumCandidateAttempt {
     fn to_json(&self) -> Value {
-        json!({
+        let trace = trace_current(
+            Component::Core,
+            "pdf::PdfiumCandidateAttempt::to_json",
+            || {
+                vec![TraceField::new(
+                    "attempt",
+                    TraceValue::Data(json!({
+                        "path": TraceValue::path(&self.path).to_json(),
+                        "outcome": self.outcome,
+                        "error": self.error.as_deref().map(|error| trace_sensitive_text(error).to_json()),
+                    })),
+                )]
+            },
+        );
+        let result = json!({
             "path": TraceValue::path(&self.path).to_json(),
             "outcome": self.outcome,
             "error": self.error.as_deref().map(|error| trace_sensitive_text(error).to_json()),
-        })
+        });
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(result.clone()));
+        }
+        result
     }
 }
 
@@ -490,7 +611,21 @@ enum PdfiumSystemAttempt {
 /// Rappresenta l'esito del fallback alla libreria PDFium di sistema.
 impl PdfiumSystemAttempt {
     fn to_json(&self) -> Value {
-        match self {
+        let trace = trace_current(Component::Core, "pdf::PdfiumSystemAttempt::to_json", || {
+            vec![TraceField::new(
+                "attempt",
+                TraceValue::Data(match self {
+                    Self::NotAttempted => json!({"outcome": "not_attempted"}),
+                    Self::Bound => json!({"outcome": "bound"}),
+                    Self::AlreadyInitialized => json!({"outcome": "already_initialized"}),
+                    Self::Failed(error) => json!({
+                        "outcome": "failed",
+                        "error": trace_sensitive_text(error).to_json(),
+                    }),
+                }),
+            )]
+        });
+        let result = match self {
             Self::NotAttempted => json!({"outcome": "not_attempted"}),
             Self::Bound => json!({"outcome": "bound"}),
             Self::AlreadyInitialized => json!({"outcome": "already_initialized"}),
@@ -498,7 +633,11 @@ impl PdfiumSystemAttempt {
                 "outcome": "failed",
                 "error": trace_sensitive_text(error).to_json(),
             }),
+        };
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(result.clone()));
         }
+        result
     }
 }
 
@@ -548,7 +687,10 @@ fn bind_pdfium_candidates<T>(
                     candidates: attempts,
                     system: PdfiumSystemAttempt::NotAttempted,
                 };
-                finish_pdfium_binding_trace(trace, &report);
+                if let Some(trace) = trace {
+                    let result = pdfium_binding_trace_result(&report);
+                    let _ = trace.finish(result);
+                }
                 return report;
             }
             Err(PdfiumBindingError::AlreadyInitialized) => {
@@ -562,7 +704,10 @@ fn bind_pdfium_candidates<T>(
                     candidates: attempts,
                     system: PdfiumSystemAttempt::NotAttempted,
                 };
-                finish_pdfium_binding_trace(trace, &report);
+                if let Some(trace) = trace {
+                    let result = pdfium_binding_trace_result(&report);
+                    let _ = trace.finish(result);
+                }
                 return report;
             }
             Err(PdfiumBindingError::Failed(error)) => {
@@ -592,34 +737,73 @@ fn bind_pdfium_candidates<T>(
             system: PdfiumSystemAttempt::Failed(error),
         },
     };
-    finish_pdfium_binding_trace(trace, &report);
+    if let Some(trace) = trace {
+        let result = pdfium_binding_trace_result(&report);
+        let _ = trace.finish(result);
+    }
     report
 }
 
-fn finish_pdfium_binding_trace<T>(
-    trace: Option<crate::logging::TraceSpan>,
-    report: &PdfiumBindingReport<T>,
-) {
-    if let Some(trace) = trace {
-        let result = match &report.result {
-            PdfiumBindingResult::Bound(_) => json!({
-                "outcome": "bound",
-                "binding_handle": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
-            }),
-            PdfiumBindingResult::AlreadyInitialized => json!({"outcome": "already_initialized"}),
-            PdfiumBindingResult::Failed(error) => json!({
-                "outcome": "failed",
-                "error": trace_sensitive_text(error).to_json(),
-            }),
-        };
-        let _ = trace.finish(TraceValue::Data(json!({
-            "output": {
-                "result": result,
-                "candidates": report.candidates.iter().map(PdfiumCandidateAttempt::to_json).collect::<Vec<_>>(),
-                "system": report.system.to_json(),
+fn pdfium_binding_trace_result<T>(report: &PdfiumBindingReport<T>) -> TraceValue {
+    let helper_trace = trace_current(Component::Core, "pdf::pdfium_binding_trace_result", || {
+        vec![
+            TraceField::new(
+                "result",
+                TraceValue::Data(match &report.result {
+                    PdfiumBindingResult::Bound(_) => json!({
+                        "outcome": "bound",
+                        "binding": TraceValue::Omitted(TraceOmission::UnsupportedType).to_json(),
+                    }),
+                    PdfiumBindingResult::AlreadyInitialized => json!({"outcome": "already_initialized"}),
+                    PdfiumBindingResult::Failed(error) => json!({
+                        "outcome": "failed",
+                        "error": trace_sensitive_text(error).to_json(),
+                    }),
+                }),
+            ),
+            TraceField::new(
+                "candidate_attempts",
+                TraceValue::Data(json!(report.candidates.iter().map(|attempt| json!({
+                    "path": TraceValue::path(&attempt.path).to_json(),
+                    "outcome": attempt.outcome,
+                    "error": attempt.error.as_deref().map(|error| trace_sensitive_text(error).to_json()),
+                })).collect::<Vec<_>>())),
+            ),
+            TraceField::new(
+                "system_attempt",
+                TraceValue::Data(match &report.system {
+                    PdfiumSystemAttempt::NotAttempted => json!({"outcome": "not_attempted"}),
+                    PdfiumSystemAttempt::Bound => json!({"outcome": "bound"}),
+                    PdfiumSystemAttempt::AlreadyInitialized => json!({"outcome": "already_initialized"}),
+                    PdfiumSystemAttempt::Failed(error) => json!({
+                        "outcome": "failed",
+                        "error": trace_sensitive_text(error).to_json(),
+                    }),
+                }),
+            ),
+        ]
+    });
+    let result = TraceValue::Data(json!({
+        "output": {
+            "result": match &report.result {
+                PdfiumBindingResult::Bound(_) => json!({
+                    "outcome": "bound",
+                    "binding_handle": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
+                }),
+                PdfiumBindingResult::AlreadyInitialized => json!({"outcome": "already_initialized"}),
+                PdfiumBindingResult::Failed(error) => json!({
+                    "outcome": "failed",
+                    "error": trace_sensitive_text(error).to_json(),
+                }),
             },
-        })));
+            "candidates": report.candidates.iter().map(PdfiumCandidateAttempt::to_json).collect::<Vec<_>>(),
+            "system": report.system.to_json(),
+        },
+    }));
+    if let Some(trace) = helper_trace {
+        let _ = trace.finish(result.clone());
     }
+    result
 }
 
 fn pdfium_binding_error(error: pdfium_render::prelude::PdfiumError) -> PdfiumBindingError {
@@ -736,84 +920,95 @@ fn run_tesseract(
     ppm: &[u8],
     page_number: usize,
 ) -> Result<Output, String> {
-    let result = trace_pdf_call!(
-        "pdf::run_tesseract",
-        [
+    let trace = trace_current(Component::Core, "pdf::run_tesseract", || {
+        vec![
             TraceField::new("executable", TraceValue::path(executable)),
             TraceField::new("glossary", TraceValue::path(glossary)),
             TraceField::new("page_number", TraceValue::data(page_number)),
             TraceField::new(
                 "argv",
-                TraceValue::Data(json!(["stdin", "stdout", "--dpi", "300", "--user-words"]))
+                TraceValue::Data(json!(["stdin", "stdout", "--dpi", "300", "--user-words"])),
             ),
-            TraceField::new("stdin_ppm_bytes", trace_pdf_bytes(ppm)),
+            TraceField::new(
+                "stdin_ppm_bytes",
+                match std::str::from_utf8(ppm) {
+                    Ok(text) => TraceValue::Data(trace_sensitive_text(text).to_json()),
+                    Err(_)
+                        if redact_secret_assignments(&String::from_utf8_lossy(ppm))
+                            != String::from_utf8_lossy(ppm) =>
+                    {
+                        TraceValue::Secret
+                    }
+                    Err(_) => TraceValue::Data(json!({"encoding": "bytes", "value": ppm})),
+                },
+            ),
             TraceField::new("stderr_capture", TraceValue::data(true)),
-        ],
-        {
-            let mut child = Command::new(executable)
-                .args(["stdin", "stdout", "--dpi", "300", "--user-words"])
-                .arg(glossary)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|error| {
-                    TesseractFailure::BeforeOutput(format!(
-                        "avvio di Tesseract non riuscito: {error}"
-                    ))
-                })?;
-            let stdout = child.stdout.take().ok_or_else(|| {
-                TesseractFailure::BeforeOutput("output di Tesseract non disponibile".to_owned())
+        ]
+    });
+    let result: Result<Output, TesseractFailure> = (|| {
+        let mut child = Command::new(executable)
+            .args(["stdin", "stdout", "--dpi", "300", "--user-words"])
+            .arg(glossary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| {
+                TesseractFailure::BeforeOutput(format!("avvio di Tesseract non riuscito: {error}"))
             })?;
-            let stderr = child.stderr.take().ok_or_else(|| {
-                TesseractFailure::BeforeOutput("stderr di Tesseract non disponibile".to_owned())
-            })?;
-            let stdout_link = Session::current()
-                .filter(Session::trace_enabled)
-                .map(|session| session.trace_link());
-            let stdout_reader = std::thread::spawn(move || match stdout_link {
-                Some(link) => link.scoped(|| read_tesseract_pipe(stdout)),
-                None => read_tesseract_pipe(stdout),
+        let stdout = child.stdout.take().ok_or_else(|| {
+            TesseractFailure::BeforeOutput("output di Tesseract non disponibile".to_owned())
+        })?;
+        let stderr = child.stderr.take().ok_or_else(|| {
+            TesseractFailure::BeforeOutput("stderr di Tesseract non disponibile".to_owned())
+        })?;
+        let stdout_link = Session::current()
+            .filter(Session::trace_enabled)
+            .map(|session| session.trace_link());
+        let stdout_reader = std::thread::spawn(move || match stdout_link {
+            Some(link) => link.scoped(|| read_tesseract_pipe(stdout)),
+            None => read_tesseract_pipe(stdout),
+        });
+        let stderr_link = Session::current()
+            .filter(Session::trace_enabled)
+            .map(|session| session.trace_link());
+        let stderr_reader = std::thread::spawn(move || match stderr_link {
+            Some(link) => link.scoped(|| read_tesseract_pipe(stderr)),
+            None => read_tesseract_pipe(stderr),
+        });
+        let mut stdin = child.stdin.take().ok_or_else(|| {
+            TesseractFailure::BeforeOutput("input di Tesseract non disponibile".to_owned())
+        })?;
+        let input_error = stdin.write_all(ppm).err();
+        drop(stdin);
+        let status = child.wait().map_err(|error| {
+            TesseractFailure::BeforeOutput(format!("attesa di Tesseract non riuscita: {error}"))
+        })?;
+        let stdout = join_tesseract_reader(stdout_reader, "stdout")?;
+        let stderr = join_tesseract_reader(stderr_reader, "stderr")?;
+        if let Some(error) = input_error {
+            return Err(TesseractFailure::BeforeOutput(format!(
+                "invio pagina {page_number} a Tesseract non riuscito: {error}"
+            )));
+        }
+        let output = Output {
+            status,
+            stdout,
+            stderr,
+        };
+        if !output.status.success() {
+            return Err(TesseractFailure::Process {
+                message: format!(
+                    "Tesseract fallito sulla pagina {page_number} con stato {}",
+                    output.status
+                ),
+                output,
             });
-            let stderr_link = Session::current()
-                .filter(Session::trace_enabled)
-                .map(|session| session.trace_link());
-            let stderr_reader = std::thread::spawn(move || match stderr_link {
-                Some(link) => link.scoped(|| read_tesseract_pipe(stderr)),
-                None => read_tesseract_pipe(stderr),
-            });
-            let mut stdin = child.stdin.take().ok_or_else(|| {
-                TesseractFailure::BeforeOutput("input di Tesseract non disponibile".to_owned())
-            })?;
-            let input_error = stdin.write_all(ppm).err();
-            drop(stdin);
-            let status = child.wait().map_err(|error| {
-                TesseractFailure::BeforeOutput(format!("attesa di Tesseract non riuscita: {error}"))
-            })?;
-            let stdout = join_tesseract_reader(stdout_reader, "stdout")?;
-            let stderr = join_tesseract_reader(stderr_reader, "stderr")?;
-            if let Some(error) = input_error {
-                return Err(TesseractFailure::BeforeOutput(format!(
-                    "invio pagina {page_number} a Tesseract non riuscito: {error}"
-                )));
-            }
-            let output = Output {
-                status,
-                stdout,
-                stderr,
-            };
-            if !output.status.success() {
-                return Err(TesseractFailure::Process {
-                    message: format!(
-                        "Tesseract fallito sulla pagina {page_number} con stato {}",
-                        output.status
-                    ),
-                    output,
-                });
-            }
-            Ok(output)
-        },
-        |result: &Result<Output, TesseractFailure>| TraceValue::Data(match result {
+        }
+        Ok(output)
+    })();
+    if let Some(trace) = trace {
+        let output = TraceValue::Data(match &result {
             Ok(output) => json!({
                 "status": format!("{}", output.status),
                 "stdout": trace_pdf_bytes(&output.stdout).to_json(),
@@ -828,8 +1023,9 @@ fn run_tesseract(
                 "stdout": trace_pdf_bytes(&output.stdout).to_json(),
                 "stderr": trace_pdf_bytes(&output.stderr).to_json(),
             }),
-        })
-    );
+        });
+        let _ = trace.finish(TraceValue::Data(json!({"output": output.to_json()})));
+    }
     result.map_err(TesseractFailure::into_message)
 }
 
@@ -841,9 +1037,39 @@ enum TesseractFailure {
 /// Converte i dettagli interni dell'errore OCR nel messaggio restituito al chiamante.
 impl TesseractFailure {
     fn into_message(self) -> String {
-        match self {
+        let trace = trace_current(
+            Component::Core,
+            "pdf::TesseractFailure::into_message",
+            || {
+                vec![TraceField::new(
+                    "failure",
+                    TraceValue::Data(match &self {
+                        Self::BeforeOutput(message) => json!({
+                            "kind": "before_output", "message": trace_sensitive_text(message).to_json(),
+                        }),
+                        Self::Process { message, output } => json!({
+                            "kind": "process", "message": trace_sensitive_text(message).to_json(),
+                            "status": output.status.to_string(),
+                            "stdout": match std::str::from_utf8(&output.stdout) {
+                                Ok(text) => trace_sensitive_text(text).to_json(),
+                                Err(_) => json!({"encoding": "bytes", "value": output.stdout.as_slice()}),
+                            },
+                            "stderr": match std::str::from_utf8(&output.stderr) {
+                                Ok(text) => trace_sensitive_text(text).to_json(),
+                                Err(_) => json!({"encoding": "bytes", "value": output.stderr.as_slice()}),
+                            },
+                        }),
+                    }),
+                )]
+            },
+        );
+        let message = match self {
             Self::BeforeOutput(message) | Self::Process { message, .. } => message,
+        };
+        if let Some(trace) = trace {
+            let _ = trace.finish(trace_sensitive_text(&message));
         }
+        message
     }
 }
 
@@ -882,16 +1108,20 @@ fn join_tesseract_reader(
             TraceField::new("stream", trace_sensitive_text(stream)),
         ]
     });
-    let result = reader
-        .join()
-        .map_err(|_| {
-            TesseractFailure::BeforeOutput(format!("lettura di {stream} di Tesseract interrotta"))
-        })?
-        .map_err(|error| {
-            TesseractFailure::BeforeOutput(format!(
-                "lettura di {stream} di Tesseract non riuscita: {error}"
-            ))
-        });
+    let result = run_pdf_body(|| {
+        reader
+            .join()
+            .map_err(|_| {
+                TesseractFailure::BeforeOutput(format!(
+                    "lettura di {stream} di Tesseract interrotta"
+                ))
+            })?
+            .map_err(|error| {
+                TesseractFailure::BeforeOutput(format!(
+                    "lettura di {stream} di Tesseract non riuscita: {error}"
+                ))
+            })
+    });
     if let Some(trace) = trace {
         let output = match &result {
             Ok(bytes) => json!({"outcome": "read", "bytes": trace_pdf_bytes(bytes).to_json()}),
@@ -913,10 +1143,24 @@ fn join_tesseract_reader(
 }
 
 fn trace_pdf_bytes(bytes: &[u8]) -> TraceValue {
-    match std::str::from_utf8(bytes) {
+    let project = || match std::str::from_utf8(bytes) {
         Ok(text) => trace_sensitive_text(text),
-        Err(_) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        Err(_)
+            if redact_secret_assignments(&String::from_utf8_lossy(bytes))
+                != String::from_utf8_lossy(bytes) =>
+        {
+            TraceValue::Secret
+        }
+        Err(_) => TraceValue::Data(json!({"encoding": "bytes", "value": bytes})),
+    };
+    let trace = trace_current(Component::Core, "pdf::trace_pdf_bytes", || {
+        vec![TraceField::new("bytes", project())]
+    });
+    let result = project();
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
     }
+    result
 }
 
 struct GlossaryFile {

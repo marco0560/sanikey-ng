@@ -1,7 +1,7 @@
 //! Import tabellare delle osservazioni longitudinali.
 
 use crate::logging::{
-    Component, TraceField, TraceValue, redact_secret_assignments, trace_current,
+    Component, TraceField, TraceValue, redact_secret_assignments, trace_current, trace_json_value,
     trace_sensitive_text, trace_toml_table, trace_toml_value,
 };
 use crate::metadata::{ObservationPoint, ObservationSeries};
@@ -30,70 +30,231 @@ fn trace_observation_call<T>(
     action: impl FnOnce() -> T,
     result: impl FnOnce(&T) -> TraceValue,
 ) -> T {
+    let wrapper_trace = trace_current(
+        Component::Core,
+        "observation_imports::trace_observation_call",
+        || {
+            // These FnOnce adapters contain arbitrary behavior and have no value projection.
+            vec![
+                TraceField::new("function", trace_sensitive_text(function)),
+                TraceField::new(
+                    "arguments_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "action_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+                TraceField::new(
+                    "result_callback",
+                    TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
     let trace = trace_current(Component::Core, function, arguments);
     let value = action();
-    if let Some(trace) = trace {
-        let _ = trace.finish(result(&value));
+    let projected_result = trace.as_ref().map(|_| result(&value));
+    if let (Some(trace), Some(projected_result)) = (trace, &projected_result) {
+        let _ = trace.finish(projected_result.clone());
+    }
+    if let Some(trace) = wrapper_trace {
+        // The child's projector is available only when its span was opened.
+        let _ = trace.finish(projected_result.unwrap_or(TraceValue::Omitted(
+            crate::logging::TraceOmission::UnsupportedType,
+        )));
     }
     value
 }
 
 fn trace_operation_result<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
-    match result {
-        Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
-        Err(error) => trace_error(error),
-    }
+    trace_observation_call(
+        "observation_imports::trace_operation_result",
+        || {
+            vec![TraceField::new(
+                "result",
+                // Generic Debug values cannot be classified until their projection runs.
+                TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+            )]
+        },
+        || match result {
+            Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
+            Err(error) => trace_error(error),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_import_summary(
     result: &Result<ObservationImportResult, OperationError>,
     points: &[TracePointProjection],
 ) -> TraceValue {
-    match result {
-        Ok(value) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new(
-                "series",
-                trace_sensitive_text(&format!("{:#?}", value.series)),
-            ),
-            TraceField::new(
-                "points",
-                TraceValue::Data(serde_json::Value::Array(
-                    points.iter().map(|point| point.value.to_json()).collect(),
-                )),
-            ),
-            TraceField::new(
-                "warnings",
-                trace_import_warnings(&value.warnings, value.points.as_slice(), points),
-            ),
-        ]),
-        Err(error) => trace_error(error),
-    }
+    trace_observation_call(
+        "observation_imports::trace_import_summary",
+        || {
+            vec![
+                TraceField::new(
+                    "result_state",
+                    TraceValue::data(if result.is_ok() { "ok" } else { "error" }),
+                ),
+                TraceField::new(
+                    "error",
+                    result
+                        .as_ref()
+                        .err()
+                        .map(trace_error)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "series_count",
+                    TraceValue::data(result.as_ref().map_or(0, |value| value.series.len())),
+                ),
+                TraceField::new(
+                    "warning_count",
+                    TraceValue::data(result.as_ref().map_or(0, |value| value.warnings.len())),
+                ),
+                TraceField::new(
+                    "result_details",
+                    match result {
+                        Ok(value) => {
+                            let optional_text = |text: Option<&str>| {
+                                text.map(trace_sensitive_text)
+                                    .map(|value| value.to_json())
+                                    .unwrap_or(serde_json::Value::Null)
+                            };
+                            TraceValue::record(&[
+                            TraceField::new(
+                                "series",
+                                TraceValue::Data(serde_json::Value::Array(
+                                    value
+                                        .series
+                                        .iter()
+                                        .map(|series| {
+                                            serde_json::json!({
+                                                "id": trace_sensitive_text(&series.id).to_json(),
+                                                "name": trace_sensitive_text(&series.name).to_json(),
+                                                "value_type": trace_sensitive_text(&series.value_type).to_json(),
+                                                "unit": optional_text(series.unit.as_deref()),
+                                                "description": optional_text(series.description.as_deref()),
+                                                "warn_duplicate_same_day": series.warn_duplicate_same_day,
+                                                "synonyms": series.synonyms.iter().map(|value| trace_sensitive_text(value).to_json()).collect::<Vec<_>>(),
+                                                "parameter_rule_id": optional_text(series.parameter_rule_id.as_deref()),
+                                                "parameter_rule_version": series.parameter_rule_version,
+                                                "parameter_rule_digest": optional_text(series.parameter_rule_digest.as_deref()),
+                                                "unit_variant": optional_text(series.unit_variant.as_deref()),
+                                            })
+                                        })
+                                        .collect(),
+                                )),
+                            ),
+                            TraceField::new(
+                                "warnings",
+                                trace_import_warnings(
+                                    &value.warnings,
+                                    value.points.as_slice(),
+                                    points,
+                                ),
+                            ),
+                        ])
+                        }
+                        Err(error) => trace_error(error),
+                    },
+                ),
+                TraceField::new("point_count", TraceValue::data(points.len())),
+                TraceField::new(
+                    "points",
+                    TraceValue::Data(serde_json::Value::Array(
+                        points.iter().map(|point| point.value.to_json()).collect(),
+                    )),
+                ),
+            ]
+        },
+        || match result {
+            Ok(value) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new(
+                    "series",
+                    trace_sensitive_text(&format!("{:#?}", value.series)),
+                ),
+                TraceField::new(
+                    "points",
+                    TraceValue::Data(serde_json::Value::Array(
+                        points.iter().map(|point| point.value.to_json()).collect(),
+                    )),
+                ),
+                TraceField::new(
+                    "warnings",
+                    trace_import_warnings(&value.warnings, value.points.as_slice(), points),
+                ),
+            ]),
+            Err(error) => trace_error(error),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_points_result(
     result: &Result<Vec<ObservationPoint>, OperationError>,
     points: &[TracePointProjection],
 ) -> TraceValue {
-    match result {
-        Ok(_) => TraceValue::record(&[
-            TraceField::new("state", TraceValue::data("ok")),
-            TraceField::new(
-                "points",
-                TraceValue::Data(serde_json::Value::Array(
-                    points.iter().map(|point| point.value.to_json()).collect(),
-                )),
-            ),
-        ]),
-        Err(error) => trace_error(error),
-    }
+    trace_observation_call(
+        "observation_imports::trace_points_result",
+        || {
+            vec![
+                TraceField::new(
+                    "result_state",
+                    TraceValue::data(if result.is_ok() { "ok" } else { "error" }),
+                ),
+                TraceField::new(
+                    "error",
+                    result
+                        .as_ref()
+                        .err()
+                        .map(trace_error)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new("point_count", TraceValue::data(points.len())),
+                TraceField::new(
+                    "points",
+                    TraceValue::Data(serde_json::Value::Array(
+                        points.iter().map(|point| point.value.to_json()).collect(),
+                    )),
+                ),
+            ]
+        },
+        || match result {
+            Ok(_) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new(
+                    "points",
+                    TraceValue::Data(serde_json::Value::Array(
+                        points.iter().map(|point| point.value.to_json()).collect(),
+                    )),
+                ),
+            ]),
+            Err(error) => trace_error(error),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_error(error: &OperationError) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("code", TraceValue::data(error.code().as_str())),
-        TraceField::new("message", error.trace_message_projection()),
-    ])
+    trace_observation_call(
+        "observation_imports::trace_error",
+        || {
+            vec![
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ]
+        },
+        || {
+            TraceValue::record(&[
+                TraceField::new("code", TraceValue::data(error.code().as_str())),
+                TraceField::new("message", error.trace_message_projection()),
+            ])
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_error_message_from_cell(
@@ -101,29 +262,52 @@ fn trace_error_message_from_cell(
     source_column: Option<&str>,
     source_cell: &Cell,
 ) -> TraceValue {
-    let Some(column) = source_column else {
-        return trace_sensitive_text(message);
+    let project_message = || {
+        let Some(column) = source_column else {
+            return trace_sensitive_text(message);
+        };
+        let source_projection = trace_cell(column, Some(source_cell));
+        if !trace_contains_secret(&source_projection.to_json()) {
+            return trace_sensitive_text(message);
+        }
+        let Some(secret_text) =
+            cell_text(source_cell, source_column).filter(|value| !value.is_empty())
+        else {
+            return TraceValue::Secret;
+        };
+        let mut parts = Vec::new();
+        let mut remainder = message;
+        while let Some((prefix, suffix)) = remainder.split_once(&secret_text) {
+            parts.push(trace_sensitive_text(prefix).to_json());
+            parts.push(TraceValue::Secret.to_json());
+            remainder = suffix;
+        }
+        if parts.is_empty() {
+            return TraceValue::Secret;
+        }
+        parts.push(trace_sensitive_text(remainder).to_json());
+        TraceValue::data(serde_json::json!({"parts": parts}))
     };
-    let source_projection = trace_cell(column, Some(source_cell));
-    if !trace_contains_secret(&source_projection.to_json()) {
-        return trace_sensitive_text(message);
-    }
-    let Some(secret_text) = cell_text(source_cell, source_column).filter(|value| !value.is_empty())
-    else {
-        return TraceValue::Secret;
-    };
-    let mut parts = Vec::new();
-    let mut remainder = message;
-    while let Some((prefix, suffix)) = remainder.split_once(&secret_text) {
-        parts.push(trace_sensitive_text(prefix).to_json());
-        parts.push(TraceValue::Secret.to_json());
-        remainder = suffix;
-    }
-    if parts.is_empty() {
-        return TraceValue::Secret;
-    }
-    parts.push(trace_sensitive_text(remainder).to_json());
-    TraceValue::data(serde_json::json!({"parts": parts}))
+    trace_observation_call(
+        "observation_imports::trace_error_message_from_cell",
+        || {
+            vec![
+                TraceField::new("message", project_message()),
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "source_cell",
+                    trace_source_value(source_column, Some(source_cell)),
+                ),
+            ]
+        },
+        project_message,
+        TraceValue::clone,
+    )
 }
 
 fn config_error_from_cell(
@@ -135,6 +319,28 @@ fn config_error_from_cell(
     let trace_message = trace_error_message_from_cell(&message, source_column, source_cell);
     let error =
         OperationError::new_with_trace_projection(ErrorCode::Configuration, message, trace_message);
+    let trace = trace_current(
+        Component::Core,
+        "observation_imports::config_error_from_cell",
+        || {
+            vec![
+                TraceField::new("message", error.trace_message_projection()),
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| trace_omission("source_column_provenance_unavailable")),
+                ),
+                TraceField::new(
+                    "source_cell",
+                    trace_source_value(source_column, Some(source_cell)),
+                ),
+            ]
+        },
+    );
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_error(&error));
+    }
     if let Some(trace) = trace_current(Component::Core, "observation_imports::config_error", || {
         vec![TraceField::new("message", error.trace_message_projection())]
     }) {
@@ -147,127 +353,358 @@ fn trace_date_result(
     result: &Result<(Option<String>, Option<String>), OperationError>,
     source_column: Option<&str>,
 ) -> TraceValue {
-    match result {
-        Ok((date, note)) => TraceValue::record(&[
-            TraceField::new(
-                "date",
-                trace_source_value(
-                    source_column,
-                    date.as_ref()
-                        .map(|value| Cell::Date(value.clone()))
-                        .as_ref(),
+    trace_observation_call(
+        "observation_imports::trace_date_result",
+        || {
+            vec![
+                TraceField::new(
+                    "result",
+                    match result {
+                        Ok((date, note)) => TraceValue::record(&[
+                            TraceField::new(
+                                "date",
+                                trace_source_value(
+                                    source_column,
+                                    date.as_ref()
+                                        .map(|value| Cell::Date(value.clone()))
+                                        .as_ref(),
+                                ),
+                            ),
+                            TraceField::new(
+                                "note",
+                                trace_source_value(
+                                    source_column,
+                                    note.as_ref()
+                                        .map(|value| Cell::Text(value.clone()))
+                                        .as_ref(),
+                                ),
+                            ),
+                        ]),
+                        Err(error) => trace_error(error),
+                    },
                 ),
-            ),
-            TraceField::new(
-                "note",
-                trace_source_value(
-                    source_column,
-                    note.as_ref()
-                        .map(|value| Cell::Text(value.clone()))
-                        .as_ref(),
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
                 ),
-            ),
-        ]),
-        Err(error) => trace_error(error),
-    }
+            ]
+        },
+        || match result {
+            Ok((date, note)) => TraceValue::record(&[
+                TraceField::new(
+                    "date",
+                    trace_source_value(
+                        source_column,
+                        date.as_ref()
+                            .map(|value| Cell::Date(value.clone()))
+                            .as_ref(),
+                    ),
+                ),
+                TraceField::new(
+                    "note",
+                    trace_source_value(
+                        source_column,
+                        note.as_ref()
+                            .map(|value| Cell::Text(value.clone()))
+                            .as_ref(),
+                    ),
+                ),
+            ]),
+            Err(error) => trace_error(error),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_number_result(
     result: &Result<Option<f64>, OperationError>,
     source_column: Option<&str>,
 ) -> TraceValue {
-    match result {
-        Ok(value) => TraceValue::record(&[TraceField::new(
-            "value",
-            trace_source_value(source_column, value.map(Cell::Number).as_ref()),
-        )]),
-        Err(error) => trace_error(error),
-    }
+    trace_observation_call(
+        "observation_imports::trace_number_result",
+        || {
+            vec![
+                TraceField::new(
+                    "result",
+                    match result {
+                        Ok(value) => TraceValue::record(&[TraceField::new(
+                            "value",
+                            trace_source_value(source_column, value.map(Cell::Number).as_ref()),
+                        )]),
+                        Err(error) => trace_error(error),
+                    },
+                ),
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+            ]
+        },
+        || match result {
+            Ok(value) => TraceValue::record(&[TraceField::new(
+                "value",
+                trace_source_value(source_column, value.map(Cell::Number).as_ref()),
+            )]),
+            Err(error) => trace_error(error),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_compound_result(
     result: &Result<HashMap<String, Cell>, OperationError>,
     source_column: Option<&str>,
 ) -> TraceValue {
-    match result {
-        Ok(values) => TraceValue::record(&[TraceField::new(
-            "values",
-            TraceValue::Data(serde_json::Value::Array(
-                values
-                    .iter()
-                    .map(|(field, value)| {
-                        serde_json::json!({
-                            "field": trace_sensitive_text(field).to_json(),
-                            "value": trace_source_value(source_column, Some(value)).to_json(),
+    trace_observation_call(
+        "observation_imports::trace_compound_result",
+        || {
+            vec![
+            TraceField::new(
+                "result",
+                match result {
+                    Ok(values) => TraceValue::record(&[TraceField::new(
+                        "values",
+                        TraceValue::Data(serde_json::Value::Array(
+                            values
+                                .iter()
+                                .map(|(field, value)| {
+                                    serde_json::json!({
+                                        "field": trace_sensitive_text(field).to_json(),
+                                        "value": trace_source_value(source_column, Some(value)).to_json(),
+                                    })
+                                })
+                                .collect(),
+                        )),
+                    )]),
+                    Err(error) => trace_error(error),
+                },
+            ),
+            TraceField::new("source_column", source_column.map(trace_sensitive_text).unwrap_or_else(|| TraceValue::data(serde_json::Value::Null))),
+            TraceField::new("field_count", TraceValue::data(result.as_ref().map_or(0, HashMap::len))),
+        ]
+        },
+        || match result {
+            Ok(values) => TraceValue::record(&[TraceField::new(
+                "values",
+                TraceValue::Data(serde_json::Value::Array(
+                    values
+                        .iter()
+                        .map(|(field, value)| {
+                            serde_json::json!({
+                                "field": trace_sensitive_text(field).to_json(),
+                                "value": trace_source_value(source_column, Some(value)).to_json(),
+                            })
                         })
-                    })
-                    .collect(),
-            )),
-        )]),
-        Err(error) => trace_error(error),
-    }
+                        .collect(),
+                )),
+            )]),
+            Err(error) => trace_error(error),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_named_toml_value(field: &str, value: Option<&Value>) -> TraceValue {
-    let mut table = Table::new();
-    if let Some(value) = value {
-        table.insert(field.to_owned(), value.clone());
-    }
-    trace_toml_table(&table)
+    trace_observation_call(
+        "observation_imports::trace_named_toml_value",
+        || {
+            vec![
+                TraceField::new("field", trace_sensitive_text(field)),
+                TraceField::new("value", {
+                    let mut table = Table::new();
+                    if let Some(value) = value {
+                        table.insert(field.to_owned(), value.clone());
+                    }
+                    trace_toml_table(&table)
+                }),
+            ]
+        },
+        || {
+            let mut table = Table::new();
+            if let Some(value) = value {
+                table.insert(field.to_owned(), value.clone());
+            }
+            trace_toml_table(&table)
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_rows(rows: &[Row]) -> TraceValue {
-    let values = rows
-        .iter()
-        .map(|row| {
-            let mut table = Table::new();
-            for (name, cell) in row {
-                let value = match cell {
-                    Cell::Empty => Value::String(String::new()),
-                    Cell::Text(value) | Cell::Date(value) => Value::String(value.clone()),
-                    Cell::Number(value) => Value::Float(*value),
-                    Cell::Boolean(value) => Value::Boolean(*value),
-                };
-                table.insert(name.clone(), value);
-            }
-            Value::Table(table)
-        })
-        .collect();
-    trace_toml_value(&Value::Array(values))
+    trace_observation_call(
+        "observation_imports::trace_rows",
+        || {
+            vec![
+                TraceField::new("row_count", TraceValue::data(rows.len())),
+                TraceField::new(
+                    "column_counts",
+                    TraceValue::Data(serde_json::Value::Array(
+                        rows.iter()
+                            .map(|row| serde_json::Value::from(row.len()))
+                            .collect(),
+                    )),
+                ),
+                TraceField::new("cell_values", {
+                    let values = rows
+                        .iter()
+                        .map(|row| {
+                            let mut table = Table::new();
+                            for (name, cell) in row {
+                                let value = match cell {
+                                    Cell::Empty => Value::String(String::new()),
+                                    Cell::Text(value) | Cell::Date(value) => {
+                                        Value::String(value.clone())
+                                    }
+                                    Cell::Number(value) => Value::Float(*value),
+                                    Cell::Boolean(value) => Value::Boolean(*value),
+                                };
+                                table.insert(name.clone(), value);
+                            }
+                            Value::Table(table)
+                        })
+                        .collect();
+                    trace_toml_value(&Value::Array(values))
+                }),
+            ]
+        },
+        || {
+            let values = rows
+                .iter()
+                .map(|row| {
+                    let mut table = Table::new();
+                    for (name, cell) in row {
+                        let value = match cell {
+                            Cell::Empty => Value::String(String::new()),
+                            Cell::Text(value) | Cell::Date(value) => Value::String(value.clone()),
+                            Cell::Number(value) => Value::Float(*value),
+                            Cell::Boolean(value) => Value::Boolean(*value),
+                        };
+                        table.insert(name.clone(), value);
+                    }
+                    Value::Table(table)
+                })
+                .collect();
+            trace_toml_value(&Value::Array(values))
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_unmapped_cells_omission() -> TraceValue {
-    trace_omission("source_column_provenance_unavailable")
+    trace_observation_call(
+        "observation_imports::trace_unmapped_cells_omission",
+        Vec::new,
+        || trace_omission("source_column_provenance_unavailable"),
+        TraceValue::clone,
+    )
 }
 
 fn trace_omission(reason: &'static str) -> TraceValue {
-    TraceValue::record(&[
-        TraceField::new("state", TraceValue::data("omitted")),
-        TraceField::new("reason", TraceValue::data(reason)),
-    ])
+    trace_observation_call(
+        "observation_imports::trace_omission",
+        || vec![TraceField::new("reason", trace_sensitive_text(reason))],
+        || {
+            TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("omitted")),
+                TraceField::new("reason", TraceValue::data(reason)),
+            ])
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_cell(field: &str, cell: Option<&Cell>) -> TraceValue {
-    let value = match cell {
-        None | Some(Cell::Empty) => Value::String(String::new()),
-        Some(Cell::Text(value) | Cell::Date(value)) => {
-            Value::String(redact_secret_assignments(value))
-        }
-        Some(Cell::Number(value)) => Value::Float(*value),
-        Some(Cell::Boolean(value)) => Value::Boolean(*value),
-    };
-    trace_named_toml_value(field, Some(&value))
+    trace_observation_call(
+        "observation_imports::trace_cell",
+        || {
+            vec![
+                TraceField::new("field", trace_sensitive_text(field)),
+                TraceField::new(
+                    "cell_type",
+                    TraceValue::data(cell.map_or("missing", |value| match value {
+                        Cell::Empty => "empty",
+                        Cell::Text(_) => "text",
+                        Cell::Number(_) => "number",
+                        Cell::Date(_) => "date",
+                        Cell::Boolean(_) => "boolean",
+                    })),
+                ),
+                TraceField::new("cell_value", {
+                    let value = match cell {
+                        None | Some(Cell::Empty) => Value::String(String::new()),
+                        Some(Cell::Text(value) | Cell::Date(value)) => {
+                            Value::String(redact_secret_assignments(value))
+                        }
+                        Some(Cell::Number(value)) => Value::Float(*value),
+                        Some(Cell::Boolean(value)) => Value::Boolean(*value),
+                    };
+                    trace_named_toml_value(field, Some(&value))
+                }),
+            ]
+        },
+        || {
+            let value = match cell {
+                None | Some(Cell::Empty) => Value::String(String::new()),
+                Some(Cell::Text(value) | Cell::Date(value)) => {
+                    Value::String(redact_secret_assignments(value))
+                }
+                Some(Cell::Number(value)) => Value::Float(*value),
+                Some(Cell::Boolean(value)) => Value::Boolean(*value),
+            };
+            trace_named_toml_value(field, Some(&value))
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_source_value(source_column: Option<&str>, cell: Option<&Cell>) -> TraceValue {
-    match (source_column, cell) {
-        (Some(column), Some(cell)) => TraceValue::record(&[
-            TraceField::new("source_column", trace_sensitive_text(column)),
-            TraceField::new("value", trace_cell(column, Some(cell))),
-        ]),
-        (None, _) => trace_unmapped_cells_omission(),
-        (Some(_), None) => TraceValue::data(serde_json::Value::Null),
-    }
+    trace_observation_call(
+        "observation_imports::trace_source_value",
+        || {
+            vec![
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "cell_type",
+                    TraceValue::data(cell.map_or("missing", |value| match value {
+                        Cell::Empty => "empty",
+                        Cell::Text(_) => "text",
+                        Cell::Number(_) => "number",
+                        Cell::Date(_) => "date",
+                        Cell::Boolean(_) => "boolean",
+                    })),
+                ),
+                TraceField::new(
+                    "cell_value",
+                    match (source_column, cell) {
+                        (Some(column), Some(cell)) => TraceValue::record(&[
+                            TraceField::new("source_column", trace_sensitive_text(column)),
+                            TraceField::new("value", trace_cell(column, Some(cell))),
+                        ]),
+                        (None, _) => trace_unmapped_cells_omission(),
+                        (Some(_), None) => TraceValue::data(serde_json::Value::Null),
+                    },
+                ),
+            ]
+        },
+        || match (source_column, cell) {
+            (Some(column), Some(cell)) => TraceValue::record(&[
+                TraceField::new("source_column", trace_sensitive_text(column)),
+                TraceField::new("value", trace_cell(column, Some(cell))),
+            ]),
+            (None, _) => trace_unmapped_cells_omission(),
+            (Some(_), None) => TraceValue::data(serde_json::Value::Null),
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_source_value_classified(
@@ -275,33 +712,70 @@ fn trace_source_value_classified(
     cell: Option<&Cell>,
     column_is_secret: Option<bool>,
 ) -> TraceValue {
-    let (Some(column), Some(column_is_secret)) = (source_column, column_is_secret) else {
-        return trace_unmapped_cells_omission();
-    };
-    TraceValue::record(&[
-        TraceField::new("source_column", trace_sensitive_text(column)),
-        TraceField::new(
-            "value",
-            if cell.is_none() {
-                TraceValue::data(serde_json::Value::Null)
-            } else if column_is_secret {
-                TraceValue::Secret
-            } else {
-                trace_cell("value", cell)
-            },
-        ),
-    ])
+    trace_observation_call(
+        "observation_imports::trace_source_value_classified",
+        || {
+            vec![
+                TraceField::new(
+                    "source_column",
+                    source_column
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "cell_type",
+                    TraceValue::data(cell.map_or("missing", |value| match value {
+                        Cell::Empty => "empty",
+                        Cell::Text(_) => "text",
+                        Cell::Number(_) => "number",
+                        Cell::Date(_) => "date",
+                        Cell::Boolean(_) => "boolean",
+                    })),
+                ),
+                TraceField::new(
+                    "column_is_secret",
+                    column_is_secret
+                        .map(TraceValue::data)
+                        .unwrap_or_else(|| trace_omission("secret_classification_unavailable")),
+                ),
+            ]
+        },
+        || {
+            let (Some(column), Some(column_is_secret)) = (source_column, column_is_secret) else {
+                return trace_unmapped_cells_omission();
+            };
+            TraceValue::record(&[
+                TraceField::new("source_column", trace_sensitive_text(column)),
+                TraceField::new(
+                    "value",
+                    if cell.is_none() {
+                        TraceValue::data(serde_json::Value::Null)
+                    } else if column_is_secret {
+                        TraceValue::Secret
+                    } else {
+                        trace_cell("value", cell)
+                    },
+                ),
+            ])
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_contains_secret(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Array(values) => values.iter().any(trace_contains_secret),
-        serde_json::Value::Object(fields) => {
-            fields.get("kind").and_then(serde_json::Value::as_str) == Some("secret_omitted")
-                || fields.values().any(trace_contains_secret)
-        }
-        _ => false,
-    }
+    trace_observation_call(
+        "observation_imports::trace_contains_secret",
+        || vec![TraceField::new("classified_value", trace_json_value(value))],
+        || match value {
+            serde_json::Value::Array(values) => values.iter().any(trace_contains_secret),
+            serde_json::Value::Object(fields) => {
+                fields.get("kind").and_then(serde_json::Value::as_str) == Some("secret_omitted")
+                    || fields.values().any(trace_contains_secret)
+            }
+            _ => false,
+        },
+        |contains_secret| TraceValue::data(*contains_secret),
+    )
 }
 
 fn trace_imported_point(
@@ -313,98 +787,205 @@ fn trace_imported_point(
     text_cell: Option<&Cell>,
     note_parts: &[TraceValue],
 ) -> TracePointProjection {
-    let number_origin = |field: &str| {
-        extract.columns.get(field).map(String::as_str).or_else(|| {
-            compound
-                .contains_key(field)
-                .then_some(extract.compound_column.as_deref())
-                .flatten()
-        })
-    };
-    let date_value = trace_source_value(
-        date_source,
-        Some(&Cell::Date(point.observation_date.clone())),
-    );
-    let date_is_secret = trace_contains_secret(&date_value.to_json());
-    TracePointProjection {
-        id: point.id.clone(),
-        series_id: point.series_id.clone(),
-        observation_date: point.observation_date.clone(),
-        date_value,
-        date_is_secret,
-        value: TraceValue::record(&[
-            TraceField::new(
-                "id",
-                trace_source_value(date_source, Some(&Cell::Text(point.id.clone()))),
-            ),
-            TraceField::new("series_id", trace_sensitive_text(&point.series_id)),
-            TraceField::new(
-                "observation_date",
-                trace_source_value(
-                    date_source,
-                    Some(&Cell::Date(point.observation_date.clone())),
+    let project_point = || {
+        let number_origin = |field: &str| {
+            extract.columns.get(field).map(String::as_str).or_else(|| {
+                compound
+                    .contains_key(field)
+                    .then_some(extract.compound_column.as_deref())
+                    .flatten()
+            })
+        };
+        let date_value = trace_source_value(
+            date_source,
+            Some(&Cell::Date(point.observation_date.clone())),
+        );
+        let date_is_secret = trace_contains_secret(&date_value.to_json());
+        TracePointProjection {
+            id: point.id.clone(),
+            series_id: point.series_id.clone(),
+            observation_date: point.observation_date.clone(),
+            date_value,
+            date_is_secret,
+            value: TraceValue::record(&[
+                TraceField::new(
+                    "id",
+                    trace_source_value(date_source, Some(&Cell::Text(point.id.clone()))),
                 ),
-            ),
-            TraceField::new("source_type", trace_sensitive_text(&point.source_type)),
-            TraceField::new(
-                "source_reference",
-                trace_sensitive_text(&point.source_reference),
-            ),
-            TraceField::new(
-                "numeric_value",
-                trace_source_value(
-                    number_origin("numeric_value"),
-                    point.numeric_value.map(Cell::Number).as_ref(),
-                ),
-            ),
-            TraceField::new(
-                "systolic",
-                trace_source_value(
-                    number_origin("systolic"),
-                    point.systolic.map(Cell::Number).as_ref(),
-                ),
-            ),
-            TraceField::new(
-                "diastolic",
-                trace_source_value(
-                    number_origin("diastolic"),
-                    point.diastolic.map(Cell::Number).as_ref(),
-                ),
-            ),
-            TraceField::new(
-                "pulse",
-                trace_source_value(
-                    number_origin("pulse"),
-                    point.pulse.map(Cell::Number).as_ref(),
-                ),
-            ),
-            TraceField::new(
-                "text_value",
-                trace_source_value(
-                    text_source,
-                    point
-                        .text_value
-                        .as_ref()
-                        .map(|value| Cell::Text(value.clone()))
-                        .as_ref()
-                        .or(text_cell),
-                ),
-            ),
-            TraceField::new(
-                "note",
-                TraceValue::record(&[
-                    TraceField::new("join", trace_sensitive_text(&extract.note_join)),
-                    TraceField::new(
-                        "parts",
-                        TraceValue::Data(serde_json::Value::Array(
-                            note_parts.iter().map(TraceValue::to_json).collect(),
-                        )),
+                TraceField::new("series_id", trace_sensitive_text(&point.series_id)),
+                TraceField::new(
+                    "observation_date",
+                    trace_source_value(
+                        date_source,
+                        Some(&Cell::Date(point.observation_date.clone())),
                     ),
-                ]),
-            ),
-            TraceField::new("source_kind", trace_sensitive_text(&point.source_kind)),
-        ]),
-    }
+                ),
+                TraceField::new("source_type", trace_sensitive_text(&point.source_type)),
+                TraceField::new(
+                    "source_reference",
+                    trace_sensitive_text(&point.source_reference),
+                ),
+                TraceField::new(
+                    "numeric_value",
+                    trace_source_value(
+                        number_origin("numeric_value"),
+                        point.numeric_value.map(Cell::Number).as_ref(),
+                    ),
+                ),
+                TraceField::new(
+                    "systolic",
+                    trace_source_value(
+                        number_origin("systolic"),
+                        point.systolic.map(Cell::Number).as_ref(),
+                    ),
+                ),
+                TraceField::new(
+                    "diastolic",
+                    trace_source_value(
+                        number_origin("diastolic"),
+                        point.diastolic.map(Cell::Number).as_ref(),
+                    ),
+                ),
+                TraceField::new(
+                    "pulse",
+                    trace_source_value(
+                        number_origin("pulse"),
+                        point.pulse.map(Cell::Number).as_ref(),
+                    ),
+                ),
+                TraceField::new(
+                    "text_value",
+                    trace_source_value(
+                        text_source,
+                        point
+                            .text_value
+                            .as_ref()
+                            .map(|value| Cell::Text(value.clone()))
+                            .as_ref()
+                            .or(text_cell),
+                    ),
+                ),
+                TraceField::new(
+                    "note",
+                    TraceValue::record(&[
+                        TraceField::new("join", trace_sensitive_text(&extract.note_join)),
+                        TraceField::new(
+                            "parts",
+                            TraceValue::Data(serde_json::Value::Array(
+                                note_parts.iter().map(TraceValue::to_json).collect(),
+                            )),
+                        ),
+                    ]),
+                ),
+                TraceField::new("source_kind", trace_sensitive_text(&point.source_kind)),
+            ]),
+        }
+    };
+    trace_observation_call(
+        "observation_imports::trace_imported_point",
+        || {
+            vec![
+                TraceField::new("series_id", trace_sensitive_text(&point.series_id)),
+                TraceField::new("source_type", trace_sensitive_text(&point.source_type)),
+                TraceField::new(
+                    "date_source",
+                    date_source
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "text_source",
+                    text_source
+                        .map(trace_sensitive_text)
+                        .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                ),
+                TraceField::new(
+                    "extract",
+                    TraceValue::record(&[
+                        TraceField::new("series_id", trace_sensitive_text(&extract.series_id)),
+                        TraceField::new(
+                            "source_reference",
+                            trace_sensitive_text(&extract.source_reference),
+                        ),
+                        TraceField::new(
+                            "columns",
+                            TraceValue::Data(serde_json::Value::Array(
+                                extract
+                                    .columns
+                                    .iter()
+                                    .map(|(field, column)| {
+                                        serde_json::json!({
+                                            "field": trace_sensitive_text(field).to_json(),
+                                            "source_column": trace_sensitive_text(column).to_json(),
+                                        })
+                                    })
+                                    .collect(),
+                            )),
+                        ),
+                        TraceField::new(
+                            "note_columns",
+                            TraceValue::Data(serde_json::Value::Array(
+                                extract
+                                    .note_columns
+                                    .iter()
+                                    .map(|column| trace_sensitive_text(column).to_json())
+                                    .collect(),
+                            )),
+                        ),
+                        TraceField::new("note_join", trace_sensitive_text(&extract.note_join)),
+                        TraceField::new(
+                            "static_note",
+                            extract
+                                .static_note
+                                .as_deref()
+                                .map(trace_sensitive_text)
+                                .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                        ),
+                        TraceField::new("date_policy", trace_sensitive_text(&extract.date_policy)),
+                        TraceField::new(
+                            "skip_invalid_dates",
+                            TraceValue::data(extract.skip_invalid_dates),
+                        ),
+                        TraceField::new(
+                            "compound_column",
+                            extract
+                                .compound_column
+                                .as_deref()
+                                .map(trace_sensitive_text)
+                                .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                        ),
+                        TraceField::new(
+                            "compound_pattern",
+                            extract
+                                .compound_pattern
+                                .as_ref()
+                                .map(|pattern| trace_sensitive_text(pattern.as_str()))
+                                .unwrap_or_else(|| TraceValue::data(serde_json::Value::Null)),
+                        ),
+                    ]),
+                ),
+                TraceField::new(
+                    "compound_fields",
+                    TraceValue::Data(serde_json::Value::Array(
+                        compound
+                            .keys()
+                            .map(|field| trace_sensitive_text(field).to_json())
+                            .collect(),
+                    )),
+                ),
+                TraceField::new("text_cell", trace_source_value(text_source, text_cell)),
+                TraceField::new("point_values", project_point().value),
+                TraceField::new(
+                    "note_parts",
+                    TraceValue::Data(serde_json::Value::Array(
+                        note_parts.iter().map(TraceValue::to_json).collect(),
+                    )),
+                ),
+            ]
+        },
+        project_point,
+        |projection| projection.value.clone(),
+    )
 }
 
 /// Risultato normalizzato di un'importazione di osservazioni.
@@ -2332,25 +2913,142 @@ fn trace_duplicate_warnings(
     points: &[ObservationPoint],
     trace_points: &[TracePointProjection],
 ) -> TraceValue {
-    TraceValue::Data(serde_json::Value::Array(
-        warnings
-            .iter()
-            .map(|warning| {
-                let contains_secret_date = points.iter().any(|point| {
-                    point.series_id == series.id
-                        && warning.ends_with(&point.observation_date)
-                        && trace_points.iter().any(|projection| {
-                            projection.id == point.id && projection.date_is_secret
-                        })
-                });
-                if contains_secret_date {
-                    TraceValue::Secret.to_json()
-                } else {
-                    trace_sensitive_text(warning).to_json()
-                }
-            })
-            .collect(),
-    ))
+    trace_observation_call(
+        "observation_imports::trace_duplicate_warnings",
+        || {
+            vec![
+                TraceField::new("series_id", trace_sensitive_text(series.id.as_str())),
+                TraceField::new("warning_count", TraceValue::data(warnings.len())),
+                TraceField::new("point_count", TraceValue::data(points.len())),
+                TraceField::new("trace_point_count", TraceValue::data(trace_points.len())),
+                TraceField::new(
+                    "point_context",
+                    TraceValue::Data(serde_json::Value::Array(
+                        points
+                            .iter()
+                            .map(|point| {
+                                let projection = trace_points
+                                    .iter()
+                                    .find(|projection| projection.id == point.id);
+                                let date_is_secret =
+                                    projection.is_some_and(|projection| projection.date_is_secret);
+                                TraceValue::record(&[
+                                    TraceField::new(
+                                        "id",
+                                        if date_is_secret {
+                                            TraceValue::Secret
+                                        } else {
+                                            trace_sensitive_text(&point.id)
+                                        },
+                                    ),
+                                    TraceField::new(
+                                        "series_id",
+                                        trace_sensitive_text(&point.series_id),
+                                    ),
+                                    TraceField::new(
+                                        "observation_date",
+                                        projection
+                                            .map(|projection| projection.date_value.clone())
+                                            .unwrap_or(TraceValue::Omitted(
+                                                crate::logging::TraceOmission::UnsupportedType,
+                                            )),
+                                    ),
+                                    TraceField::new(
+                                        "date_is_secret",
+                                        projection
+                                            .map(|projection| {
+                                                TraceValue::data(projection.date_is_secret)
+                                            })
+                                            .unwrap_or(TraceValue::Omitted(
+                                                crate::logging::TraceOmission::UnsupportedType,
+                                            )),
+                                    ),
+                                ])
+                                .to_json()
+                            })
+                            .collect(),
+                    )),
+                ),
+                TraceField::new(
+                    "trace_point_context",
+                    TraceValue::Data(serde_json::Value::Array(
+                        trace_points
+                            .iter()
+                            .map(|projection| {
+                                TraceValue::record(&[
+                                    TraceField::new(
+                                        "id",
+                                        if projection.date_is_secret {
+                                            TraceValue::Secret
+                                        } else {
+                                            trace_sensitive_text(&projection.id)
+                                        },
+                                    ),
+                                    TraceField::new(
+                                        "series_id",
+                                        trace_sensitive_text(&projection.series_id),
+                                    ),
+                                    TraceField::new(
+                                        "observation_date",
+                                        projection.date_value.clone(),
+                                    ),
+                                    TraceField::new(
+                                        "date_is_secret",
+                                        TraceValue::data(projection.date_is_secret),
+                                    ),
+                                ])
+                                .to_json()
+                            })
+                            .collect(),
+                    )),
+                ),
+                TraceField::new(
+                    "warning_text",
+                    TraceValue::Data(serde_json::Value::Array(
+                        warnings
+                            .iter()
+                            .map(|warning| {
+                                let contains_secret_date = points.iter().any(|point| {
+                                    point.series_id == series.id
+                                        && warning.ends_with(&point.observation_date)
+                                        && trace_points.iter().any(|projection| {
+                                            projection.id == point.id && projection.date_is_secret
+                                        })
+                                });
+                                if contains_secret_date {
+                                    TraceValue::Secret.to_json()
+                                } else {
+                                    trace_sensitive_text(warning).to_json()
+                                }
+                            })
+                            .collect(),
+                    )),
+                ),
+            ]
+        },
+        || {
+            TraceValue::Data(serde_json::Value::Array(
+                warnings
+                    .iter()
+                    .map(|warning| {
+                        let contains_secret_date = points.iter().any(|point| {
+                            point.series_id == series.id
+                                && warning.ends_with(&point.observation_date)
+                                && trace_points.iter().any(|projection| {
+                                    projection.id == point.id && projection.date_is_secret
+                                })
+                        });
+                        if contains_secret_date {
+                            TraceValue::Secret.to_json()
+                        } else {
+                            trace_sensitive_text(warning).to_json()
+                        }
+                    })
+                    .collect(),
+            ))
+        },
+        TraceValue::clone,
+    )
 }
 
 fn trace_import_warnings(
@@ -2358,24 +3056,139 @@ fn trace_import_warnings(
     points: &[ObservationPoint],
     trace_points: &[TracePointProjection],
 ) -> TraceValue {
-    TraceValue::Data(serde_json::Value::Array(
-        warnings
-            .iter()
-            .map(|warning| {
-                let contains_secret_date = points.iter().any(|point| {
-                    warning.ends_with(&point.observation_date)
-                        && trace_points.iter().any(|projection| {
-                            projection.id == point.id && projection.date_is_secret
-                        })
-                });
-                if contains_secret_date {
-                    TraceValue::Secret.to_json()
-                } else {
-                    trace_sensitive_text(warning).to_json()
-                }
-            })
-            .collect(),
-    ))
+    trace_observation_call(
+        "observation_imports::trace_import_warnings",
+        || {
+            vec![
+                TraceField::new("warning_count", TraceValue::data(warnings.len())),
+                TraceField::new("point_count", TraceValue::data(points.len())),
+                TraceField::new("trace_point_count", TraceValue::data(trace_points.len())),
+                TraceField::new(
+                    "point_context",
+                    TraceValue::Data(serde_json::Value::Array(
+                        points
+                            .iter()
+                            .map(|point| {
+                                let projection = trace_points
+                                    .iter()
+                                    .find(|projection| projection.id == point.id);
+                                let date_is_secret =
+                                    projection.is_some_and(|projection| projection.date_is_secret);
+                                TraceValue::record(&[
+                                    TraceField::new(
+                                        "id",
+                                        if date_is_secret {
+                                            TraceValue::Secret
+                                        } else {
+                                            trace_sensitive_text(&point.id)
+                                        },
+                                    ),
+                                    TraceField::new(
+                                        "series_id",
+                                        trace_sensitive_text(&point.series_id),
+                                    ),
+                                    TraceField::new(
+                                        "observation_date",
+                                        projection
+                                            .map(|projection| projection.date_value.clone())
+                                            .unwrap_or(TraceValue::Omitted(
+                                                crate::logging::TraceOmission::UnsupportedType,
+                                            )),
+                                    ),
+                                    TraceField::new(
+                                        "date_is_secret",
+                                        projection
+                                            .map(|projection| {
+                                                TraceValue::data(projection.date_is_secret)
+                                            })
+                                            .unwrap_or(TraceValue::Omitted(
+                                                crate::logging::TraceOmission::UnsupportedType,
+                                            )),
+                                    ),
+                                ])
+                                .to_json()
+                            })
+                            .collect(),
+                    )),
+                ),
+                TraceField::new(
+                    "trace_point_context",
+                    TraceValue::Data(serde_json::Value::Array(
+                        trace_points
+                            .iter()
+                            .map(|projection| {
+                                TraceValue::record(&[
+                                    TraceField::new(
+                                        "id",
+                                        if projection.date_is_secret {
+                                            TraceValue::Secret
+                                        } else {
+                                            trace_sensitive_text(&projection.id)
+                                        },
+                                    ),
+                                    TraceField::new(
+                                        "series_id",
+                                        trace_sensitive_text(&projection.series_id),
+                                    ),
+                                    TraceField::new(
+                                        "observation_date",
+                                        projection.date_value.clone(),
+                                    ),
+                                    TraceField::new(
+                                        "date_is_secret",
+                                        TraceValue::data(projection.date_is_secret),
+                                    ),
+                                ])
+                                .to_json()
+                            })
+                            .collect(),
+                    )),
+                ),
+                TraceField::new(
+                    "warning_text",
+                    TraceValue::Data(serde_json::Value::Array(
+                        warnings
+                            .iter()
+                            .map(|warning| {
+                                let contains_secret_date = points.iter().any(|point| {
+                                    warning.ends_with(&point.observation_date)
+                                        && trace_points.iter().any(|projection| {
+                                            projection.id == point.id && projection.date_is_secret
+                                        })
+                                });
+                                if contains_secret_date {
+                                    TraceValue::Secret.to_json()
+                                } else {
+                                    trace_sensitive_text(warning).to_json()
+                                }
+                            })
+                            .collect(),
+                    )),
+                ),
+            ]
+        },
+        || {
+            TraceValue::Data(serde_json::Value::Array(
+                warnings
+                    .iter()
+                    .map(|warning| {
+                        let contains_secret_date = points.iter().any(|point| {
+                            warning.ends_with(&point.observation_date)
+                                && trace_points.iter().any(|projection| {
+                                    projection.id == point.id && projection.date_is_secret
+                                })
+                        });
+                        if contains_secret_date {
+                            TraceValue::Secret.to_json()
+                        } else {
+                            trace_sensitive_text(warning).to_json()
+                        }
+                    })
+                    .collect(),
+            ))
+        },
+        TraceValue::clone,
+    )
 }
 
 fn write_outputs(

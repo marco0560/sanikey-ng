@@ -72,6 +72,21 @@ api_key = "SYNTHETIC-SECRET-DO-NOT-LOG"
     assert!(log.contains("\"secret_omitted\""));
     assert!(log.contains("\"encoding\":\"utf8\""));
     assert!(log.contains(&directory.path().display().to_string()));
+    let records: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record Trace sintetico"))
+        .collect();
+    let entry = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "metadata::trace_parse_call"
+        })
+        .expect("ingresso wrapper parser");
+    assert!(
+        records.iter().any(
+            |record| record["type"] == "function_exit" && record["call_id"] == entry["call_id"]
+        )
+    );
 }
 
 #[test]
@@ -180,10 +195,41 @@ usb_uuid = "SYNTHETIC-UUID"
         .scoped(|| prepare_people_metadata(&config, directory.path()))
         .expect("preflight sintetico valido");
     assert_eq!(people[0].person_id, "synthetic-person");
+    let _build_result = session
+        .scoped(|| crate::metadata::prepare_people_metadata_for_build(&config, directory.path()));
     session.finish(Component::Core).expect("chiusura sessione");
 
     let log = fs::read_to_string(log_path).expect("log Trace sintetico");
     assert!(log.contains("\"function\":\"metadata::prepare_people_metadata\""));
+    assert!(log.contains("\"function\":\"metadata::prepare_people_metadata_for_build\""));
+    assert!(log.contains("\"function\":\"metadata::prepare_people_metadata_inner\""));
+    let records: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON sintetico"))
+        .collect();
+    for (function, count) in [
+        ("metadata::prepare_people_metadata", 1),
+        ("metadata::prepare_people_metadata_for_build", 1),
+        ("metadata::prepare_people_metadata_inner", 2),
+    ] {
+        let entries: Vec<_> = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter" && record["function"] == function)
+            .collect();
+        assert_eq!(entries.len(), count, "ingressi {function}");
+        for entry in entries {
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit"
+                        && record["function"] == function
+                        && record["call_id"] == entry["call_id"]
+                })
+                .collect();
+            assert_eq!(exits.len(), 1, "uscita correlata {function}");
+            assert!(exits[0]["duration_ms"].is_u64());
+        }
+    }
     assert!(log.contains("PRIVATE-PREFLIGHT-METADATA"));
     assert!(log.contains("synthetic-person"));
     assert!(log.contains("\"encoding\":\"utf8\""));

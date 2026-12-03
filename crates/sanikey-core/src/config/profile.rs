@@ -14,10 +14,10 @@ use std::path::{Path, PathBuf};
 /// Profilo account importato senza modificare il file sorgente.
 #[derive(Clone, Debug)]
 pub struct AccountsProfile {
-    accounts: AccountsConfig,
-    base_directory: PathBuf,
-    source_path: PathBuf,
-    source_contents: String,
+    pub(super) accounts: AccountsConfig,
+    pub(super) base_directory: PathBuf,
+    pub(super) source_path: PathBuf,
+    pub(super) source_contents: String,
 }
 
 /// Importa un profilo account TOML storico e ne conserva i byte originali.

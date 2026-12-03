@@ -100,11 +100,41 @@ fn assert_trace_span<'a>(records: &'a [Value], function: &str) -> (&'a Value, &'
     (entry, exit)
 }
 
+fn traced_body_parent(records: &[Value], parent_call_id: u64) -> u64 {
+    records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "aifa::run_aifa_body"
+                && record["parent_call_id"].as_u64() == Some(parent_call_id)
+        })
+        .and_then(|record| record["call_id"].as_u64())
+        .unwrap_or(parent_call_id)
+}
+
 fn child_trace_span<'a>(
     records: &'a [Value],
     function: &str,
     parent_call_id: u64,
 ) -> (&'a Value, &'a Value) {
+    let direct = records.iter().find(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == function
+            && record["parent_call_id"].as_u64() == Some(parent_call_id)
+    });
+    let parent_call_id = if direct.is_some() {
+        parent_call_id
+    } else {
+        records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "aifa::run_aifa_body"
+                    && record["parent_call_id"].as_u64() == Some(parent_call_id)
+            })
+            .and_then(|record| record["call_id"].as_u64())
+            .unwrap_or(parent_call_id)
+    };
     let entry = records
         .iter()
         .find(|record| {
@@ -136,6 +166,29 @@ fn trace_span_for_argument<'a>(
     argument_name: &str,
     argument_content: &Value,
 ) -> (&'a Value, &'a Value) {
+    let direct = records.iter().any(|record| {
+        record["type"] == "function_enter"
+            && record["function"] == function
+            && record["parent_call_id"].as_u64() == Some(parent_call_id)
+            && record["arguments"].as_array().is_some_and(|arguments| {
+                arguments.iter().any(|argument| {
+                    argument["name"] == argument_name && argument["content"] == *argument_content
+                })
+            })
+    });
+    let parent_call_id = if direct {
+        parent_call_id
+    } else {
+        records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "aifa::run_aifa_body"
+                    && record["parent_call_id"].as_u64() == Some(parent_call_id)
+            })
+            .and_then(|record| record["call_id"].as_u64())
+            .unwrap_or(parent_call_id)
+    };
     let entries = records
         .iter()
         .filter(|record| {
@@ -174,7 +227,14 @@ fn trace_span_for_argument<'a>(
 
 fn temporary_directory() -> PathBuf {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("sanikey-ng-aifa-{}-{sequence}", std::process::id()))
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "sanikey-ng-aifa-{}-{sequence}-{nonce}",
+        std::process::id()
+    ))
 }
 
 #[test]
@@ -235,9 +295,10 @@ fn aifa_client_constructors_have_nested_trace_spans_and_representable_results() 
     );
 
     let default_call_id = default_entry["call_id"].as_u64().expect("call_id default");
+    let default_body_id = traced_body_parent(&records, default_call_id);
     let nested_new = new_entries
         .iter()
-        .find(|entry| entry["parent_call_id"] == default_call_id)
+        .find(|entry| entry["parent_call_id"] == default_body_id)
         .copied()
         .expect("span new annidata nel Default");
     let nested_new_call_id = nested_new["call_id"]
@@ -286,7 +347,7 @@ fn aifa_client_constructors_have_nested_trace_spans_and_representable_results() 
     );
     assert_correlated_exit("aifa::AifaClient::default", default_entry);
 
-    assert_eq!(nested_new["parent_call_id"], default_entry["call_id"]);
+    assert_eq!(nested_new["parent_call_id"], default_body_id);
 
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
 }
@@ -564,7 +625,10 @@ fn stale_reference_conflict_traces_update_error_without_overwriting_metadata() {
         assert_eq!(entries.len(), 1, "ingresso univoco di {function}");
         let entry = entries[0];
         match parent {
-            Some(parent) => assert_eq!(entry["parent_call_id"].as_u64(), Some(parent)),
+            Some(parent) => assert_eq!(
+                entry["parent_call_id"].as_u64(),
+                Some(traced_body_parent(&records, parent))
+            ),
             None => assert_eq!(entry.get("parent_call_id"), Some(&Value::Null)),
         }
         let call_id = entry["call_id"].as_u64().expect("call_id numerico");
@@ -588,7 +652,8 @@ fn stale_reference_conflict_traces_update_error_without_overwriting_metadata() {
             .filter(|record| {
                 record["type"] == "function_enter"
                     && record["function"] == function
-                    && record["parent_call_id"].as_u64() == Some(parent_call_id)
+                    && record["parent_call_id"].as_u64()
+                        == Some(traced_body_parent(&records, parent_call_id))
             })
             .collect::<Vec<_>>();
         assert_eq!(entries.len(), 1, "span figlia univoca di {function}");
@@ -1028,7 +1093,10 @@ fn synthetic_confirmed_download_trace_covers_success_and_preserved_fetch_failure
                 record["type"] == "function_enter"
                     && record["function"] == function
                     && match parent_id {
-                        Some(parent_id) => record["parent_call_id"].as_u64() == Some(parent_id),
+                        Some(parent_id) => {
+                            record["parent_call_id"].as_u64()
+                                == Some(traced_body_parent(&records, parent_id))
+                        }
                         None => record.get("parent_call_id") == Some(&Value::Null),
                     }
             })
@@ -1417,7 +1485,7 @@ fn leaflet_dates_and_cached_documents_trace_inputs_results_and_children() {
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "aifa::leaflet_download_dates_impl"
-                && record["parent_call_id"].as_u64() == Some(dates_id)
+                && record["parent_call_id"].as_u64() == Some(traced_body_parent(&records, dates_id))
         })
         .count();
     assert_eq!(date_impl_entries, 1, "unica impl date figlia del wrapper");
@@ -1467,7 +1535,8 @@ fn leaflet_dates_and_cached_documents_trace_inputs_results_and_children() {
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "aifa::local_leaflet_documents_impl"
-                && record["parent_call_id"].as_u64() == Some(documents_id)
+                && record["parent_call_id"].as_u64()
+                    == Some(traced_body_parent(&records, documents_id))
         })
         .count();
     assert_eq!(
@@ -2188,7 +2257,8 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         .find(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "aifa::aifa_request_error"
-                && record["parent_call_id"].as_u64() == Some(request_error_call_id)
+                && record["parent_call_id"].as_u64()
+                    == Some(traced_body_parent(&records, request_error_call_id))
         })
         .expect("aifa_request_error annidato nel gate");
     let request_error_call_id = request_error["call_id"]
@@ -2246,7 +2316,10 @@ fn aifa_json_request_errors_trace_http_status_and_transport_without_network() {
         (detail_entry, detail_exit, request_error_call_id),
         (detail_impl_entry, detail_impl_exit, detail_call_id),
     ] {
-        assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
+        assert_eq!(
+            entry["parent_call_id"].as_u64(),
+            Some(traced_body_parent(&records, parent_id))
+        );
         assert_eq!(exit["call_id"], entry["call_id"]);
         assert!(exit["duration_ms"].as_u64().is_some());
     }
@@ -2459,7 +2532,7 @@ fn aifa_get_json_wrapper_and_request_seam_have_distinct_correlated_spans_without
         assert_trace_span(&records, "aifa::AifaClient::get_json_with_request");
     assert_eq!(
         request_entry["parent_call_id"].as_u64(),
-        Some(wrapper_call_id)
+        Some(traced_body_parent(&records, wrapper_call_id))
     );
     assert_eq!(request_entry["arguments"][0]["name"], "url");
     assert_eq!(request_entry["arguments"][1]["name"], "accept_header");
@@ -2862,11 +2935,17 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
         .expect("call_id ricerca interna");
     let payload_call_id = payload_entry["call_id"].as_u64().expect("call_id parser");
     assert_eq!(search_entry["parent_call_id"], Value::Null);
-    assert_eq!(impl_entry["parent_call_id"].as_u64(), Some(search_call_id));
-    assert_eq!(payload_entry["parent_call_id"].as_u64(), Some(impl_call_id));
+    assert_eq!(
+        impl_entry["parent_call_id"].as_u64(),
+        Some(traced_body_parent(&records, search_call_id))
+    );
+    assert_eq!(
+        payload_entry["parent_call_id"].as_u64(),
+        Some(traced_body_parent(&records, impl_call_id))
+    );
     assert_eq!(
         payload_impl_entry["parent_call_id"].as_u64(),
-        Some(payload_call_id)
+        Some(traced_body_parent(&records, payload_call_id))
     );
     assert_eq!(search_exit["call_id"].as_u64(), Some(search_call_id));
     assert_eq!(impl_exit["call_id"].as_u64(), Some(impl_call_id));
@@ -2920,7 +2999,8 @@ fn safe_synthetic_lookup_pipeline_traces_inputs_results_and_parent_calls() {
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "aifa::encode_query"
-                && record["parent_call_id"].as_u64() == Some(impl_call_id)
+                && record["parent_call_id"].as_u64()
+                    == Some(traced_body_parent(&records, impl_call_id))
         })
         .collect::<Vec<_>>();
     assert_eq!(encode_entries.len(), 1, "una span encode_query nel lookup");
@@ -3246,7 +3326,10 @@ fn safe_synthetic_confirmation_and_persistence_trace_complete_calls() {
         (temp_entry, temp_exit, atomic_impl_id),
         (temp_impl_entry, temp_impl_exit, temp_id),
     ] {
-        assert_eq!(entry["parent_call_id"].as_u64(), Some(parent_id));
+        assert_eq!(
+            entry["parent_call_id"].as_u64(),
+            Some(traced_body_parent(&records, parent_id))
+        );
         assert_eq!(exit["call_id"], entry["call_id"]);
         assert!(exit["duration_ms"].as_u64().is_some());
     }
@@ -3533,7 +3616,10 @@ fn synthetic_candidate_scoring_traces_exact_and_review_candidates_individually()
         }),
     );
     let ordered_id = ordered_entry["call_id"].as_u64().unwrap();
-    assert_eq!(ordered_entry["parent_call_id"].as_u64(), Some(impl_id));
+    assert_eq!(
+        ordered_entry["parent_call_id"].as_u64(),
+        Some(traced_body_parent(&records, impl_id))
+    );
     assert_eq!(
         ordered_exit["result"]["value"]["result"]["value"],
         json!([exact_candidate_value, review_candidate_value])
@@ -3690,7 +3776,10 @@ fn synthetic_candidate_scoring_traces_exact_and_review_candidates_individually()
         .filter(|record| {
             record["type"] == "function_enter"
                 && record["function"] == "aifa::normalized_text"
-                && record["parent_call_id"].as_u64() == commercial_entry["call_id"].as_u64()
+                && record["parent_call_id"].as_u64()
+                    == commercial_entry["call_id"]
+                        .as_u64()
+                        .map(|parent_id| traced_body_parent(&records, parent_id))
                 && record["arguments"][0]["name"] == "value"
                 && record["arguments"][0]["content"]
                     == trace_sensitive_text("Farmaco sintetico").to_json()
@@ -4153,6 +4242,157 @@ fn safe_aifa_string_parser_helpers_trace_exact_inputs_and_results() {
     call_ids.dedup();
     assert_eq!(call_ids.len(), 3, "call_id distinti per i tre helper");
     fs::remove_dir_all(directory).expect("pulizia log sintetico");
+}
+
+#[test]
+fn aifa_trace_and_redaction_helpers_capture_classified_inputs_and_results() {
+    use super::{LeafletDownloadFailure, LeafletDownloadResult};
+
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("helper-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let secret = "synthetic-aifa-trace-secret";
+    let payload = json!({
+        "api_key": secret,
+        "ordinary": "public synthetic detail",
+        "derived_copy": secret,
+    });
+    let medication = Medication {
+        id: "medicine-123".into(),
+        name: "Farmaco sintetico".into(),
+        active_ingredient: Some("Principio sintetico".into()),
+        form: Some("capsule".into()),
+        strength_per_unit: Some("12 mg".into()),
+    };
+    let reference = MedicationLeaflet {
+        medication_id: medication.id.clone(),
+        codice_sis: "456".into(),
+        aic6: "789".into(),
+        downloaded_at: Some("2026-01-02".into()),
+        source_fingerprint: Some("fingerprint-safe".into()),
+    };
+    let candidate = AifaCandidate {
+        title: "Farmaco sintetico".into(),
+        codice_sis: "456".into(),
+        aic6: "789".into(),
+        active_ingredients: vec!["Principio sintetico".into()],
+        form: Some("capsule".into()),
+        strength: Some("12 mg".into()),
+        company: Some("Azienda sintetica".into()),
+        atc: vec!["A01AA".into()],
+        routes: vec!["orale".into()],
+        packages: vec!["confezione sintetica".into()],
+        mismatches: Vec::new(),
+    };
+    let search = Some(AifaCandidateSearch {
+        exact: vec![candidate.clone()],
+        review: Vec::new(),
+        all_candidates: vec![candidate.clone()],
+    });
+    let download = LeafletDownloadResult {
+        downloaded_at: [(medication.id.clone(), "2026-01-02".into())].into(),
+        failures: vec![LeafletDownloadFailure {
+            medication_id: medication.id.clone(),
+            kind: "FI".into(),
+            url: "https://example.invalid/fi.pdf".into(),
+            reason: "errore sintetico".into(),
+        }],
+    };
+
+    let projected = session.scoped(|| {
+        let projected = super::trace_aifa_json_value(&payload);
+        assert!(super::text_contains_identified_secret(&format!(
+            "password={secret}"
+        )));
+        assert!(!super::bytes_contain_identified_secret(
+            b"ordinary synthetic bytes"
+        ));
+        assert!(super::request_path_contains_identified_secret(&format!(
+            "catalog?query=password%3D{secret}"
+        )));
+        let _ = super::trace_aifa_request_url(
+            &format!("https://example.invalid/catalog?query=password%3D{secret}"),
+            &format!("catalog?query=password%3D{secret}"),
+        );
+        let _ = super::json_contains_identified_secret(&payload);
+        let _ = super::trace_medication(&medication);
+        let _ = super::medication_contains_identified_secret(&medication);
+        let _ = super::trace_reference(&reference);
+        let _ = super::trace_references(std::slice::from_ref(&reference));
+        let _ = super::references_contain_identified_secret(std::slice::from_ref(&reference));
+        let _ = super::trace_candidate(&candidate);
+        let _ = super::candidate_contains_identified_secret(&candidate);
+        let _ = super::trace_candidates(std::slice::from_ref(&candidate));
+        let _ = super::trace_search_result(&search);
+        let _ = super::trace_download_failures(&download.failures);
+        let _ = super::trace_download_result(&download);
+        let _ = super::trace_operation_result(&Ok::<_, crate::operation::OperationError>(()));
+        let _ = super::trace_aifa_json_body(&payload.to_string());
+        projected
+    });
+    assert_eq!(
+        projected.to_json()["value"]["ordinary"],
+        "public synthetic detail"
+    );
+    assert_eq!(
+        projected.to_json()["value"]["derived_copy"]["kind"],
+        "secret_omitted"
+    );
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+
+    let log = fs::read_to_string(&log_path).expect("log sintetico");
+    assert!(!log.contains(secret), "nessun valore segreto nel log");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("record JSON valido"))
+        .collect::<Vec<_>>();
+    for function in [
+        "aifa::trace_aifa_json_body",
+        "aifa::trace_aifa_json_value",
+        "aifa::collect_aifa_secret_values",
+        "aifa::collect_aifa_string_values",
+        "aifa::redact_aifa_derived_values",
+        "aifa::trace_medication",
+        "aifa::text_contains_identified_secret",
+        "aifa::bytes_contain_identified_secret",
+        "aifa::request_path_contains_identified_secret",
+        "aifa::trace_aifa_request_url",
+        "aifa::json_contains_identified_secret",
+        "aifa::medication_contains_identified_secret",
+        "aifa::trace_reference",
+        "aifa::trace_references",
+        "aifa::references_contain_identified_secret",
+        "aifa::trace_candidate",
+        "aifa::candidate_contains_identified_secret",
+        "aifa::trace_candidates",
+        "aifa::trace_search_result",
+        "aifa::trace_download_failures",
+        "aifa::trace_download_result",
+        "aifa::trace_operation_result",
+    ] {
+        assert_trace_span(&records, function);
+    }
+    assert!(log.contains("public synthetic detail"));
+    assert!(log.contains("unsupported_type"));
+
+    let (events_session, events_path) = Session::create_in_directory_with_level(
+        &directory.join("events-logs"),
+        Component::Core,
+        Level::Events,
+    )
+    .expect("sessione Events sintetica");
+    let event_result = events_session.scoped(|| super::trace_aifa_json_value(&payload));
+    assert_eq!(event_result.to_json(), projected.to_json());
+    drop(events_session);
+    let events_log = fs::read_to_string(events_path).expect("log Events sintetico");
+    assert!(!events_log.contains("function_enter"));
+    assert!(!events_log.contains(secret));
+    fs::remove_dir_all(directory).expect("pulizia log sintetici");
 }
 
 #[test]
