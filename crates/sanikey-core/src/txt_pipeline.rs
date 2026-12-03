@@ -49,7 +49,7 @@ fn redact_trace_json(value: Value) -> Value {
 }
 
 fn trace_pipeline_helper_result(function: &'static str, result: &TraceValue) {
-    let trace = trace_current(LogComponent::Core, function, || Vec::new());
+    let trace = trace_current(LogComponent::Core, function, Vec::new);
     let classification = match result {
         TraceValue::Data(_) => TraceValue::Data(json!({"classification": "data"})),
         TraceValue::Secret => TraceValue::Secret,
