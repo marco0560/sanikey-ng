@@ -10,19 +10,34 @@ pub(super) fn inspect_statfs(
     target: &Path,
     observer: &mut impl FnMut(MacVolumeObservation),
 ) -> io::Result<(PathBuf, String, u64)> {
-    let target_c = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
-        io::Error::new(io::ErrorKind::InvalidInput, "il percorso contiene byte NUL")
-    })?;
+    observer(MacVolumeObservation::FunctionEnter {
+        function: "ffi::inspect_statfs",
+    });
+    let target_c = match CString::new(target.as_os_str().as_bytes()) {
+        Ok(target_c) => target_c,
+        Err(_) => {
+            observer(MacVolumeObservation::FunctionExit {
+                function: "ffi::inspect_statfs",
+            });
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "il percorso contiene byte NUL",
+            ));
+        }
+    };
     let mut statistics = std::mem::MaybeUninit::<libc::statfs>::zeroed();
     // SAFETY: target_c is NUL-terminated and statistics points to a zeroed
     // writable statfs structure. The result is read only after a zero status.
-    let ((status, api_error), duration_micros) = crate::measure_call(|| {
-        // SAFETY: target_c is NUL-terminated and statistics points to a zeroed
-        // writable statfs structure.
-        let status = unsafe { libc::statfs(target_c.as_ptr(), statistics.as_mut_ptr()) };
-        let error = (status != 0).then(io::Error::last_os_error);
-        (status, error)
-    });
+    let ((status, api_error), duration_micros) = crate::measure_call_with_observer(
+        || {
+            // SAFETY: target_c is NUL-terminated and statistics points to a zeroed
+            // writable statfs structure.
+            let status = unsafe { libc::statfs(target_c.as_ptr(), statistics.as_mut_ptr()) };
+            let error = (status != 0).then(io::Error::last_os_error);
+            (status, error)
+        },
+        &mut *observer,
+    );
     if status != 0 {
         let error = api_error.expect("statfs error captured at call boundary");
         observer(MacVolumeObservation::Statfs {
@@ -34,6 +49,9 @@ pub(super) fn inspect_statfs(
             available_bytes: None,
             error_code: error.raw_os_error(),
         });
+        observer(MacVolumeObservation::FunctionExit {
+            function: "ffi::inspect_statfs",
+        });
         return Err(error);
     }
     // SAFETY: successful statfs initialized the output structure.
@@ -41,8 +59,9 @@ pub(super) fn inspect_statfs(
     let result = (|| {
         let mount_point = PathBuf::from(std::ffi::OsStr::from_bytes(c_string_bytes(
             &statistics.f_mntonname,
+            observer,
         )?));
-        let filesystem = std::str::from_utf8(c_string_bytes(&statistics.f_fstypename)?)
+        let filesystem = std::str::from_utf8(c_string_bytes(&statistics.f_fstypename, observer)?)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
             .to_owned();
         let available_bytes = statistics
@@ -64,6 +83,9 @@ pub(super) fn inspect_statfs(
                 available_bytes: Some(available_bytes),
                 error_code: None,
             });
+            observer(MacVolumeObservation::FunctionExit {
+                function: "ffi::inspect_statfs",
+            });
             Ok((mount_point, filesystem, available_bytes))
         }
         Err(error) => {
@@ -76,17 +98,30 @@ pub(super) fn inspect_statfs(
                 available_bytes: None,
                 error_code: None,
             });
+            observer(MacVolumeObservation::FunctionExit {
+                function: "ffi::inspect_statfs",
+            });
             Err(error)
         }
     }
 }
 
-fn c_string_bytes(buffer: &[libc::c_char]) -> io::Result<&[u8]> {
-    CStr::from_bytes_until_nul(
+fn c_string_bytes<'a>(
+    buffer: &'a [libc::c_char],
+    observer: &mut impl FnMut(MacVolumeObservation),
+) -> io::Result<&'a [u8]> {
+    observer(MacVolumeObservation::FunctionEnter {
+        function: "ffi::c_string_bytes",
+    });
+    let result = CStr::from_bytes_until_nul(
         // SAFETY: c_char is a one-byte C character and this is a fixed-size
         // libc output array; the cast preserves its exact byte length.
         unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), buffer.len()) },
     )
     .map(CStr::to_bytes)
-    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+    observer(MacVolumeObservation::FunctionExit {
+        function: "ffi::c_string_bytes",
+    });
+    result
 }

@@ -26,6 +26,10 @@ def main() -> None:
     for entry in report["entries"]:
         if entry["kind"] not in ("function", "method"):
             continue
+        if (entry["file"] == "crates/sanikey-core/src/logging.rs"
+                or entry["file"].startswith("crates/sanikey-core/src/logging/")
+                or entry["name"].startswith(("redact_", "sanitize_trace_", "classify_cli_"))):
+            continue
         scope = "::".join(filter(None, (entry["scope"], entry["name"])))
         recognized = (entry.get("instrumented") is True or entry.get("instrument_attribute")
                       or entry.get("outer_trace_macro") or entry.get("outer_trace_wrapper")
@@ -43,7 +47,7 @@ def main() -> None:
         START,
         "## Ricognizione deterministica delle funzioni senza trace riconosciuto — 2026-12-02",
         "",
-        "Eseguire `python3 -B scripts/report_trace_gaps.py` dalla radice. Il conteggio esclude le funzioni `const`, i file di test e le closure. Include tutti i target presenti nei sorgenti, anche quelli non compilati su Linux. Una funzione è elencata se marcata esplicitamente non strumentata oppure se l'inventario sintattico non riconosce istruzioni di trace nel suo corpo. Il rilevamento dei nomi di macro e wrapper è euristico: può mancare trace effettivo o attribuirlo a una funzione senza provarne il funzionamento. Non è una verifica della correttezza, delle uscite o della copertura dei test.",
+        "Eseguire `python3 -B scripts/report_trace_gaps.py` dalla radice. Il conteggio esclude le funzioni `const`, i file di test, le closure e gli interni di logging e redazione. Include tutti i target presenti nei sorgenti, anche quelli non compilati su Linux. Una funzione è elencata se marcata esplicitamente non strumentata oppure se l'inventario sintattico non riconosce istruzioni di trace nel suo corpo. Il rilevamento dei nomi di macro e wrapper è euristico: può mancare trace effettivo o attribuirlo a una funzione senza provarne il funzionamento. Non è una verifica della correttezza, delle uscite o della copertura dei test.",
         "",
         f"Funzioni senza trace riconosciuto: **{len(gaps)}**.",
         "",

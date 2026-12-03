@@ -314,66 +314,88 @@ impl CommandOperationError for &String {
 }
 
 fn command_result_trace(result: &CommandResult, args: &[String]) -> TraceValue {
-    let stdout = result.trace_stdout_projection.clone().unwrap_or_else(|| {
-        match &result.trace_error_projection {
-            Some(projection) => match safe_error_message_from_projection(projection) {
-                Ok(Some(message)) => {
-                    TraceValue::data(redact_cli_text(&format!("ERRORE: {message}\n"), args))
+    trace_cli_call(
+        "cli::command_result_trace",
+        || {
+            vec![
+                TraceField::new("result", TraceValue::data("CommandResult")),
+                TraceField::new("args", TraceValue::data(redact_cli_arguments(args))),
+            ]
+        },
+        || {
+            let stdout = result.trace_stdout_projection.clone().unwrap_or_else(|| {
+                match &result.trace_error_projection {
+                    Some(projection) => match safe_error_message_from_projection(projection) {
+                        Ok(Some(message)) => {
+                            TraceValue::data(redact_cli_text(&format!("ERRORE: {message}\n"), args))
+                        }
+                        Ok(None) => TraceValue::Secret,
+                        Err(()) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+                    },
+                    None => TraceValue::data(redact_cli_text(&result.stdout, args)),
                 }
-                Ok(None) => TraceValue::Secret,
-                Err(()) => TraceValue::Omitted(TraceOmission::UnsupportedType),
-            },
-            None => TraceValue::data(redact_cli_text(&result.stdout, args)),
-        }
-    });
-    let mut fields = vec![
-        TraceField::new("stdout", stdout),
-        TraceField::new(
-            "stderr",
-            TraceValue::data(redact_cli_text(&result.stderr, args)),
-        ),
-        TraceField::new("status", TraceValue::data(u64::from(result.status))),
-    ];
-    if let Some(projection) = &result.trace_error_projection {
-        fields.push(TraceField::new("operation_error", projection.clone()));
-    }
-    TraceValue::record(&fields)
+            });
+            let mut fields = vec![
+                TraceField::new("stdout", stdout),
+                TraceField::new(
+                    "stderr",
+                    TraceValue::data(redact_cli_text(&result.stderr, args)),
+                ),
+                TraceField::new("status", TraceValue::data(u64::from(result.status))),
+            ];
+            if let Some(projection) = &result.trace_error_projection {
+                fields.push(TraceField::new("operation_error", projection.clone()));
+            }
+            TraceValue::record(&fields)
+        },
+        Clone::clone,
+    )
 }
 
 fn safe_error_message_from_projection(projection: &TraceValue) -> Result<Option<String>, ()> {
-    match projection {
-        TraceValue::Secret => Ok(None),
-        TraceValue::Omitted(_) => Err(()),
-        TraceValue::Data(value) => {
-            if let Some(parts) = value["parts"].as_array() {
-                let mut message = String::new();
-                for part in parts {
-                    match part["kind"].as_str() {
-                        Some("secret_omitted") => message.push_str("[secret_omitted]"),
-                        Some("data") => {
-                            let value = &part["value"];
-                            let text =
-                                if value["format"] == "text_redacted_known_secret_assignments" {
+    trace_cli_call(
+        "cli::safe_error_message_from_projection",
+        || vec![TraceField::new("projection", projection.clone())],
+        || match projection {
+            TraceValue::Secret => Ok(None),
+            TraceValue::Omitted(_) => Err(()),
+            TraceValue::Data(value) => {
+                if let Some(parts) = value["parts"].as_array() {
+                    let mut message = String::new();
+                    for part in parts {
+                        match part["kind"].as_str() {
+                            Some("secret_omitted") => message.push_str("[secret_omitted]"),
+                            Some("data") => {
+                                let value = &part["value"];
+                                let text = if value["format"]
+                                    == "text_redacted_known_secret_assignments"
+                                {
                                     value["value"].as_str()
                                 } else {
                                     value.as_str()
                                 }
                                 .ok_or(())?;
-                            message.push_str(text);
+                                message.push_str(text);
+                            }
+                            _ => return Err(()),
                         }
-                        _ => return Err(()),
                     }
+                    Ok(Some(message))
+                } else if value["format"] == "text_redacted_known_secret_assignments" {
+                    Ok(Some(value["value"].as_str().ok_or(())?.to_owned()))
+                } else if let Some(text) = value.as_str() {
+                    Ok(Some(text.to_owned()))
+                } else {
+                    Err(())
                 }
-                Ok(Some(message))
-            } else if value["format"] == "text_redacted_known_secret_assignments" {
-                Ok(Some(value["value"].as_str().ok_or(())?.to_owned()))
-            } else if let Some(text) = value.as_str() {
-                Ok(Some(text.to_owned()))
-            } else {
-                Err(())
             }
-        }
-    }
+        },
+        |result| match result {
+            Ok(Some(message)) => trace_text(message),
+            Ok(None) => TraceValue::Secret,
+            Err(()) => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        },
+    )
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

@@ -207,6 +207,21 @@ fn assert_usb_trace(records: &[Value], function: &str, arguments: Value, result:
     );
 }
 
+fn logical_parent(records: &[Value], mut parent: Option<u64>) -> Option<u64> {
+    while let Some(id) = parent {
+        let Some(entry) = records.iter().find(|record| {
+            record["type"] == "function_enter" && record["call_id"].as_u64() == Some(id)
+        }) else {
+            break;
+        };
+        if entry["function"] != "usb_copy::run_usb_body" {
+            break;
+        }
+        parent = entry["parent_call_id"].as_u64();
+    }
+    parent
+}
+
 fn correlated_span<'a>(
     records: &'a [Value],
     function: &str,
@@ -219,7 +234,10 @@ fn correlated_span<'a>(
     assert_eq!(entries.len(), 1, "una entry per {function}");
     let entry = entries[0];
     let call_id = entry["call_id"].as_u64().expect("call_id numerico");
-    assert_eq!(entry["parent_call_id"].as_u64(), parent_call_id);
+    assert_eq!(
+        logical_parent(records, entry["parent_call_id"].as_u64()),
+        parent_call_id
+    );
     let exits: Vec<_> = records
         .iter()
         .filter(|record| {
@@ -661,7 +679,10 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
     let operation_id = operation_entry["call_id"]
         .as_u64()
         .expect("call_id operazione numerico");
-    assert_eq!(operation_entry["parent_call_id"].as_u64(), Some(wrapper_id));
+    assert_eq!(
+        logical_parent(&records, operation_entry["parent_call_id"].as_u64()),
+        Some(wrapper_id)
+    );
     let operation_exit = records
         .iter()
         .find(|record| {
@@ -685,7 +706,10 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
     let reject_id = reject_entry["call_id"]
         .as_u64()
         .expect("call_id controllo radice numerico");
-    assert_eq!(reject_entry["parent_call_id"].as_u64(), Some(operation_id));
+    assert_eq!(
+        logical_parent(&records, reject_entry["parent_call_id"].as_u64()),
+        Some(operation_id)
+    );
     let reject_exit = records
         .iter()
         .find(|record| {
@@ -714,7 +738,10 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
     let filesystem_error_id = filesystem_error["call_id"]
         .as_u64()
         .expect("call_id errore filesystem numerico");
-    assert_eq!(filesystem_error["parent_call_id"].as_u64(), Some(reject_id));
+    assert_eq!(
+        logical_parent(&records, filesystem_error["parent_call_id"].as_u64()),
+        Some(reject_id)
+    );
     let filesystem_error_exit = records
         .iter()
         .find(|record| {
@@ -736,7 +763,7 @@ fn missing_linux_volume_source_traces_wrapper_and_correlated_failure() {
         .as_u64()
         .expect("call_id errore USB numerico");
     assert_eq!(
-        usb_error["parent_call_id"].as_u64(),
+        logical_parent(&records, usb_error["parent_call_id"].as_u64()),
         Some(filesystem_error_id)
     );
     let usb_error_exit = records

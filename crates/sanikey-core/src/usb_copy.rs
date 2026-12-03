@@ -48,11 +48,32 @@ macro_rules! trace_usb_call {
 }
 
 fn run_usb_body<T>(body: impl FnOnce() -> T) -> T {
-    body()
+    let trace = trace_current(LogComponent::Core, "usb_copy::run_usb_body", || {
+        vec![TraceField::new(
+            "body",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+    result
 }
 
 fn trace_paths(paths: &[PathBuf]) -> TraceValue {
-    TraceValue::Data(Value::Array(
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_paths", || {
+        vec![TraceField::new(
+            "paths",
+            TraceValue::Data(Value::Array(
+                paths
+                    .iter()
+                    .map(|path| TraceValue::path(path).to_json())
+                    .collect(),
+            )),
+        )]
+    });
+    let result = TraceValue::Data(Value::Array(
         paths
             .iter()
             .enumerate()
@@ -63,21 +84,51 @@ fn trace_paths(paths: &[PathBuf]) -> TraceValue {
                 })
             })
             .collect(),
-    ))
+    ));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_source_tree(tree: &SourceTree) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_source_tree", || {
+        vec![TraceField::new(
+            "tree",
+            TraceValue::Data(json!({
+                "directories": tree.directories.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+                "files": tree.files.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+            })),
+        )]
+    });
+    let result = TraceValue::Data(json!({
         "directories": trace_paths(&tree.directories).to_json(),
         "files": trace_paths(&tree.files).to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_target_tree(tree: &TargetTree) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_target_tree", || {
+        vec![TraceField::new(
+            "tree",
+            TraceValue::Data(json!({
+                "directories": tree.directories.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+                "files": tree.files.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+            })),
+        )]
+    });
+    let result = TraceValue::Data(json!({
         "directories": trace_paths(&tree.directories).to_json(),
         "files": trace_paths(&tree.files).to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_tree_entry_state(
@@ -87,7 +138,27 @@ fn trace_tree_entry_state(
     directory_count: usize,
     file_count: usize,
 ) -> TraceValue {
-    if root_call {
+    let trace = trace_current(
+        LogComponent::Core,
+        "usb_copy::trace_tree_entry_state",
+        || {
+            let state = if root_call {
+                json!({
+                    "kind": "root_snapshot",
+                    "directories": directories.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+                    "files": files.iter().map(|path| TraceValue::path(path).to_json()).collect::<Vec<_>>(),
+                })
+            } else {
+                json!({
+                    "kind": "root_snapshot_plus_indexed_deltas",
+                    "directories_length_at_entry": directory_count,
+                    "files_length_at_entry": file_count,
+                })
+            };
+            vec![TraceField::new("entry_state", TraceValue::Data(state))]
+        },
+    );
+    let result = if root_call {
         TraceValue::Data(json!({
             "kind": "root_snapshot",
             "directories": trace_paths(directories).to_json(),
@@ -99,47 +170,124 @@ fn trace_tree_entry_state(
             "directories_length_at_entry": directory_count,
             "files_length_at_entry": file_count,
         }))
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
     }
+    result
 }
 
 fn trace_copy_result(result: &Result<UsbCopyResult, OperationError>) -> TraceValue {
-    match result {
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_copy_result", || {
+        let value = match result {
+            Ok(copy) => json!({
+                "state": "ok",
+                "root": TraceValue::path(&copy.root).to_json(),
+                "copied_files": copy.copied_files,
+                "reused_files": copy.reused_files,
+                "removed_files": copy.removed_files,
+                "bytes_copied": copy.bytes_copied,
+            }),
+            Err(error) => json!({"state":"error","code":error.code().as_str()}),
+        };
+        vec![TraceField::new("result", TraceValue::Data(value))]
+    });
+    let value = match result {
         Ok(result) => trace_usb_copy_value(result),
         Err(_) => TraceValue::Data(json!(null)),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
     }
+    value
 }
 
 fn trace_usb_copy_value(result: &UsbCopyResult) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_usb_copy_value", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Data(json!({
+                "root": TraceValue::path(&result.root).to_json(),
+                "copied_files": result.copied_files,
+                "reused_files": result.reused_files,
+                "removed_files": result.removed_files,
+                "bytes_copied": result.bytes_copied,
+            })),
+        )]
+    });
+    let value = TraceValue::Data(json!({
         "root": TraceValue::path(&result.root).to_json(),
         "copied_files": result.copied_files,
         "reused_files": result.reused_files,
         "removed_files": result.removed_files,
         "bytes_copied": result.bytes_copied,
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
-    trace_sensitive_text(&format!("{value:#?}"))
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_debug", || {
+        vec![TraceField::new(
+            "value",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let result = trace_sensitive_text(&format!("{value:#?}"));
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
 }
 
 fn trace_result_debug<T: std::fmt::Debug>(result: &Result<T, OperationError>) -> TraceValue {
-    match result {
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_result_debug", || {
+        vec![TraceField::new(
+            "result",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let value = match result {
         Ok(value) => trace_debug(value),
         Err(error) => trace_error(error),
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
     }
+    value
 }
 
 fn trace_error(error: &OperationError) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_error", || {
+        vec![TraceField::new(
+            "error",
+            TraceValue::Data(json!({
+                "code": error.code().as_str(),
+                "message": error.trace_message_projection().to_json(),
+            })),
+        )]
+    });
+    let value = TraceValue::Data(json!({
         "state": "error",
         "code": error.code().as_str(),
         "message": error.trace_message_projection().to_json(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 fn trace_run_result(result: &OperationRun<UsbCopyResult>) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_run_result", || {
+        vec![TraceField::new(
+            "result",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let value = TraceValue::Data(json!({
         "outcome": match &result.outcome {
             crate::operation::OperationOutcome::Succeeded(copy) => json!({
                 "state": "succeeded",
@@ -174,12 +322,32 @@ fn trace_run_result(result: &OperationRun<UsbCopyResult>) -> TraceValue {
             }),
             _ => Value::Null,
         },
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 #[cfg(target_os = "linux")]
 fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
-    TraceValue::Data(json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_config_paths", || {
+        vec![TraceField::new(
+            "config_paths",
+            TraceValue::Data(json!({
+                "config_path": TraceValue::path(&config.path).to_json(),
+                "people": config.people.iter().map(|person| json!({
+                    "id": trace_sensitive_text(&person.id).to_json(),
+                    "source_documents": TraceValue::path(&person.source_documents).to_json(),
+                    "metadata_directory": TraceValue::path(&person.metadata_directory).to_json(),
+                    "local_build": TraceValue::path(&person.local_build).to_json(),
+                    "background_image": person.ui.background_image.as_deref().map(|path| TraceValue::path(path).to_json()),
+                    "search_dictionary": person.search.dictionary.as_deref().map(|path| TraceValue::path(path).to_json()),
+                })).collect::<Vec<_>>(),
+            })),
+        )]
+    });
+    let value = TraceValue::Data(json!({
         "config_path": TraceValue::path(&config.path).to_json(),
         "people": config.people.iter().map(|person| json!({
             "id": trace_sensitive_text(&person.id).to_json(),
@@ -189,7 +357,11 @@ fn trace_config_paths(config: &AccountsConfig) -> TraceValue {
             "background_image": person.ui.background_image.as_deref().map(|path| TraceValue::path(path).to_json()),
             "search_dictionary": person.search.dictionary.as_deref().map(|path| TraceValue::path(path).to_json()),
         })).collect::<Vec<_>>(),
-    }))
+    }));
+    if let Some(trace) = trace {
+        let _ = trace.finish(value.clone());
+    }
+    value
 }
 
 /// Esito della sincronizzazione di una directory immagine.
@@ -1089,11 +1261,25 @@ fn rsync_executable() -> Option<PathBuf> {
 fn trace_exit_status(status: &std::process::ExitStatus) -> Value {
     use std::os::unix::process::ExitStatusExt;
 
-    json!({
+    let trace = trace_current(LogComponent::Core, "usb_copy::trace_exit_status", || {
+        vec![TraceField::new(
+            "status",
+            TraceValue::Data(json!({
+                "success": status.success(),
+                "code": status.code(),
+                "signal": status.signal(),
+            })),
+        )]
+    });
+    let value = json!({
         "success": status.success(),
         "code": status.code(),
         "signal": status.signal(),
-    })
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::Data(value.clone()));
+    }
+    value
 }
 
 #[cfg(target_os = "linux")]

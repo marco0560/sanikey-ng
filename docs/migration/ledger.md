@@ -1,5 +1,36 @@
 # Registro di avanzamento
 
+## Callback Trace degli adattatori nativi — 2026-12-03
+
+Il core riceve le notifiche di ingresso e uscita degli adattatori Windows e
+macOS tramite i rispettivi observer, evitando dipendenze circolari. Gli interni
+di logging e redazione sono esclusi dalla strumentazione per decisione del
+richiedente. Le notifiche di funzione non trasportano argomenti o risultati:
+questi campi sono marcati come omissioni; le osservazioni native già esistenti
+continuano a registrare i valori classificati disponibili.
+Le API senza parametro observer (`inspect` e `as_str`) restano utilizzabili
+senza callback; il core usa le varianti con observer. Le chiamate dirette alle
+API senza observer non producono questi eventi e i rami nativi non sono stati
+compilati o eseguiti in questo lotto.
+Non sono state eseguite verifiche o prove su Windows, macOS, GUI nativa Linux
+o USB fisica in questo lotto. La [procedura Trace manuale](verification/2026-11-29-procedura-trace-manuale.md)
+e la [procedura GUI/USB Linux](verification/2026-11-29-procedura-gui-usb-linux.md)
+descrivono le prove ancora a carico del manutentore. Gli elenchi delle lacune
+più sotto sono snapshot precedenti a questo lotto.
+
+## Lotto unico Trace — 2026-12-03
+
+Su richiesta è stato svolto un solo lotto: aggiunte span ad helper CLI, USB e
+TXT e aggiornati gli identificatori. Il precedente elenco delle lacune in
+fondo al registro è uno snapshot antecedente a questo lotto. La strumentazione
+resta incompleta: gli adattatori nativi e alcune funzioni interne di redazione
+e logging richiedono ancora una soluzione che eviti dipendenze circolari o
+ricorsione. I test non sono stati eseguiti per istruzione del richiedente; un
+controllo degli spazi nel diff è stato eseguito per errore da un sottoagente.
+Il formattatore ha rilevato due errori di sintassi nel lotto USB, corretti prima
+del completamento della formattazione. Il lotto non è stato compilato né
+validato e non qualifica GUI nativa o USB fisica.
+
 ## Inventario Trace unificato — 2026-12-02
 
 Il lavoro è in corso. Gli identificatori persistenti e le revisioni correnti

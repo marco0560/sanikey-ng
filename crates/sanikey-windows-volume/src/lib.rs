@@ -25,6 +25,11 @@ impl WindowsVolumeGuidPath {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Variante osservabile di [`Self::as_str`] per il logger applicativo.
+    pub fn as_str_with_observer(&self, mut observer: impl FnMut(WindowsVolumeObservation)) -> &str {
+        observe_function(&mut observer, "WindowsVolumeGuidPath::as_str", || &self.0)
+    }
 }
 
 /// Metadati in sola lettura del volume Windows contenente il target.
@@ -46,6 +51,10 @@ pub struct WindowsVolumeInfo {
 /// contenuti del filesystem né handle nativi.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WindowsVolumeObservation {
+    /// Ingresso in una funzione dell'adattatore.
+    FunctionEnter { function: &'static str },
+    /// Uscita da una funzione dell'adattatore.
+    FunctionExit { function: &'static str },
     /// Ricerca del mount path che contiene il target.
     VolumePath {
         target: PathBuf,
@@ -84,12 +93,28 @@ pub enum WindowsVolumeObservation {
     },
 }
 
-#[cfg(any(windows, test))]
-fn measure_call<T>(call: impl FnOnce() -> T) -> (T, u64) {
-    let started = Instant::now();
+pub(crate) fn observe_function<T>(
+    observer: &mut impl FnMut(WindowsVolumeObservation),
+    function: &'static str,
+    call: impl FnOnce() -> T,
+) -> T {
+    observer(WindowsVolumeObservation::FunctionEnter { function });
     let result = call();
-    let duration_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
-    (result, duration_micros)
+    observer(WindowsVolumeObservation::FunctionExit { function });
+    result
+}
+
+#[cfg(any(windows, test))]
+fn measure_call<T>(
+    observer: &mut impl FnMut(WindowsVolumeObservation),
+    call: impl FnOnce() -> T,
+) -> (T, u64) {
+    observe_function(observer, "measure_call", || {
+        let started = Instant::now();
+        let result = call();
+        let duration_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        (result, duration_micros)
+    })
 }
 
 /// Provides access to the inspected Windows volume properties.
@@ -100,13 +125,14 @@ impl WindowsVolumeInfo {
         volume_guid_path: String,
         filesystem: String,
         available_bytes: u64,
+        observer: &mut impl FnMut(WindowsVolumeObservation),
     ) -> Self {
-        Self {
+        observe_function(observer, "WindowsVolumeInfo::from_api_parts", || Self {
             mount_path,
             identity: WindowsVolumeGuidPath(volume_guid_path),
             filesystem,
             available_bytes,
-        }
+        })
     }
 }
 
@@ -128,59 +154,95 @@ pub fn inspect_with_observer(
     target: &Path,
     observer: impl FnMut(WindowsVolumeObservation),
 ) -> io::Result<WindowsVolumeInfo> {
-    if !target.is_dir() {
-        return Err(io::Error::new(
+    let mut observer = observer;
+    observer(WindowsVolumeObservation::FunctionEnter {
+        function: "inspect_with_observer",
+    });
+    let result = if !target.is_dir() {
+        Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "il target Windows deve essere una directory esistente",
-        ));
-    }
-    let absolute_target = target.canonicalize()?;
-    ffi::inspect(&absolute_target, observer)
+        ))
+    } else {
+        target
+            .canonicalize()
+            .and_then(|absolute_target| ffi::inspect(&absolute_target, &mut observer))
+    };
+    observer(WindowsVolumeObservation::FunctionExit {
+        function: "inspect_with_observer",
+    });
+    result
 }
 
 #[cfg(any(windows, test))]
-fn terminated_wide(buffer: &[u16]) -> io::Result<&[u16]> {
-    let end = buffer.iter().position(|unit| *unit == 0).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "risposta Win32 senza terminatore UTF-16",
-        )
-    })?;
-    Ok(&buffer[..end])
-}
-
-#[cfg(any(windows, test))]
-fn wide_to_string(buffer: &[u16]) -> io::Result<String> {
-    String::from_utf16(terminated_wide(buffer)?).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("UTF-16 Win32 non valido: {error}"),
-        )
+fn terminated_wide<'a>(
+    buffer: &'a [u16],
+    observer: &mut impl FnMut(WindowsVolumeObservation),
+) -> io::Result<&'a [u16]> {
+    observe_function(observer, "terminated_wide", || {
+        let end = buffer.iter().position(|unit| *unit == 0).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "risposta Win32 senza terminatore UTF-16",
+            )
+        })?;
+        Ok(&buffer[..end])
     })
+}
+
+#[cfg(any(windows, test))]
+fn wide_to_string(
+    buffer: &[u16],
+    observer: &mut impl FnMut(WindowsVolumeObservation),
+) -> io::Result<String> {
+    observer(WindowsVolumeObservation::FunctionEnter {
+        function: "wide_to_string",
+    });
+    let result = terminated_wide(buffer, observer).and_then(|units| {
+        String::from_utf16(units).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("UTF-16 Win32 non valido: {error}"),
+            )
+        })
+    });
+    observer(WindowsVolumeObservation::FunctionExit {
+        function: "wide_to_string",
+    });
+    result
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{measure_call, wide_to_string};
+    use super::{WindowsVolumeObservation, measure_call, wide_to_string};
     use std::io::ErrorKind;
 
     #[test]
     fn decodes_null_terminated_utf16_and_rejects_malformed_output() {
-        assert_eq!(wide_to_string(&[b'X' as u16, 0]).unwrap(), "X");
-        assert_eq!(wide_to_string(&[0x03a9, 0]).unwrap(), "Ω");
+        let mut observer = |_| {};
         assert_eq!(
-            wide_to_string(&[b'X' as u16]).unwrap_err().kind(),
+            wide_to_string(&[b'X' as u16, 0], &mut observer).unwrap(),
+            "X"
+        );
+        assert_eq!(wide_to_string(&[0x03a9, 0], &mut observer).unwrap(), "Ω");
+        assert_eq!(
+            wide_to_string(&[b'X' as u16], &mut observer)
+                .unwrap_err()
+                .kind(),
             ErrorKind::InvalidData
         );
         assert_eq!(
-            wide_to_string(&[0xd800, 0]).unwrap_err().kind(),
+            wide_to_string(&[0xd800, 0], &mut observer)
+                .unwrap_err()
+                .kind(),
             ErrorKind::InvalidData
         );
     }
 
     #[test]
     fn measured_call_includes_synthetic_call_duration() {
-        let (value, duration_micros) = measure_call(|| {
+        let mut observer = |_: WindowsVolumeObservation| {};
+        let (value, duration_micros) = measure_call(&mut observer, || {
             std::thread::sleep(std::time::Duration::from_millis(2));
             17
         });

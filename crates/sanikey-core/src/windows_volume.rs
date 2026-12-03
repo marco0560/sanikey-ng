@@ -40,11 +40,30 @@ pub fn validate_windows_volume(
         },
     );
     let result = (|| {
-        let info = sanikey_windows_volume::inspect_with_observer(target, trace_windows_observation)
+        let mut spans = Vec::new();
+        let mut observer = |observation| match observation {
+            WindowsVolumeObservation::FunctionEnter { function } => {
+                spans.push(trace_current(Component::Core, function, || {
+                    vec![TraceField::new(
+                        "arguments",
+                        TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+                    )]
+                }));
+            }
+            WindowsVolumeObservation::FunctionExit { function: _ } => {
+                if let Some(Some(span)) = spans.pop() {
+                    let _ = span.finish(TraceValue::Omitted(
+                        crate::logging::TraceOmission::UnsupportedType,
+                    ));
+                }
+            }
+            other => trace_windows_observation(other),
+        };
+        let info = sanikey_windows_volume::inspect_with_observer(target, &mut observer)
             .map_err(|error| usb_error(format!("lettura del volume Windows fallita: {error}")))?;
         validate_windows_volume_info(
             config,
-            info.identity.as_str(),
+            info.identity.as_str_with_observer(&mut observer),
             &info.filesystem,
             info.available_bytes,
             image_bytes,
@@ -72,6 +91,8 @@ pub fn validate_windows_volume(
 #[cfg(any(windows, test))]
 fn trace_windows_observation(observation: WindowsVolumeObservation) {
     let (call, fields) = match observation {
+        WindowsVolumeObservation::FunctionEnter { .. }
+        | WindowsVolumeObservation::FunctionExit { .. } => return,
         WindowsVolumeObservation::VolumePath {
             target,
             duration_micros,

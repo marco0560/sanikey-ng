@@ -45,13 +45,30 @@ pub fn validate_macos_volume(
         },
     );
     let result = (|| {
-        let info = sanikey_macos_volume::inspect_with_observer(target, trace_macos_observation)
+        let mut spans = Vec::new();
+        let mut observer = |observation| match observation {
+            MacVolumeObservation::FunctionEnter { function } => {
+                spans.push(trace_current(Component::Core, function, || {
+                    vec![TraceField::new(
+                        "arguments",
+                        TraceValue::Omitted(TraceOmission::UnsupportedType),
+                    )]
+                }));
+            }
+            MacVolumeObservation::FunctionExit { function: _ } => {
+                if let Some(Some(span)) = spans.pop() {
+                    let _ = span.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+                }
+            }
+            other => trace_macos_observation(other),
+        };
+        let info = sanikey_macos_volume::inspect_with_observer(target, &mut observer)
             .map_err(|error| usb_error(format!("lettura del volume USB macOS fallita: {error}")))?;
         validate_volume_info(
             config,
             info.identity
                 .as_ref()
-                .map(sanikey_macos_volume::MacVolumeUuid::as_str),
+                .map(|uuid| uuid.as_str_with_observer(&mut observer)),
             &info.filesystem,
             info.available_bytes,
             image_bytes,
@@ -79,6 +96,9 @@ pub fn validate_macos_volume(
 #[cfg(any(target_os = "macos", test))]
 fn trace_macos_observation(observation: MacVolumeObservation) {
     let (call, fields) = match observation {
+        MacVolumeObservation::FunctionEnter { .. } | MacVolumeObservation::FunctionExit { .. } => {
+            return;
+        }
         MacVolumeObservation::Statfs {
             target,
             duration_micros,
