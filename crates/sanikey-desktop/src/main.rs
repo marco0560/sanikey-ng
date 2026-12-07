@@ -1,5 +1,11 @@
 //! Interfaccia desktop SaniKey per importare un profilo e scegliere persone e cartelle.
 
+mod config_editor;
+#[cfg(test)]
+mod config_editor_ui_tests;
+mod guided_dotted;
+mod guided_inline;
+mod guided_removal;
 mod launch;
 mod presentation;
 
@@ -946,6 +952,8 @@ struct DesktopApp {
     shutdown_marker_write_failed: bool,
     profile_path: String,
     profile: Option<AccountsProfile>,
+    config_editor: Option<config_editor::ConfigEditorState>,
+    config_editor_person: Option<String>,
     selections: Vec<PersonSelection>,
     status: String,
     status_trace: Option<ClassifiedStatus>,
@@ -998,6 +1006,8 @@ impl Default for DesktopApp {
             shutdown_marker_write_failed: false,
             profile_path: String::new(),
             profile: None,
+            config_editor: None,
+            config_editor_person: None,
             selections: Vec::new(),
             status: "Aprire un profilo account per iniziare".to_owned(),
             status_trace: None,
@@ -1128,6 +1138,12 @@ impl DesktopApp {
 
     fn import_profile(&mut self, path: &Path) {
         trace_desktop_call!("desktop::DesktopApp::import_profile", fields ["path" => trace_desktop_path(path)], || {
+        if self.config_editor.as_ref().is_some_and(|editor| editor.has_unsaved_drafts()) {
+            self.status = "Salva le bozze modificate nella scheda Configurazione prima di cambiare profilo.".to_owned();
+            return;
+        }
+        self.config_editor = None;
+        self.config_editor_person = None;
         self.profile_path = path.display().to_string();
         let operation = self.log_session.as_ref().and_then(|session| {
             match session.start_operation(Component::Desktop, Activity::Profile) {
@@ -3127,6 +3143,11 @@ impl eframe::App for DesktopApp {
             ], || {
             let capture_session = self.log_session.clone();
             if ui.ctx().input(|input| input.viewport().close_requested())
+                && self.config_editor.as_ref().is_some_and(|editor| editor.has_unsaved_drafts())
+            {
+                self.status = "Salva o scarta le bozze modificate nella scheda Configurazione prima di chiudere.".to_owned();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if ui.ctx().input(|input| input.viewport().close_requested())
                 && self.worker_handle.is_some()
                 && !self.shutdown_incomplete
             {
@@ -3320,6 +3341,111 @@ impl eframe::App for DesktopApp {
 
 /// Rende l'intera vista desktop scorrevole sui viewport ridotti.
 impl DesktopApp {
+    fn show_configuration_editor(&mut self, ui: &mut egui::Ui, busy: bool) {
+        trace_desktop_call!("desktop::DesktopApp::show_configuration_editor", fields [
+            "ui" => trace_egui_boundary(),
+            "operation_active" => TraceValue::data(busy),
+            "profile_loaded" => TraceValue::data(self.profile.is_some()),
+        ], || {
+            if self.config_editor.is_none() {
+                let effective = self.effective_config();
+                let opened = if let (Some(config), Some(profile)) = (&effective, &self.profile) {
+                    config.people.iter().find(|person| self.config_editor_person.as_deref() == Some(person.id.as_str())).or_else(|| config.people.first()).map(|person| {
+                        self.config_editor_person = Some(person.id.clone());
+                        config_editor::ConfigEditorState::open_with_context(profile.accounts(), config, &person.id)
+                    })
+                } else if !self.profile_path.trim().is_empty() {
+                    Some(config_editor::ConfigEditorState::open_accounts_path(&self.profile_path))
+                } else {
+                    None
+                };
+                match opened {
+                    Some(Ok(editor)) => self.config_editor = Some(editor),
+                    Some(Err(error)) => {
+                        ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("configuration_open_error"), Classification::Unclassified, error));
+                        return;
+                    }
+                    None => {
+                        ui.label(presented!(self, DisplayControl::new("configuration_profile_prerequisite"), Classification::Public, "Scegli un file account nella scheda Profilo per iniziare a modificare la configurazione."));
+                        return;
+                    }
+                }
+            }
+
+            let people = self.profile.as_ref().map(|profile| {
+                profile.accounts().people.iter().map(|person| (person.id.clone(), person.display_name.clone())).collect::<Vec<_>>()
+            }).unwrap_or_default();
+            if !people.is_empty() {
+                ui.label(presented!(self, DisplayControl::new("configuration_person_heading"), Classification::Public, "Persona per dizionari e regole"));
+                let mut selected = self.config_editor_person.clone().unwrap_or_default();
+                ui.horizontal_wrapped(|ui| {
+                    for (index, (id, name)) in people.iter().enumerate() {
+                        let label = PresentedText::new(name, Classification::Private).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::indexed("configuration_person", index, None));
+                        ui.selectable_value(&mut selected, id.clone(), label);
+                    }
+                });
+                let effective = self.effective_config();
+                if self.config_editor_person.as_deref() != Some(selected.as_str())
+                    && let (Some(editor), Some(config), Some(profile)) = (&mut self.config_editor, &effective, &self.profile)
+                {
+                    match editor.refresh_linked_documents_with_context(profile.accounts(), config, &selected) {
+                        Ok(()) => self.config_editor_person = Some(selected),
+                        Err(error) => self.status = error,
+                    }
+                }
+            }
+            let mut context_stale = false;
+            let effective = self.effective_config();
+            if let (Some(editor), Some(config), Some(person_id), Some(profile)) = (&mut self.config_editor, &effective, &self.config_editor_person, &self.profile)
+                && !editor.matches_context_with_context(profile.accounts(), config, person_id)
+            {
+                if editor.has_unsaved_drafts() {
+                    context_stale = true;
+                } else if let Err(error) = editor.refresh_linked_documents_with_context(profile.accounts(), config, person_id) {
+                    self.status = error;
+                    context_stale = true;
+                }
+            }
+            if context_stale {
+                ui.label(presented!(self, DisplayControl::new("configuration_context_stale"), Classification::Public, "I percorsi o la selezione della sessione sono cambiati. Salva o scarta le bozze prima di aggiornare il contesto."));
+            }
+            let needs_reload = self.config_editor.as_ref().is_some_and(|editor| editor.requires_context_reload());
+            let unsaved = self.config_editor.as_ref().is_some_and(|editor| editor.has_unsaved_drafts());
+            let mut reload_requested = false;
+            if needs_reload {
+                ui.label(presented!(self, DisplayControl::new("configuration_reload_reason"), Classification::Public, "Il profilo o il dizionario sono cambiati esternamente. Salva le bozze e ricarica il contesto prima di applicare altre modifiche."));
+                reload_requested = ui.add_enabled(!busy && !unsaved, egui::Button::new(presented!(self, DisplayControl::new("configuration_reload"), Classification::Public, "Ricarica profilo e contesto"))).clicked();
+            }
+            let outcome = self.config_editor.as_mut().map(|editor| {
+                editor.show(ui, busy, context_stale || needs_reload, self.log_session.as_ref(), &mut self.log_failure)
+            });
+            if reload_requested || outcome == Some(config_editor::ConfigEditorOutcome::ReloadRequired) {
+                if self.config_editor.as_ref().is_some_and(|editor| editor.has_unsaved_drafts()) {
+                    self.status = "Salva le altre bozze prima di ricaricare il profilo.".to_owned();
+                } else {
+                    self.reload_configuration_profile();
+                }
+            }
+        })
+    }
+
+    fn reload_configuration_profile(&mut self) {
+        trace_desktop_call!("desktop::DesktopApp::reload_configuration_profile", fields [
+            "profile_loaded" => TraceValue::data(self.profile.is_some()),
+            "profile_path" => trace_desktop_text(&self.profile_path),
+        ], || {
+            let path = self.profile.as_ref().map(|profile| profile.source_path().to_path_buf()).unwrap_or_else(|| PathBuf::from(&self.profile_path));
+            let previous = self.profile.as_ref().map(|profile| (profile.accounts().clone(), self.selections.clone()));
+            let selected_person = self.config_editor_person.clone();
+            self.config_editor = None;
+            self.import_profile(&path);
+            if let (Some((old_accounts, old_selections)), Some(profile)) = (previous, &self.profile) {
+                self.selections = reconcile_session_selections(&old_accounts, &old_selections, profile.accounts());
+                self.config_editor_person = selected_person.filter(|id| profile.accounts().people.iter().any(|person| &person.id == id));
+            }
+        })
+    }
+
     fn show_contents(&mut self, ui: &mut egui::Ui) {
         trace_desktop_call!("desktop::DesktopApp::show_contents", fields [
             "ui" => trace_egui_boundary(),
@@ -3394,12 +3520,7 @@ impl DesktopApp {
                 Classification::Public,
                 "Configurazione"
             ));
-            ui.label(presented!(
-                self,
-                DisplayControl::new("configuration_not_yet_available"),
-                Classification::Public,
-                "La modifica guidata dei file di configurazione sarà disponibile in una fase successiva. Questa scheda non modifica file."
-            ));
+            self.show_configuration_editor(ui, busy);
         }
 
         let can_edit = !busy && self.review.is_none();
@@ -4541,6 +4662,29 @@ impl DesktopApp {
         }
         })
     }
+}
+
+fn reconcile_session_selections(
+    old: &AccountsConfig,
+    selections: &[PersonSelection],
+    new: &AccountsConfig,
+) -> Vec<PersonSelection> {
+    trace_desktop_call!("desktop::reconcile_session_selections", fields [
+        "old_people" => TraceValue::data(old.people.len()),
+        "new_people" => TraceValue::data(new.people.len()),
+        "old_selections" => trace_selections(selections),
+    ], output trace_selections, || {
+        new.people.iter().map(|person| {
+            let mut result = selection_from_person(person);
+            if let Some((old_person, previous)) = old.people.iter().zip(selections).find(|(old_person, _)| old_person.id == person.id) {
+                if old_person.enabled == person.enabled { result.selected = previous.selected; }
+                if old_person.source_documents == person.source_documents { result.source_documents = previous.source_documents.clone(); }
+                if old_person.metadata_directory == person.metadata_directory { result.metadata_directory = previous.metadata_directory.clone(); }
+                if old_person.local_build == person.local_build { result.local_build = previous.local_build.clone(); }
+            }
+            result
+        }).collect::<Vec<_>>()
+    })
 }
 
 fn indeterminate_progress_bar(ui: &mut egui::Ui) {
@@ -7267,6 +7411,37 @@ mod tests {
     }
 
     #[test]
+    fn configuration_reload_preserves_only_unchanged_person_overrides_by_id() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let mut old = profile.accounts().clone();
+        let mut second = old.people[0].clone();
+        second.id = "patient-b".into();
+        old.people.push(second);
+        let mut selections = old
+            .people
+            .iter()
+            .map(super::selection_from_person)
+            .collect::<Vec<_>>();
+        selections[0].metadata_directory = directory.0.join("session-a");
+        selections[1].metadata_directory = directory.0.join("session-b");
+        let mut new = old.clone();
+        new.people.reverse();
+        new.people[0].metadata_directory = directory.0.join("changed-in-profile");
+        new.people[0].enabled = !old.people[1].enabled;
+        let reconciled = super::reconcile_session_selections(&old, &selections, &new);
+        assert_eq!(
+            reconciled[0].metadata_directory,
+            new.people[0].metadata_directory
+        );
+        assert_eq!(reconciled[0].selected, new.people[0].enabled);
+        assert_eq!(
+            reconciled[1].metadata_directory,
+            directory.0.join("session-a")
+        );
+    }
+
+    #[test]
     fn import_keeps_profile_unchanged_and_selects_only_enabled_people() {
         let directory = TestDirectory::new();
         let profile_path = directory.0.join("accounts.toml");
@@ -7348,6 +7523,27 @@ enabled = false
             assert!(!app.confirm_usb_target);
         }
         assert!(app.status.contains("configuration"));
+    }
+
+    #[test]
+    fn configuration_tab_opens_an_invalid_accounts_file_for_repair() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("invalid.toml");
+        fs::write(&path, "[global]\nconfig_version = [\n").unwrap();
+        let mut app = DesktopApp::default();
+        app.import_profile(&path);
+        assert!(app.profile.is_none());
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Configurazione");
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        assert!(app.config_editor.is_some());
+        assert!(output.shapes.iter().any(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text) =>
+                text.galley.text().contains("Sintassi TOML non valida"),
+            _ => false,
+        }));
+        output.drop_without_applying_deltas();
     }
 
     #[test]

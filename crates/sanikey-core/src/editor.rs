@@ -293,6 +293,33 @@ impl EditorSession {
         )
     }
 
+    /// Reports whether a regular saved draft exists for this patient and file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the draft path cannot be inspected or is not a
+    /// regular file. Its contents and permissions are checked when restored.
+    pub fn has_saved_draft(&self) -> Result<bool, OperationError> {
+        trace_editor_call!(
+            "editor::EditorSession::has_saved_draft",
+            omitted_field(),
+            {
+                match fs::symlink_metadata(self.saved_draft_path()?) {
+                    Ok(metadata) if metadata.file_type().is_file() => Ok(true),
+                    Ok(_) => Err(editor_error(
+                        "La bozza salvata deve essere un file regolare.",
+                    )),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                    Err(_) => Err(editor_error("Impossibile controllare la bozza salvata.")),
+                }
+            },
+            |result: &Result<bool, OperationError>| match result {
+                Ok(exists) => TraceValue::data(*exists),
+                Err(_) => state_projection("error"),
+            }
+        )
+    }
+
     /// Restores this patient and target's draft, including stale drafts.
     ///
     /// A restored stale draft keeps its original baseline, so external changes
@@ -850,11 +877,14 @@ mod tests {
         let (directory, path) = temp_file("value = 1\n");
         let patient = Some(PatientIdentity::new("synthetic-patient-a"));
         let mut session = EditorSession::open(&path, patient.clone()).unwrap();
+        assert!(!session.has_saved_draft().unwrap());
         session.set_draft("value = [\n");
         session.save_draft().unwrap();
+        assert!(session.has_saved_draft().unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), "value = 1\n");
 
         let mut same_patient = EditorSession::open(&path, patient).unwrap();
+        assert!(same_patient.has_saved_draft().unwrap());
         assert!(same_patient.restore_saved_draft().unwrap());
         assert_eq!(same_patient.draft(), "value = [\n");
         let draft_file = fs::read_dir(&directory)

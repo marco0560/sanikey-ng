@@ -1910,6 +1910,23 @@ fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace
             .expect("sezione terms valida");
     let valid_months_value = toml::Value::try_from(serde_json::json!({"gennaio":["01","1"]}))
         .expect("sezione months valida");
+    let valid_dictionary_value: toml::Value = toml::from_str(
+        "[terms]\nrx = [\" radiografia \", \"raggi x\"]\n[months]\ngennaio = [\"01\", \"1\"]\n",
+    )
+    .expect("dizionario valido per il parser condiviso");
+    let valid_dictionary_data_id = assert_span(
+        "config::parse_search_dictionary_data",
+        json!([
+            debug_value("context", valid_context),
+            {"name":"value", "content":super::trace::trace_toml_value(&valid_dictionary_value).to_json()},
+        ]),
+        Some(valid_load_id),
+        Some(format!(
+            "{:#?}",
+            Ok::<_, crate::operation::OperationError>(expected_config.dictionary_data.clone())
+        )),
+    )
+    .0;
     for (section, value, expected) in [
         (
             "terms",
@@ -1934,7 +1951,7 @@ fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace
                 debug_value("context", &format!("{valid_context}.{section}")),
                 {"name":"value", "content":super::trace::trace_optional_toml_value(Some(&value)).to_json()},
             ]),
-            Some(valid_load_id),
+            Some(valid_dictionary_data_id),
             Some(format!(
                 "{:#?}",
                 Ok::<_, crate::operation::OperationError>(expected)
@@ -1964,13 +1981,25 @@ fn search_dictionary_parsing_traces_nested_success_and_error_spans_only_at_trace
         None,
     )
     .0;
+    let invalid_dictionary_value: toml::Value =
+        toml::from_str("[terms]\nrx = []\n").expect("dizionario invalido per il parser condiviso");
+    let invalid_dictionary_data_id = assert_span(
+        "config::parse_search_dictionary_data",
+        json!([
+            debug_value("context", invalid_context),
+            {"name":"value", "content":super::trace::trace_toml_value(&invalid_dictionary_value).to_json()},
+        ]),
+        Some(invalid_load_id),
+        None,
+    )
+    .0;
     assert_span(
         "config::parse_dictionary_section",
         json!([
             debug_value("context", &format!("{invalid_context}.terms")),
             {"name":"value", "content":super::trace::trace_optional_toml_value(Some(&toml::Value::try_from(serde_json::json!({"rx":[]})).expect("sezione terms invalida"))).to_json()},
         ]),
-        Some(invalid_load_id),
+        Some(invalid_dictionary_data_id),
         None,
     );
 

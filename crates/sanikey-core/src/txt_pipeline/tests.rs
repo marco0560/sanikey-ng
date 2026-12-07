@@ -1,8 +1,8 @@
 //! Fixture sintetiche per le pipeline di consultazione TXT e PDF.
 
 use super::{
-    build_consultation_pipeline, build_consultation_pipeline_with_renderer, build_pdf_pipeline,
-    build_txt_pipeline,
+    PipelineTraceOutput, build_consultation_pipeline, build_consultation_pipeline_with_renderer,
+    build_pdf_pipeline, build_txt_pipeline, decode_html_text, trace_debug,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::office::OfficeRenderOutcome;
@@ -889,6 +889,52 @@ fn synthetic_trace_spans_record_txt_pipeline_arguments_results_and_limits() {
     );
     assert!(contents.contains("secret_omitted"));
     assert!(contents.contains("Risultato clinico sintetico"));
+}
+
+#[test]
+fn synthetic_trace_spans_cover_txt_projection_helpers_without_logging_inputs() {
+    use crate::logging::{Component, Level, Session};
+
+    let directory = TestDirectory::new();
+    let secret = "synthetic-helper-secret-8421";
+    let (session, log_path) =
+        Session::create_in_directory_with_level(directory.path(), Component::Core, Level::Trace)
+            .expect("sessione Trace per helper sintetici");
+    session.scoped(|| {
+        assert_eq!(
+            decode_html_text(&format!("&lt;p&gt;password = \"{secret}\"&lt;/p&gt;")),
+            format!("<p>password = \"{secret}\"</p>")
+        );
+        let _ = trace_debug(&format!("password = \"{secret}\""));
+        assert_eq!(
+            true.trace_value().to_json(),
+            serde_json::json!({"kind":"data", "value":true})
+        );
+    });
+    drop(session);
+
+    let contents = fs::read_to_string(&log_path).expect("log Trace dei helper");
+    assert!(
+        !contents.contains(secret),
+        "un input segreto è finito nel log"
+    );
+    let records = trace_records(&log_path);
+    for (function, argument_kind) in [
+        ("txt_pipeline::decode_html_text", "secret_omitted"),
+        ("txt_pipeline::trace_debug", "secret_omitted"),
+        (
+            "txt_pipeline::PipelineTraceOutput::bool::trace_value",
+            "data",
+        ),
+    ] {
+        let entry = trace_entry(&records, function);
+        let exit = trace_exit(&records, entry);
+        assert_eq!(
+            trace_argument(entry, "value")["content"]["kind"],
+            argument_kind
+        );
+        assert_eq!(exit["result"]["kind"], "data");
+    }
 }
 
 #[test]

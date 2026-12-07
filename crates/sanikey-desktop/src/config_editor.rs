@@ -1,0 +1,1975 @@
+//! Editor per documenti TOML di configurazione e regole.
+//!
+//! Ogni documento usa una sessione indipendente del core: le bozze non
+//! modificano il file attivo finché la validazione semantica non riesce.
+
+use super::presentation::{Classification, PresentedText};
+use eframe::egui;
+use sanikey_core::config::{
+    AccountsConfig, validate_accounts_draft, validate_parameter_rules_draft,
+    validate_search_dictionary_draft,
+};
+use sanikey_core::editor::{EditorSession, PatientIdentity, SyntaxValidation};
+use sanikey_core::logging::{
+    Component, DisplayControl, Session, TraceField, TraceValue, trace_current,
+};
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use toml_edit::{Array, Document, InlineTable, Item, Table, Value};
+
+macro_rules! trace_config_editor_call {
+    ($function:literal, fields [$($name:literal => $value:expr),* $(,)?], output $projection:expr, $body:expr) => {{
+        let trace = trace_current(Component::Desktop, $function, || {
+            Vec::from([$(TraceField::new($name, $value),)*])
+        });
+        let result = run_config_editor_body(|| $body);
+        if let Some(trace) = trace {
+            let _ = trace.finish(($projection)(&result));
+        }
+        result
+    }};
+}
+
+fn run_config_editor_body<T>(body: impl FnOnce() -> T) -> T {
+    let trace = trace_current(
+        Component::Desktop,
+        "desktop::config_editor::run_config_editor_body",
+        || vec![TraceField::new("body", TraceValue::data("closure"))],
+    );
+    let result = body();
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::data("returned"));
+    }
+    result
+}
+
+fn trace_status(value: &'static str) -> TraceValue {
+    trace_config_editor_call!("desktop::config_editor::trace_status", fields [
+        "status" => TraceValue::data(value),
+    ], output |result: &TraceValue| result.clone(), TraceValue::data(value))
+}
+
+fn show_presented(
+    ui: &mut egui::Ui,
+    text: &str,
+    classification: Classification,
+    projection: Option<&TraceValue>,
+    session: Option<&Session>,
+    capture_failed: &mut bool,
+    control: &'static str,
+) {
+    trace_config_editor_call!("desktop::config_editor::show_presented", fields [
+        "classification" => TraceValue::data(format!("{classification:?}")),
+        "text" => TraceValue::Secret,
+        "control" => TraceValue::data(control),
+    ], output |_result: &()| TraceValue::data("shown"), {
+        let presented = projection.map_or_else(
+            || PresentedText::new(text, classification),
+            |projection| PresentedText::with_trace_projection(text, projection),
+        );
+        let displayed = presented.capture(session, capture_failed, DisplayControl::new(control));
+        ui.label(displayed);
+    })
+}
+
+fn capture_presented(
+    text: &str,
+    classification: Classification,
+    projection: Option<&TraceValue>,
+    session: Option<&Session>,
+    capture_failed: &mut bool,
+    control: &'static str,
+) {
+    trace_config_editor_call!("desktop::config_editor::capture_presented", fields [
+        "classification" => TraceValue::data(format!("{classification:?}")),
+        "text" => TraceValue::Secret,
+        "control" => TraceValue::data(control),
+    ], output |_result: &()| TraceValue::data("captured"), {
+        let presented = projection.map_or_else(
+            || PresentedText::new(text, classification),
+            |projection| PresentedText::with_trace_projection(text, projection),
+        );
+        let _ = presented.capture(session, capture_failed, DisplayControl::new(control));
+    })
+}
+
+/// Categoria di file TOML che il pannello configura per il profilo selezionato.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfigDocumentKind {
+    /// Profilo account globale con override per ogni persona.
+    Accounts,
+    /// Dizionario effettivo della ricerca.
+    SearchDictionary,
+    /// Regole dei parametri condivise.
+    CommonParameters,
+    /// Regole dei parametri specifiche della persona.
+    PatientParameters,
+}
+
+/// Documento scoperto dal profilo attivo, con la relativa descrizione italiana.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigDocumentInfo {
+    /// Ruolo semantico del file.
+    pub kind: ConfigDocumentKind,
+    /// Percorso reale configurato dal profilo.
+    pub path: PathBuf,
+    /// Testo mostrato per distinguere documenti e ambiti.
+    pub label: String,
+}
+
+struct ConfigDocument {
+    info: ConfigDocumentInfo,
+    session: Option<EditorSession>,
+    patient_identity: Option<String>,
+    initial_draft: Option<String>,
+    persisted_draft: Option<String>,
+    open_error: Option<String>,
+    action_error: Option<String>,
+    semantic_error: Option<String>,
+    syntax: SyntaxValidation,
+    pending_form_inputs: Vec<PendingFormInput>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PendingFormInput {
+    cache_key: String,
+    path: String,
+    span: Range<usize>,
+    original: String,
+    raw: String,
+    message: String,
+}
+
+/// Stato isolato del pannello di configurazione per una persona.
+pub struct ConfigEditorState {
+    documents: Vec<ConfigDocument>,
+    accounts: Option<AccountsConfig>,
+    persisted_accounts: Option<AccountsConfig>,
+    selected_person_id: Option<String>,
+    selected_document: usize,
+    advanced_mode: bool,
+    reload_required: bool,
+    no_dictionary: bool,
+    save_all_error: Option<String>,
+    context_stale: bool,
+}
+
+/// Esito della presentazione del pannello.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfigEditorOutcome {
+    /// Nessun file attivo è stato modificato.
+    Unchanged,
+    /// Un file è stato applicato: il chiamante deve ricaricare il profilo e
+    /// invalidare i risultati derivati già in memoria.
+    ReloadRequired,
+}
+
+impl ConfigEditorState {
+    /// Scopre i file reali del profilo e apre una bozza separata per ciascuno.
+    pub fn open(accounts: &AccountsConfig, selected_person_id: &str) -> Result<Self, String> {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open", fields [
+            "accounts_path" => TraceValue::path(&accounts.path),
+            "person_id" => TraceValue::Secret,
+            "document_count" => TraceValue::data(accounts.people.len()),
+        ], output |result: &Result<Self, String>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
+            let selected = accounts
+                .people
+                .iter()
+                .find(|person| person.id == selected_person_id)
+                .ok_or_else(|| "La persona selezionata non appartiene al profilo caricato.".to_owned())?;
+            let (specs, no_dictionary) = discover_documents(accounts, selected_person_id, &selected.search.dictionary, &selected.metadata_directory);
+            let identity = Some(PatientIdentity::new(selected_person_id.to_owned()));
+            let documents = specs
+                .into_iter()
+                .map(|info| {
+                    let patient_identity = if info.kind == ConfigDocumentKind::PatientParameters { Some(selected_person_id.to_owned()) } else { None };
+                    let document_identity = match info.kind {
+                        ConfigDocumentKind::PatientParameters => identity.clone(),
+                        ConfigDocumentKind::Accounts | ConfigDocumentKind::SearchDictionary | ConfigDocumentKind::CommonParameters => None,
+                    };
+                    let result = EditorSession::open(&info.path, document_identity);
+                    match result {
+                        Ok(session) => {
+                            let syntax = session.validate_syntax();
+                            let initial_draft = Some(session.draft().to_owned());
+                            ConfigDocument { info, session: Some(session), patient_identity, initial_draft, persisted_draft: None, open_error: None, action_error: None, semantic_error: None, syntax, pending_form_inputs: Vec::new() }
+                        }
+                        Err(error) => ConfigDocument {
+                            info,
+                            session: None,
+                            patient_identity,
+                            initial_draft: None,
+                            persisted_draft: None,
+                            open_error: Some(error.to_string()),
+                            action_error: None,
+                            semantic_error: None,
+                            syntax: SyntaxValidation { valid: false, line: None, column: None, message: None },
+                            pending_form_inputs: Vec::new(),
+                        },
+                    }
+                })
+                .collect();
+            Ok(Self {
+                documents,
+                accounts: Some(accounts.clone()),
+                persisted_accounts: Some(accounts.clone()),
+                selected_person_id: Some(selected_person_id.to_owned()),
+                selected_document: 0,
+                advanced_mode: false,
+                reload_required: false,
+                no_dictionary,
+                save_all_error: None,
+                context_stale: false,
+            })
+        })
+    }
+
+    /// Apre il pannello distinguendo profilo persistito e valori effettivi della sessione.
+    pub fn open_with_context(
+        persisted_accounts: &AccountsConfig,
+        effective_accounts: &AccountsConfig,
+        selected_person_id: &str,
+    ) -> Result<Self, String> {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open_with_context", fields [
+            "same_path" => TraceValue::data(persisted_accounts.path == effective_accounts.path),
+            "person_id" => TraceValue::Secret,
+        ], output |result: &Result<Self, String>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
+            let mut editor = Self::open(effective_accounts, selected_person_id)?;
+            editor.persisted_accounts = Some(persisted_accounts.clone());
+            Ok(editor)
+        })
+    }
+
+    /// Apre il solo accounts TOML anche quando il profilo non è importabile.
+    ///
+    /// Questa modalità consente di correggere errori di schema o percorsi; i
+    /// dizionari e le regole dipendenti restano nascosti finché il chiamante
+    /// non ricarica un profilo valido.
+    pub fn open_accounts_path(path: impl Into<PathBuf>) -> Result<Self, String> {
+        let path = path.into();
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open_accounts_path", fields [
+            "accounts_path" => TraceValue::path(&path),
+        ], output |result: &Result<Self, String>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
+            let session = EditorSession::open(&path, None).map_err(|error| error.to_string())?;
+            let syntax = session.validate_syntax();
+            let initial_draft = Some(session.draft().to_owned());
+            Ok(Self {
+                documents: vec![ConfigDocument {
+                    info: ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, label: "Account globali e override persona".to_owned(), path },
+                    session: Some(session),
+                    patient_identity: None,
+                    initial_draft,
+                    persisted_draft: None,
+                    open_error: None,
+                    action_error: None,
+                    semantic_error: None,
+                    syntax,
+                    pending_form_inputs: Vec::new(),
+                }],
+                accounts: None,
+                persisted_accounts: None,
+                selected_person_id: None,
+                selected_document: 0,
+                advanced_mode: false,
+                reload_required: false,
+                no_dictionary: true,
+                save_all_error: None,
+                context_stale: false,
+            })
+        })
+    }
+
+    /// Aggiorna i documenti distinguendo il profilo persistito dal contesto effettivo.
+    pub fn refresh_linked_documents_with_context(
+        &mut self,
+        persisted_accounts: &AccountsConfig,
+        effective_accounts: &AccountsConfig,
+        selected_person_id: &str,
+    ) -> Result<(), String> {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::refresh_linked_documents_with_context", fields [
+            "profile_path" => TraceValue::path(&effective_accounts.path),
+            "person_id" => TraceValue::Secret,
+        ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "refreshed" } else { "error" }), {
+            if self.has_unsaved_drafts() {
+                return Err("Salvare o scartare tutte le bozze modificate prima di cambiare il profilo selezionato.".to_owned());
+            }
+            if self.context_stale
+                && self.accounts.as_ref() == Some(effective_accounts)
+                && self.persisted_accounts.as_ref() == Some(persisted_accounts)
+            {
+                return Err("Ricaricare il profilo dal file aggiornato prima di riaprire i documenti dipendenti.".to_owned());
+            }
+            *self = Self::open_with_context(persisted_accounts, effective_accounts, selected_person_id)?;
+            Ok(())
+        })
+    }
+
+    /// Indica se un cambio di profilo scarterebbe una bozza non salvata.
+    #[must_use]
+    pub fn has_unsaved_drafts(&self) -> bool {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::has_unsaved_drafts", fields [
+            "document_count" => TraceValue::data(self.documents.len()),
+        ], output |result: &bool| TraceValue::data(*result), {
+            self.documents.iter().any(|document| !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
+                (Some(session), Some(initial)) => session.draft() != initial && document.persisted_draft.as_deref() != Some(session.draft()),
+                _ => false,
+            })
+        })
+    }
+
+    /// Indica che account o dizionario di base richiede un reload semantico.
+    #[must_use]
+    pub fn requires_context_reload(&self) -> bool {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::requires_context_reload", fields [
+            "context_stale" => TraceValue::data(self.context_stale),
+        ], output |result: &bool| TraceValue::data(*result), self.context_stale)
+    }
+
+    /// Confronta profilo persistito, valori effettivi e persona selezionata.
+    #[must_use]
+    pub fn matches_context_with_context(
+        &self,
+        persisted_accounts: &AccountsConfig,
+        effective_accounts: &AccountsConfig,
+        selected_person_id: &str,
+    ) -> bool {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::matches_context", fields [
+            "accounts_path" => TraceValue::path(&effective_accounts.path),
+            "person_id" => TraceValue::Secret,
+        ], output |result: &bool| TraceValue::data(*result), {
+            let Some(person) = effective_accounts.people.iter().find(|person| person.id == selected_person_id) else { return false; };
+            let (expected, _) = discover_documents(effective_accounts, selected_person_id, &person.search.dictionary, &person.metadata_directory);
+            self.selected_person_id.as_deref() == Some(selected_person_id)
+                && self.accounts.as_ref() == Some(effective_accounts)
+                && self.persisted_accounts.as_ref() == Some(persisted_accounts)
+                && self.documents.iter().map(|document| &document.info).eq(expected.iter())
+        })
+    }
+
+    /// Salva esplicitamente le bozze modificate prima di un cambio di contesto.
+    pub fn save_all_drafts(&mut self) -> Result<(), String> {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::save_all_drafts", fields [
+            "document_count" => TraceValue::data(self.documents.len()),
+        ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "saved" } else { "error" }), {
+            for document in &mut self.documents {
+                if let Some(session) = &mut document.session {
+                    if !document.pending_form_inputs.is_empty() {
+                        let materialized = materialize_pending_form_inputs(session.draft(), &document.pending_form_inputs)?;
+                        session.set_draft(materialized);
+                        document.pending_form_inputs.clear();
+                    }
+                    if document.initial_draft.as_deref() == Some(session.draft()) {
+                        continue;
+                    }
+                    session.save_draft().map_err(|error| error.to_string())?;
+                    document.persisted_draft = Some(session.draft().to_owned());
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Indica se un file è stato applicato e richiede ricaricamento del profilo.
+    #[must_use]
+    pub fn outcome(&self) -> ConfigEditorOutcome {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::outcome", fields [
+            "reload_required" => TraceValue::data(self.reload_required),
+        ], output |result: &ConfigEditorOutcome| TraceValue::data(match result {
+            ConfigEditorOutcome::ReloadRequired => "reload_required",
+            ConfigEditorOutcome::Unchanged => "unchanged",
+        }), if self.reload_required { ConfigEditorOutcome::ReloadRequired } else { ConfigEditorOutcome::Unchanged })
+    }
+
+    /// Disegna navigazione, editor guidato e sorgente avanzata.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        operation_active: bool,
+        context_stale: bool,
+        log_session: Option<&Session>,
+        capture_failed: &mut bool,
+    ) -> ConfigEditorOutcome {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::show", fields [
+            "document_count" => TraceValue::data(self.documents.len()),
+            "person_id" => self.selected_person_id.as_deref().map_or(TraceValue::Data(serde_json::Value::Null), |_| TraceValue::Secret),
+            "advanced_mode" => TraceValue::data(self.advanced_mode),
+            "operation_active" => TraceValue::data(operation_active),
+            "context_stale" => TraceValue::data(context_stale || self.context_stale),
+        ], output |result: &ConfigEditorOutcome| TraceValue::data(match result {
+            ConfigEditorOutcome::ReloadRequired => "reload_required",
+            ConfigEditorOutcome::Unchanged => "unchanged",
+        }), {
+            if self.reload_required {
+                ui.colored_label(egui::Color32::DARK_GREEN, "Configurazione applicata. Ricaricare il profilo prima di continuare.");
+            }
+            if self.accounts.is_some() && self.no_dictionary {
+                ui.label("Il profilo non configura un dizionario di ricerca: la ricerca usa le espansioni predefinite.");
+            }
+            if self.documents.is_empty() {
+                ui.label("Nessun documento di configurazione modificabile è stato trovato.");
+                return self.outcome();
+            }
+            if ui.button("Salva tutte le bozze modificate").clicked() {
+                self.save_all_error = self.save_all_drafts().err();
+            }
+            if let Some(error) = &self.save_all_error {
+                ui.colored_label(egui::Color32::RED, error);
+            }
+            let current_pending_form_input = self.documents.get(self.selected_document).is_some_and(|document| {
+                !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
+                    (Some(session), Some(initial)) => session.draft() != initial && document.persisted_draft.as_deref() != Some(session.draft()),
+                    _ => false,
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (index, document) in self.documents.iter().enumerate() {
+                    let response = ui.add_enabled_ui(!current_pending_form_input || index == self.selected_document, |ui| {
+                        ui.selectable_value(&mut self.selected_document, index, &document.info.label)
+                    }).inner;
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioButton, true, &document.info.label));
+                }
+            });
+            let index = self.selected_document.min(self.documents.len() - 1);
+            let other_unsaved_drafts = self.documents.iter().enumerate().any(|(other_index, item)| {
+                other_index != index && match (&item.session, &item.initial_draft) {
+                    (Some(session), Some(initial)) => session.draft() != initial && item.persisted_draft.as_deref() != Some(session.draft()),
+                    _ => false,
+                }
+            });
+            let external_changes = self.documents.iter().map(|item| {
+                item.session.as_ref().is_some_and(|session| session.has_external_modification().unwrap_or(true))
+            }).collect::<Vec<_>>();
+            let any_external_change = external_changes.iter().any(|changed| *changed);
+            let mut action = UiAction::None;
+            let document = &mut self.documents[index];
+            let pending_form_input = !document.pending_form_inputs.is_empty();
+            ui.separator();
+            show_presented(ui, &format!("Percorso: {}", document.info.path.display()), Classification::Secret, None, log_session, capture_failed, "config_editor_path");
+            if let Some(error) = &document.open_error {
+                show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
+                if matches!(document.info.kind, ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters)
+                    && let Some(parent) = document.info.path.parent()
+                    && !parent.exists()
+                    && ui.add_enabled(!operation_active, egui::Button::new("Crea cartella metadata privata")).clicked()
+                {
+                    match create_private_directory(parent) {
+                        Ok(()) => match EditorSession::open(&document.info.path, document.patient_identity.clone().map(PatientIdentity::new)) {
+                            Ok(session) => {
+                                document.initial_draft = Some(session.draft().to_owned());
+                                document.session = Some(session);
+                                document.open_error = None;
+                                document.action_error = None;
+                            }
+                            Err(error) => document.action_error = Some(error.to_string()),
+                        },
+                        Err(error) => document.action_error = Some(error),
+                    }
+                }
+                if let Some(action_error) = &document.action_error {
+                    show_presented(ui, action_error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
+                }
+                return self.outcome();
+            }
+            let Some(session) = document.session.as_mut() else { return self.outcome(); };
+            capture_presented(session.draft(), Classification::Secret, None, log_session, capture_failed, "config_editor_draft");
+            let saved_draft = session.has_saved_draft();
+            let saved_draft_available = matches!(&saved_draft, Ok(true));
+            let current_unsaved = document.initial_draft.as_deref() != Some(session.draft())
+                && document.persisted_draft.as_deref() != Some(session.draft());
+            document.syntax = session.validate_syntax();
+            let external_change = external_changes[index];
+            let stale_other_context = external_changes.iter().enumerate().any(|(other, changed)| other != index && *changed);
+            document.semantic_error = if document.syntax.valid {
+                validate_live(&document.info, session.draft(), self.persisted_accounts.as_ref(), self.accounts.as_ref(), self.selected_person_id.as_deref()).err()
+            } else { None };
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(!pending_form_input, egui::Button::new("Editor guidato")).clicked() { self.advanced_mode = false; }
+                if ui.add_enabled(!pending_form_input, egui::Button::new("TOML avanzato")).clicked() { self.advanced_mode = true; }
+                if ui.button("Salva bozza privata").clicked() { action = UiAction::Save; }
+                if ui.add_enabled(saved_draft_available && !current_unsaved && !pending_form_input, egui::Button::new("Ripristina bozza")).clicked() { action = UiAction::Restore; }
+                if ui.add_enabled(document.initial_draft.as_deref() != Some(session.draft()) || pending_form_input, egui::Button::new("Scarta modifiche in memoria")).clicked() { action = UiAction::ResetDraft; }
+                if ui.add_enabled(!pending_form_input && !operation_active && !context_stale && !self.context_stale && !any_external_change && !other_unsaved_drafts && document.syntax.valid && document.semantic_error.is_none(), egui::Button::new("Applica")).clicked() { action = UiAction::Apply; }
+                if ui.add_enabled(saved_draft_available, egui::Button::new("Scarta bozza salvata")).clicked() { action = UiAction::Discard; }
+                if external_change && ui.add_enabled(!pending_form_input, egui::Button::new("Ricarica base mantenendo la bozza")).clicked() { action = UiAction::Rebase; }
+            });
+            if operation_active {
+                ui.colored_label(egui::Color32::DARK_RED, "Le modifiche ai file attivi sono disabilitate mentre un'operazione è in corso.");
+            }
+            if external_change {
+                ui.colored_label(egui::Color32::DARK_RED, "Il file attivo è cambiato dall'apertura. La bozza resta invariata. Ricaricare la base mantiene la bozza senza unione automatica; applicandola, sostituirà le modifiche esterne.");
+            }
+            if stale_other_context {
+                ui.colored_label(egui::Color32::DARK_RED, "Un altro file da cui dipendono queste regole è cambiato. Aprilo e ricarica la base mantenendo la bozza prima di applicare.");
+            }
+            if any_external_change && !external_change && !stale_other_context {
+                ui.colored_label(egui::Color32::DARK_RED, "Un file di contesto non è più verificabile. Riaprire il profilo prima di applicare.");
+            }
+            if context_stale || self.context_stale {
+                ui.colored_label(egui::Color32::DARK_RED, "La base account o il dizionario è stata ricaricata. Ricarica il profilo e il contesto prima di applicare file dipendenti.");
+            }
+            if other_unsaved_drafts {
+                ui.colored_label(egui::Color32::DARK_RED, "Salva o scarta le bozze degli altri documenti prima di applicare e ricaricare il profilo.");
+            }
+            if pending_form_input {
+                ui.colored_label(egui::Color32::DARK_RED, "Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli.");
+                for input in &document.pending_form_inputs {
+                    ui.colored_label(egui::Color32::RED, &input.message);
+                }
+            }
+            if current_unsaved {
+                ui.label("Salva la bozza corrente oppure scarta le modifiche in memoria prima di ripristinare quella salvata.");
+            }
+            match saved_draft {
+                Ok(false) => { ui.label("Nessuna bozza salvata da ripristinare o scartare."); }
+                Err(error) => { show_presented(ui, &error.to_string(), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_saved_draft_error"); }
+                Ok(true) => {}
+            }
+            if let Some(error) = &document.action_error {
+                show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_action_error");
+            }
+            if !document.syntax.valid {
+                let location = match (document.syntax.line, document.syntax.column) {
+                    (Some(line), Some(column)) => format!(" alla riga {line}, colonna {column}"),
+                    (Some(line), None) => format!(" alla riga {line}"),
+                    _ => String::new(),
+                };
+                ui.colored_label(egui::Color32::RED, format!("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta."));
+                if let Some(message) = &document.syntax.message { show_presented(ui, message, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_syntax_error"); }
+            } else if let Some(message) = &document.semantic_error {
+                show_presented(ui, &format!("Validazione semantica: {message}"), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_semantic_error");
+            } else {
+                ui.colored_label(egui::Color32::DARK_GREEN, "Sintassi e validazione semantica valide.");
+            }
+            if self.advanced_mode {
+                let mut draft = session.draft().to_owned();
+                let response = ui.add(
+                    egui::TextEdit::multiline(&mut draft)
+                        .code_editor()
+                        .desired_rows(22)
+                        .desired_width(f32::INFINITY)
+                        .lock_focus(true),
+                );
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Contenuto TOML avanzato"));
+                if response.changed() { session.set_draft(draft); }
+            } else if document.syntax.valid {
+                ui.separator();
+                ui.label("Modifica i valori e le voci mantenendo invariati i byte delle altre sezioni.");
+                let form_scope = format!("{}::{:?}", document.info.path.display(), document.patient_identity);
+                match show_document_form(ui, session.draft(), &form_scope, &mut document.pending_form_inputs) {
+                    Ok(Some(updated)) => { session.set_draft(updated); document.action_error = None; },
+                    Ok(None) => {},
+                    Err(error) => { document.action_error = Some(error); }
+                }
+            } else {
+                ui.add_enabled(false, egui::Label::new("Editor guidato non disponibile con sintassi non valida."));
+                if self.advanced_mode { /* invalid text remains editable above */ }
+            }
+            let mut rebased_session = None;
+            match action {
+                UiAction::Save => {
+                    document.action_error = None;
+                    if !document.pending_form_inputs.is_empty() {
+                        match materialize_pending_form_inputs(session.draft(), &document.pending_form_inputs) {
+                            Ok(materialized) => {
+                                session.set_draft(materialized);
+                                clear_pending_form_inputs(&mut document.pending_form_inputs);
+                                if !session.validate_syntax().valid { self.advanced_mode = true; }
+                            }
+                            Err(error) => document.action_error = Some(error),
+                        }
+                    }
+                    if document.pending_form_inputs.is_empty() && document.action_error.is_none() {
+                        match session.save_draft() {
+                            Ok(()) => { document.persisted_draft = Some(session.draft().to_owned()); document.action_error = None; },
+                            Err(error) => document.action_error = Some(error.to_string()),
+                        }
+                    }
+                }
+                UiAction::Restore if document.initial_draft.as_deref() != Some(session.draft()) && document.persisted_draft.as_deref() != Some(session.draft()) => {
+                    document.action_error = Some("La bozza corrente è stata modificata. Salvala o scartala prima del ripristino.".to_owned());
+                }
+                UiAction::Restore => match session.restore_saved_draft() {
+                    Ok(true) => { document.persisted_draft = Some(session.draft().to_owned()); document.action_error = None; },
+                    Ok(false) => document.action_error = Some("Non esiste una bozza salvata per questo documento.".to_owned()),
+                    Err(error) => document.action_error = Some(error.to_string()),
+                },
+                UiAction::ResetDraft => match document.initial_draft.clone() {
+                    Some(active) => {
+                        session.set_draft(active);
+                        clear_pending_form_inputs(&mut document.pending_form_inputs);
+                        document.action_error = None;
+                        document.semantic_error = None;
+                    }
+                    None => document.action_error = Some("Non è disponibile una versione attiva da ripristinare.".to_owned()),
+                },
+                UiAction::Discard => match session.discard_saved_draft() {
+                    Ok(false) => document.action_error = Some("Non esiste una bozza salvata per questo documento.".to_owned()),
+                    Err(error) => document.action_error = Some(error.to_string()),
+                    Ok(true) => { document.persisted_draft = None; document.action_error = None; },
+                },
+                UiAction::Rebase => {
+                    let draft = session.draft().to_owned();
+                    match EditorSession::open(&document.info.path, document.patient_identity.clone().map(PatientIdentity::new)) {
+                        Ok(mut rebased) => {
+                            let new_baseline = rebased.draft().to_owned();
+                            rebased.set_draft(draft);
+                            document.initial_draft = Some(new_baseline);
+                            document.open_error = None;
+                            document.persisted_draft = None;
+                            document.action_error = None;
+                            if matches!(document.info.kind, ConfigDocumentKind::Accounts | ConfigDocumentKind::SearchDictionary) {
+                                self.context_stale = true;
+                            }
+                            rebased_session = Some(rebased);
+                        }
+                        Err(error) => document.action_error = Some(error.to_string()),
+                    }
+                }
+                UiAction::Apply => {
+                    if !document.pending_form_inputs.is_empty() {
+                        document.action_error = Some("Correggere o scartare i campi numerici o data/ora incompleti prima di applicare.".to_owned());
+                    } else if !session.validate_syntax().valid {
+                        document.action_error = Some("Correggere la sintassi TOML prima di applicare.".to_owned());
+                    } else if operation_active || self.context_stale || any_external_change || other_unsaved_drafts {
+                        document.action_error = Some("Prima di applicare, ferma l'operazione attiva e risolvi i file di contesto.".to_owned());
+                    } else {
+                        let draft = session.draft().to_owned();
+                        let info = document.info.clone();
+                        let persisted_accounts = self.persisted_accounts.as_ref();
+                        let accounts = self.accounts.as_ref();
+                        let person_id = self.selected_person_id.as_deref();
+                        match session.apply(|_| validate_live(&info, &draft, persisted_accounts, accounts, person_id)) {
+                            Ok(()) => {
+                                document.initial_draft = Some(draft);
+                                document.persisted_draft = None;
+                                document.action_error = None;
+                                self.reload_required = true;
+                            }
+                            Err(error) => document.action_error = Some(error.to_string()),
+                        }
+                    }
+                }
+                UiAction::None => {}
+            }
+            if let Some(rebased) = rebased_session {
+                document.session = Some(rebased);
+            }
+            self.outcome()
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UiAction {
+    None,
+    Save,
+    Restore,
+    ResetDraft,
+    Apply,
+    Discard,
+    Rebase,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum NewValueKind {
+    #[default]
+    String,
+    Integer,
+    Float,
+    Boolean,
+    Array,
+    Table,
+    Datetime,
+}
+
+fn discover_documents(
+    accounts: &AccountsConfig,
+    person_id: &str,
+    selected_dictionary: &Option<PathBuf>,
+    metadata_directory: &Path,
+) -> (Vec<ConfigDocumentInfo>, bool) {
+    trace_config_editor_call!("desktop::config_editor::discover_documents", fields [
+        "accounts_path" => TraceValue::path(&accounts.path),
+        "person_id" => TraceValue::Secret,
+        "has_dictionary" => TraceValue::data(selected_dictionary.is_some()),
+    ], output |result: &(Vec<ConfigDocumentInfo>, bool)| TraceValue::data(serde_json::json!({"documents":result.0.len(),"no_dictionary":result.1})), {
+        let mut documents = Vec::new();
+        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, path: accounts.path.clone(), label: "Account globali e override persona".to_owned() });
+        let mut dictionaries = BTreeMap::<PathBuf, Vec<String>>::new();
+        if let Some(path) = accounts.search.dictionary.as_ref() {
+            dictionaries.entry(path.clone()).or_default().push("Dizionario globale".to_owned());
+        }
+        for person in &accounts.people {
+            if let Some(path) = person.search.dictionary.as_ref() {
+                dictionaries.entry(path.clone()).or_default().push(if person.id == person_id { "Dizionario della persona selezionata".to_owned() } else { "Dizionario condiviso".to_owned() });
+            }
+        }
+        for (path, scopes) in dictionaries {
+            documents.push(ConfigDocumentInfo {
+                kind: ConfigDocumentKind::SearchDictionary,
+                path,
+                label: scopes.join(" · "),
+            });
+        }
+        let common_path = selected_dictionary
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|directory| directory.join("parameters.toml"))
+            .unwrap_or_else(|| metadata_directory.join("parameters.common.toml"));
+        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::CommonParameters, path: common_path, label: "Regole parametri condivise".to_owned() });
+        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientParameters, path: metadata_directory.join("parameters.toml"), label: "Regole parametri della persona".to_owned() });
+        (documents, dictionaries_is_empty(accounts))
+    })
+}
+
+fn dictionaries_is_empty(accounts: &AccountsConfig) -> bool {
+    trace_config_editor_call!("desktop::config_editor::dictionaries_is_empty", fields [
+        "people" => TraceValue::data(accounts.people.len()),
+    ], output |result: &bool| TraceValue::data(*result), {
+        accounts.search.dictionary.is_none() && accounts.people.iter().all(|person| person.search.dictionary.is_none())
+    })
+}
+
+fn validate_live(
+    info: &ConfigDocumentInfo,
+    draft: &str,
+    persisted_accounts: Option<&AccountsConfig>,
+    accounts: Option<&AccountsConfig>,
+    person_id: Option<&str>,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::validate_live", fields [
+        "kind" => TraceValue::data(format!("{:?}", info.kind)),
+        "path" => TraceValue::path(&info.path),
+        "draft" => TraceValue::Secret,
+        "person_id" => person_id.map_or(TraceValue::Data(serde_json::Value::Null), |_| TraceValue::Secret),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
+        match info.kind {
+            ConfigDocumentKind::Accounts => match (persisted_accounts, accounts) {
+                (Some(persisted), Some(effective)) => sanikey_core::config::validate_accounts_draft_with_session(
+                    draft,
+                    &info.path,
+                    person_id,
+                    persisted,
+                    effective,
+                ).map(|_| ()).map_err(|error| error.to_string()),
+                _ => validate_accounts_draft(draft, &info.path, person_id).map(|_| ()).map_err(|error| error.to_string()),
+            },
+            ConfigDocumentKind::SearchDictionary => match accounts {
+                Some(accounts) => validate_search_dictionary_draft(draft, &info.path, accounts).map(|_| ()).map_err(|error| error.to_string()),
+                None => Err("Ricaricare un profilo valido prima di validare il dizionario.".to_owned()),
+            },
+            ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters => {
+                let Some(accounts) = accounts else { return Err("Ricaricare un profilo valido prima di validare le regole.".to_owned()); };
+                let Some(person_id) = person_id else { return Err("Selezionare una persona prima di validare le regole.".to_owned()); };
+                let target = if info.kind == ConfigDocumentKind::CommonParameters {
+                    sanikey_core::config::ParameterRulesDraftTarget::Common
+                } else { sanikey_core::config::ParameterRulesDraftTarget::Patient };
+                validate_parameter_rules_draft(draft, target, accounts, person_id).map(|_| ()).map_err(|error| error.to_string())
+            }
+        }
+    })
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum SourceEdit {
+    Replace(Range<usize>, String),
+    Insert(usize, String),
+}
+
+#[derive(Clone)]
+struct PhysicalScope<'a> {
+    table: &'a Table,
+    header_span: Option<Range<usize>>,
+    implicit_segments: Vec<String>,
+}
+
+pub(crate) fn show_document_form(
+    ui: &mut egui::Ui,
+    source: &str,
+    scope: &str,
+    pending: &mut Vec<PendingFormInput>,
+) -> Result<Option<String>, String> {
+    trace_config_editor_call!("desktop::config_editor::show_document_form", fields [
+        "source" => TraceValue::Secret,
+        "source_bytes" => TraceValue::data(source.len()),
+    ], output |result: &Result<Option<String>, String>| trace_status(match result { Ok(Some(_)) => "changed", Ok(None) => "unchanged", Err(_) => "rejected" }), {
+        let document = Document::parse(source.to_owned()).map_err(|_| "Il TOML non consente di aprire il modulo guidato.".to_owned())?;
+        let mut edits = Vec::new();
+        let root = document.as_table();
+        let physical = PhysicalScope { table: root, header_span: None, implicit_segments: Vec::new() };
+        show_table_form(ui, source, root, ("", scope, &physical), &mut edits, pending)?;
+        if edits.is_empty() { return Ok(None); }
+        apply_source_edits(source, edits).map(Some)
+    })
+}
+
+fn show_table_form<'a>(
+    ui: &mut egui::Ui,
+    source: &str,
+    table: &'a Table,
+    context: (&str, &str, &PhysicalScope<'a>),
+    edits: &mut Vec<SourceEdit>,
+    pending: &mut Vec<PendingFormInput>,
+) -> Result<(), String> {
+    let (path, scope, physical) = context;
+    trace_config_editor_call!("desktop::config_editor::show_table_form", fields [
+        "path" => TraceValue::Secret,
+        "field_count" => TraceValue::data(table.iter().count()),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
+        let mut render_error = None;
+        let entries = table.iter().map(|(key, item)| (key.to_owned(), item)).collect::<Vec<_>>();
+        for (key, item) in entries {
+            let full_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+            ui.push_id((scope, &full_path), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(&key);
+                    if item.is_table() {
+                        if ui.small_button("Rimuovi sezione").clicked()
+                            && let Some(child) = item.as_table()
+                        {
+                            match crate::guided_removal::table_section_removal(source, child) {
+                                Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
+                                Err(error) => render_error = Some(error),
+                            }
+                        }
+                    } else if !item.is_array_of_tables() && ui.small_button("Rimuovi voce").clicked() {
+                        match crate::guided_removal::table_entry_removal(source, table, &key) {
+                            Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
+                            Err(error) => render_error = Some(error),
+                        }
+                    }
+                });
+                if render_error.is_none()
+                    && let Err(error) = show_item_form(
+                        ui,
+                        source,
+                        item,
+                        ItemFormContext { key: &key, path: &full_path, scope, physical },
+                        edits,
+                        pending,
+                    )
+                {
+                    render_error = Some(error);
+                }
+            });
+            if render_error.is_some() { break; }
+        }
+        if let Some(error) = render_error { return Err(error); }
+        let mut new_key = persistent_form_text(ui, scope, ("table-key", path), "");
+        let mut new_value = persistent_form_text(ui, scope, ("table-value", path), "");
+        let mut addition_error = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Nuova chiave");
+            ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(140.0).hint_text("nome"));
+            let value_kind = show_new_value_input(ui, scope, ("table-kind", path), &mut new_value);
+            if ui.button("Aggiungi voce").clicked() {
+                match typed_form_value(value_kind, &new_value) {
+                    Ok(value) => match if table.is_dotted() || table.is_implicit() {
+                        crate::guided_dotted::insert_implicit_table_value(source, &crate::guided_dotted::ImplicitTableScope {
+                            table,
+                            physical: crate::guided_dotted::PhysicalTableScope { table: physical.table, header_span: physical.header_span.clone() },
+                            key_segments: &physical.implicit_segments,
+                        }, &new_key, &value).map(|insert| SourceEdit::Insert(insert.offset, insert.text))
+                    } else { table_insert_edit(source, table, path, &new_key, &value) } {
+                        Ok(edit) => { edits.push(edit); new_key.clear(); new_value.clear(); },
+                        Err(error) => { addition_error = Some(error); }
+                    },
+                    Err(error) => { addition_error = Some(error); }
+                }
+            }
+        });
+        save_form_text(ui, scope, ("table-key", path), &new_key);
+        save_form_text(ui, scope, ("table-value", path), &new_value);
+        if let Some(error) = addition_error { return Err(error); }
+        Ok(())
+    })
+}
+
+struct ItemFormContext<'scope, 'document> {
+    key: &'scope str,
+    path: &'scope str,
+    scope: &'scope str,
+    physical: &'scope PhysicalScope<'document>,
+}
+
+fn show_item_form<'scope, 'document>(
+    ui: &mut egui::Ui,
+    source: &str,
+    item: &'document Item,
+    context: ItemFormContext<'scope, 'document>,
+    edits: &mut Vec<SourceEdit>,
+    pending: &mut Vec<PendingFormInput>,
+) -> Result<(), String> {
+    let ItemFormContext {
+        key,
+        path,
+        scope,
+        physical,
+    } = context;
+    trace_config_editor_call!("desktop::config_editor::show_item_form", fields [
+        "path" => TraceValue::Secret,
+        "item_kind" => TraceValue::data(item_kind(item)),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
+        match item {
+            Item::Value(value) => show_value_form(ui, source, value, path, scope, edits, pending),
+            Item::Table(table) => {
+                let child_physical = if table.is_dotted() || table.is_implicit() {
+                    let mut child = physical.clone();
+                    child.implicit_segments.push(key.to_owned());
+                    child
+                } else {
+                    PhysicalScope { table, header_span: Some(table.span().ok_or_else(|| "Posizione della sezione TOML non disponibile.".to_owned())?), implicit_segments: Vec::new() }
+                };
+                let result = egui::CollapsingHeader::new(format!("Sezione {path}"))
+                    .id_salt(path)
+                    .default_open(false)
+                    .show(ui, |ui| show_table_form(ui, source, table, (path, scope, &child_physical), edits, pending));
+                if let Some(result) = result.body_returned { result?; }
+                Ok(())
+            }
+            Item::ArrayOfTables(tables) => {
+                for (index, table) in tables.iter().enumerate() {
+                    let child = format!("{path}[{}]", index + 1);
+                    let child_physical = PhysicalScope { table, header_span: Some(table.span().ok_or_else(|| "Posizione del record TOML non disponibile.".to_owned())?), implicit_segments: Vec::new() };
+                    let mut child_error = None;
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Rimuovi record").clicked() {
+                            match crate::guided_removal::table_row_removal(source, table) {
+                                Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
+                                Err(error) => { child_error = Some(error); }
+                            }
+                        }
+                        let response = egui::CollapsingHeader::new(child.clone()).id_salt((scope, &child)).show(ui, |ui| show_table_form(ui, source, table, (&child, scope, &child_physical), edits, pending));
+                        if let Some(Err(error)) = response.body_returned { child_error = Some(error); }
+                    });
+                    if let Some(error) = child_error { return Err(error); }
+                }
+                if ui.button("Aggiungi record vuoto").clicked() {
+                    match array_of_tables_append_edit(source, tables, path) {
+                        Ok(edit) => edits.push(edit),
+                        Err(error) => { ui.colored_label(egui::Color32::RED, error); }
+                    }
+                }
+                Ok(())
+            }
+            Item::None => Ok(()),
+        }
+    })
+}
+
+fn array_of_tables_append_edit(
+    source: &str,
+    tables: &toml_edit::ArrayOfTables,
+    _path: &str,
+) -> Result<SourceEdit, String> {
+    trace_config_editor_call!("desktop::config_editor::array_of_tables_append_edit", fields [
+        "table_path" => TraceValue::Secret,
+        "row_count" => TraceValue::data(tables.len()),
+    ], output |result: &Result<SourceEdit, String>| trace_status(if result.is_ok() { "ready" } else { "rejected" }), {
+        let last = tables.iter().last().ok_or_else(|| "Non è disponibile un record da cui ricavare il percorso.".to_owned())?;
+        let header = last.span().ok_or_else(|| "La posizione del record TOML non è disponibile.".to_owned())?;
+        let boundary = crate::guided_removal::table_row_insertion_boundary(source, last)?;
+        let original_header = source.get(header).ok_or_else(|| "Intestazione TOML non valida.".to_owned())?.trim();
+        if !original_header.starts_with("[[") || !original_header.ends_with("]]") { return Err("Intestazione TOML non valida.".to_owned()); }
+        let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
+        let prefix = if boundary > 0 && !source[..boundary].ends_with('\n') { newline } else { "" };
+        let insertion = format!("{prefix}{original_header}{newline}");
+        Ok(SourceEdit::Insert(boundary, insertion))
+    })
+}
+
+fn record_pending_form_input(
+    pending: &mut Vec<PendingFormInput>,
+    cache_field: &'static str,
+    path: &str,
+    span: &Range<usize>,
+    source: &str,
+    raw: &str,
+    message: Option<&str>,
+) {
+    trace_config_editor_call!("desktop::config_editor::record_pending_form_input", fields [
+        "field" => TraceValue::data(cache_field),
+        "path" => TraceValue::Secret,
+        "raw" => TraceValue::Secret,
+        "raw_bytes" => TraceValue::data(raw.len()),
+        "valid" => TraceValue::data(message.is_none()),
+    ], output |_result: &()| TraceValue::data(pending.len()), {
+        let cache_key = format!("{cache_field}\0{path}");
+        if let Some(message) = message {
+            let original = source.get(span.clone()).unwrap_or_default().to_owned();
+            let input = PendingFormInput {
+                cache_key,
+                path: path.to_owned(),
+                span: span.clone(),
+                original,
+                raw: raw.to_owned(),
+                message: message.to_owned(),
+            };
+            if let Some(existing) = pending.iter_mut().find(|item| item.cache_key == input.cache_key) {
+                *existing = input;
+            } else {
+                pending.push(input);
+            }
+        } else {
+            pending.retain(|input| input.cache_key != cache_key);
+        }
+    })
+}
+
+fn materialize_pending_form_inputs(
+    source: &str,
+    pending: &[PendingFormInput],
+) -> Result<String, String> {
+    trace_config_editor_call!("desktop::config_editor::materialize_pending_form_inputs", fields [
+        "source_bytes" => TraceValue::data(source.len()),
+        "pending_count" => TraceValue::data(pending.len()),
+    ], output |result: &Result<String, String>| trace_status(if result.is_ok() { "materialized" } else { "rejected" }), {
+        let mut edits = Vec::with_capacity(pending.len());
+        for input in pending {
+            if source.get(input.span.clone()) != Some(input.original.as_str()) {
+                return Err(format!("Il campo {} è cambiato mentre era incompleto. Apri di nuovo la sezione e salva la bozza.", input.path));
+            }
+            edits.push(SourceEdit::Replace(input.span.clone(), input.raw.clone()));
+        }
+        apply_source_edits(source, edits)
+    })
+}
+
+fn pending_form_text(
+    pending: &[PendingFormInput],
+    cache_field: &'static str,
+    path: &str,
+    default: &str,
+) -> String {
+    trace_config_editor_call!("desktop::config_editor::pending_form_text", fields [
+        "field" => TraceValue::data(cache_field),
+        "path" => TraceValue::Secret,
+        "default_bytes" => TraceValue::data(default.len()),
+    ], output |result: &String| TraceValue::data(result.len()), {
+        let cache_key = format!("{cache_field}\0{path}");
+        pending.iter().find(|input| input.cache_key == cache_key)
+            .map(|input| input.raw.clone())
+            .unwrap_or_else(|| default.to_owned())
+    })
+}
+
+fn clear_pending_form_inputs(pending: &mut Vec<PendingFormInput>) {
+    trace_config_editor_call!("desktop::config_editor::clear_pending_form_inputs", fields [
+        "pending_count" => TraceValue::data(pending.len()),
+    ], output |_result: &()| TraceValue::data("cleared"), {
+        pending.clear();
+    })
+}
+
+fn show_value_form(
+    ui: &mut egui::Ui,
+    source: &str,
+    value: &Value,
+    path: &str,
+    scope: &str,
+    edits: &mut Vec<SourceEdit>,
+    pending: &mut Vec<PendingFormInput>,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::show_value_form", fields [
+        "path" => TraceValue::Secret,
+        "value_kind" => TraceValue::data(value_kind(value)),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
+        let span = value.span().ok_or_else(|| format!("Posizione TOML non disponibile per {path}."))?;
+        match value {
+            Value::String(value) => {
+                let mut text = value.value().to_owned();
+                if ui.add(egui::TextEdit::singleline(&mut text).desired_width(300.0).hint_text(path)).changed() {
+                    push_value_edit(source, span.clone(), Value::from(text), edits)?;
+                }
+            }
+            Value::Integer(value) => {
+                let mut text = pending_form_text(pending, "integer", path, &value.value().to_string());
+                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(140.0)).changed();
+                match text.trim().parse::<i64>() {
+                    Ok(number) => {
+                        record_pending_form_input(pending, "integer", path, &span, source, &text, None);
+                        if changed { push_value_edit(source, span.clone(), Value::from(number), edits)?; }
+                    }
+                    Err(_) => {
+                        let message = format!("Inserire un numero intero valido per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.");
+                        record_pending_form_input(pending, "integer", path, &span, source, &text, Some(&message));
+                        ui.colored_label(egui::Color32::RED, message);
+                    }
+                }
+            }
+            Value::Float(value) => {
+                let mut text = pending_form_text(pending, "float", path, &value.value().to_string());
+                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(140.0)).changed();
+                match text.trim().parse::<f64>().ok().filter(|number| number.is_finite()) {
+                    Some(number) => {
+                        record_pending_form_input(pending, "float", path, &span, source, &text, None);
+                        if changed { push_value_edit(source, span.clone(), Value::from(number), edits)?; }
+                    }
+                    None => {
+                        let message = format!("Inserire un numero decimale valido per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.");
+                        record_pending_form_input(pending, "float", path, &span, source, &text, Some(&message));
+                        ui.colored_label(egui::Color32::RED, message);
+                    }
+                }
+            }
+            Value::Boolean(value) => {
+                let mut checked = *value.value();
+                if ui.checkbox(&mut checked, path).changed() { push_value_edit(source, span.clone(), Value::from(checked), edits)?; }
+            }
+            Value::Datetime(value) => {
+                let mut text = pending_form_text(pending, "datetime", path, &value.to_string());
+                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(260.0)).changed();
+                match toml_edit::Datetime::from_str(&text) {
+                    Ok(parsed) => {
+                        record_pending_form_input(pending, "datetime", path, &span, source, &text, None);
+                        if changed { push_value_edit(source, span.clone(), Value::from(parsed), edits)?; }
+                    }
+                    Err(_) => {
+                        let message = format!("Inserire una data/ora TOML valida per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.");
+                        record_pending_form_input(pending, "datetime", path, &span, source, &text, Some(&message));
+                        ui.colored_label(egui::Color32::RED, message);
+                    }
+                }
+            }
+            Value::Array(array) => show_array_form(ui, source, array, path, scope, edits, pending)?,
+            Value::InlineTable(table) => show_inline_table_form(ui, source, table, path, scope, edits, pending)?,
+        }
+        Ok(())
+    })
+}
+
+fn show_array_form(
+    ui: &mut egui::Ui,
+    source: &str,
+    array: &Array,
+    path: &str,
+    scope: &str,
+    edits: &mut Vec<SourceEdit>,
+    pending: &mut Vec<PendingFormInput>,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::show_array_form", fields [
+        "path" => TraceValue::Secret,
+        "length" => TraceValue::data(array.len()),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
+        let span = array.span().ok_or_else(|| format!("Posizione TOML non disponibile per {path}."))?;
+        let values = array.iter().enumerate().collect::<Vec<_>>();
+        for (index, value) in values {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}[{}]", path, index + 1));
+                if ui.small_button("Rimuovi elemento").clicked() {
+                    match crate::guided_removal::array_element_removal(source, array, index) {
+                        Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
+                        Err(error) => { ui.colored_label(egui::Color32::RED, error); },
+                    }
+                }
+            });
+            show_value_form(ui, source, value, &format!("{path}[{}]", index + 1), scope, edits, pending)?;
+        }
+        let mut value_text = persistent_form_text(ui, scope, ("array-value", path), "");
+        ui.horizontal(|ui| {
+            let value_kind = show_new_value_input(ui, scope, ("array-kind", path), &mut value_text);
+            if ui.button("Aggiungi elemento").clicked() {
+                match typed_form_value(value_kind, &value_text).and_then(|value| array_append_edit(source, array, &span, &value)) {
+                    Ok(edit) => { edits.push(edit); value_text.clear(); },
+                    Err(error) => { ui.colored_label(egui::Color32::RED, error); }
+                }
+            }
+        });
+        save_form_text(ui, scope, ("array-value", path), &value_text);
+        Ok(())
+    })
+}
+
+fn persistent_form_text(
+    ui: &egui::Ui,
+    scope: &str,
+    key: (&'static str, &str),
+    default: &str,
+) -> String {
+    trace_config_editor_call!("desktop::config_editor::persistent_form_text", fields [
+        "scope" => TraceValue::Secret,
+        "field" => TraceValue::data(key.0),
+        "value" => TraceValue::Secret,
+    ], output |result: &String| TraceValue::data(serde_json::json!({"bytes": result.len()})), {
+        let id = ui.make_persistent_id((scope, key.0, key.1));
+        ui.ctx().data(|data| data.get_temp::<String>(id)).unwrap_or_else(|| default.to_owned())
+    })
+}
+
+fn save_form_text(ui: &egui::Ui, scope: &str, key: (&'static str, &str), value: &str) {
+    trace_config_editor_call!("desktop::config_editor::save_form_text", fields [
+        "scope" => TraceValue::Secret,
+        "field" => TraceValue::data(key.0),
+        "value" => TraceValue::Secret,
+        "value_bytes" => TraceValue::data(value.len()),
+    ], output |_result: &()| TraceValue::data("stored"), {
+        let id = ui.make_persistent_id((scope, key.0, key.1));
+        ui.ctx().data_mut(|data| data.insert_temp(id, value.to_owned()));
+    })
+}
+
+fn show_new_value_input(
+    ui: &mut egui::Ui,
+    scope: &str,
+    key: (&'static str, &str),
+    text: &mut String,
+) -> NewValueKind {
+    trace_config_editor_call!("desktop::config_editor::show_new_value_input", fields [
+        "scope" => TraceValue::Secret,
+        "field" => TraceValue::data(key.0),
+        "value" => TraceValue::Secret,
+    ], output |result: &NewValueKind| TraceValue::data(format!("{:?}", result)), {
+        let id = ui.make_persistent_id((scope, key.0, key.1, "kind"));
+        let mut kind = ui.ctx().data(|data| data.get_temp::<NewValueKind>(id)).unwrap_or_default();
+        egui::ComboBox::from_id_salt(id).selected_text(match kind {
+            NewValueKind::String => "Testo",
+            NewValueKind::Integer => "Intero",
+            NewValueKind::Float => "Numero decimale",
+            NewValueKind::Boolean => "Sì/No",
+            NewValueKind::Array => "Elenco",
+            NewValueKind::Table => "Tabella",
+            NewValueKind::Datetime => "Data/ora",
+        }).show_ui(ui, |ui| {
+            ui.selectable_value(&mut kind, NewValueKind::String, "Testo");
+            ui.selectable_value(&mut kind, NewValueKind::Integer, "Intero");
+            ui.selectable_value(&mut kind, NewValueKind::Float, "Numero decimale");
+            ui.selectable_value(&mut kind, NewValueKind::Boolean, "Sì/No");
+            ui.selectable_value(&mut kind, NewValueKind::Array, "Elenco");
+            ui.selectable_value(&mut kind, NewValueKind::Table, "Tabella");
+            ui.selectable_value(&mut kind, NewValueKind::Datetime, "Data/ora");
+        });
+        match kind {
+            NewValueKind::Boolean => {
+                let mut value = text == "true";
+                ui.checkbox(&mut value, "Valore");
+                *text = value.to_string();
+            }
+            NewValueKind::Array | NewValueKind::Table => {
+                ui.label("Verrà creata una struttura vuota da compilare qui sotto.");
+            }
+            NewValueKind::String => { ui.add(egui::TextEdit::singleline(text).desired_width(170.0).hint_text("Testo")); }
+            NewValueKind::Integer => { ui.add(egui::TextEdit::singleline(text).desired_width(100.0).hint_text("Intero")); }
+            NewValueKind::Float => { ui.add(egui::TextEdit::singleline(text).desired_width(100.0).hint_text("Numero")); }
+            NewValueKind::Datetime => { ui.add(egui::TextEdit::singleline(text).desired_width(170.0).hint_text("Data e ora")); }
+        }
+        ui.ctx().data_mut(|data| data.insert_temp(id, kind));
+        kind
+    })
+}
+
+fn typed_form_value(kind: NewValueKind, text: &str) -> Result<Value, String> {
+    trace_config_editor_call!("desktop::config_editor::typed_form_value", fields [
+        "kind" => TraceValue::data(format!("{:?}", kind)),
+        "value" => TraceValue::Secret,
+    ], output |result: &Result<Value, String>| trace_status(if result.is_ok() { "built" } else { "invalid" }), {
+        match kind {
+            NewValueKind::String => Ok(Value::from(text)),
+            NewValueKind::Integer => text.trim().parse::<i64>().map(Value::from).map_err(|_| "Inserire un numero intero valido.".to_owned()),
+            NewValueKind::Float => text.trim().parse::<f64>().map(Value::from).map_err(|_| "Inserire un numero decimale valido.".to_owned()),
+            NewValueKind::Boolean => match text { "true" => Ok(Value::from(true)), "false" => Ok(Value::from(false)), _ => Err("Scegliere sì o no.".to_owned()) },
+            NewValueKind::Array => Ok(Value::Array(Array::new())),
+            NewValueKind::Table => Ok(Value::InlineTable(InlineTable::new())),
+            NewValueKind::Datetime => toml_edit::Datetime::from_str(text).map(Value::from).map_err(|_| "Inserire una data/ora valida.".to_owned()),
+        }
+    })
+}
+
+fn show_inline_table_form(
+    ui: &mut egui::Ui,
+    source: &str,
+    table: &InlineTable,
+    path: &str,
+    scope: &str,
+    edits: &mut Vec<SourceEdit>,
+    pending: &mut Vec<PendingFormInput>,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::show_inline_table_form", fields [
+        "path" => TraceValue::Secret,
+        "field_count" => TraceValue::data(table.iter().count()),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
+        let mut inline_edit = None;
+        let mut inline_error = None;
+        let entries = table.iter().map(|(key, value)| (key.to_owned(), value)).collect::<Vec<_>>();
+        for (key, value) in entries {
+            ui.horizontal(|ui| {
+                ui.label(&key);
+                if ui.small_button("Rimuovi campo").clicked() {
+                    match crate::guided_inline::inline_table_remove_edits(source, table, &key) {
+                        Ok(edits) => inline_edit = Some(inline_edits_to_source(edits)),
+                        Err(error) => inline_error = Some(error),
+                    }
+                }
+            });
+            show_value_form(ui, source, value, &format!("{path}.{key}"), scope, edits, pending)?;
+        }
+        let mut new_key = persistent_form_text(ui, scope, ("inline-key", path), "");
+        let mut new_value = persistent_form_text(ui, scope, ("inline-value", path), "");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Nuovo campo");
+            ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(120.0));
+            let kind = show_new_value_input(ui, scope, ("inline-kind", path), &mut new_value);
+            if ui.button("Aggiungi").clicked() {
+                match typed_form_value(kind, &new_value) {
+                    Ok(value) if !new_key.trim().is_empty() && !table.contains_key(&new_key) => {
+                        match crate::guided_inline::inline_table_add_edit(source, table, &new_key, &value) {
+                            Ok(edit) => {
+                                inline_edit = Some(inline_edits_to_source(vec![edit]));
+                                new_key.clear();
+                                new_value.clear();
+                            }
+                            Err(error) => { inline_error = Some(error); }
+                        }
+                    }
+                    Ok(_) => { inline_error = Some("Inserire una chiave nuova e non vuota.".to_owned()); }
+                    Err(error) => { inline_error = Some(error); }
+                }
+            }
+        });
+        save_form_text(ui, scope, ("inline-key", path), &new_key);
+        save_form_text(ui, scope, ("inline-value", path), &new_value);
+        if let Some(error) = inline_error { return Err(error); }
+        if let Some(inline_edits) = inline_edit { edits.extend(inline_edits); }
+        Ok(())
+    })
+}
+
+fn inline_edits_to_source(edits: Vec<crate::guided_inline::InlineEdit>) -> Vec<SourceEdit> {
+    trace_config_editor_call!("desktop::config_editor::inline_edits_to_source", fields [
+        "edit_count" => TraceValue::data(edits.len()),
+    ], output |result: &Vec<SourceEdit>| TraceValue::data(result.len()), {
+        edits.into_iter().map(|edit| {
+            if edit.range.is_empty() {
+                SourceEdit::Insert(edit.range.start, edit.replacement)
+            } else {
+                SourceEdit::Replace(edit.range, edit.replacement)
+            }
+        }).collect()
+    })
+}
+
+fn push_value_edit(
+    source: &str,
+    span: Range<usize>,
+    replacement: Value,
+    edits: &mut Vec<SourceEdit>,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::push_value_edit", fields [
+        "span_start" => TraceValue::data(span.start),
+        "replacement" => TraceValue::Secret,
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "queued" } else { "error" }), {
+        if span.end > source.len() || !source.is_char_boundary(span.start) || !source.is_char_boundary(span.end) {
+            return Err("La posizione del valore TOML non è sicura per una modifica.".to_owned());
+        }
+        edits.push(SourceEdit::Replace(span, replacement.to_string()));
+        Ok(())
+    })
+}
+
+pub(crate) fn apply_source_edits(
+    source: &str,
+    mut edits: Vec<SourceEdit>,
+) -> Result<String, String> {
+    trace_config_editor_call!("desktop::config_editor::apply_source_edits", fields [
+        "source_bytes" => TraceValue::data(source.len()),
+        "edit_count" => TraceValue::data(edits.len()),
+    ], output |result: &Result<String, String>| trace_status(if result.is_ok() { "applied" } else { "rejected" }), {
+        edits.sort_by_key(|edit| match edit { SourceEdit::Replace(range, _) => range.start, SourceEdit::Insert(at, _) => *at });
+        let mut previous_end = 0;
+        for edit in &edits {
+            let (start, end) = match edit { SourceEdit::Replace(range, _) => (range.start, range.end), SourceEdit::Insert(at, _) => (*at, *at) };
+            if start < previous_end || end > source.len() || !source.is_char_boundary(start) || !source.is_char_boundary(end) {
+                return Err("Le modifiche si sovrappongono o non corrispondono più al testo corrente.".to_owned());
+            }
+            previous_end = end;
+        }
+        let mut updated = source.to_owned();
+        for edit in edits.into_iter().rev() {
+            match edit {
+                SourceEdit::Replace(range, replacement) => updated.replace_range(range, &replacement),
+                SourceEdit::Insert(at, insertion) => updated.insert_str(at, &insertion),
+            }
+        }
+        Ok(updated)
+    })
+}
+
+fn create_private_directory(path: &Path) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::create_private_directory", fields [
+        "path" => TraceValue::path(path),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "created" } else { "error" }), {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Err("La cartella metadata è un collegamento simbolico; creazione rifiutata.".to_owned()),
+            Ok(metadata) if metadata.is_dir() => return Ok(()),
+            Ok(_) => return Err("Il percorso metadata esiste ma non è una cartella.".to_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(_) => return Err("Impossibile controllare il percorso metadata.".to_owned()),
+        }
+        let parent = path.parent().ok_or_else(|| "La cartella metadata non ha una directory padre.".to_owned())?;
+        std::fs::canonicalize(parent).map_err(|_| "La directory padre metadata non esiste o non è accessibile.".to_owned())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder.create(path).map_err(|_| "Impossibile creare la cartella metadata privata.".to_owned())?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir(path).map_err(|_| "Impossibile creare la cartella metadata. I permessi ACL sono ereditati dalla directory padre e non verificati.".to_owned())?;
+        }
+        Ok(())
+    })
+}
+
+fn table_insert_edit(
+    source: &str,
+    table: &Table,
+    path: &str,
+    key: &str,
+    value: &Value,
+) -> Result<SourceEdit, String> {
+    trace_config_editor_call!("desktop::config_editor::table_insert_edit", fields [
+        "key" => TraceValue::Secret,
+        "table_path" => TraceValue::Secret,
+        "value" => TraceValue::Secret,
+    ], output |result: &Result<SourceEdit, String>| trace_status(if result.is_ok() { "ready" } else { "rejected" }), {
+        if key.trim().is_empty() { return Err("Inserire una chiave non vuota.".to_owned()); }
+        if table.contains_key(key) { return Err("La chiave esiste già in questa sezione.".to_owned()); }
+        if table.is_dotted() {
+            return Err("Questa è una sezione implicita creata da chiavi puntate; aggiungere la voce dall'editor TOML avanzato per evitare di cambiare ambito.".to_owned());
+        }
+        let line = format!("{} = {}", toml_edit::Key::new(key), value);
+        let current_span = table.span().filter(|span| span.start < span.end && span.end <= source.len());
+        let (position, line) = if path.is_empty() {
+            let first_section = table.iter().filter_map(|(_, item)| {
+                if item.is_table() || item.is_array_of_tables() { item.span().map(|span| span.start) } else { None }
+            }).min();
+            let position = first_section.map_or(source.len(), |at| line_start(source, at));
+            (position, line)
+        } else if let Some(span) = current_span {
+            (line_end(source, span.end), line)
+        } else {
+            return Err("Posizione della sezione TOML non disponibile.".to_owned());
+        };
+        let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
+        let needs_prefix = position > 0 && !source[..position].ends_with('\n');
+        let insertion = format!("{}{}{}", if needs_prefix { newline } else { "" }, line, newline);
+        Ok(SourceEdit::Insert(position, insertion))
+    })
+}
+
+fn array_append_edit(
+    source: &str,
+    array: &Array,
+    span: &Range<usize>,
+    value: &Value,
+) -> Result<SourceEdit, String> {
+    trace_config_editor_call!("desktop::config_editor::array_append_edit", fields [
+        "array_length" => TraceValue::data(array.len()),
+        "value" => TraceValue::Secret,
+    ], output |result: &Result<SourceEdit, String>| trace_status(if result.is_ok() { "ready" } else { "rejected" }), {
+        let close = span.end.checked_sub(1).ok_or_else(|| "Array TOML non valida.".to_owned())?;
+        if source.as_bytes().get(close) != Some(&b']') { return Err("Posizione array TOML non valida.".to_owned()); }
+        let insertion = if let Some(last) = array.get(array.len().saturating_sub(1)) {
+            let last_span = last.span().ok_or_else(|| "Posizione elemento TOML non disponibile.".to_owned())?;
+            // Insert directly after the last token. This keeps all original
+            // whitespace and comments byte-for-byte, including trailing commas.
+            SourceEdit::Insert(last_span.end, format!(", {value}"))
+        } else {
+            SourceEdit::Insert(span.start + 1, value.to_string())
+        };
+        Ok(insertion)
+    })
+}
+
+fn line_start(source: &str, offset: usize) -> usize {
+    trace_config_editor_call!("desktop::config_editor::line_start", fields [
+        "offset" => TraceValue::data(offset),
+    ], output |result: &usize| TraceValue::data(*result), {
+        source[..offset.min(source.len())].rfind('\n').map_or(0, |index| index + 1)
+    })
+}
+
+fn line_end(source: &str, offset: usize) -> usize {
+    trace_config_editor_call!("desktop::config_editor::line_end", fields [
+        "offset" => TraceValue::data(offset),
+    ], output |result: &usize| TraceValue::data(*result), {
+        source[offset.min(source.len())..].find('\n').map_or(source.len(), |index| offset + index + 1)
+    })
+}
+
+fn item_kind(item: &Item) -> &'static str {
+    trace_config_editor_call!("desktop::config_editor::item_kind", fields [
+        "item" => TraceValue::data("toml_item"),
+    ], output |result: &&'static str| TraceValue::data(*result), match item {
+        Item::None => "none", Item::Value(_) => "value", Item::Table(_) => "table", Item::ArrayOfTables(_) => "array_of_tables",
+    })
+}
+
+fn value_kind(value: &Value) -> &'static str {
+    trace_config_editor_call!("desktop::config_editor::value_kind", fields [
+        "value" => TraceValue::data("toml_value"),
+    ], output |result: &&'static str| TraceValue::data(*result), match value {
+        Value::String(_) => "string", Value::Integer(_) => "integer", Value::Float(_) => "float", Value::Boolean(_) => "boolean", Value::Datetime(_) => "datetime", Value::Array(_) => "array", Value::InlineTable(_) => "inline_table",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ConfigDocumentKind, ConfigEditorState, apply_source_edits, array_append_edit,
+        discover_documents, inline_edits_to_source, table_insert_edit, validate_live,
+    };
+    use sanikey_core::config::{
+        AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, SearchDictionary, UiConfig,
+        UsbConfig,
+    };
+    use std::path::PathBuf;
+    use std::{
+        fs,
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    use toml_edit::{Document, Item, Value};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "sanikey-config-editor-{}-{}",
+                std::process::id(),
+                NEXT_ID.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(path.join("source")).expect("cartella sorgente sintetica");
+            fs::create_dir_all(path.join("metadata")).expect("cartella metadata sintetica");
+            fs::create_dir_all(path.join("build")).expect("cartella build sintetica");
+            Self(path)
+        }
+
+        fn account_path(&self) -> PathBuf {
+            self.0.join("accounts.toml")
+        }
+
+        fn account_text(&self, name: &str) -> String {
+            format!(
+                "[global]\nconfig_version = 1\n[[person]]\nid = \"synthetic-patient\"\ndisplay_name = \"{name}\"\nsource_documents = \"{}\"\nmetadata_directory = \"{}\"\nlocal_build = \"{}\"\nusb_uuid = \"1A2B-3C4D\"\n",
+                self.0.join("source").display(),
+                self.0.join("metadata").display(),
+                self.0.join("build").display(),
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn scalar_form_edit_preserves_unrelated_bytes_crlf_and_eof_style() {
+        let source = "# fixture sintetica\r\n[global]\r\nconfig_version = 1\r\nui.accent_color = \"#123456\"\r\n# commento conservato\r\n[person]\r\nid = \"synthetic-patient\"\r\n# senza newline finale";
+        let document = Document::parse(source.to_owned()).expect("TOML sintetico");
+        let global = document
+            .as_table()
+            .get("global")
+            .and_then(toml_edit::Item::as_table)
+            .expect("sezione global");
+        let value = global
+            .get("config_version")
+            .and_then(toml_edit::Item::as_value)
+            .expect("versione");
+        let span = value.span().expect("span valore");
+        let changed = apply_source_edits(
+            source,
+            vec![super::SourceEdit::Replace(span.clone(), "2".to_owned())],
+        )
+        .expect("modifica locale");
+
+        assert_eq!(&changed[..span.start], &source[..span.start]);
+        assert_eq!(&changed[span.start + 1..], &source[span.end..]);
+        assert!(changed.contains("ui.accent_color = \"#123456\"\r\n# commento conservato"));
+        assert!(changed.contains("\r\n"));
+        assert!(!changed.ends_with('\n'));
+        Document::parse(changed).expect("TOML aggiornato");
+    }
+
+    #[test]
+    fn guided_additions_parse_and_keep_existing_document_bytes() {
+        let source = "# test\n[global]\nconfig_version = 1\n[person]\nid = \"synthetic\"\n";
+        let document = Document::parse(source.to_owned()).expect("TOML sintetico");
+        let global = document
+            .as_table()
+            .get("global")
+            .and_then(toml_edit::Item::as_table)
+            .expect("sezione global");
+        let insertion =
+            table_insert_edit(source, global, "global", "extra", &Value::from("preserved"))
+                .expect("punto inserimento");
+        let changed = apply_source_edits(source, vec![insertion]).expect("aggiunta campo");
+        assert!(changed.contains("[global]\nextra = \"preserved\"\nconfig_version = 1"));
+        let remainder = changed.replace("extra = \"preserved\"\n", "");
+        assert_eq!(remainder, source);
+        Document::parse(changed).expect("TOML aggiornato");
+
+        let array_source = "terms = [\"rx\",]\n";
+        let array_doc = Document::parse(array_source.to_owned()).expect("array TOML");
+        let array = array_doc
+            .as_table()
+            .get("terms")
+            .and_then(toml_edit::Item::as_value)
+            .and_then(Value::as_array)
+            .expect("array espansioni");
+        let array_span = array.span().expect("span array");
+        let appended = array_append_edit(
+            array_source,
+            array,
+            &array_span,
+            &Value::from("diagnostica"),
+        )
+        .expect("aggiunta al dizionario");
+        let changed_array =
+            apply_source_edits(array_source, vec![appended]).expect("array aggiornato");
+        assert!(changed_array.contains("\"rx\", \"diagnostica\","));
+        Document::parse(changed_array).expect("TOML array aggiornato");
+    }
+
+    #[test]
+    fn guided_record_append_keeps_quoted_header_and_nested_section_on_original_record() {
+        let source =
+            "[[\"patient.list\"]]\nid = 1\n[\"patient.list\".details]\nx = 2\n[other]\nz = 3\n";
+        let document = Document::parse(source.to_owned()).expect("TOML valido");
+        let rows = document
+            .as_table()
+            .get("patient.list")
+            .and_then(Item::as_array_of_tables)
+            .expect("record");
+        let edit = super::array_of_tables_append_edit(source, rows, "patient.list")
+            .expect("aggiunta record");
+        let updated = apply_source_edits(source, vec![edit]).expect("applicazione");
+        let parsed = Document::parse(updated.clone()).expect("TOML risultante valido");
+        let rows = parsed
+            .as_table()
+            .get("patient.list")
+            .and_then(Item::as_array_of_tables)
+            .expect("record aggiornati");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.get(0).unwrap().get("details").is_some());
+        assert!(rows.get(1).unwrap().get("details").is_none());
+        assert_eq!(
+            updated.replacen("[[\"patient.list\"]]\n[other]", "[other]", 1),
+            source
+        );
+    }
+
+    #[test]
+    fn guided_edits_handle_root_dotted_tables_and_commented_arrays_safely() {
+        let root_source = "root = 1\n[global]\nname = \"sintetico\"\n";
+        let root_doc = Document::parse(root_source.to_owned()).expect("TOML sintetico");
+        let root = root_doc.as_table();
+        let root_edit = table_insert_edit(root_source, root, "", "extra", &Value::from(true))
+            .expect("inserimento alla radice");
+        let root_changed =
+            apply_source_edits(root_source, vec![root_edit]).expect("radice aggiornata");
+        assert!(root_changed.starts_with("root = 1\nextra = true\n[global]"));
+        Document::parse(root_changed).expect("radice TOML valida");
+
+        let dotted_source = "global.ui.density = 2\n";
+        let dotted_doc = Document::parse(dotted_source.to_owned()).expect("chiave puntata");
+        let dotted = dotted_doc
+            .as_table()
+            .get("global")
+            .and_then(Item::as_table)
+            .and_then(|global| global.get("ui"))
+            .and_then(Item::as_table)
+            .expect("tabella implicita puntata");
+        let error = table_insert_edit(
+            dotted_source,
+            dotted,
+            "global.ui",
+            "accent",
+            &Value::from("blue"),
+        )
+        .expect_err("non deve cambiare ambito implicitamente");
+        assert!(error.contains("chiavi puntate"));
+        assert_eq!(dotted_source, "global.ui.density = 2\n");
+
+        let commented_source = "terms = [\n  \"rx\", # nota conservata\n]\n";
+        let commented_doc =
+            Document::parse(commented_source.to_owned()).expect("array con commento");
+        let array = commented_doc
+            .as_table()
+            .get("terms")
+            .and_then(Item::as_value)
+            .and_then(Value::as_array)
+            .expect("array");
+        let append = array_append_edit(
+            commented_source,
+            array,
+            &array.span().expect("span"),
+            &Value::from("tc"),
+        )
+        .expect("append accanto a commento");
+        let appended =
+            apply_source_edits(commented_source, vec![append]).expect("append commentato");
+        assert!(appended.contains("# nota conservata"));
+        Document::parse(appended).expect("array commentato valido");
+
+        let removal_source = "terms = [\"rx\", # nota associata al prossimo elemento\n  \"tc\"]\n";
+        let removal_doc = Document::parse(removal_source.to_owned()).expect("array commentato");
+        let removal_array = removal_doc
+            .as_table()
+            .get("terms")
+            .and_then(Item::as_value)
+            .and_then(Value::as_array)
+            .expect("array");
+        let removal_ranges =
+            crate::guided_removal::array_element_removal(removal_source, removal_array, 1)
+                .expect("intervalli di rimozione");
+        let removed_comment =
+            crate::guided_removal::apply_removal_ranges(removal_source, &removal_ranges)
+                .expect("rimozione con commento");
+        assert!(removed_comment.contains("# nota associata al prossimo elemento"));
+        Document::parse(removed_comment).expect("array commentato valido");
+
+        let trailing_source = "terms = [\"rx\",]\n";
+        let trailing_doc =
+            Document::parse(trailing_source.to_owned()).expect("array con virgola finale");
+        let trailing = trailing_doc
+            .as_table()
+            .get("terms")
+            .and_then(Item::as_value)
+            .and_then(Value::as_array)
+            .expect("array");
+        let removal = crate::guided_removal::array_element_removal(trailing_source, trailing, 0)
+            .expect("rimozione elemento");
+        let removed = crate::guided_removal::apply_removal_ranges(trailing_source, &removal)
+            .expect("rimozione elemento con virgola finale");
+        assert!(removed.contains("terms = []"));
+        Document::parse(removed).expect("array vuoto valido");
+    }
+
+    #[test]
+    fn inline_guided_edits_keep_unrelated_tokens_and_comments() {
+        let source = "settings = { keep = \"a,#\", remove = true, value = 3 } # preserve me\n";
+        let document = Document::parse(source.to_owned()).expect("inline table source");
+        let table = document
+            .as_table()
+            .get("settings")
+            .and_then(Item::as_value)
+            .and_then(Value::as_inline_table)
+            .expect("inline table");
+        let removal = crate::guided_inline::inline_table_remove_edits(source, table, "remove")
+            .expect("token-level removal");
+        let removed = apply_source_edits(source, inline_edits_to_source(removal))
+            .expect("remove inline field");
+        assert!(removed.contains("keep = \"a,#\""));
+        assert!(removed.contains("# preserve me"));
+        assert!(!removed.contains("remove = true"));
+
+        let document = Document::parse(removed.clone()).expect("inline table after removal");
+        let table = document
+            .as_table()
+            .get("settings")
+            .and_then(Item::as_value)
+            .and_then(Value::as_inline_table)
+            .expect("inline table after removal");
+        let addition = crate::guided_inline::inline_table_add_edit(
+            &removed,
+            table,
+            "new key",
+            &Value::from("x,#"),
+        )
+        .expect("span insertion");
+        let added = apply_source_edits(&removed, inline_edits_to_source(vec![addition]))
+            .expect("add inline field");
+        assert!(added.contains("keep = \"a,#\""));
+        assert!(added.contains("# preserve me"));
+        let document = Document::parse(added).expect("inline table after addition");
+        let value = document
+            .as_table()
+            .get("settings")
+            .and_then(Item::as_value)
+            .and_then(Value::as_inline_table)
+            .and_then(|table| table.get("new key"))
+            .and_then(Value::as_str);
+        assert_eq!(value, Some("x,#"));
+    }
+
+    #[test]
+    fn discovered_documents_follow_global_and_selected_profile_paths() {
+        let global_dictionary = PathBuf::from("/synthetic/config/dictionary-global.toml");
+        let patient_directory = PathBuf::from("/synthetic/private/patients/patient-a");
+        let shared_directory = PathBuf::from("/synthetic/config");
+        let person = PersonConfig {
+            id: "patient-a".to_owned(),
+            display_name: "Paziente sintetico".to_owned(),
+            source_documents: PathBuf::from("/synthetic/source"),
+            metadata_directory: patient_directory.clone(),
+            local_build: PathBuf::from("/synthetic/build"),
+            usb_uuid: "synthetic-uuid".to_owned(),
+            enabled: true,
+            ui: UiConfig::default(),
+            search: SearchConfig {
+                dictionary: Some(global_dictionary.clone()),
+                dictionary_data: SearchDictionary::default(),
+                advanced_index_warning_mb: 25,
+            },
+            ingestion: IngestionConfig::default(),
+        };
+        let accounts = AccountsConfig {
+            config_version: 1,
+            people: vec![person],
+            path: PathBuf::from("/synthetic/config/accounts.toml"),
+            ui: UiConfig::default(),
+            search: SearchConfig {
+                dictionary: Some(global_dictionary.clone()),
+                dictionary_data: SearchDictionary::default(),
+                advanced_index_warning_mb: 25,
+            },
+            ingestion: IngestionConfig::default(),
+            usb: UsbConfig::default(),
+        };
+        let (documents, no_dictionary) = discover_documents(
+            &accounts,
+            "patient-a",
+            &Some(global_dictionary.clone()),
+            &patient_directory,
+        );
+        assert!(!no_dictionary);
+        assert_eq!(
+            documents
+                .iter()
+                .filter(|document| document.kind == ConfigDocumentKind::Accounts)
+                .count(),
+            1
+        );
+        assert_eq!(
+            documents
+                .iter()
+                .filter(|document| document.kind == ConfigDocumentKind::SearchDictionary)
+                .count(),
+            1
+        );
+        assert!(documents.iter().any(|document| document.path
+            == shared_directory.join("parameters.toml")
+            && document.kind == ConfigDocumentKind::CommonParameters));
+        assert!(documents.iter().any(|document| document.path
+            == patient_directory.join("parameters.toml")
+            && document.kind == ConfigDocumentKind::PatientParameters));
+    }
+
+    #[test]
+    fn repair_workflow_saves_invalid_draft_then_validates_and_applies() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        let active = fixture.account_text("Synthetic patient");
+        fs::write(&path, &active).expect("profilo sintetico");
+
+        let mut editor = ConfigEditorState::open_accounts_path(&path).expect("editor riparazione");
+        let invalid = format!("{active}\nmalformed = \"unterminated");
+        let session = editor.documents[0]
+            .session
+            .as_mut()
+            .expect("sessione account");
+        session.set_draft(invalid.clone());
+        assert!(!session.validate_syntax().valid);
+        session.save_draft().expect("salvataggio bozza invalida");
+        assert_eq!(fs::read_to_string(&path).expect("account attivo"), active);
+
+        let mut recovered =
+            ConfigEditorState::open_accounts_path(&path).expect("riapertura editor");
+        let info = recovered.documents[0].info.clone();
+        let recovery = recovered.documents[0]
+            .session
+            .as_mut()
+            .expect("sessione ripristino");
+        assert!(recovery.restore_saved_draft().expect("ripristino"));
+        assert_eq!(recovery.draft(), invalid);
+        assert!(!recovery.validate_syntax().valid);
+
+        let corrected = fixture.account_text("Updated synthetic patient");
+        recovery.set_draft(corrected.clone());
+        assert!(recovery.validate_syntax().valid);
+        assert!(validate_live(&info, &corrected, None, None, None).is_ok());
+        recovery
+            .apply(|_| validate_live(&info, &corrected, None, None, None))
+            .expect("validazione e applicazione esplicite");
+        assert_eq!(
+            fs::read_to_string(&path).expect("account aggiornato"),
+            corrected
+        );
+        assert_eq!(recovery.path(), Path::new(&path));
+    }
+
+    #[test]
+    fn malformed_draft_trace_omits_unclassifiable_secret_text() {
+        use sanikey_core::logging::{Component, Level, Session};
+
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        let marker = "SYNTHETIC-EDITOR-SECRET-MARKER";
+        let malformed = format!("api_key = \"{marker}");
+        let info = super::ConfigDocumentInfo {
+            kind: ConfigDocumentKind::Accounts,
+            path,
+            label: "Account sintetico".to_owned(),
+        };
+        let trace_directory = std::env::temp_dir().join(format!(
+            "sanikey-config-editor-trace-{}",
+            std::process::id()
+        ));
+        let (session, trace_path) = Session::create_in_directory_with_level(
+            &trace_directory,
+            Component::Desktop,
+            Level::Trace,
+        )
+        .expect("sessione trace sintetica");
+        let result = session.scoped(|| validate_live(&info, &malformed, None, None, None));
+        assert!(result.is_err());
+        drop(session);
+        let trace = fs::read_to_string(&trace_path).expect("trace sintetico");
+        assert!(trace.contains("config_editor::validate_live"));
+        assert!(!trace.contains(marker));
+        let _ = fs::remove_file(trace_path);
+        let _ = fs::remove_dir(trace_directory);
+    }
+
+    #[test]
+    fn repair_ui_renders_accessible_edit_save_restore_and_apply_actions() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        fs::write(&path, fixture.account_text("Synthetic patient")).expect("profilo sintetico");
+        let mut editor = ConfigEditorState::open_accounts_path(&path).expect("editor riparazione");
+        let context = eframe::egui::Context::default();
+        context.enable_accesskit();
+        let mut capture_failed = false;
+        let output = context.run_ui(eframe::egui::RawInput::default(), |ui| {
+            editor.show(ui, false, false, None, &mut capture_failed);
+        });
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("albero AccessKit editor");
+        let labels = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label())
+            .collect::<Vec<_>>();
+        assert!(labels.contains(&"Salva bozza privata"));
+        assert!(labels.contains(&"Ripristina bozza"));
+        assert!(labels.contains(&"Scarta modifiche in memoria"));
+        assert!(labels.contains(&"Applica"));
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.role() == eframe::egui::accesskit::Role::TextInput)
+        );
+        output.drop_without_applying_deltas();
+    }
+}

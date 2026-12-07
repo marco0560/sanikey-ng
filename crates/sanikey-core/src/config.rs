@@ -1,5 +1,6 @@
 //! Configurazione globale e per persona, con validazione TOML.
 
+mod drafts;
 mod parse;
 mod profile;
 mod sections;
@@ -14,6 +15,10 @@ mod trace_tests;
 
 use crate::logging::{
     Component as LogComponent, TraceField, TraceValue, redact_secret_assignments, trace_current,
+};
+pub use drafts::{
+    ParameterRulesDraftTarget, validate_accounts_draft, validate_accounts_draft_with_session,
+    validate_parameter_rules_draft, validate_search_dictionary_draft,
 };
 use indexmap::IndexMap;
 pub use parse::{default_accounts_path, load_accounts, parse_accounts_data};

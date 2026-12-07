@@ -78,6 +78,22 @@ fn load_search_dictionary(
     })?;
     let value: Value = toml::from_str(&source)
         .map_err(|cause| error(format!("TOML non valido in {}: {cause}", path.display())))?;
+    parse_search_dictionary_data(&value, context)
+        }
+    )
+}
+
+pub(in crate::config) fn parse_search_dictionary_data(
+    value: &Value,
+    context: &str,
+) -> Result<SearchDictionary, OperationError> {
+    trace_config_call!(
+        "config::parse_search_dictionary_data",
+        ["context" => &context],
+        paths [],
+        fields ["value" => trace_toml_value(value)],
+        result_trace trace_operation_result,
+        || {
     let table = value
         .as_table()
         .ok_or_else(|| error(format!("{} dizionario deve essere una tabella", context)))?;

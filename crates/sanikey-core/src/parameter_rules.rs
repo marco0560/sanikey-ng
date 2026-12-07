@@ -742,6 +742,56 @@ pub fn load_parameter_rules(
     })
 }
 
+/// Parses and validates a parameter-rules TOML draft without reading or writing its path.
+///
+/// `path` supplies the logical filename used in diagnostics and rule digests.
+pub(crate) fn parse_parameter_rules_text(
+    contents: &str,
+    path: &Path,
+    dictionary: &SearchDictionary,
+) -> Result<(ParameterRules, bool), OperationError> {
+    trace_parameter_rules_call!(
+        "parameter_rules::parse_parameter_rules_text",
+        [],
+        fields ["draft" => trace_parameter_rules_draft(contents), "path" => trace_path(path), "dictionary" => trace_debug(dictionary)],
+        result trace_operation_result,
+        || {
+            let data: Value = toml::from_str(contents)
+                .map_err(|cause| {
+                    OperationError::new_secret(
+                        ErrorCode::Configuration,
+                        format!("TOML non valido in {}: {cause}", path.display()),
+                    )
+                })?;
+            let has_discovery = data
+                .as_table()
+                .is_some_and(|table| table.contains_key("discovery"));
+            Ok((parse_parameter_rules(&data, dictionary, path)?, has_discovery))
+        }
+    )
+}
+
+fn trace_parameter_rules_draft(contents: &str) -> TraceValue {
+    let trace = trace_current(
+        Component::Core,
+        "parameter_rules::trace_parameter_rules_draft",
+        || {
+            vec![TraceField::new(
+                "draft",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            )]
+        },
+    );
+    let result = match toml::from_str::<Value>(contents) {
+        Ok(value) => trace_toml_value(&value),
+        Err(_) => TraceValue::Secret,
+    };
+    if let Some(trace) = trace {
+        let _ = trace.finish(result.clone());
+    }
+    result
+}
+
 /// Carica le regole comuni e sostituisce per intero quelle ridefinite dal paziente.
 ///
 /// Le impostazioni di scoperta del paziente prevalgono solo se la sua tabella
@@ -767,27 +817,45 @@ pub fn load_patient_parameter_rules(
     }
     let common = load_parameter_rules(common_path, dictionary)?;
     let patient = load_parameter_rules(patient_path, dictionary)?;
-    let mut rules = common
-        .rules
-        .into_iter()
-        .map(|rule| (rule.id.clone(), rule))
-        .collect::<BTreeMap<_, _>>();
-    rules.extend(
-        patient
-            .rules
-            .into_iter()
-            .map(|rule| (rule.id.clone(), rule)),
-    );
-    let discovery = if patient_path.is_file() && has_discovery(patient_path) {
-        patient.discovery
-    } else {
-        common.discovery
-    };
-    Ok(ParameterRules {
-        discovery,
-        rules: rules.into_values().collect(),
+    Ok(merge_parameter_rules(
+        common,
+        patient,
+        patient_path.is_file() && parameter_rules_has_discovery(patient_path),
+    ))
     })
-    })
+}
+
+pub(crate) fn merge_parameter_rules(
+    common: ParameterRules,
+    patient: ParameterRules,
+    patient_has_discovery: bool,
+) -> ParameterRules {
+    trace_parameter_rules_call!(
+        "parameter_rules::merge_parameter_rules",
+        [],
+        fields ["common_rule_count" => TraceValue::Data(serde_json::json!(common.rules.len())), "patient_rule_count" => TraceValue::Data(serde_json::json!(patient.rules.len())), "patient_has_discovery" => TraceValue::Data(serde_json::json!(patient_has_discovery))],
+        || {
+            let mut rules = common
+                .rules
+                .into_iter()
+                .map(|rule| (rule.id.clone(), rule))
+                .collect::<BTreeMap<_, _>>();
+            rules.extend(
+                patient
+                    .rules
+                    .into_iter()
+                    .map(|rule| (rule.id.clone(), rule)),
+            );
+            ParameterRules {
+                discovery: if patient_has_discovery {
+                    patient.discovery
+                } else {
+                    common.discovery
+                },
+                rules: rules.into_values().collect(),
+            }
+        }
+    )
 }
 
 fn parse_parameter_rules(
@@ -828,8 +896,8 @@ fn parse_parameter_rules(
     })
 }
 
-fn has_discovery(path: &Path) -> bool {
-    trace_parameter_rules_call!("parameter_rules::has_discovery", [], fields ["path" => trace_path(path)], || {
+pub(crate) fn parameter_rules_has_discovery(path: &Path) -> bool {
+    trace_parameter_rules_call!("parameter_rules::parameter_rules_has_discovery", [], fields ["path" => trace_path(path)], || {
     fs::read_to_string(path)
         .ok()
         .and_then(|source| toml::from_str::<Value>(&source).ok())

@@ -6,8 +6,8 @@ Il manutentore ha approvato il seguente piano in quattro commit di attuazione;
 il commit che registra il piano è separato e non conta tra i quattro. Questo
 registro è il punto di ripresa: eseguire le fasi in ordine, aggiornare qui
 risultati, verifiche, blocchi e prossimo passo e committare ogni fase prima
-di iniziare la successiva. Le fasi 1 e 2 sono descritte qui sotto; le fasi
-3–4 restano da attuare.
+di iniziare la successiva. Le fasi 1–3 sono descritte qui sotto; la fase
+4 resta da attuare.
 
 Il riferimento visivo scelto è il concetto C: navigazione verticale a schede,
 pannelli contestuali e stato leggibile. Tutte le schede restano accessibili;
@@ -57,7 +57,7 @@ Ogni fase richiede test pertinenti con fixture sintetiche, verifica della
 Trace e protezione dei dati sensibili. Alla chiusura eseguire `cargo xtask
 check` e riportare separatamente verifiche automatiche, GUI nativa e USB fisica.
 Se l'inventario rivela decisioni materiali non risolte su formati o relazioni,
-presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 3.
+presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 4.
 
 ### Fase 1 — fondazione e ricognizione — 2026-12-07
 
@@ -131,6 +131,40 @@ privata è terminato con exit 1 e ha chiuso la sessione: verifica il recupero
 dell'errore di avvio, non l'uso nativo della GUI. Windows/macOS e USB fisica
 non sono stati qualificati. Il commit di fase è quello che contiene questa
 voce. Prossimo passo: fase 3.
+
+### Fase 3 — editor della configurazione — 2026-12-07
+
+La scheda Configurazione permette di scegliere il profilo e la persona e di
+modificare il profilo, i dizionari di ricerca e alias e le regole dei parametri
+comuni e personali. Il modulo guidato conserva i byte non interessati dalla
+modifica; l'editor avanzato consente la correzione diretta del TOML. Le bozze
+private possono contenere sintassi non valida; l'applicazione richiede la
+validazione nel contesto effettivo e controlla modifiche esterne e identità
+della persona. I campi numerici e data/ora incompleti restano visibili nel
+modulo e possono essere salvati in bozza senza applicare il valore precedente.
+Il cambio profilo mantiene le scelte di sessione quando la rispettiva voce
+persistita non è cambiata. I metadati clinici e gli artefatti d'importazione
+restano nella fase 4; le limitazioni di concorrenza e piattaforma della fase 1
+restano valide.
+
+La ricognizione aggiornata registra 34 funzioni senza Trace riconosciuto,
+contro 45 nella baseline, e include le nuove funzioni dell'editor. Undici
+helper della pipeline TXT hanno ora span di ingresso e uscita; una prova
+sintetica controlla alcuni ingressi, uscite e redazione. Il conteggio resta
+euristico: esclude interi file di logging e prefissi di redazione oltre alle
+eccezioni individuali approvate; non prova emissione o correttezza e richiede
+una revisione esplicita nella fase 4. Le proiezioni che omettono valori in modo
+conservativo richiedono ancora verifica rispetto al contratto Trace.
+
+Verifiche: `cargo xtask check` superato su Linux dopo aver aggiornato il test
+della gerarchia Trace per la nuova funzione intermedia di parsing; il primo
+tentativo era fallito su tale aspettativa. Nel gate: 551 test core superati,
+3 ignorati, 124 desktop, 61 CLI, Clippy, build, documentazione e controllo di
+pubblicabilità. I test sintetici multiframe coprono bozza non valida,
+salvataggio e ripristino, applicazione impedita, campi incompleti, reset e
+preservazione di sezioni TOML. GUI nativa, USB fisica e Windows/macOS non sono
+stati qualificati. Il commit di fase è quello che contiene questa voce.
+Prossimo passo: fase 4.
 
 ## Callback Trace degli adattatori nativi — 2026-12-03
 
@@ -1380,7 +1414,7 @@ Non modificare retroattivamente questa cronologia per nascondere tentativi falli
 
 Eseguire `python3 -B scripts/report_trace_gaps.py` dalla radice. Il conteggio esclude le funzioni `const`, i file di test, le closure e gli interni di logging e redazione. Include tutti i target presenti nei sorgenti, anche quelli non compilati su Linux. Una funzione è elencata se marcata esplicitamente non strumentata oppure se l'inventario sintattico non riconosce istruzioni di trace nel suo corpo. Il rilevamento dei nomi di macro e wrapper è euristico: può mancare trace effettivo o attribuirlo a una funzione senza provarne il funzionamento. Non è una verifica della correttezza, delle uscite o della copertura dei test.
 
-Funzioni senza trace riconosciuto: **45**.
+Funzioni senza trace riconosciuto: **34**.
 
 - `T004319` `crates/sanikey-cli/src/main.rs::classify_additional_cli_arguments`
 - `T000394` `crates/sanikey-cli/src/main.rs::execute_with_progress_notice`
@@ -1393,17 +1427,6 @@ Funzioni senza trace riconosciuto: **45**.
 - `T004312` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::enter_classification`
 - `T000353` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::trait:Drop::drop`
 - `T000355` `crates/sanikey-cli/src/main.rs::impl:CommandResult::trait:std :: fmt :: Debug::fmt`
-- `T003590` `crates/sanikey-core/src/txt_pipeline.rs::decode_html_text`
-- `T003591` `crates/sanikey-core/src/txt_pipeline.rs::trace_debug`
-- `T003607` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_paths`
-- `T003605` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_record`
-- `T003603` `crates/sanikey-core/src/txt_pipeline.rs::trace_person`
-- `T003601` `crates/sanikey-core/src/txt_pipeline.rs::impl:OperationError::trait:PipelineTraceOutput::trace_value`
-- `T003600` `crates/sanikey-core/src/txt_pipeline.rs::impl:PathBuf::trait:PipelineTraceOutput::trace_value`
-- `T003594` `crates/sanikey-core/src/txt_pipeline.rs::impl:Result < T , OperationError >::trait:PipelineTraceOutput::trace_value`
-- `T003599` `crates/sanikey-core/src/txt_pipeline.rs::impl:String::trait:PipelineTraceOutput::trace_value`
-- `T003597` `crates/sanikey-core/src/txt_pipeline.rs::impl:Vec < String >::trait:PipelineTraceOutput::trace_value`
-- `T003596` `crates/sanikey-core/src/txt_pipeline.rs::impl:bool::trait:PipelineTraceOutput::trace_value`
 - `T004206` `crates/sanikey-macos-volume/src/ffi.rs::c_string_bytes`
 - `T004200` `crates/sanikey-macos-volume/src/ffi.rs::inspect_statfs`
 - `T004210` `crates/sanikey-macos-volume/src/lib.rs::inspect`
@@ -1428,7 +1451,7 @@ Funzioni senza trace riconosciuto: **45**.
 - `T005075` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str_with_observer`
 - `T004232` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeInfo::from_api_parts`
 
-Intersezione con le funzioni prive di una voce di revisione attiva nell'inventario (`coverage.status = unreviewed`): **45**. Questo stato non indica se un test sia stato eseguito.
+Intersezione con le funzioni prive di una voce di revisione attiva nell'inventario (`coverage.status = unreviewed`): **34**. Questo stato non indica se un test sia stato eseguito.
 
 - `T004319` `crates/sanikey-cli/src/main.rs::classify_additional_cli_arguments`
 - `T000394` `crates/sanikey-cli/src/main.rs::execute_with_progress_notice`
@@ -1441,17 +1464,6 @@ Intersezione con le funzioni prive di una voce di revisione attiva nell'inventar
 - `T004312` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::enter_classification`
 - `T000353` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::trait:Drop::drop`
 - `T000355` `crates/sanikey-cli/src/main.rs::impl:CommandResult::trait:std :: fmt :: Debug::fmt`
-- `T003590` `crates/sanikey-core/src/txt_pipeline.rs::decode_html_text`
-- `T003591` `crates/sanikey-core/src/txt_pipeline.rs::trace_debug`
-- `T003607` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_paths`
-- `T003605` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_record`
-- `T003603` `crates/sanikey-core/src/txt_pipeline.rs::trace_person`
-- `T003601` `crates/sanikey-core/src/txt_pipeline.rs::impl:OperationError::trait:PipelineTraceOutput::trace_value`
-- `T003600` `crates/sanikey-core/src/txt_pipeline.rs::impl:PathBuf::trait:PipelineTraceOutput::trace_value`
-- `T003594` `crates/sanikey-core/src/txt_pipeline.rs::impl:Result < T , OperationError >::trait:PipelineTraceOutput::trace_value`
-- `T003599` `crates/sanikey-core/src/txt_pipeline.rs::impl:String::trait:PipelineTraceOutput::trace_value`
-- `T003597` `crates/sanikey-core/src/txt_pipeline.rs::impl:Vec < String >::trait:PipelineTraceOutput::trace_value`
-- `T003596` `crates/sanikey-core/src/txt_pipeline.rs::impl:bool::trait:PipelineTraceOutput::trace_value`
 - `T004206` `crates/sanikey-macos-volume/src/ffi.rs::c_string_bytes`
 - `T004200` `crates/sanikey-macos-volume/src/ffi.rs::inspect_statfs`
 - `T004210` `crates/sanikey-macos-volume/src/lib.rs::inspect`

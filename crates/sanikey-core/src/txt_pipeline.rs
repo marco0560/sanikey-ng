@@ -6,7 +6,7 @@ mod tests;
 use crate::config::PersonConfig;
 use crate::inventory::scan_documents;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceOmission, TraceValue, trace_current,
+    Component as LogComponent, TraceField, TraceOmission, TraceSpan, TraceValue, trace_current,
     trace_json_value, trace_sensitive_text,
 };
 use crate::metadata::{DocumentRecord, load_curated_metadata};
@@ -48,8 +48,12 @@ fn redact_trace_json(value: Value) -> Value {
     }
 }
 
-fn trace_pipeline_helper_result(function: &'static str, result: &TraceValue) {
-    let trace = trace_current(LogComponent::Core, function, Vec::new);
+fn trace_pipeline_helper_result(
+    function: &'static str,
+    result: &TraceValue,
+    trace: Option<TraceSpan>,
+) {
+    let trace = trace.or_else(|| trace_current(LogComponent::Core, function, Vec::new));
     let classification = match result {
         TraceValue::Data(_) => TraceValue::Data(json!({"classification": "data"})),
         TraceValue::Secret => TraceValue::Secret,
@@ -88,6 +92,9 @@ fn sanitize_trace_field(function: &str, name: &str, value: TraceValue) -> TraceV
 }
 
 fn decode_html_text(value: &str) -> String {
+    let trace = trace_current(LogComponent::Core, "txt_pipeline::decode_html_text", || {
+        vec![TraceField::new("value", TraceValue::Secret)]
+    });
     let decoded = value
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
@@ -97,13 +104,17 @@ fn decode_html_text(value: &str) -> String {
     trace_pipeline_helper_result(
         "txt_pipeline::decode_html_text",
         &trace_sensitive_text(&decoded),
+        trace,
     );
     decoded
 }
 
 fn trace_debug<T: std::fmt::Debug + ?Sized>(value: &T) -> TraceValue {
+    let trace = trace_current(LogComponent::Core, "txt_pipeline::trace_debug", || {
+        vec![TraceField::new("value", TraceValue::Secret)]
+    });
     let result = trace_sensitive_text(&format!("{value:#?}"));
-    trace_pipeline_helper_result("txt_pipeline::trace_debug", &result);
+    trace_pipeline_helper_result("txt_pipeline::trace_debug", &result, trace);
     result
 }
 
@@ -115,6 +126,11 @@ trait PipelineTraceOutput {
 /// Redige e registra i valori e gli errori della pipeline.
 impl<T: std::fmt::Debug> PipelineTraceOutput for Result<T, OperationError> {
     fn trace_value(&self) -> TraceValue {
+        let trace = trace_current(
+            LogComponent::Core,
+            "txt_pipeline::PipelineTraceOutput::Result::trace_value",
+            || vec![TraceField::new("value", TraceValue::Secret)],
+        );
         let result = match self {
             Ok(value) => trace_debug(value),
             Err(error) => TraceValue::Data(json!({
@@ -126,6 +142,7 @@ impl<T: std::fmt::Debug> PipelineTraceOutput for Result<T, OperationError> {
         trace_pipeline_helper_result(
             "txt_pipeline::PipelineTraceOutput::Result::trace_value",
             &result,
+            trace,
         );
         result
     }
@@ -134,10 +151,16 @@ impl<T: std::fmt::Debug> PipelineTraceOutput for Result<T, OperationError> {
 /// Registra direttamente gli esiti booleani.
 impl PipelineTraceOutput for bool {
     fn trace_value(&self) -> TraceValue {
+        let trace = trace_current(
+            LogComponent::Core,
+            "txt_pipeline::PipelineTraceOutput::bool::trace_value",
+            || vec![TraceField::new("value", TraceValue::data(*self))],
+        );
         let result = TraceValue::data(*self);
         trace_pipeline_helper_result(
             "txt_pipeline::PipelineTraceOutput::bool::trace_value",
             &result,
+            trace,
         );
         result
     }
@@ -146,10 +169,16 @@ impl PipelineTraceOutput for bool {
 /// Registra l'elenco testuale restituito dalla pipeline.
 impl PipelineTraceOutput for Vec<String> {
     fn trace_value(&self) -> TraceValue {
+        let trace = trace_current(
+            LogComponent::Core,
+            "txt_pipeline::PipelineTraceOutput::Vec<String>::trace_value",
+            || vec![TraceField::new("value", TraceValue::Secret)],
+        );
         let result = TraceValue::Data(json!(self));
         trace_pipeline_helper_result(
             "txt_pipeline::PipelineTraceOutput::Vec<String>::trace_value",
             &result,
+            trace,
         );
         result
     }
@@ -158,10 +187,16 @@ impl PipelineTraceOutput for Vec<String> {
 /// Decodifica e redige il testo prodotto dalla pipeline.
 impl PipelineTraceOutput for String {
     fn trace_value(&self) -> TraceValue {
+        let trace = trace_current(
+            LogComponent::Core,
+            "txt_pipeline::PipelineTraceOutput::String::trace_value",
+            || vec![TraceField::new("value", TraceValue::Secret)],
+        );
         let result = trace_sensitive_text(&decode_html_text(self));
         trace_pipeline_helper_result(
             "txt_pipeline::PipelineTraceOutput::String::trace_value",
             &result,
+            trace,
         );
         result
     }
@@ -170,10 +205,16 @@ impl PipelineTraceOutput for String {
 /// Registra un percorso usando la codifica nativa lossless.
 impl PipelineTraceOutput for PathBuf {
     fn trace_value(&self) -> TraceValue {
+        let trace = trace_current(
+            LogComponent::Core,
+            "txt_pipeline::PipelineTraceOutput::PathBuf::trace_value",
+            || vec![TraceField::new("value", TraceValue::path(self))],
+        );
         let result = TraceValue::path(self);
         trace_pipeline_helper_result(
             "txt_pipeline::PipelineTraceOutput::PathBuf::trace_value",
             &result,
+            trace,
         );
         result
     }
@@ -182,6 +223,16 @@ impl PipelineTraceOutput for PathBuf {
 /// Registra codice e messaggio redatto dell'errore.
 impl PipelineTraceOutput for OperationError {
     fn trace_value(&self) -> TraceValue {
+        let trace = trace_current(
+            LogComponent::Core,
+            "txt_pipeline::PipelineTraceOutput::OperationError::trace_value",
+            || {
+                vec![
+                    TraceField::new("code", TraceValue::data(self.code().as_str())),
+                    TraceField::new("message", self.trace_message_projection()),
+                ]
+            },
+        );
         let result = TraceValue::Data(json!({
             "state":"error",
             "code":self.code().as_str(),
@@ -190,12 +241,16 @@ impl PipelineTraceOutput for OperationError {
         trace_pipeline_helper_result(
             "txt_pipeline::PipelineTraceOutput::OperationError::trace_value",
             &result,
+            trace,
         );
         result
     }
 }
 
 fn trace_person(person: &PersonConfig) -> TraceValue {
+    let trace = trace_current(LogComponent::Core, "txt_pipeline::trace_person", || {
+        vec![TraceField::new("person", TraceValue::Secret)]
+    });
     let result = sanitize_trace_value(TraceValue::Data(json!({
         "id":person.id,
         "display_name":person.display_name,
@@ -207,11 +262,16 @@ fn trace_person(person: &PersonConfig) -> TraceValue {
         "search":trace_debug(&person.search).to_json(),
         "ingestion":trace_debug(&person.ingestion).to_json(),
     })));
-    trace_pipeline_helper_result("txt_pipeline::trace_person", &result);
+    trace_pipeline_helper_result("txt_pipeline::trace_person", &result, trace);
     result
 }
 
 fn trace_document_record(record: &DocumentRecord) -> TraceValue {
+    let trace = trace_current(
+        LogComponent::Core,
+        "txt_pipeline::trace_document_record",
+        || vec![TraceField::new("record", TraceValue::Secret)],
+    );
     let result = sanitize_trace_value(TraceValue::Data(json!({
         "document_id":record.document_id,
         "patient_id":record.patient_id,
@@ -227,11 +287,16 @@ fn trace_document_record(record: &DocumentRecord) -> TraceValue {
         "container_id":record.container_id,
         "internal_path":record.internal_path,
     })));
-    trace_pipeline_helper_result("txt_pipeline::trace_document_record", &result);
+    trace_pipeline_helper_result("txt_pipeline::trace_document_record", &result, trace);
     result
 }
 
 fn trace_document_paths(documents: &[TxtDocument]) -> TraceValue {
+    let trace = trace_current(
+        LogComponent::Core,
+        "txt_pipeline::trace_document_paths",
+        || vec![TraceField::new("documents", TraceValue::Secret)],
+    );
     let result = sanitize_trace_value(TraceValue::Data(json!(
         documents
             .iter()
@@ -241,7 +306,7 @@ fn trace_document_paths(documents: &[TxtDocument]) -> TraceValue {
             }))
             .collect::<Vec<_>>()
     )));
-    trace_pipeline_helper_result("txt_pipeline::trace_document_paths", &result);
+    trace_pipeline_helper_result("txt_pipeline::trace_document_paths", &result, trace);
     result
 }
 
