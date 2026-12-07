@@ -90,6 +90,17 @@ contenuti privati. L'attivazione riguarda solo la sessione corrente; le azioni
 precedenti non possono essere ricostruite. Durante un'operazione in corso non
 è possibile cambiare o disattivare la registrazione.
 
+Il desktop può anche iniziare la registrazione all'avvio, per esempio con
+`sanikey-desktop --log-level trace --confirm-sensitive-logging`. L'opzione
+`--log-dir <directory>` sceglie la cartella e `--help` elenca le opzioni.
+Le stesse opzioni sono disponibili con `cargo run -p sanikey-desktop --` dal
+checkout di sviluppo. Se le opzioni non sono valide, o manca il consenso,
+il processo termina senza aprire la finestra; se la sessione richiesta non
+può essere creata, segnala l'errore e termina. Il parsing e la creazione della
+sessione avvengono prima che la sessione stessa sia attiva e non producono
+span autonome nel log appena creato. Dalla finestra si può poi modificare o
+disattivare il livello nella sezione «Registrazione».
+
 La diagnostica registra un record `content_omitted` per ogni apertura di un
 picker nativo del sistema (profilo, destinazione USB o campo cartella), perché
 il testo interno di queste finestre non è osservabile dalla GUI SaniKey. Il

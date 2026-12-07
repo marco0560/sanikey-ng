@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "next_id": 5131,
+  "next_id": 5152,
   "entries": [
     {"file": "crates/sanikey-cli/src/commands.rs", "scope": "", "kind": "function", "name": "trace_command_call", "conditions": [], "occurrence": 0, "id": "T000001", "instrumented": true, "trace_tests": ["crates/sanikey-cli/src/main.rs::tests::trace_command_boundaries_capture_arguments_results_and_parent"]},
     {"file": "crates/sanikey-cli/src/commands.rs", "scope": "", "kind": "function", "name": "trace_command_call_extra", "conditions": [], "occurrence": 0, "id": "T000002", "instrumented": true, "trace_tests": ["crates/sanikey-cli/src/main.rs::tests::trace_command_boundaries_capture_arguments_results_and_parent"]},
@@ -5131,6 +5131,27 @@
     {"file": "crates/sanikey-core/src/editor.rs", "scope": "", "kind": "function", "name": "acquire_lock", "conditions": [], "occurrence": 0, "id": "T005127"},
     {"file": "crates/sanikey-core/src/editor.rs", "scope": "acquire_lock", "kind": "macro_invocation", "name": "trace_editor_call", "conditions": [], "occurrence": 0, "id": "T005128"},
     {"file": "crates/sanikey-core/src/editor.rs", "scope": "", "kind": "function", "name": "write_atomically", "conditions": [], "occurrence": 0, "id": "T005129"},
-    {"file": "crates/sanikey-core/src/editor.rs", "scope": "write_atomically", "kind": "macro_invocation", "name": "trace_editor_call", "conditions": [], "occurrence": 0, "id": "T005130"}
+    {"file": "crates/sanikey-core/src/editor.rs", "scope": "write_atomically", "kind": "macro_invocation", "name": "trace_editor_call", "conditions": [], "occurrence": 0, "id": "T005130"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "", "kind": "macro_definition", "name": "trace_launch_call", "conditions": [], "occurrence": 0, "id": "T005131"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "", "kind": "function", "name": "run_launch_body", "conditions": [], "occurrence": 0, "id": "T005132"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "run_launch_body", "kind": "closure", "name": "<closure>", "conditions": [], "occurrence": 0, "id": "T005133"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "run_launch_body", "kind": "macro_invocation", "name": "vec", "conditions": [], "occurrence": 0, "id": "T005134"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchError::trait:fmt :: Display", "kind": "method", "name": "fmt", "conditions": [], "occurrence": 0, "id": "T005135"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchError::trait:fmt :: Display::fmt", "kind": "macro_invocation", "name": "trace_launch_call", "conditions": [], "occurrence": 0, "id": "T005136"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchRequest", "kind": "const_method", "name": "help_text", "conditions": [], "occurrence": 0, "id": "T005137"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchOptions", "kind": "method", "name": "parse", "conditions": [], "occurrence": 0, "id": "T005138"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchOptions::parse", "kind": "macro_invocation", "name": "trace_launch_call", "conditions": [], "occurrence": 0, "id": "T005139"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchOptions", "kind": "method", "name": "start_log_session", "conditions": [], "occurrence": 0, "id": "T005140"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "impl:LaunchOptions::start_log_session", "kind": "macro_invocation", "name": "trace_launch_call", "conditions": [], "occurrence": 0, "id": "T005141"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "", "kind": "function", "name": "parse_level", "conditions": [], "occurrence": 0, "id": "T005142"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "parse_level", "kind": "macro_invocation", "name": "trace_launch_call", "conditions": [], "occurrence": 0, "id": "T005143"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "", "kind": "function", "name": "trace_level", "conditions": [], "occurrence": 0, "id": "T005144"},
+    {"file": "crates/sanikey-desktop/src/launch.rs", "scope": "trace_level", "kind": "macro_invocation", "name": "trace_launch_call", "conditions": [], "occurrence": 0, "id": "T005145"},
+    {"file": "crates/sanikey-desktop/src/main.rs", "scope": "", "kind": "function", "name": "desktop_from_startup", "conditions": [], "occurrence": 0, "id": "T005146"},
+    {"file": "crates/sanikey-desktop/src/main.rs", "scope": "desktop_from_startup", "kind": "macro_invocation", "name": "trace_desktop_call", "conditions": [], "occurrence": 0, "id": "T005147"},
+    {"file": "crates/sanikey-desktop/src/main.rs", "scope": "main", "kind": "macro_invocation", "name": "print", "conditions": [], "occurrence": 0, "id": "T005148"},
+    {"file": "crates/sanikey-desktop/src/main.rs", "scope": "main", "kind": "macro_invocation", "name": "eprintln", "conditions": [], "occurrence": 0, "id": "T005149"},
+    {"file": "crates/sanikey-desktop/src/main.rs", "scope": "main", "kind": "macro_invocation", "name": "eprintln", "conditions": [], "occurrence": 1, "id": "T005150"},
+    {"file": "crates/sanikey-desktop/src/main.rs", "scope": "main", "kind": "closure", "name": "<closure>", "conditions": [], "occurrence": 1, "id": "T005151"}
   ]
 }

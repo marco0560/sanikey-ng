@@ -1,5 +1,6 @@
 //! Interfaccia desktop SaniKey per importare un profilo e scegliere persone e cartelle.
 
+mod launch;
 mod presentation;
 
 use std::path::{Path, PathBuf};
@@ -804,11 +805,26 @@ fn trace_deferred_log_action(action: &Option<DeferredLogSessionAction>) -> Trace
     })
 }
 
-const STRAW_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(248, 241, 198);
-const FIELD_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(255, 252, 229);
+const STRAW_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(244, 247, 246);
+const FIELD_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
 const BLUE_TEXT: egui::Color32 = egui::Color32::from_rgb(0, 51, 204);
+const SIDEBAR_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(24, 62, 70);
+const SIDEBAR_TEXT: egui::Color32 = egui::Color32::from_rgb(248, 250, 249);
 const MIN_PATH_FIELD_WIDTH: f32 = 64.0;
 const WINDOW_TITLE: &str = "SaniKey";
+const DESKTOP_TAB_ID: &str = "sanikey-desktop-active-tab";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DesktopTab {
+    #[default]
+    Profile,
+    People,
+    Configuration,
+    Observations,
+    Aifa,
+    Build,
+    Usb,
+}
 
 #[derive(Clone, Debug)]
 struct PersonSelection {
@@ -1162,6 +1178,16 @@ impl DesktopApp {
                 self.review = None;
                 self.observation_import = None;
                 self.aifa_people = None;
+                self.completed_people.clear();
+                self.completed_builds.clear();
+                self.usb_image = None;
+                #[cfg(target_os = "linux")]
+                {
+                    self.usb_target = None;
+                    self.usb_volume = None;
+                    self.usb_copy = None;
+                    self.confirm_usb_target = false;
+                }
                 self.status = format!("{}: {}", error.code().as_str(), error.message());
             }
         }
@@ -2703,7 +2729,7 @@ fn desktop_visuals() -> egui::Visuals {
     let mut visuals = egui::Visuals::light();
     visuals.panel_fill = STRAW_BACKGROUND;
     visuals.window_fill = STRAW_BACKGROUND;
-    visuals.faint_bg_color = egui::Color32::from_rgb(241, 232, 179);
+    visuals.faint_bg_color = egui::Color32::from_rgb(230, 237, 235);
     visuals.extreme_bg_color = FIELD_BACKGROUND;
     visuals.text_edit_bg_color = Some(FIELD_BACKGROUND);
     visuals.code_bg_color = FIELD_BACKGROUND;
@@ -3118,14 +3144,100 @@ impl eframe::App for DesktopApp {
             configure_desktop_theme(ui.ctx());
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, STRAW_BACKGROUND);
-            egui::Frame::NONE
-                .fill(STRAW_BACKGROUND)
-                .inner_margin(egui::Margin {
-                    left: 16,
-                    ..egui::Margin::ZERO
-                })
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.show_contents(ui));
+            let tabs = [
+                (DesktopTab::Profile, "Profilo", "tab_profile"),
+                (DesktopTab::People, "Persone", "tab_people"),
+                (
+                    DesktopTab::Configuration,
+                    "Configurazione",
+                    "tab_configuration",
+                ),
+                (DesktopTab::Observations, "Osservazioni", "tab_observations"),
+                (DesktopTab::Aifa, "AIFA", "tab_aifa"),
+                (DesktopTab::Build, "Build", "tab_build"),
+                (DesktopTab::Usb, "USB", "tab_usb"),
+            ];
+            let tab_id = egui::Id::unique(DESKTOP_TAB_ID);
+            let mut active_tab = ui
+                .ctx()
+                .data(|data| data.get_temp::<DesktopTab>(tab_id))
+                .unwrap_or_default();
+            egui::Panel::left("sanikey_desktop_navigation")
+                .resizable(false)
+                .default_size(144.0)
+                .frame(egui::Frame::NONE.fill(SIDEBAR_BACKGROUND))
+                .show(ui, |navigation| {
+                    egui::Frame::NONE
+                        .fill(SIDEBAR_BACKGROUND)
+                        .inner_margin(egui::Margin::same(8))
+                        .show(navigation, |navigation| {
+                            let visuals = navigation.visuals_mut();
+                            visuals.override_text_color = Some(SIDEBAR_TEXT);
+                            visuals.weak_text_color = Some(SIDEBAR_TEXT);
+                            visuals.widgets.noninteractive.fg_stroke.color = SIDEBAR_TEXT;
+                            visuals.widgets.inactive.fg_stroke.color = SIDEBAR_TEXT;
+                            visuals.widgets.hovered.fg_stroke.color = SIDEBAR_TEXT;
+                            visuals.widgets.active.fg_stroke.color = SIDEBAR_TEXT;
+                            visuals.widgets.open.fg_stroke.color = SIDEBAR_TEXT;
+                            visuals.selection.bg_fill = egui::Color32::from_rgb(53, 105, 112);
+                            visuals.selection.stroke.color = SIDEBAR_TEXT;
+                            navigation.heading(presented!(
+                                self,
+                                DisplayControl::new("navigation_heading"),
+                                Classification::Public,
+                                "SaniKey"
+                            ));
+                            navigation.separator();
+                            for (tab, label, control) in tabs {
+                                let response = navigation.selectable_value(
+                                    &mut active_tab,
+                                    tab,
+                                    presented!(
+                                        self,
+                                        DisplayControl::new(control),
+                                        Classification::Public,
+                                        label
+                                    ),
+                                );
+                                if response.changed() {
+                                    record_ui_action(
+                                        self.log_session.as_ref(),
+                                        &mut self.log_failure,
+                                        Activity::GuiPanelToggled,
+                                        DisplayControl::new(control),
+                                    );
+                                }
+                            }
+                        });
+                });
+            ui.ctx().data_mut(|data| data.insert_temp(tab_id, active_tab));
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::NONE
+                        .fill(STRAW_BACKGROUND)
+                        .inner_margin(egui::Margin {
+                            left: 16,
+                            ..egui::Margin::ZERO
+                        }),
+                )
+                .show(ui, |content| {
+                    egui::ScrollArea::vertical().show(content, |content| {
+                        egui::CollapsingHeader::new(presented!(
+                            self,
+                            DisplayControl::new("logging_controls_heading"),
+                            Classification::Public,
+                            "Registrazione"
+                        ))
+                        .default_open(false)
+                        .show(content, |content| self.show_logging_controls(content));
+                        if let Some(error) = &self.log_action_error {
+                            content.colored_label(
+                                warning_text_color(content.visuals().dark_mode),
+                                presented!(self, DisplayControl::new("logging_global_error"), Classification::Unclassified, error),
+                            );
+                        }
+                        self.show_contents(content);
+                    });
                 });
             if let Some(session) = &capture_session
                 && session.end_display_frame().is_err()
@@ -3214,6 +3326,15 @@ impl DesktopApp {
             "app_state" => TraceValue::Omitted(TraceOmission::UnsupportedType),
             "profile_loaded" => TraceValue::data(self.profile.is_some()),
             "selected_people" => TraceValue::data(self.selections.iter().filter(|person| person.selected).count()),
+            "active_tab" => TraceValue::data(match ui.ctx().data(|data| data.get_temp::<DesktopTab>(egui::Id::unique(DESKTOP_TAB_ID))).unwrap_or_default() {
+                DesktopTab::Profile => "profile",
+                DesktopTab::People => "people",
+                DesktopTab::Configuration => "configuration",
+                DesktopTab::Observations => "observations",
+                DesktopTab::Aifa => "aifa",
+                DesktopTab::Build => "build",
+                DesktopTab::Usb => "usb",
+            }),
             "presentation_values" => TraceValue::data("captured by PresentedText"),
         ], || {
         self.receive_worker_events();
@@ -3226,6 +3347,10 @@ impl DesktopApp {
             }
         }
         let busy = self.receiver.is_some() || self.worker_handle.is_some();
+        let active_tab = ui
+            .ctx()
+            .data(|data| data.get_temp::<DesktopTab>(egui::Id::unique(DESKTOP_TAB_ID)))
+            .unwrap_or_default();
         if self.worker_handle.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(30));
@@ -3262,7 +3387,37 @@ impl DesktopApp {
             Classification::Public,
             "Importa un profilo e scegli persone e cartelle per questa sessione."
         ));
+        if active_tab == DesktopTab::Configuration {
+            ui.heading(presented!(
+                self,
+                DisplayControl::new("configuration_heading"),
+                Classification::Public,
+                "Configurazione"
+            ));
+            ui.label(presented!(
+                self,
+                DisplayControl::new("configuration_not_yet_available"),
+                Classification::Public,
+                "La modifica guidata dei file di configurazione sarà disponibile in una fase successiva. Questa scheda non modifica file."
+            ));
+        }
+
         let can_edit = !busy && self.review.is_none();
+        if active_tab == DesktopTab::Profile {
+        ui.heading(presented!(
+            self,
+            DisplayControl::new("profile_tab_heading"),
+            Classification::Public,
+            "Profilo"
+        ));
+        if self.profile.is_none() {
+            ui.label(presented!(
+                self,
+                DisplayControl::new("profile_load_prerequisite"),
+                Classification::Public,
+                "Carica un profilo per scegliere le cartelle e avviare i flussi."
+            ));
+        }
         let mut open_profile = false;
         ui.add_enabled_ui(can_edit, |ui| {
             let label = ui.label(presented!(
@@ -3319,8 +3474,15 @@ impl DesktopApp {
             Classification::Public,
             "I percorsi relativi digitati sono risolti rispetto alla base del profilo."
         ));
-        self.show_logging_controls(ui);
+        }
 
+        if active_tab == DesktopTab::People {
+        ui.heading(presented!(
+            self,
+            DisplayControl::new("people_tab_heading"),
+            Classification::Public,
+            "Persone"
+        ));
         if let Some(profile) = &self.profile {
             ui.separator();
             show_captured_path(
@@ -3430,152 +3592,129 @@ impl DesktopApp {
                 ),
             );
         }
+        }
 
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            let selected = self.selections.iter().any(|person| person.selected);
-            if ui
-                .add_enabled(
-                    !busy && self.profile.is_some() && selected && self.review.is_none(),
-                    egui::Button::new(presented!(
-                        self,
+        let selected = self.selections.iter().any(|person| person.selected);
+        match active_tab {
+            DesktopTab::People => {
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        !busy && self.profile.is_some() && selected && self.review.is_none(),
+                        egui::Button::new(presented!(
+                            self,
+                            DisplayControl::new("start_preflight"),
+                            Classification::Public,
+                            "Controlla preflight e anomalie"
+                        )),
+                    )
+                    .clicked()
+                {
+                    record_ui_action(
+                        self.log_session.as_ref(),
+                        &mut self.log_failure,
+                        Activity::GuiPreflightRequested,
                         DisplayControl::new("start_preflight"),
-                        Classification::Public,
-                        "Controlla preflight e anomalie"
-                    )),
-                )
-                .clicked()
-            {
-                record_ui_action(
-                    self.log_session.as_ref(),
-                    &mut self.log_failure,
-                    Activity::GuiPreflightRequested,
-                    DisplayControl::new("start_preflight"),
-                );
-                self.start_preflight();
-            }
-            if self.review.is_some() && !busy {
-                if ui
-                    .button(presented!(
-                        self,
-                        DisplayControl::new("edit_selection"),
-                        Classification::Public,
-                        "Modifica selezione"
-                    ))
-                    .clicked()
-                {
-                    record_ui_action(
-                        self.log_session.as_ref(),
-                        &mut self.log_failure,
-                        Activity::GuiReviewEdit,
-                        DisplayControl::new("edit_selection"),
                     );
-                    self.review = None;
-                    self.aifa_people = None;
-                }
-                if ui
-                    .button(presented!(
-                        self,
-                        DisplayControl::new("repeat_preflight"),
-                        Classification::Public,
-                        "Rifai preflight"
-                    ))
-                    .clicked()
-                {
-                    record_ui_action(
-                        self.log_session.as_ref(),
-                        &mut self.log_failure,
-                        Activity::GuiPreflightRepeatRequested,
-                        DisplayControl::new("repeat_preflight"),
-                    );
-                    self.review = None;
-                    self.aifa_people = None;
                     self.start_preflight();
                 }
-                if ui
-                    .add_enabled(
-                        selected,
-                        egui::Button::new(presented!(
-                            self,
-                            DisplayControl::new("import_observations"),
-                            Classification::Public,
-                            "Importa/aggiorna osservazioni"
-                        )),
-                    )
-                    .clicked()
-                {
-                    record_ui_action(
-                        self.log_session.as_ref(),
-                        &mut self.log_failure,
-                        Activity::GuiObservationImportRequested,
-                        DisplayControl::new("import_observations"),
-                    );
+                if busy {
+                    ui.label(presented!(self, DisplayControl::new("preflight_busy_prerequisite"), Classification::Public, "Attendi la fine dell'operazione in corso."));
+                } else if self.profile.is_none() {
+                    ui.label(presented!(self, DisplayControl::new("preflight_profile_prerequisite"), Classification::Public, "Per avviare il preflight, carica prima un profilo nella scheda Profilo."));
+                } else if !selected {
+                    ui.label(presented!(self, DisplayControl::new("preflight_people_prerequisite"), Classification::Public, "Seleziona almeno una persona per avviare il preflight."));
+                } else if self.review.is_some() {
+                    ui.label(presented!(self, DisplayControl::new("preflight_review_prerequisite"), Classification::Public, "Il preflight è già disponibile qui sotto; modifica la selezione o ripetilo."));
+                }
+                if self.review.is_some() && !busy {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(presented!(self, DisplayControl::new("edit_selection"), Classification::Public, "Modifica selezione")).clicked() {
+                            record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiReviewEdit, DisplayControl::new("edit_selection"));
+                            self.review = None;
+                            self.aifa_people = None;
+                        }
+                        if ui.button(presented!(self, DisplayControl::new("repeat_preflight"), Classification::Public, "Rifai preflight")).clicked() {
+                            record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiPreflightRepeatRequested, DisplayControl::new("repeat_preflight"));
+                            self.review = None;
+                            self.aifa_people = None;
+                            self.start_preflight();
+                        }
+                    });
+                }
+            }
+            DesktopTab::Observations => {
+                ui.heading(presented!(self, DisplayControl::new("observations_heading"), Classification::Public, "Osservazioni"));
+                let ready = self.review.is_some() && selected && !busy;
+                if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("import_observations"), Classification::Public, "Importa/aggiorna osservazioni"))).clicked() {
+                    record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiObservationImportRequested, DisplayControl::new("import_observations"));
                     self.start_observation_import();
                 }
-                if ui
-                    .add_enabled(
-                        selected,
-                        egui::Button::new(presented!(
-                            self,
-                            DisplayControl::new("review_aifa"),
-                            Classification::Public,
-                            "Rivedi riferimenti AIFA"
-                        )),
-                    )
-                    .clicked()
-                {
-                    record_ui_action(
-                        self.log_session.as_ref(),
-                        &mut self.log_failure,
-                        Activity::GuiAifaReviewRequested,
-                        DisplayControl::new("review_aifa"),
-                    );
+                if !ready {
+                    let reason = if busy {
+                        "Attendi la fine dell'operazione in corso."
+                    } else if self.review.is_none() {
+                        "Completa un preflight prima di importare le osservazioni."
+                    } else if !selected {
+                        "Seleziona almeno una persona prima di importare."
+                    } else {
+                        "Importazione non disponibile."
+                    };
+                    ui.label(presented!(self, DisplayControl::new("observations_prerequisite"), Classification::Public, reason));
+                }
+            }
+            DesktopTab::Aifa => {
+                ui.heading(presented!(self, DisplayControl::new("aifa_heading"), Classification::Public, "AIFA"));
+                let ready = self.review.is_some() && selected && !busy;
+                if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("review_aifa"), Classification::Public, "Rivedi riferimenti AIFA"))).clicked() {
+                    record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiAifaReviewRequested, DisplayControl::new("review_aifa"));
                     self.start_aifa_review();
                 }
-                if ui
-                    .add_enabled(
-                        selected,
-                        egui::Button::new(presented!(
-                            self,
-                            DisplayControl::new("start_build"),
-                            Classification::Public,
-                            "Avvia build incrementale"
-                        )),
-                    )
-                    .clicked()
-                {
-                    record_ui_action(
-                        self.log_session.as_ref(),
-                        &mut self.log_failure,
-                        Activity::GuiBuildRequested,
-                        DisplayControl::new("start_build"),
-                    );
-                    self.start_build();
+                if !ready {
+                    let reason = if busy {
+                        "Attendi la fine dell'operazione in corso."
+                    } else if self.review.is_none() {
+                        "Completa un preflight prima della revisione AIFA."
+                    } else if !selected {
+                        "Seleziona almeno una persona prima della revisione AIFA."
+                    } else {
+                        "Revisione AIFA già disponibile."
+                    };
+                    ui.label(presented!(self, DisplayControl::new("aifa_prerequisite"), Classification::Public, reason));
                 }
             }
-            if let Some(cancellation) = &self.cancellation
-                && ui
-                    .button(presented!(
-                        self,
-                        DisplayControl::new("cancel_build"),
-                        Classification::Public,
-                        "Annulla dopo la persona corrente"
-                    ))
-                    .clicked()
-            {
-                record_ui_action(
-                    self.log_session.as_ref(),
-                    &mut self.log_failure,
-                    Activity::GuiBuildCancelRequested,
-                    DisplayControl::new("cancel_build"),
-                );
-                cancellation.cancel();
-                self.status = "Annullamento richiesto; attendo il punto sicuro.".to_owned();
+            DesktopTab::Build => {
+                ui.heading(presented!(self, DisplayControl::new("build_heading"), Classification::Public, "Build"));
+                let ready = self.review.is_some() && selected && !busy;
+                if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("start_build"), Classification::Public, "Avvia build incrementale"))).clicked() {
+                    record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiBuildRequested, DisplayControl::new("start_build"));
+                    self.start_build();
+                }
+                if !ready {
+                    let reason = if busy {
+                        "Attendi la fine dell'operazione in corso."
+                    } else if self.review.is_none() {
+                        "Completa un preflight prima della build."
+                    } else if !selected {
+                        "Seleziona almeno una persona prima della build."
+                    } else {
+                        "Build non disponibile."
+                    };
+                    ui.label(presented!(self, DisplayControl::new("build_prerequisite"), Classification::Public, reason));
+                }
+                if let Some(cancellation) = &self.cancellation
+                    && ui.button(presented!(self, DisplayControl::new("cancel_build"), Classification::Public, "Annulla dopo la persona corrente")).clicked()
+                {
+                    record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiBuildCancelRequested, DisplayControl::new("cancel_build"));
+                    cancellation.cancel();
+                    self.status = "Annullamento richiesto; attendo il punto sicuro.".to_owned();
+                }
             }
-        });
+            _ => {}
+        }
 
         #[cfg(target_os = "linux")]
-        if !self.completed_builds.is_empty() && self.receiver.is_none() {
+        if active_tab == DesktopTab::Usb {
             ui.separator();
             ui.heading(presented!(
                 self,
@@ -3583,6 +3722,28 @@ impl DesktopApp {
                 Classification::Public,
                 "Export USB Linux"
             ));
+            let selected_count = self.selections.iter().filter(|person| person.selected).count();
+            let usb_ready = !busy && selected_count > 0 && self.completed_builds.len() == selected_count;
+            if self.usb_image.is_none()
+                && ui.add_enabled(usb_ready, egui::Button::new(presented!(self, DisplayControl::new("prepare_usb"), Classification::Public, "Prepara e valida immagine USB"))).clicked()
+            {
+                self.prepare_usb_image();
+            }
+            if busy {
+                ui.label(presented!(
+                    self,
+                    DisplayControl::new("usb_worker_prerequisite"),
+                    Classification::Public,
+                    "Attendi la fine dell'operazione in corso per continuare con USB."
+                ));
+            } else if !usb_ready && self.usb_image.is_none() {
+                ui.label(presented!(
+                    self,
+                    DisplayControl::new("usb_build_prerequisite"),
+                    Classification::Public,
+                    "Completa le build selezionate prima di preparare un'immagine USB."
+                ));
+            }
             if let Some(image) = &self.usb_image {
                 ui.label(presented!(
                     self,
@@ -3601,25 +3762,15 @@ impl DesktopApp {
                     &mut self.log_failure,
                     DisplayControl::new("usb_image"),
                 );
-            } else if ui
-                .button(presented!(
-                    self,
-                    DisplayControl::new("prepare_usb"),
-                    Classification::Public,
-                    "Prepara e valida immagine USB"
-                ))
-                .clicked()
-            {
-                self.prepare_usb_image();
             }
             if self.usb_image.is_some() {
                 if ui
-                    .button(presented!(
+                    .add_enabled(!busy, egui::Button::new(presented!(
                         self,
                         DisplayControl::new("choose_usb"),
                         Classification::Public,
                         "Scegli volume Linux…"
-                    ))
+                    )))
                     .clicked()
                 {
                     self.choose_usb_target();
@@ -3641,6 +3792,13 @@ impl DesktopApp {
                         &mut self.log_failure,
                         DisplayControl::new("usb_export"),
                     );
+                } else {
+                    ui.label(presented!(
+                        self,
+                        DisplayControl::new("usb_target_prerequisite"),
+                        Classification::Public,
+                        "Scegli e conferma un volume Linux per poter copiare l'immagine."
+                    ));
                 }
                 if let Some(volume) = &self.usb_volume {
                     show_captured_path(
@@ -3674,7 +3832,7 @@ impl DesktopApp {
                         "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della cartella SaniKey."
                     );
                     if ui
-                        .checkbox(&mut self.confirm_usb_target, confirmation)
+                        .add_enabled(!busy, egui::Checkbox::new(&mut self.confirm_usb_target, confirmation))
                         .changed()
                     {
                         record_ui_action(
@@ -3686,7 +3844,7 @@ impl DesktopApp {
                     }
                     if ui
                         .add_enabled(
-                            self.confirm_usb_target && self.receiver.is_none(),
+                            self.confirm_usb_target && !busy,
                             egui::Button::new(presented!(
                                 self,
                                 DisplayControl::new("copy_usb"),
@@ -3698,14 +3856,34 @@ impl DesktopApp {
                     {
                         self.copy_usb_image();
                     }
+                    if !self.confirm_usb_target {
+                        ui.label(presented!(self, DisplayControl::new("usb_confirmation_prerequisite"), Classification::Public, "Conferma il volume selezionato prima di avviare la copia."));
+                    }
                 }
                 if let Some(copy) = &self.usb_copy {
                     ui.label(presented!(self, DisplayControl::new("usb_copy_report"), Classification::Private, format!("Report copia: {} copiati · {} riutilizzati · {} rimossi · {} byte scritti · target validato.", copy.copied_files, copy.reused_files, copy.removed_files, copy.bytes_copied)));
                 }
             }
         }
+        #[cfg(not(target_os = "linux"))]
+        if active_tab == DesktopTab::Usb {
+            ui.heading(presented!(
+                self,
+                DisplayControl::new("usb_heading"),
+                Classification::Public,
+                "USB"
+            ));
+            ui.label(presented!(
+                self,
+                DisplayControl::new("usb_platform_prerequisite"),
+                Classification::Public,
+                "La preparazione e la copia USB del desktop sono disponibili su Linux."
+            ));
+        }
 
-        if let Some(review) = &self.review {
+        if active_tab == DesktopTab::People
+            && let Some(review) = &self.review
+        {
             ui.heading(presented!(
                 self,
                 DisplayControl::new("preflight_heading"),
@@ -3774,7 +3952,9 @@ impl DesktopApp {
             }
             ui.label(presented!(self, DisplayControl::new("observations_hint"), Classification::Public, "Importa o aggiorna le osservazioni prima della build; i metadati curati restano invariati."));
         }
-        if let Some(people) = &mut self.aifa_people {
+        if active_tab == DesktopTab::Aifa
+            && let Some(people) = &mut self.aifa_people
+        {
             ui.separator();
             ui.heading(presented!(
                 self,
@@ -3989,6 +4169,9 @@ impl DesktopApp {
                                             true,
                                         ));
                                     }
+                                    if item.query.trim().is_empty() {
+                                        ui.label(presented!(self, DisplayControl::indexed("aifa_query_prerequisite", person_index, Some(medication_index)), Classification::Public, "Inserisci il testo per la ricerca manuale."));
+                                    }
                                 });
                                 if let Some(search) = &item.search {
                                     let candidates = candidates_for_review(search).collect::<Vec<_>>();
@@ -4173,7 +4356,9 @@ impl DesktopApp {
                 None => {}
             }
         }
-        if let Some(summary) = &self.observation_import {
+        if active_tab == DesktopTab::Observations
+            && let Some(summary) = &self.observation_import
+        {
             let result_panel = ui.collapsing(
                 presented!(
                     self,
@@ -4220,7 +4405,7 @@ impl DesktopApp {
                 );
             }
         }
-        if !self.completed_people.is_empty() {
+        if active_tab == DesktopTab::Build && !self.completed_people.is_empty() {
             ui.label(presented!(
                 self,
                 DisplayControl::new("completed_people"),
@@ -4395,10 +4580,44 @@ fn indeterminate_progress_segment(track: egui::Rect, time: f64) -> egui::Rect {
     })
 }
 
+fn desktop_from_startup(startup: Option<launch::StartupLogSession>) -> DesktopApp {
+    trace_desktop_call!("desktop::desktop_from_startup", fields [
+        "logging_requested" => TraceValue::data(startup.is_some()),
+    ], output trace_app_summary, || {
+        let mut app = DesktopApp::default();
+        if let Some(startup) = startup {
+            app.log_directory = Some(startup.directory);
+            app.log_session = Some(startup.session);
+            app.log_path = Some(startup.path);
+            app.active_log_level = Some(startup.level);
+            app.selected_log_level = startup.level;
+            app.log_action_error = None;
+        }
+        app
+    })
+}
+
 fn main() -> eframe::Result {
-    // The session is enabled only after the first window is running. This
-    // boundary is recorded only when a Trace session is already active.
-    trace_desktop_call!("desktop::main", fields [
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    let options = match launch::LaunchOptions::parse(&arguments) {
+        Ok(launch::LaunchRequest::Help) => {
+            print!("{}", launch::LaunchRequest::help_text());
+            return Ok(());
+        }
+        Ok(launch::LaunchRequest::Run(options)) => options,
+        Err(error) => {
+            eprintln!("{error}\n\n{}", launch::LaunchRequest::help_text());
+            std::process::exit(2);
+        }
+    };
+    let startup = options.start_log_session().unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(1);
+    });
+    let startup_session = startup.as_ref().map(|logging| logging.session.clone());
+    let app_created = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let created_by_factory = app_created.clone();
+    let result = trace_desktop_call!("desktop::main", fields [
         "window_title" => trace_desktop_text(WINDOW_TITLE),
         "native_options" => TraceValue::Omitted(TraceOmission::ExternalComponent),
     ], output |result: &eframe::Result| match result {
@@ -4408,12 +4627,20 @@ fn main() -> eframe::Result {
         eframe::run_native(
             WINDOW_TITLE,
             eframe::NativeOptions::default(),
-            Box::new(|creation_context| {
+            Box::new(move |creation_context| {
                 configure_desktop_theme(&creation_context.egui_ctx);
-                Ok(Box::<DesktopApp>::default())
+                created_by_factory.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(Box::new(desktop_from_startup(startup)))
             }),
         )
-    })
+    });
+    if result.is_err()
+        && !app_created.load(std::sync::atomic::Ordering::Relaxed)
+        && let Some(session) = startup_session
+    {
+        let _ = session.finish(Component::Desktop);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -4439,6 +4666,35 @@ mod tests {
     };
     use sanikey_core::operation::{CancellationToken, OperationEvent};
     use std::{fs, path::PathBuf, sync::mpsc, thread, time::SystemTime};
+
+    #[test]
+    fn command_line_trace_session_is_installed_and_closed_by_desktop() {
+        use super::launch::{LaunchOptions, LaunchRequest};
+        use sanikey_core::logging::Level;
+
+        let directory = TestDirectory::new();
+        let arguments = vec![
+            "--log-level".to_owned(),
+            "trace".to_owned(),
+            "--confirm-sensitive-logging".to_owned(),
+            "--log-dir".to_owned(),
+            directory.0.to_string_lossy().into_owned(),
+        ];
+        let LaunchRequest::Run(options) = LaunchOptions::parse(&arguments).unwrap() else {
+            panic!("opzioni di avvio richieste");
+        };
+        let startup = options.start_log_session().unwrap();
+        let mut app = super::desktop_from_startup(startup);
+        assert_eq!(app.active_log_level, Some(Level::Trace));
+        assert_eq!(app.log_directory.as_deref(), Some(directory.0.as_path()));
+        let path = app.log_path.clone().expect("percorso della sessione");
+        eframe::App::on_exit(&mut app);
+        assert!(
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("\"event\":\"finished\"")
+        );
+    }
 
     struct TestDirectory(PathBuf);
 
@@ -4506,12 +4762,43 @@ mod tests {
         )
     }
 
+    fn tab_for_button(label: &str) -> Option<&'static str> {
+        match label {
+            "Controlla preflight e anomalie" | "Modifica selezione" | "Rifai preflight" => {
+                Some("Persone")
+            }
+            "Importa/aggiorna osservazioni" => Some("Osservazioni"),
+            "Rivedi riferimenti AIFA"
+            | "Conferma candidato e verifica FI/RCP"
+            | "Conferma stato non AIFA" => Some("AIFA"),
+            "Avvia build incrementale" | "Annulla dopo la persona corrente" => Some("Build"),
+            "Prepara e valida immagine USB"
+            | "Scegli volume Linux…"
+            | "Copia, verifica e mostra il risultato" => Some("USB"),
+            _ => None,
+        }
+    }
+
     fn click_button(
         app: &mut DesktopApp,
         context: &egui::Context,
         frame: &mut eframe::Frame,
         label: &str,
     ) {
+        if label == "Attiva / applica livello" {
+            let current = run_app_frame(app, context, frame, Vec::new());
+            let visible = current.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => text.galley.text() == "Attiva / applica livello",
+                _ => false,
+            });
+            current.drop_without_applying_deltas();
+            if !visible {
+                click_text(app, context, frame, "Registrazione");
+            }
+        }
+        if let Some(tab) = tab_for_button(label) {
+            click_text(app, context, frame, tab);
+        }
         let initial = run_app_frame(app, context, frame, Vec::new());
         let position = initial
             .shapes
@@ -4522,7 +4809,17 @@ mod tests {
                 }
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("pulsante sintetico non renderizzato: {label}"));
+            .unwrap_or_else(|| {
+                let visible = initial
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                panic!("pulsante sintetico non renderizzato: {label}; visibili: {visible:?}")
+            });
         initial.drop_without_applying_deltas();
 
         for event in [
@@ -4646,6 +4943,127 @@ mod tests {
                 )
                 .drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn workflow_tabs_are_reachable_and_prerequisites_fit_narrow_viewports() {
+        let mut app = DesktopApp::default();
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let initial = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let labels = initial
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for label in [
+            "Profilo",
+            "Persone",
+            "Configurazione",
+            "Osservazioni",
+            "AIFA",
+            "Build",
+            "USB",
+        ] {
+            assert!(
+                labels.iter().any(|visible| visible == label),
+                "scheda assente: {label}"
+            );
+        }
+        initial.drop_without_applying_deltas();
+
+        for (tab, heading) in [
+            ("Profilo", "Profilo"),
+            ("Persone", "Persone"),
+            ("Configurazione", "Configurazione"),
+            ("Osservazioni", "Osservazioni"),
+            ("AIFA", "AIFA"),
+            ("Build", "Build"),
+            (
+                "USB",
+                if cfg!(target_os = "linux") {
+                    "Export USB Linux"
+                } else {
+                    "USB"
+                },
+            ),
+        ] {
+            click_text(&mut app, &context, &mut frame, tab);
+            let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+            let visible = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => text.galley.text() == heading,
+                _ => false,
+            });
+            assert!(visible, "contenuto non raggiungibile nella scheda {tab}");
+            output.drop_without_applying_deltas();
+        }
+
+        let narrow = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(460.0, 360.0),
+                )),
+                ..Default::default()
+            },
+            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        for label in ["Profilo", "Persone", "Configurazione", "USB"] {
+            let position = narrow
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                });
+            let position = position.unwrap_or_else(|| panic!("scheda tagliata: {label}"));
+            assert!(position.x < 160.0, "navigazione fuori sidebar: {label}");
+            assert!(position.y < 360.0, "scheda fuori viewport: {label}");
+        }
+        let usb_message = if cfg!(target_os = "linux") {
+            "Completa le build selezionate"
+        } else {
+            "sono disponibili su Linux"
+        };
+        assert!(narrow.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(text) => text.galley.text().contains(usb_message),
+            _ => false,
+        }));
+        narrow.drop_without_applying_deltas();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn usb_preparation_stays_disabled_until_all_selected_builds_finish() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+        app.selections.push(app.selections[0].clone());
+        app.completed_builds.push(synthetic_result("patient-a"));
+        let status = app.status.clone();
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_button(
+            &mut app,
+            &context,
+            &mut frame,
+            "Prepara e valida immagine USB",
+        );
+        assert_eq!(app.status, status);
+        assert!(app.usb_image.is_none());
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        assert!(output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(text) =>
+                text.galley.text().contains("Completa le build selezionate"),
+            _ => false,
+        }));
+        output.drop_without_applying_deltas();
     }
 
     #[test]
@@ -4919,6 +5337,12 @@ mod tests {
             log
         };
 
+        click_text(&mut app, &context, &mut frame, "Persone");
+        render_and_check(&mut app, &mut frame);
+        click_text(&mut app, &context, &mut frame, "AIFA");
+        render_and_check(&mut app, &mut frame);
+        #[cfg(target_os = "linux")]
+        click_text(&mut app, &context, &mut frame, "USB");
         let first_log = render_and_check(&mut app, &mut frame);
         assert!(first_log.contains("Candidato esatto sintetico"));
         assert!(first_log.contains("Riferimento registrato: AIFA SIS-SYNTHETIC/123456"));
@@ -4943,6 +5367,9 @@ mod tests {
         medication.query = "ricerca sintetica due".into();
         medication.selected_candidate = Some(1);
         medication.status = "Errore sintetico: risposta AIFA non disponibile".into();
+        click_text(&mut app, &context, &mut frame, "AIFA");
+        render_and_check(&mut app, &mut frame);
+        click_text(&mut app, &context, &mut frame, "Persone");
         let second_log = render_and_check(&mut app, &mut frame);
         assert!(second_log.contains("principio alternativo"));
         assert!(second_log.contains("Errore sintetico: risposta AIFA non disponibile"));
@@ -4962,6 +5389,7 @@ mod tests {
                 medication_id: "drug-synthetic".into(),
                 reason: "non_aifa".into(),
             });
+        click_text(&mut app, &context, &mut frame, "AIFA");
         let third_log = render_and_check(&mut app, &mut frame);
         assert!(third_log.contains("Nessun candidato da confermare."));
         assert!(third_log.contains("Stato registrato: non applicabile ad AIFA."));
@@ -4980,7 +5408,15 @@ mod tests {
             app.usb_volume = None;
             app.usb_copy = None;
         }
+        click_text(&mut app, &context, &mut frame, "Persone");
         render_and_check(&mut app, &mut frame);
+        click_text(&mut app, &context, &mut frame, "AIFA");
+        render_and_check(&mut app, &mut frame);
+        #[cfg(target_os = "linux")]
+        {
+            click_text(&mut app, &context, &mut frame, "USB");
+            render_and_check(&mut app, &mut frame);
+        }
 
         session
             .finish(Component::Desktop)
@@ -5041,6 +5477,7 @@ mod tests {
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Registrazione");
 
         let first = run_app_frame(&mut app, &context, &mut frame, Vec::new());
         let first_tree = first
@@ -5113,20 +5550,22 @@ mod tests {
             ..DesktopApp::default()
         };
         let context = egui::Context::default();
+        context.style_mut_of(egui::Theme::Light, |style| style.animation_time = 0.0);
         let mut frame = eframe::Frame::_new_kittest();
 
-        click_button(&mut app, &context, &mut frame, "Attiva / applica livello");
+        click_text(&mut app, &context, &mut frame, "Registrazione");
+        click_text(&mut app, &context, &mut frame, "Attiva / applica livello");
         let events_path = app.log_path.clone().expect("percorso log eventi");
         assert_eq!(app.active_log_level, Some(Level::Events));
 
-        click_button(&mut app, &context, &mut frame, "Diagnostica");
-        click_button(
+        click_text(&mut app, &context, &mut frame, "Diagnostica");
+        click_text(
             &mut app,
             &context,
             &mut frame,
             "Confermo di voler registrare contenuti privati per questa sessione.",
         );
-        click_button(&mut app, &context, &mut frame, "Attiva / applica livello");
+        click_text(&mut app, &context, &mut frame, "Attiva / applica livello");
         let diagnostic_path = app.log_path.clone().expect("percorso log diagnostico");
         assert_ne!(events_path, diagnostic_path);
         assert_eq!(app.active_log_level, Some(Level::Diagnostic));
@@ -6430,6 +6869,7 @@ mod tests {
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Persone");
         let frame_output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
         let tree = frame_output
             .platform_output
@@ -6755,6 +7195,7 @@ mod tests {
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Persone");
         let output = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -6880,10 +7321,32 @@ enabled = false
         fs::write(&profile_path, "[global]\nconfig_version = 999\n").expect("profilo invalido");
 
         let mut app = DesktopApp::default();
+        app.completed_people.push("persona sintetica".into());
+        app.completed_builds.push(synthetic_result("patient-a"));
+        app.usb_image = Some(sanikey_core::usb_image::UsbImageResult {
+            root: directory.0.clone(),
+            manifest: directory.0.join("manifest.json"),
+            patients: 1,
+            files: 1,
+            bytes: 0,
+        });
+        #[cfg(target_os = "linux")]
+        {
+            app.usb_target = Some(directory.0.clone());
+            app.confirm_usb_target = true;
+        }
         app.import_profile(&profile_path);
 
         assert!(app.profile.is_none());
         assert!(app.selections.is_empty());
+        assert!(app.completed_people.is_empty());
+        assert!(app.completed_builds.is_empty());
+        assert!(app.usb_image.is_none());
+        #[cfg(target_os = "linux")]
+        {
+            assert!(app.usb_target.is_none());
+            assert!(!app.confirm_usb_target);
+        }
         assert!(app.status.contains("configuration"));
     }
 
@@ -8417,6 +8880,7 @@ text_value='nota'
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Osservazioni");
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             eframe::App::ui(&mut app, ui, &mut frame);
         });
@@ -8655,6 +9119,7 @@ text_value='nota'
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Persone");
         let initial = run_app_frame(&mut app, &context, &mut frame, Vec::new());
         let button_position = initial
             .shapes
@@ -8754,6 +9219,7 @@ text_value='nota'
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Persone");
         let initial = run_app_frame(&mut app, &context, &mut frame, Vec::new());
         let button_position = initial
             .shapes
@@ -8923,6 +9389,7 @@ text_value='nota'
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "AIFA");
         let output = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(

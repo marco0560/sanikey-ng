@@ -6,8 +6,8 @@ Il manutentore ha approvato il seguente piano in quattro commit di attuazione;
 il commit che registra il piano è separato e non conta tra i quattro. Questo
 registro è il punto di ripresa: eseguire le fasi in ordine, aggiornare qui
 risultati, verifiche, blocchi e prossimo passo e committare ogni fase prima
-di iniziare la successiva. La fase 1 è descritta qui sotto; le fasi 2–4
-restano da attuare.
+di iniziare la successiva. Le fasi 1 e 2 sono descritte qui sotto; le fasi
+3–4 restano da attuare.
 
 Il riferimento visivo scelto è il concetto C: navigazione verticale a schede,
 pannelli contestuali e stato leggibile. Tutte le schede restano accessibili;
@@ -57,7 +57,7 @@ Ogni fase richiede test pertinenti con fixture sintetiche, verifica della
 Trace e protezione dei dati sensibili. Alla chiusura eseguire `cargo xtask
 check` e riportare separatamente verifiche automatiche, GUI nativa e USB fisica.
 Se l'inventario rivela decisioni materiali non risolte su formati o relazioni,
-presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 2.
+presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 3.
 
 ### Fase 1 — fondazione e ricognizione — 2026-12-07
 
@@ -102,7 +102,35 @@ parametri desktop per la Trace restano nella fase 2.
 Verifiche: nove test sintetici editor nel gate; `cargo xtask check` superato
 sul codice finale, inclusi Clippy, test del workspace, build e controlli
 documentali. Le prove native GUI/USB e Windows/macOS non sono state eseguite.
-Il commit di fase è quello che contiene questa voce. Prossimo passo: fase 2.
+Il commit di fase è quello che contiene questa voce.
+
+### Fase 2 — schede desktop e controlli Trace — 2026-12-07
+
+La finestra usa navigazione verticale Profilo, Persone, Configurazione,
+Osservazioni, AIFA, Build e USB, con barra verde petrolio e area chiara. Le
+schede sono raggiungibili anche senza profilo; le azioni mostrano i prerequisiti
+mancanti. Il ciclo degli eventi dei worker, stato, avanzamento, chiusura e
+controlli di registrazione restano disponibili durante la navigazione.
+L'editor della scheda Configurazione non è ancora collegato: rientra nelle fasi
+3–4. La preparazione USB attende tutte le build selezionate e un'importazione
+di profilo non valida elimina anche i risultati USB precedenti dalla sessione.
+
+Il desktop accetta `--log-level`, `--log-dir` e
+`--confirm-sensitive-logging` come descritto in `docs/deployment.md`; il log
+è spento per default e Diagnostica/Trace richiedono consenso. La GUI conserva
+l'attivazione, il cambio e la disattivazione della registrazione. Il parsing
+e l'apertura della sessione precedono la sessione Trace appena creata e non
+producono le proprie span in essa: questo limite e la revisione delle
+proiezioni conservative rimangono nel lavoro Trace della fase 4.
+
+Verifiche: `cargo xtask check` superato; 88 test sintetici desktop nel gate,
+compresi navigazione stretta, prerequisito USB parziale, cambio log e sessione
+Trace all'avvio. Il binario mostra `--help` e rifiuta Trace senza consenso con
+exit 2. Un avvio sintetico senza server grafico con consenso e directory log
+privata è terminato con exit 1 e ha chiuso la sessione: verifica il recupero
+dell'errore di avvio, non l'uso nativo della GUI. Windows/macOS e USB fisica
+non sono stati qualificati. Il commit di fase è quello che contiene questa
+voce. Prossimo passo: fase 3.
 
 ## Callback Trace degli adattatori nativi — 2026-12-03
 
