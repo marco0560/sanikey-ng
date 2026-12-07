@@ -1,5 +1,63 @@
 # Registro di avanzamento
 
+## Piano approvato: interfaccia a schede, editor e Trace — 2026-12-07
+
+Il manutentore ha approvato il seguente piano in quattro commit di attuazione;
+il commit che registra il piano è separato e non conta tra i quattro. Questo
+registro è il punto di ripresa: eseguire le fasi in ordine, aggiornare qui
+risultati, verifiche, blocchi e prossimo passo e committare ogni fase prima
+di iniziare la successiva. Nessuna fase è ancora stata implementata.
+
+Il riferimento visivo scelto è il concetto C: navigazione verticale a schede,
+pannelli contestuali e stato leggibile. Tutte le schede restano accessibili;
+le singole azioni non disponibili spiegano i prerequisiti mancanti. L'ambito
+è il generatore desktop, non l'interfaccia di consultazione USB. La GUI e la
+documentazione operativa restano in italiano.
+
+L'editor comprende tutti i file di configurazione e metadati paziente usati
+da SaniKey, inclusi alias e `problems.toml`, individuati da un inventario del
+codice e delle regole effettive. Ogni tipo supporta modulo guidato e testo
+avanzato, validazione durante la modifica e salvataggio di bozze anche non
+valide; una bozza non valida non può essere applicata al file attivo. Mostrare
+chiaramente il paziente e preservare dati non modificati, permessi e modifiche
+esterne. Non inserire dati privati negli esempi, nei test o nel repository.
+
+La strumentazione Trace comprende tutte le funzioni SaniKey, comprese quelle
+nuove e quelle precedenti ancora scoperte, nel rispetto delle eccezioni già
+approvate per funzioni `const` e interni di logging e redazione: registrarle
+esplicitamente e non presentarle come strumentate. I confini nativi e le loro
+limitazioni restano espliciti. L'inventario rileva lacune strutturali, ma non
+dimostra l'emissione o la correttezza della Trace: servono anche prove runtime
+mirate. La Trace deve essere attivabile sia da parametri alla riga di comando
+all'avvio desktop sia dalla GUI, riutilizzando le convenzioni e il consenso
+esistente per la registrazione sensibile.
+
+1. **Fondazione editor e baseline Trace.** Inventariare file, formati,
+   scoperta e validazione; introdurre identità paziente/file, bozze separate,
+   validazione sintattica, applicazione sicura e rilevamento delle modifiche
+   esterne. Inventariare le lacune Trace e strumentare il nuovo codice.
+   Commit previsto: `feat: add safe configuration editing foundation`.
+2. **Schede desktop e controlli Trace.** Applicare il concetto C, trasferire
+   i flussi esistenti senza regressioni e spiegare le azioni disabilitate;
+   rendere attivabile Trace da GUI e parametri desktop. Strumentare le funzioni
+   nuove e modificate. Commit previsto: `feat: organize desktop workflows into tabs`.
+3. **Configurazione, alias e copertura Trace.** Fornire selettore, moduli e
+   editor testuale per tutti i file di configurazione applicativa, alias e
+   regole condivise o per paziente; preservare il contenuto non modificato.
+   Strumentare l'editor e ridurre le lacune esistenti.
+   Commit previsto: `feat: edit application configuration in desktop`.
+4. **Metadati paziente e completamento Trace.** Coprire tutti i tipi di
+   metadati paziente con entrambi gli editor, validare le relazioni richieste
+   ed evitare applicazioni al paziente errato. Completare le lacune Trace non
+   escluse, verificare entrambe le attivazioni, documentare e validare.
+   Commit previsto: `feat: edit patient metadata in desktop`.
+
+Ogni fase richiede test pertinenti con fixture sintetiche, verifica della
+Trace e protezione dei dati sensibili. Alla chiusura eseguire `cargo xtask
+check` e riportare separatamente verifiche automatiche, GUI nativa e USB fisica.
+Se l'inventario rivela decisioni materiali non risolte su formati o relazioni,
+presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 1.
+
 ## Callback Trace degli adattatori nativi — 2026-12-03
 
 Il core riceve le notifiche di ingresso e uscita degli adattatori Windows e
