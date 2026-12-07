@@ -8,6 +8,7 @@ pub mod config;
 pub mod containers;
 pub mod database;
 pub mod dicom;
+pub mod editor;
 pub mod exports;
 pub mod frontend;
 pub mod integrity;

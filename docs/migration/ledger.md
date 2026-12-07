@@ -6,7 +6,8 @@ Il manutentore ha approvato il seguente piano in quattro commit di attuazione;
 il commit che registra il piano è separato e non conta tra i quattro. Questo
 registro è il punto di ripresa: eseguire le fasi in ordine, aggiornare qui
 risultati, verifiche, blocchi e prossimo passo e committare ogni fase prima
-di iniziare la successiva. Nessuna fase è ancora stata implementata.
+di iniziare la successiva. La fase 1 è descritta qui sotto; le fasi 2–4
+restano da attuare.
 
 Il riferimento visivo scelto è il concetto C: navigazione verticale a schede,
 pannelli contestuali e stato leggibile. Tutte le schede restano accessibili;
@@ -56,7 +57,52 @@ Ogni fase richiede test pertinenti con fixture sintetiche, verifica della
 Trace e protezione dei dati sensibili. Alla chiusura eseguire `cargo xtask
 check` e riportare separatamente verifiche automatiche, GUI nativa e USB fisica.
 Se l'inventario rivela decisioni materiali non risolte su formati o relazioni,
-presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 1.
+presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 2.
+
+### Fase 1 — fondazione e ricognizione — 2026-12-07
+
+L'[inventario degli ingressi](verification/2026-12-07-inventario-editor.md)
+documenta i loader Rust, i percorsi dipendenti dal profilo e dalla persona e
+le validazioni tra file. Gli output importati sono distinti dai dati curati;
+la ricognizione non dimostra ancora il supporto nell'editor.
+
+Il 2026-12-07 `python3 -B scripts/report_trace_gaps.py` ha aggiornato lo
+snapshot in fondo al registro: 45 funzioni senza Trace riconosciuto e 45 senza
+revisione attiva tra quelle considerate. Il comando modifica questo registro;
+`cargo xtask log-inventory` è la ricognizione di sola lettura dei sorgenti e
+del registro, con output JSON. Il report esclude interamente i file di logging
+e le funzioni di redazione/classificazione per criterio euristico: tale
+esclusione è più ampia delle eccezioni individuali approvate e non dimostra
+che le altre funzioni di quei file siano strumentate. Le 15 eccezioni
+individuali e i criteri di riesame sono documentati in
+`docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`.
+Le cifre sono soltanto segnali statici, non prove di Trace runtime.
+
+Il core ora offre sessioni editor associate a file e identità paziente,
+controllo TOML con posizione dell'errore, bozze salvabili anche se non valide,
+ripristino di bozze obsolete con rilevamento del conflitto e applicazione
+subordinata a un validatore semantico fornito dal chiamante. I file assenti
+sono creati senza sovrascrivere un target comparso nel frattempo; su Unix la
+bozza e i temporanei sono privati e i permessi ordinari del file esistente
+sono conservati. La bozza salvata rimane finché non viene scartata
+esplicitamente, anche dopo l'applicazione. I lock sono cooperativi: un writer
+che non li rispetta può ancora modificare il file fra controllo e rename.
+ACL, reparse point e sostituzione Windows non sono qualificati. La validazione
+semantica nel contesto effettivo, la gestione guidata dei conflitti, i moduli e
+l'interfaccia utente rimangono compiti delle fasi successive.
+
+Le nuove funzioni hanno span Trace e l'inventario registra i nuovi identificatori.
+I test sintetici verificano alcune span e la mancata esposizione di testi e
+percorsi nella proiezione corrente, che classifica conservativamente come
+segreti anche dati ordinari dell'editor: non è ancora evidenza di copertura
+completa dei valori rappresentabili richiesta dal piano Trace. Riesaminare
+classificazione e redazione nelle fasi 3–4 senza esporre segreti. La GUI e i
+parametri desktop per la Trace restano nella fase 2.
+
+Verifiche: nove test sintetici editor nel gate; `cargo xtask check` superato
+sul codice finale, inclusi Clippy, test del workspace, build e controlli
+documentali. Le prove native GUI/USB e Windows/macOS non sono state eseguite.
+Il commit di fase è quello che contiene questa voce. Prossimo passo: fase 2.
 
 ## Callback Trace degli adattatori nativi — 2026-12-03
 
@@ -1304,113 +1350,22 @@ Non modificare retroattivamente questa cronologia per nascondere tentativi falli
 <!-- trace-gap-report:start -->
 ## Ricognizione deterministica delle funzioni senza trace riconosciuto — 2026-12-02
 
-Eseguire `python3 -B scripts/report_trace_gaps.py` dalla radice. Il conteggio esclude le funzioni `const`, i file di test e le closure. Include tutti i target presenti nei sorgenti, anche quelli non compilati su Linux. Una funzione è elencata se marcata esplicitamente non strumentata oppure se l'inventario sintattico non riconosce istruzioni di trace nel suo corpo. Il rilevamento dei nomi di macro e wrapper è euristico: può mancare trace effettivo o attribuirlo a una funzione senza provarne il funzionamento. Non è una verifica della correttezza, delle uscite o della copertura dei test.
+Eseguire `python3 -B scripts/report_trace_gaps.py` dalla radice. Il conteggio esclude le funzioni `const`, i file di test, le closure e gli interni di logging e redazione. Include tutti i target presenti nei sorgenti, anche quelli non compilati su Linux. Una funzione è elencata se marcata esplicitamente non strumentata oppure se l'inventario sintattico non riconosce istruzioni di trace nel suo corpo. Il rilevamento dei nomi di macro e wrapper è euristico: può mancare trace effettivo o attribuirlo a una funzione senza provarne il funzionamento. Non è una verifica della correttezza, delle uscite o della copertura dei test.
 
-Funzioni senza trace riconosciuto: **144**.
+Funzioni senza trace riconosciuto: **45**.
 
 - `T004319` `crates/sanikey-cli/src/main.rs::classify_additional_cli_arguments`
-- `T004315` `crates/sanikey-cli/src/main.rs::classify_cli_arguments`
-- `T004318` `crates/sanikey-cli/src/main.rs::classify_cli_secrets`
-- `T000384` `crates/sanikey-cli/src/main.rs::command_result_trace`
 - `T000394` `crates/sanikey-cli/src/main.rs::execute_with_progress_notice`
 - `T000389` `crates/sanikey-cli/src/main.rs::main`
 - `T000421` `crates/sanikey-cli/src/main.rs::parse_log_arguments`
 - `T000426` `crates/sanikey-cli/src/main.rs::parse_log_level`
-- `T000412` `crates/sanikey-cli/src/main.rs::redact_cli_arguments`
-- `T004316` `crates/sanikey-cli/src/main.rs::redact_cli_arguments_with_classification`
-- `T000414` `crates/sanikey-cli/src/main.rs::redact_cli_text`
-- `T004327` `crates/sanikey-cli/src/main.rs::redact_cli_text_with_secrets`
-- `T004328` `crates/sanikey-cli/src/main.rs::redact_known_cli_secrets`
-- `T000388` `crates/sanikey-cli/src/main.rs::safe_error_message_from_projection`
 - `T000417` `crates/sanikey-cli/src/main.rs::secret_assignment_value`
 - `T000544` `crates/sanikey-cli/src/main.rs::trace_cli_text`
 - `T000543` `crates/sanikey-cli/src/main.rs::trace_text`
 - `T004312` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::enter_classification`
 - `T000353` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::trait:Drop::drop`
 - `T000355` `crates/sanikey-cli/src/main.rs::impl:CommandResult::trait:std :: fmt :: Debug::fmt`
-- `T002042` `crates/sanikey-core/src/logging.rs::absolute_environment_path`
-- `T002089` `crates/sanikey-core/src/logging.rs::create_session_file`
-- `T002087` `crates/sanikey-core/src/logging.rs::create_session_file_at`
-- `T002033` `crates/sanikey-core/src/logging.rs::default_log_directory`
-- `T002084` `crates/sanikey-core/src/logging.rs::open_verified_log_directory`
-- `T002022` `crates/sanikey-core/src/logging.rs::timestamp_unix_ms`
-- `T002088` `crates/sanikey-core/src/logging.rs::verify_log_directory`
-- `T002037` `crates/sanikey-core/src/logging.rs::xdg_state_directory`
-- `T002030` `crates/sanikey-core/src/logging.rs::impl:DisplayControl::to_json`
-- `T002049` `crates/sanikey-core/src/logging.rs::impl:Event::to_json`
-- `T002100` `crates/sanikey-core/src/logging.rs::impl:EventFile::finish_event`
-- `T002097` `crates/sanikey-core/src/logging.rs::impl:EventFile::from_file`
-- `T002098` `crates/sanikey-core/src/logging.rs::impl:EventFile::write_event`
-- `T002099` `crates/sanikey-core/src/logging.rs::impl:EventFile::write_json`
-- `T002101` `crates/sanikey-core/src/logging.rs::impl:EventFile::write_json_inner`
-- `T002094` `crates/sanikey-core/src/logging.rs::impl:Operation::finish`
-- `T002090` `crates/sanikey-core/src/logging.rs::impl:Operation::phase`
-- `T002092` `crates/sanikey-core/src/logging.rs::impl:Operation::progress`
-- `T002095` `crates/sanikey-core/src/logging.rs::impl:Operation::write_terminal`
-- `T002096` `crates/sanikey-core/src/logging.rs::impl:Operation::trait:Drop::drop`
-- `T002067` `crates/sanikey-core/src/logging.rs::impl:Session::begin_display_frame`
-- `T002053` `crates/sanikey-core/src/logging.rs::impl:Session::create_in_directory`
-- `T002054` `crates/sanikey-core/src/logging.rs::impl:Session::create_in_directory_with_level`
-- `T002069` `crates/sanikey-core/src/logging.rs::impl:Session::end_display_frame`
-- `T002080` `crates/sanikey-core/src/logging.rs::impl:Session::finish`
-- `T002051` `crates/sanikey-core/src/logging.rs::impl:Session::from_file`
-- `T002077` `crates/sanikey-core/src/logging.rs::impl:Session::has_failed`
-- `T002074` `crates/sanikey-core/src/logging.rs::impl:Session::record`
-- `T002060` `crates/sanikey-core/src/logging.rs::impl:Session::record_display_snapshot`
-- `T002057` `crates/sanikey-core/src/logging.rs::impl:Session::record_displayed_text`
-- `T002059` `crates/sanikey-core/src/logging.rs::impl:Session::record_displayed_text_unsupported`
-- `T002065` `crates/sanikey-core/src/logging.rs::impl:Session::record_native_dialog_omission`
-- `T002079` `crates/sanikey-core/src/logging.rs::impl:Session::shutdown_incomplete`
-- `T002078` `crates/sanikey-core/src/logging.rs::impl:Session::shutdown_pending`
-- `T002082` `crates/sanikey-core/src/logging.rs::impl:Session::start_control_action`
-- `T002081` `crates/sanikey-core/src/logging.rs::impl:Session::start_operation`
-- `T002083` `crates/sanikey-core/src/logging.rs::impl:Session::start_operation_with_target`
-- `T002076` `crates/sanikey-core/src/logging.rs::impl:Session::write_active_record`
-- `T002075` `crates/sanikey-core/src/logging.rs::impl:Session::write_record`
-- `T001907` `crates/sanikey-core/src/logging/context.rs::current_operation_id`
-- `T001906` `crates/sanikey-core/src/logging/context.rs::impl:Operation::scoped`
-- `T001898` `crates/sanikey-core/src/logging/context.rs::impl:ScopeGuard::trait:Drop::drop`
-- `T001903` `crates/sanikey-core/src/logging/context.rs::impl:Session::current`
-- `T001900` `crates/sanikey-core/src/logging/context.rs::impl:Session::scoped`
-- `T001901` `crates/sanikey-core/src/logging/context.rs::impl:Session::scoped_with_operation`
-- `T001938` `crates/sanikey-core/src/logging/trace.rs::decode_url_query_key`
-- `T001939` `crates/sanikey-core/src/logging/trace.rs::hex_digit`
-- `T001952` `crates/sanikey-core/src/logging/trace.rs::is_key_byte`
-- `T001971` `crates/sanikey-core/src/logging/trace.rs::is_secret_key`
-- `T001941` `crates/sanikey-core/src/logging/trace.rs::is_uri_scheme_byte`
-- `T001916` `crates/sanikey-core/src/logging/trace.rs::json_value_redacted`
-- `T001920` `crates/sanikey-core/src/logging/trace.rs::redact_secret_assignments`
-- `T001933` `crates/sanikey-core/src/logging/trace.rs::redact_url_query_secrets`
-- `T001928` `crates/sanikey-core/src/logging/trace.rs::redact_url_userinfo`
-- `T001943` `crates/sanikey-core/src/logging/trace.rs::redact_xml_secret_values`
-- `T001954` `crates/sanikey-core/src/logging/trace.rs::secret_assignment_end`
-- `T001969` `crates/sanikey-core/src/logging/trace.rs::toml_table_json`
-- `T001962` `crates/sanikey-core/src/logging/trace.rs::toml_value_json`
-- `T001996` `crates/sanikey-core/src/logging/trace.rs::trace_current`
-- `T001915` `crates/sanikey-core/src/logging/trace.rs::trace_json_value`
-- `T001914` `crates/sanikey-core/src/logging/trace.rs::trace_optional_toml_value`
-- `T001918` `crates/sanikey-core/src/logging/trace.rs::trace_sensitive_text`
-- `T001913` `crates/sanikey-core/src/logging/trace.rs::trace_toml_table`
-- `T001912` `crates/sanikey-core/src/logging/trace.rs::trace_toml_value`
-- `T001940` `crates/sanikey-core/src/logging/trace.rs::uri_authority_start_after_slashes`
-- `T001944` `crates/sanikey-core/src/logging/trace.rs::xml_value_element_end`
-- `T001986` `crates/sanikey-core/src/logging/trace.rs::impl:LinkLease::trait:Drop::drop`
-- `T001988` `crates/sanikey-core/src/logging/trace.rs::impl:ParentGuard::trait:Drop::drop`
-- `T002005` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_call`
-- `T002004` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_enabled`
-- `T001997` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_link`
-- `T001991` `crates/sanikey-core/src/logging/trace.rs::impl:TraceLink::scoped`
-- `T002014` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::finish`
-- `T002015` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::write_exit`
-- `T002017` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::trait:Drop::drop`
-- `T001973` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::data`
-- `T001977` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::path`
-- `T001974` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::record`
-- `T001981` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::to_json`
 - `T003590` `crates/sanikey-core/src/txt_pipeline.rs::decode_html_text`
-- `T003587` `crates/sanikey-core/src/txt_pipeline.rs::redact_trace_json`
-- `T003589` `crates/sanikey-core/src/txt_pipeline.rs::sanitize_trace_field`
-- `T003588` `crates/sanikey-core/src/txt_pipeline.rs::sanitize_trace_value`
 - `T003591` `crates/sanikey-core/src/txt_pipeline.rs::trace_debug`
 - `T003607` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_paths`
 - `T003605` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_record`
@@ -1421,131 +1376,44 @@ Funzioni senza trace riconosciuto: **144**.
 - `T003599` `crates/sanikey-core/src/txt_pipeline.rs::impl:String::trait:PipelineTraceOutput::trace_value`
 - `T003597` `crates/sanikey-core/src/txt_pipeline.rs::impl:Vec < String >::trait:PipelineTraceOutput::trace_value`
 - `T003596` `crates/sanikey-core/src/txt_pipeline.rs::impl:bool::trait:PipelineTraceOutput::trace_value`
-- `T003683` `crates/sanikey-core/src/usb_copy.rs::run_usb_body`
-- `T003705` `crates/sanikey-core/src/usb_copy.rs::trace_config_paths`
-- `T003694` `crates/sanikey-core/src/usb_copy.rs::trace_copy_result`
-- `T003698` `crates/sanikey-core/src/usb_copy.rs::trace_debug`
-- `T003701` `crates/sanikey-core/src/usb_copy.rs::trace_error`
-- `T003740` `crates/sanikey-core/src/usb_copy.rs::trace_exit_status`
-- `T003684` `crates/sanikey-core/src/usb_copy.rs::trace_paths`
-- `T003700` `crates/sanikey-core/src/usb_copy.rs::trace_result_debug`
-- `T003703` `crates/sanikey-core/src/usb_copy.rs::trace_run_result`
-- `T003687` `crates/sanikey-core/src/usb_copy.rs::trace_source_tree`
-- `T003689` `crates/sanikey-core/src/usb_copy.rs::trace_target_tree`
-- `T003691` `crates/sanikey-core/src/usb_copy.rs::trace_tree_entry_state`
-- `T003696` `crates/sanikey-core/src/usb_copy.rs::trace_usb_copy_value`
 - `T004206` `crates/sanikey-macos-volume/src/ffi.rs::c_string_bytes`
 - `T004200` `crates/sanikey-macos-volume/src/ffi.rs::inspect_statfs`
 - `T004210` `crates/sanikey-macos-volume/src/lib.rs::inspect`
 - `T004212` `crates/sanikey-macos-volume/src/lib.rs::inspect_with_observer`
 - `T004209` `crates/sanikey-macos-volume/src/lib.rs::measure_call`
+- `T005058` `crates/sanikey-macos-volume/src/lib.rs::measure_call_with_observer`
 - `T004214` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist`
 - `T004216` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_with_observer`
-- `T004217` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_xml`
+- `T005060` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_xml_with_observer`
 - `T004208` `crates/sanikey-macos-volume/src/lib.rs::impl:MacVolumeUuid::as_str`
+- `T005056` `crates/sanikey-macos-volume/src/lib.rs::impl:MacVolumeUuid::as_str_with_observer`
 - `T004229` `crates/sanikey-windows-volume/src/ffi.rs::encode_wide`
 - `T004221` `crates/sanikey-windows-volume/src/ffi.rs::inspect`
+- `T005065` `crates/sanikey-windows-volume/src/ffi.rs::inspect_inner`
 - `T004233` `crates/sanikey-windows-volume/src/lib.rs::inspect`
 - `T004235` `crates/sanikey-windows-volume/src/lib.rs::inspect_with_observer`
 - `T004231` `crates/sanikey-windows-volume/src/lib.rs::measure_call`
+- `T005077` `crates/sanikey-windows-volume/src/lib.rs::observe_function`
 - `T004236` `crates/sanikey-windows-volume/src/lib.rs::terminated_wide`
 - `T004239` `crates/sanikey-windows-volume/src/lib.rs::wide_to_string`
 - `T004230` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str`
+- `T005075` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str_with_observer`
 - `T004232` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeInfo::from_api_parts`
 
-Intersezione con le funzioni prive di una voce di revisione attiva nell'inventario (`coverage.status = unreviewed`): **132**. Questo stato non indica se un test sia stato eseguito.
+Intersezione con le funzioni prive di una voce di revisione attiva nell'inventario (`coverage.status = unreviewed`): **45**. Questo stato non indica se un test sia stato eseguito.
 
 - `T004319` `crates/sanikey-cli/src/main.rs::classify_additional_cli_arguments`
-- `T004315` `crates/sanikey-cli/src/main.rs::classify_cli_arguments`
-- `T004318` `crates/sanikey-cli/src/main.rs::classify_cli_secrets`
-- `T000384` `crates/sanikey-cli/src/main.rs::command_result_trace`
 - `T000394` `crates/sanikey-cli/src/main.rs::execute_with_progress_notice`
 - `T000389` `crates/sanikey-cli/src/main.rs::main`
 - `T000421` `crates/sanikey-cli/src/main.rs::parse_log_arguments`
 - `T000426` `crates/sanikey-cli/src/main.rs::parse_log_level`
-- `T000412` `crates/sanikey-cli/src/main.rs::redact_cli_arguments`
-- `T004316` `crates/sanikey-cli/src/main.rs::redact_cli_arguments_with_classification`
-- `T000414` `crates/sanikey-cli/src/main.rs::redact_cli_text`
-- `T004327` `crates/sanikey-cli/src/main.rs::redact_cli_text_with_secrets`
-- `T004328` `crates/sanikey-cli/src/main.rs::redact_known_cli_secrets`
-- `T000388` `crates/sanikey-cli/src/main.rs::safe_error_message_from_projection`
 - `T000417` `crates/sanikey-cli/src/main.rs::secret_assignment_value`
 - `T000544` `crates/sanikey-cli/src/main.rs::trace_cli_text`
 - `T000543` `crates/sanikey-cli/src/main.rs::trace_text`
 - `T004312` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::enter_classification`
 - `T000353` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::trait:Drop::drop`
 - `T000355` `crates/sanikey-cli/src/main.rs::impl:CommandResult::trait:std :: fmt :: Debug::fmt`
-- `T002042` `crates/sanikey-core/src/logging.rs::absolute_environment_path`
-- `T002089` `crates/sanikey-core/src/logging.rs::create_session_file`
-- `T002087` `crates/sanikey-core/src/logging.rs::create_session_file_at`
-- `T002033` `crates/sanikey-core/src/logging.rs::default_log_directory`
-- `T002084` `crates/sanikey-core/src/logging.rs::open_verified_log_directory`
-- `T002088` `crates/sanikey-core/src/logging.rs::verify_log_directory`
-- `T002037` `crates/sanikey-core/src/logging.rs::xdg_state_directory`
-- `T002030` `crates/sanikey-core/src/logging.rs::impl:DisplayControl::to_json`
-- `T002049` `crates/sanikey-core/src/logging.rs::impl:Event::to_json`
-- `T002097` `crates/sanikey-core/src/logging.rs::impl:EventFile::from_file`
-- `T002098` `crates/sanikey-core/src/logging.rs::impl:EventFile::write_event`
-- `T002099` `crates/sanikey-core/src/logging.rs::impl:EventFile::write_json`
-- `T002094` `crates/sanikey-core/src/logging.rs::impl:Operation::finish`
-- `T002090` `crates/sanikey-core/src/logging.rs::impl:Operation::phase`
-- `T002092` `crates/sanikey-core/src/logging.rs::impl:Operation::progress`
-- `T002095` `crates/sanikey-core/src/logging.rs::impl:Operation::write_terminal`
-- `T002096` `crates/sanikey-core/src/logging.rs::impl:Operation::trait:Drop::drop`
-- `T002067` `crates/sanikey-core/src/logging.rs::impl:Session::begin_display_frame`
-- `T002053` `crates/sanikey-core/src/logging.rs::impl:Session::create_in_directory`
-- `T002054` `crates/sanikey-core/src/logging.rs::impl:Session::create_in_directory_with_level`
-- `T002069` `crates/sanikey-core/src/logging.rs::impl:Session::end_display_frame`
-- `T002051` `crates/sanikey-core/src/logging.rs::impl:Session::from_file`
-- `T002077` `crates/sanikey-core/src/logging.rs::impl:Session::has_failed`
-- `T002074` `crates/sanikey-core/src/logging.rs::impl:Session::record`
-- `T002060` `crates/sanikey-core/src/logging.rs::impl:Session::record_display_snapshot`
-- `T002057` `crates/sanikey-core/src/logging.rs::impl:Session::record_displayed_text`
-- `T002059` `crates/sanikey-core/src/logging.rs::impl:Session::record_displayed_text_unsupported`
-- `T002065` `crates/sanikey-core/src/logging.rs::impl:Session::record_native_dialog_omission`
-- `T002079` `crates/sanikey-core/src/logging.rs::impl:Session::shutdown_incomplete`
-- `T002078` `crates/sanikey-core/src/logging.rs::impl:Session::shutdown_pending`
-- `T002082` `crates/sanikey-core/src/logging.rs::impl:Session::start_control_action`
-- `T002081` `crates/sanikey-core/src/logging.rs::impl:Session::start_operation`
-- `T002083` `crates/sanikey-core/src/logging.rs::impl:Session::start_operation_with_target`
-- `T002075` `crates/sanikey-core/src/logging.rs::impl:Session::write_record`
-- `T001906` `crates/sanikey-core/src/logging/context.rs::impl:Operation::scoped`
-- `T001898` `crates/sanikey-core/src/logging/context.rs::impl:ScopeGuard::trait:Drop::drop`
-- `T001900` `crates/sanikey-core/src/logging/context.rs::impl:Session::scoped`
-- `T001901` `crates/sanikey-core/src/logging/context.rs::impl:Session::scoped_with_operation`
-- `T001938` `crates/sanikey-core/src/logging/trace.rs::decode_url_query_key`
-- `T001939` `crates/sanikey-core/src/logging/trace.rs::hex_digit`
-- `T001952` `crates/sanikey-core/src/logging/trace.rs::is_key_byte`
-- `T001971` `crates/sanikey-core/src/logging/trace.rs::is_secret_key`
-- `T001941` `crates/sanikey-core/src/logging/trace.rs::is_uri_scheme_byte`
-- `T001916` `crates/sanikey-core/src/logging/trace.rs::json_value_redacted`
-- `T001920` `crates/sanikey-core/src/logging/trace.rs::redact_secret_assignments`
-- `T001933` `crates/sanikey-core/src/logging/trace.rs::redact_url_query_secrets`
-- `T001928` `crates/sanikey-core/src/logging/trace.rs::redact_url_userinfo`
-- `T001943` `crates/sanikey-core/src/logging/trace.rs::redact_xml_secret_values`
-- `T001954` `crates/sanikey-core/src/logging/trace.rs::secret_assignment_end`
-- `T001969` `crates/sanikey-core/src/logging/trace.rs::toml_table_json`
-- `T001962` `crates/sanikey-core/src/logging/trace.rs::toml_value_json`
-- `T001915` `crates/sanikey-core/src/logging/trace.rs::trace_json_value`
-- `T001914` `crates/sanikey-core/src/logging/trace.rs::trace_optional_toml_value`
-- `T001918` `crates/sanikey-core/src/logging/trace.rs::trace_sensitive_text`
-- `T001913` `crates/sanikey-core/src/logging/trace.rs::trace_toml_table`
-- `T001912` `crates/sanikey-core/src/logging/trace.rs::trace_toml_value`
-- `T001940` `crates/sanikey-core/src/logging/trace.rs::uri_authority_start_after_slashes`
-- `T001944` `crates/sanikey-core/src/logging/trace.rs::xml_value_element_end`
-- `T001986` `crates/sanikey-core/src/logging/trace.rs::impl:LinkLease::trait:Drop::drop`
-- `T001988` `crates/sanikey-core/src/logging/trace.rs::impl:ParentGuard::trait:Drop::drop`
-- `T001997` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_link`
-- `T001991` `crates/sanikey-core/src/logging/trace.rs::impl:TraceLink::scoped`
-- `T002014` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::finish`
-- `T002015` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::write_exit`
-- `T001973` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::data`
-- `T001977` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::path`
-- `T001974` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::record`
 - `T003590` `crates/sanikey-core/src/txt_pipeline.rs::decode_html_text`
-- `T003587` `crates/sanikey-core/src/txt_pipeline.rs::redact_trace_json`
-- `T003589` `crates/sanikey-core/src/txt_pipeline.rs::sanitize_trace_field`
-- `T003588` `crates/sanikey-core/src/txt_pipeline.rs::sanitize_trace_value`
 - `T003591` `crates/sanikey-core/src/txt_pipeline.rs::trace_debug`
 - `T003607` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_paths`
 - `T003605` `crates/sanikey-core/src/txt_pipeline.rs::trace_document_record`
@@ -1556,36 +1424,28 @@ Intersezione con le funzioni prive di una voce di revisione attiva nell'inventar
 - `T003599` `crates/sanikey-core/src/txt_pipeline.rs::impl:String::trait:PipelineTraceOutput::trace_value`
 - `T003597` `crates/sanikey-core/src/txt_pipeline.rs::impl:Vec < String >::trait:PipelineTraceOutput::trace_value`
 - `T003596` `crates/sanikey-core/src/txt_pipeline.rs::impl:bool::trait:PipelineTraceOutput::trace_value`
-- `T003683` `crates/sanikey-core/src/usb_copy.rs::run_usb_body`
-- `T003705` `crates/sanikey-core/src/usb_copy.rs::trace_config_paths`
-- `T003694` `crates/sanikey-core/src/usb_copy.rs::trace_copy_result`
-- `T003698` `crates/sanikey-core/src/usb_copy.rs::trace_debug`
-- `T003701` `crates/sanikey-core/src/usb_copy.rs::trace_error`
-- `T003740` `crates/sanikey-core/src/usb_copy.rs::trace_exit_status`
-- `T003684` `crates/sanikey-core/src/usb_copy.rs::trace_paths`
-- `T003700` `crates/sanikey-core/src/usb_copy.rs::trace_result_debug`
-- `T003703` `crates/sanikey-core/src/usb_copy.rs::trace_run_result`
-- `T003687` `crates/sanikey-core/src/usb_copy.rs::trace_source_tree`
-- `T003689` `crates/sanikey-core/src/usb_copy.rs::trace_target_tree`
-- `T003691` `crates/sanikey-core/src/usb_copy.rs::trace_tree_entry_state`
-- `T003696` `crates/sanikey-core/src/usb_copy.rs::trace_usb_copy_value`
 - `T004206` `crates/sanikey-macos-volume/src/ffi.rs::c_string_bytes`
 - `T004200` `crates/sanikey-macos-volume/src/ffi.rs::inspect_statfs`
 - `T004210` `crates/sanikey-macos-volume/src/lib.rs::inspect`
 - `T004212` `crates/sanikey-macos-volume/src/lib.rs::inspect_with_observer`
 - `T004209` `crates/sanikey-macos-volume/src/lib.rs::measure_call`
+- `T005058` `crates/sanikey-macos-volume/src/lib.rs::measure_call_with_observer`
 - `T004214` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist`
 - `T004216` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_with_observer`
-- `T004217` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_xml`
+- `T005060` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_xml_with_observer`
 - `T004208` `crates/sanikey-macos-volume/src/lib.rs::impl:MacVolumeUuid::as_str`
+- `T005056` `crates/sanikey-macos-volume/src/lib.rs::impl:MacVolumeUuid::as_str_with_observer`
 - `T004229` `crates/sanikey-windows-volume/src/ffi.rs::encode_wide`
 - `T004221` `crates/sanikey-windows-volume/src/ffi.rs::inspect`
+- `T005065` `crates/sanikey-windows-volume/src/ffi.rs::inspect_inner`
 - `T004233` `crates/sanikey-windows-volume/src/lib.rs::inspect`
 - `T004235` `crates/sanikey-windows-volume/src/lib.rs::inspect_with_observer`
 - `T004231` `crates/sanikey-windows-volume/src/lib.rs::measure_call`
+- `T005077` `crates/sanikey-windows-volume/src/lib.rs::observe_function`
 - `T004236` `crates/sanikey-windows-volume/src/lib.rs::terminated_wide`
 - `T004239` `crates/sanikey-windows-volume/src/lib.rs::wide_to_string`
 - `T004230` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str`
+- `T005075` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str_with_observer`
 - `T004232` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeInfo::from_api_parts`
 
 <!-- trace-gap-report:end -->
