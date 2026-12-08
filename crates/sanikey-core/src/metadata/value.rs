@@ -217,7 +217,13 @@ pub(super) fn value_error(message: impl Into<String>) -> OperationError {
     trace_metadata_call(
         "metadata::value_error",
         Vec::new,
-        || OperationError::new(ErrorCode::Configuration, message),
+        || {
+            if super::METADATA_DRAFT_TRACE_ACTIVE.with(std::cell::Cell::get) {
+                OperationError::new_secret(ErrorCode::Configuration, message)
+            } else {
+                OperationError::new(ErrorCode::Configuration, message)
+            }
+        },
         |result| {
             TraceValue::record(&[
                 TraceField::new("code", TraceValue::data(result.code().as_str())),

@@ -43,6 +43,29 @@ Usare dati sintetici anche in screenshot, documenti dimostrativi e CI.
 - docs/migration/verification/: sole ricevute pubblicabili e prive di dati privati.
 - config/: impostazioni locali; nessun percorso personale negli esempi pubblici.
 
+## Modificare configurazione e metadati dal desktop
+
+Aprire un profilo, scegliere la persona e la scheda «Configurazione», poi
+selezionare il file. Il selettore distingue profilo, dizionari e alias,
+regole dei parametri, metadati della persona, punti delle osservazioni e file
+d'importazione. Per correggere un profilo non caricabile, aprire comunque la
+scheda e usare l'editor del profilo.
+
+Il modulo guidato e «TOML avanzato» mostrano la validazione durante la
+modifica. «Salva bozza privata» conserva anche testo incompleto o non valido
+senza modificare il file attivo; «Ripristina bozza» lo riapre. «Applica»
+richiede sintassi e controlli validi, verifica il contesto dei file collegati
+e ricarica il profilo. Se un file è cambiato esternamente, ricaricare la base
+conserva la bozza ma non unisce automaticamente le modifiche: confrontarle
+prima di applicare. Le bozze salvate restano finché non vengono scartate.
+
+I file di stato e gli output importati sono generati: una successiva
+importazione può sovrascriverli. Il controllo leggero durante la modifica non
+rilegge né ricalcola tutte le sorgenti; «Applica» esegue anche le verifiche di
+attualità richieste. Se mancano cartelle, il pannello offre la creazione delle
+directory necessarie. Le protezioni dei permessi e i limiti di concorrenza
+sono descritti nel registro di migrazione.
+
 ## Log diagnostici in corso di implementazione
 
 Il logging è disattivato per default. La CLI accetta opzioni prima del

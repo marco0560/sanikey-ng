@@ -1031,6 +1031,12 @@ struct SourceSpec {
     extracts: Vec<ExtractSpec>,
 }
 
+struct ImportContext {
+    manifest_hash: String,
+    series: Vec<SeriesSpec>,
+    source_hashes: BTreeMap<String, String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Cell {
     Empty,
@@ -1173,6 +1179,966 @@ pub fn ensure_observation_imports_current(
     )
 }
 
+/// Valida in memoria una bozza del manifest, dello stato o di un output importato.
+///
+/// Il contenuto candidato non viene scritto. Questa validazione live controlla
+/// sintassi e struttura senza leggere le celle delle fonti o calcolare hash di
+/// file di grandi dimensioni; usare [`validate_import_draft_for_apply`] prima
+/// di applicare per verificare la freschezza e trasformabilità delle fonti.
+pub fn validate_import_draft(
+    metadata_dir: &Path,
+    source_documents_dir: &Path,
+    target: &Path,
+    draft: &str,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_import_draft",
+        || {
+            vec![
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("candidate_length", TraceValue::data(draft.len() as u64)),
+                TraceField::new("validation_depth", TraceValue::data("live")),
+            ]
+        },
+        || validate_import_draft_mode(metadata_dir, source_documents_dir, target, draft, false),
+        trace_operation_result,
+    )
+}
+
+/// Esegue la validazione completa prima dell'applicazione di una bozza import.
+///
+/// Questa variante può leggere e trasformare le fonti tabellari per individuare
+/// errori nei dati. Non scrive il manifest né gli output generati.
+pub fn validate_import_draft_for_apply(
+    metadata_dir: &Path,
+    source_documents_dir: &Path,
+    target: &Path,
+    draft: &str,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_import_draft_for_apply",
+        || {
+            vec![
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("candidate_length", TraceValue::data(draft.len() as u64)),
+                TraceField::new("validation_depth", TraceValue::data("full")),
+            ]
+        },
+        || validate_import_draft_mode(metadata_dir, source_documents_dir, target, draft, true),
+        trace_operation_result,
+    )
+}
+
+/// Indica se un output Python è associato a uno stato d'importazione attivo.
+///
+/// La funzione serve a instradare la validazione di un file che può anche
+/// essere curato manualmente: riconosce solo `observations/series.toml` e i
+/// file slug dichiarati dal manifest, e solo quando `import_state.toml`
+/// contiene uno stato Python strutturalmente valido. Non controlla la
+/// freschezza rispetto alle fonti; la validazione dell'output resta a
+/// [`validate_import_draft`].
+pub fn is_python_import_output_candidate(
+    metadata_dir: &Path,
+    target: &Path,
+) -> Result<bool, OperationError> {
+    trace_observation_call(
+        "observation_imports::is_python_import_output_candidate",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new("target", TraceValue::path(target)),
+            ]
+        },
+        || {
+            let observations_dir = metadata_dir.join("observations");
+            let Some(relative) = target.strip_prefix(&observations_dir).ok() else {
+                return Ok(false);
+            };
+            let Some(file_name) = relative.file_name().and_then(|name| name.to_str()) else {
+                return Ok(false);
+            };
+            if relative.components().count() != 1 || !file_name.ends_with(".toml") {
+                return Ok(false);
+            }
+            if file_name == "import_state.toml" {
+                return Ok(false);
+            }
+
+            let is_manifest_output = if file_name == "series.toml" {
+                true
+            } else {
+                let manifest_path = metadata_dir.join(MANIFEST_FILE);
+                let manifest_text = match read_text(&manifest_path) {
+                    Ok(text) => text,
+                    Err(_) => return Ok(false),
+                };
+                let manifest = match parse_manifest(&manifest_text, &manifest_path) {
+                    Ok(manifest) => manifest,
+                    Err(_) => return Ok(false),
+                };
+                let Some(root) = manifest.as_table() else {
+                    return Ok(false);
+                };
+                let series = match parse_series(root, &manifest_path) {
+                    Ok(series) => series,
+                    Err(_) => return Ok(false),
+                };
+                series
+                    .iter()
+                    .any(|item| file_name == format!("{}.toml", slug(&item.series.id)))
+            };
+            if !is_manifest_output {
+                return Ok(false);
+            }
+
+            let state_path = observations_dir.join("import_state.toml");
+            if !state_path.is_file() {
+                return Ok(false);
+            }
+            let state_text = read_text(&state_path)?;
+            let state: Value = toml::from_str(&state_text)
+                .map_err(|_| config_error("lo stato importazioni Python non è TOML valido"))?;
+            let Some(state) = state.as_table() else {
+                return Err(config_error(
+                    "lo stato importazioni Python deve essere una tabella",
+                ));
+            };
+            let has_manifest_hash = state
+                .get("manifest_hash")
+                .and_then(Value::as_str)
+                .is_some_and(|value| !value.is_empty());
+            let has_source_hashes = state
+                .get("source_hashes")
+                .and_then(Value::as_table)
+                .is_some_and(|hashes| {
+                    hashes
+                        .iter()
+                        .all(|(_, value)| value.as_str().is_some_and(|hash| !hash.is_empty()))
+                });
+            if !has_manifest_hash || !has_source_hashes {
+                return Err(config_error(
+                    "lo stato importazioni Python non identifica manifest e fonti",
+                ));
+            }
+            Ok(true)
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_import_draft_mode(
+    metadata_dir: &Path,
+    source_documents_dir: &Path,
+    target: &Path,
+    draft: &str,
+    full_validation: bool,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_import_draft_mode",
+        || {
+            let content = toml::from_str::<Value>(draft)
+                .map(|value| trace_toml_value(&value))
+                .unwrap_or(TraceValue::Secret);
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir),
+                ),
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("candidate", content),
+                TraceField::new("full_validation", TraceValue::data(full_validation)),
+            ]
+        },
+        || {
+            let manifest_path = metadata_dir.join(MANIFEST_FILE);
+            if target == manifest_path {
+                return validate_manifest_candidate(
+                    draft,
+                    &manifest_path,
+                    source_documents_dir,
+                    full_validation,
+                );
+            }
+
+            let active_manifest = read_text(&manifest_path).map_err(|_| {
+                config_error(format!(
+                    "impossibile validare {} senza un manifest attivo; ripristinare o creare prima {}",
+                    target.display(),
+                    manifest_path.display()
+                ))
+            })?;
+            let context = active_import_context(
+                &active_manifest,
+                &manifest_path,
+                source_documents_dir,
+                full_validation,
+            )?;
+
+            let python_dir = metadata_dir.join("observations");
+            let rust_dir = metadata_dir.join(OUTPUT_DIR);
+            if target == python_dir.join("import_state.toml")
+                || target == rust_dir.join("import_state.toml")
+            {
+                return validate_state_candidate(
+                    draft,
+                    target,
+                    &context.manifest_hash,
+                    &context.source_hashes,
+                    &context.series,
+                    metadata_dir,
+                    full_validation,
+                );
+            }
+
+            let supported_output = target == python_dir.join("series.toml")
+                || target == rust_dir.join("series.toml")
+                || target == rust_dir.join("points.toml")
+                || context.series.iter().any(|item| {
+                    target == python_dir.join(format!("{}.toml", slug(&item.series.id)))
+                });
+            if !supported_output {
+                return Err(config_error(format!(
+                    "percorso output osservazioni non riconosciuto: {}",
+                    target.display()
+                )));
+            }
+            validate_generated_output_candidate(
+                draft,
+                target,
+                metadata_dir,
+                &context.manifest_hash,
+                &context.series,
+                &context.source_hashes,
+                full_validation,
+            )
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_manifest_candidate(
+    draft: &str,
+    manifest_path: &Path,
+    source_documents_dir: &Path,
+    full_validation: bool,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_manifest_candidate",
+        || {
+            vec![
+                TraceField::new("manifest_path", TraceValue::path(manifest_path)),
+                TraceField::new("candidate", trace_candidate_toml(draft)),
+                TraceField::new("full_validation", TraceValue::data(full_validation)),
+            ]
+        },
+        || {
+            let manifest = parse_manifest(draft, manifest_path)?;
+            let root = manifest
+                .as_table()
+                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let series = parse_series(root, manifest_path)?;
+            let sources = parse_sources(root, manifest_path, source_documents_dir)?;
+            validate_extract_series_references(&sources, &series, manifest_path)?;
+            validate_manifest_series_compatibility(&series, manifest_path)?;
+            if full_validation {
+                hash_sources(&sources)?;
+                for (index, source) in sources.iter().enumerate() {
+                    let rows = read_source(source)?;
+                    let _ = points_from_rows(source, &rows, index)?;
+                }
+            }
+            Ok(())
+        },
+        trace_operation_result,
+    )
+}
+
+fn active_import_context(
+    manifest_text: &str,
+    manifest_path: &Path,
+    source_documents_dir: &Path,
+    full_validation: bool,
+) -> Result<ImportContext, OperationError> {
+    trace_observation_call(
+        "observation_imports::active_import_context",
+        || {
+            vec![
+                TraceField::new("manifest_path", TraceValue::path(manifest_path)),
+                TraceField::new("manifest", trace_candidate_toml(manifest_text)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir),
+                ),
+                TraceField::new("full_validation", TraceValue::data(full_validation)),
+            ]
+        },
+        || {
+            let manifest = parse_manifest(manifest_text, manifest_path)?;
+            let root = manifest
+                .as_table()
+                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let series = parse_series(root, manifest_path)?;
+            let sources = parse_sources(root, manifest_path, source_documents_dir)?;
+            validate_extract_series_references(&sources, &series, manifest_path)?;
+            let hashes = if full_validation {
+                hash_sources(&sources)?
+            } else {
+                BTreeMap::new()
+            };
+            Ok(ImportContext {
+                manifest_hash: sha256(manifest_text.as_bytes()),
+                series,
+                source_hashes: hashes,
+            })
+        },
+        |result| match result {
+            Ok(context) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new(
+                    "series_count",
+                    TraceValue::data(context.series.len() as u64),
+                ),
+                TraceField::new(
+                    "source_hash_count",
+                    TraceValue::data(context.source_hashes.len() as u64),
+                ),
+            ]),
+            Err(error) => trace_error(error),
+        },
+    )
+}
+
+fn validate_extract_series_references(
+    sources: &[SourceSpec],
+    series: &[SeriesSpec],
+    manifest_path: &Path,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_extract_series_references",
+        || {
+            vec![
+                TraceField::new("manifest_path", TraceValue::path(manifest_path)),
+                TraceField::new("source_count", TraceValue::data(sources.len() as u64)),
+                TraceField::new("series_count", TraceValue::data(series.len() as u64)),
+            ]
+        },
+        || {
+            let ids = series
+                .iter()
+                .map(|item| item.series.id.as_str())
+                .collect::<HashSet<_>>();
+            for source in sources {
+                for extract in &source.extracts {
+                    if !ids.contains(extract.series_id.as_str()) {
+                        return Err(config_error(format!(
+                            "{}: source {} referenzia series_id sconosciuto {}",
+                            manifest_path.display(),
+                            source.raw_path,
+                            extract.series_id
+                        )));
+                    }
+                }
+            }
+            Ok(())
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_manifest_series_compatibility(
+    imported: &[SeriesSpec],
+    manifest_path: &Path,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_manifest_series_compatibility",
+        || {
+            vec![
+                TraceField::new("manifest_path", TraceValue::path(manifest_path)),
+                TraceField::new(
+                    "imported_series_count",
+                    TraceValue::data(imported.len() as u64),
+                ),
+            ]
+        },
+        || {
+            let curated_path = manifest_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("observations/series.toml");
+            if !curated_path.is_file() {
+                return Ok(());
+            }
+            let text = read_text(&curated_path)?;
+            let value = parse_manifest(&text, &curated_path)?;
+            let Some(root) = value.as_table() else {
+                return Err(config_error(format!(
+                    "{}: il documento deve essere una tabella",
+                    curated_path.display()
+                )));
+            };
+            let curated = if root.contains_key("series") {
+                parse_series(root, &curated_path)?
+                    .into_iter()
+                    .map(|item| item.series)
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            for candidate in imported {
+                if let Some(existing) = curated
+                    .iter()
+                    .find(|series| series.id == candidate.series.id)
+                    && !import_series_compatible(existing, &candidate.series)
+                {
+                    return Err(config_error(format!(
+                        "{}: serie curata {} incompatibile con l'importazione",
+                        curated_path.display(),
+                        candidate.series.id
+                    )));
+                }
+            }
+            Ok(())
+        },
+        trace_operation_result,
+    )
+}
+
+fn import_series_compatible(curated: &ObservationSeries, imported: &ObservationSeries) -> bool {
+    trace_observation_call(
+        "observation_imports::import_series_compatible",
+        || {
+            vec![
+                TraceField::new("series_id", TraceValue::Secret),
+                TraceField::new(
+                    "same_value_type",
+                    TraceValue::data(curated.value_type == imported.value_type),
+                ),
+                TraceField::new(
+                    "same_unit",
+                    TraceValue::data(match (&curated.unit, &imported.unit) {
+                        (None, None) => true,
+                        (Some(left), Some(right)) => left.trim().eq_ignore_ascii_case(right.trim()),
+                        _ => false,
+                    }),
+                ),
+            ]
+        },
+        || {
+            curated.value_type == imported.value_type
+                && match (&curated.unit, &imported.unit) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => left.trim().eq_ignore_ascii_case(right.trim()),
+                    _ => false,
+                }
+        },
+        |compatible| TraceValue::data(*compatible),
+    )
+}
+
+fn validate_state_candidate(
+    draft: &str,
+    target: &Path,
+    manifest_hash: &str,
+    source_hashes: &BTreeMap<String, String>,
+    expected_series: &[SeriesSpec],
+    metadata_dir: &Path,
+    full_validation: bool,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_state_candidate",
+        || {
+            vec![
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("candidate", trace_candidate_toml(draft)),
+                TraceField::new(
+                    "series_count",
+                    TraceValue::data(expected_series.len() as u64),
+                ),
+                TraceField::new("full_validation", TraceValue::data(full_validation)),
+            ]
+        },
+        || {
+            let value = parse_manifest(draft, target)?;
+            let state = value.as_table().ok_or_else(|| {
+                config_error(format!(
+                    "{}: lo stato deve essere una tabella",
+                    target.display()
+                ))
+            })?;
+            if state.get("manifest_hash").and_then(Value::as_str) != Some(manifest_hash) {
+                return Err(stale_import_error(target));
+            }
+            let actual_sources = state
+                .get("source_hashes")
+                .and_then(Value::as_table)
+                .ok_or_else(|| {
+                    config_error(format!(
+                        "{}: source_hashes deve essere una tabella",
+                        target.display()
+                    ))
+                })?
+                .iter()
+                .map(|(key, value)| value.as_str().map(|hash| (key.clone(), hash.to_owned())))
+                .collect::<Option<BTreeMap<_, _>>>()
+                .ok_or_else(|| {
+                    config_error(format!(
+                        "{}: ogni hash sorgente deve essere una stringa",
+                        target.display()
+                    ))
+                })?;
+            if full_validation && &actual_sources != source_hashes {
+                return Err(stale_import_error(target));
+            }
+            ensure_layout_outputs_exist(target, expected_series, metadata_dir)?;
+            if full_validation {
+                validate_observation_output_references(metadata_dir, target, draft)
+            } else {
+                Ok(())
+            }
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_generated_output_candidate(
+    draft: &str,
+    target: &Path,
+    metadata_dir: &Path,
+    manifest_hash: &str,
+    expected_series: &[SeriesSpec],
+    source_hashes: &BTreeMap<String, String>,
+    full_validation: bool,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_generated_output_candidate",
+        || {
+            vec![
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("candidate", trace_candidate_toml(draft)),
+                TraceField::new(
+                    "series_count",
+                    TraceValue::data(expected_series.len() as u64),
+                ),
+                TraceField::new("full_validation", TraceValue::data(full_validation)),
+            ]
+        },
+        || {
+            let observations = metadata_dir.join("observations");
+            let imported = metadata_dir.join(OUTPUT_DIR);
+            let rust_target = target.starts_with(&imported);
+            let expected_layout = if rust_target {
+                ObservationImportLayout::RustIsolated
+            } else {
+                ObservationImportLayout::PythonBaseline
+            };
+            let state_path = target
+                .parent()
+                .ok_or_else(|| config_error("percorso output osservazioni non valido"))?
+                .join("import_state.toml");
+            let current = if full_validation {
+                observation_output_is_current(
+                    target.parent().unwrap_or(&observations),
+                    expected_layout,
+                    expected_series,
+                    manifest_hash,
+                    source_hashes,
+                )?
+            } else {
+                state_path.is_file()
+            };
+            if !current {
+                return Err(stale_import_error(&state_path));
+            }
+
+            validate_candidate_output_toml(draft, target)?;
+            if full_validation {
+                validate_observation_output_references(metadata_dir, target, draft)?;
+                validate_coexisting_observation_layouts_with_candidate_inner(
+                    metadata_dir,
+                    Some((target, draft)),
+                )
+            } else {
+                Ok(())
+            }
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_candidate_output_toml(draft: &str, target: &Path) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_candidate_output_toml",
+        || {
+            vec![
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("candidate", trace_candidate_toml(draft)),
+            ]
+        },
+        || {
+            let is_series_file =
+                target.file_name().and_then(|name| name.to_str()) == Some("series.toml");
+            if is_series_file {
+                let value = parse_manifest(draft, target)?;
+                let root = value.as_table().ok_or_else(|| {
+                    config_error(format!(
+                        "{}: il documento deve essere una tabella",
+                        target.display()
+                    ))
+                })?;
+                let _ = parse_series(root, target)?;
+                return Ok(());
+            }
+
+            if target.file_name().and_then(|name| name.to_str()) == Some("import_state.toml") {
+                return Err(config_error(
+                    "il file import_state.toml richiede la validazione dedicata",
+                ));
+            }
+
+            let value = parse_manifest(draft, target)?;
+            let root = value.as_table().ok_or_else(|| {
+                config_error(format!(
+                    "{}: il documento deve essere una tabella",
+                    target.display()
+                ))
+            })?;
+            let _ = parse_candidate_points(root, target)?;
+            Ok(())
+        },
+        |result| match result {
+            Ok(()) => TraceValue::data("valid"),
+            Err(error) => trace_error(error),
+        },
+    )
+}
+
+fn parse_candidate_points(
+    root: &Table,
+    path: &Path,
+) -> Result<Vec<ObservationPoint>, OperationError> {
+    trace_observation_call(
+        "observation_imports::parse_candidate_points",
+        || {
+            vec![
+                TraceField::new("path", TraceValue::path(path)),
+                TraceField::new("root", trace_toml_table(root)),
+            ]
+        },
+        || {
+            let values = array(root, "point", path)?;
+            let mut points = Vec::with_capacity(values.len());
+            for (index, value) in values.iter().enumerate() {
+                let item = table(value, path, "point", index)?;
+                let mut point = ObservationPoint {
+                    id: required_string(item, "id", path, index)?,
+                    series_id: required_string(item, "series_id", path, index)?,
+                    observation_date: required_string(item, "observation_date", path, index)?,
+                    source_type: required_string(item, "source_type", path, index)?,
+                    source_reference: required_string(item, "source_reference", path, index)?,
+                    numeric_value: candidate_optional_float(item, "numeric_value", path)?,
+                    text_value: optional_string(item, "text_value", path)?,
+                    systolic: candidate_optional_float(item, "systolic", path)?,
+                    diastolic: candidate_optional_float(item, "diastolic", path)?,
+                    pulse: candidate_optional_float(item, "pulse", path)?,
+                    note: optional_string(item, "note", path)?,
+                    source_kind: "curated-observation".to_owned(),
+                    document_id: None,
+                    document_href: None,
+                    document_title: None,
+                    document_category: None,
+                    source_text_digest: None,
+                    original_line: None,
+                    line_number: None,
+                    page_number: None,
+                    character_start: None,
+                    character_end: None,
+                    matched_label: None,
+                    raw_value: None,
+                    parsed_value: None,
+                    raw_unit: None,
+                    normalized_unit: None,
+                    qualifier: None,
+                    rule_id: None,
+                    rule_version: None,
+                    rule_digest: None,
+                    reason_code: None,
+                };
+                point.source_type = point.source_type.trim().to_owned();
+                points.push(point);
+            }
+            Ok(points)
+        },
+        trace_operation_result,
+    )
+}
+
+fn candidate_optional_float(
+    table: &Table,
+    key: &str,
+    path: &Path,
+) -> Result<Option<f64>, OperationError> {
+    trace_observation_call(
+        "observation_imports::candidate_optional_float",
+        || {
+            vec![
+                TraceField::new("key", TraceValue::data(key)),
+                TraceField::new("path", TraceValue::path(path)),
+                TraceField::new(
+                    "value",
+                    table
+                        .get(key)
+                        .map(trace_toml_value)
+                        .unwrap_or(TraceValue::data(serde_json::Value::Null)),
+                ),
+            ]
+        },
+        || match table.get(key) {
+            None => Ok(None),
+            Some(Value::Integer(number)) => Ok(Some(*number as f64)),
+            Some(Value::Float(number)) => Ok(Some(*number)),
+            Some(_) => Err(config_error(format!(
+                "{}: campo {key} deve essere numerico",
+                path.display()
+            ))),
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_observation_output_references(
+    metadata_dir: &Path,
+    candidate_path: &Path,
+    candidate_text: &str,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_observation_output_references",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new("candidate_path", TraceValue::path(candidate_path)),
+                TraceField::new(
+                    "candidate_bytes",
+                    TraceValue::data(candidate_text.len() as u64),
+                ),
+            ]
+        },
+        || {
+            let observations = metadata_dir.join("observations");
+            let imported = metadata_dir.join(OUTPUT_DIR);
+            let rust_layout = candidate_path.starts_with(&imported);
+            let mut series_by_id = HashMap::<String, ObservationSeries>::new();
+            let mut series_paths = vec![observations.join("series.toml")];
+            if rust_layout {
+                series_paths.push(imported.join("series.toml"));
+            }
+            for path in series_paths {
+                if path != candidate_path && !path.is_file() {
+                    continue;
+                }
+                let text = if path == candidate_path {
+                    candidate_text.to_owned()
+                } else {
+                    read_text(&path)?
+                };
+                let value = parse_manifest(&text, &path)?;
+                let root = value.as_table().ok_or_else(|| {
+                    config_error(format!(
+                        "{}: il documento deve essere una tabella",
+                        path.display()
+                    ))
+                })?;
+                if root.contains_key("series") {
+                    for item in parse_series(root, &path)? {
+                        if let Some(curated) = series_by_id.get(&item.series.id) {
+                            if !import_series_compatible(curated, &item.series) {
+                                return Err(config_error(format!(
+                                    "{}: serie curata {} incompatibile con l'importazione",
+                                    path.display(),
+                                    item.series.id
+                                )));
+                            }
+                        } else {
+                            series_by_id.insert(item.series.id.clone(), item.series);
+                        }
+                    }
+                }
+            }
+            let mut curated_paths = Vec::new();
+            if observations.is_dir() {
+                for entry in fs::read_dir(&observations).map_err(|error| {
+                    config_error(format!("directory osservazioni non leggibile: {error}"))
+                })? {
+                    let path = entry
+                        .map_err(|error| {
+                            config_error(format!("directory osservazioni non leggibile: {error}"))
+                        })?
+                        .path();
+                    if path.extension().is_some_and(|ext| ext == "toml")
+                        && !matches!(
+                            path.file_name().and_then(|value| value.to_str()),
+                            Some("series.toml" | "import_state.toml")
+                        )
+                    {
+                        curated_paths.push(path);
+                    }
+                }
+            }
+            curated_paths.sort();
+            if candidate_path != observations.join("series.toml")
+                && candidate_path.parent() == Some(observations.as_path())
+                && candidate_path.extension().is_some_and(|ext| ext == "toml")
+                && !matches!(
+                    candidate_path.file_name().and_then(|value| value.to_str()),
+                    Some("import_state.toml")
+                )
+                && !curated_paths.iter().any(|path| path == candidate_path)
+            {
+                curated_paths.push(candidate_path.to_path_buf());
+                curated_paths.sort();
+            }
+            let mut points_by_id = HashMap::<String, ObservationPoint>::new();
+            for path in curated_paths {
+                let text = if path == candidate_path {
+                    candidate_text.to_owned()
+                } else {
+                    read_text(&path)?
+                };
+                let value = parse_manifest(&text, &path)?;
+                let root = value.as_table().ok_or_else(|| {
+                    config_error(format!(
+                        "{}: il documento deve essere una tabella",
+                        path.display()
+                    ))
+                })?;
+                for point in parse_candidate_points(root, &path)? {
+                    if points_by_id
+                        .insert(point.id.clone(), point.clone())
+                        .is_some()
+                    {
+                        return Err(config_error(format!(
+                            "{}: id observation_point duplicato {}",
+                            path.display(),
+                            point.id
+                        )));
+                    }
+                }
+            }
+
+            if rust_layout {
+                let imported_points = imported.join("points.toml");
+                if imported_points == candidate_path || imported_points.is_file() {
+                    let text = if imported_points == candidate_path {
+                        candidate_text.to_owned()
+                    } else {
+                        read_text(&imported_points)?
+                    };
+                    let value = parse_manifest(&text, &imported_points)?;
+                    let root = value.as_table().ok_or_else(|| {
+                        config_error(format!(
+                            "{}: il documento deve essere una tabella",
+                            imported_points.display()
+                        ))
+                    })?;
+                    for point in parse_candidate_points(root, &imported_points)? {
+                        if let Some(curated) = points_by_id.get(&point.id) {
+                            if curated != &point {
+                                return Err(config_error(format!(
+                                    "{}: punto curato {} in conflitto con l'importazione",
+                                    observations.display(),
+                                    point.id
+                                )));
+                            }
+                        } else {
+                            points_by_id.insert(point.id.clone(), point);
+                        }
+                    }
+                }
+            }
+
+            for point in points_by_id.values() {
+                if !series_by_id.contains_key(&point.series_id) {
+                    return Err(config_error(format!(
+                        "{}: observation point {} referenzia series_id sconosciuto {}",
+                        observations.display(),
+                        point.id,
+                        point.series_id
+                    )));
+                }
+            }
+            Ok(())
+        },
+        trace_operation_result,
+    )
+}
+
+fn ensure_layout_outputs_exist(
+    state_path: &Path,
+    expected_series: &[SeriesSpec],
+    metadata_dir: &Path,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::ensure_layout_outputs_exist",
+        || {
+            vec![
+                TraceField::new("state_path", TraceValue::path(state_path)),
+                TraceField::new(
+                    "series_count",
+                    TraceValue::data(expected_series.len() as u64),
+                ),
+            ]
+        },
+        || {
+            let directory = state_path
+                .parent()
+                .ok_or_else(|| config_error("percorso import_state non valido"))?;
+            let rust_layout = directory == metadata_dir.join(OUTPUT_DIR);
+            let required = if rust_layout {
+                vec![directory.join("series.toml"), directory.join("points.toml")]
+            } else {
+                vec![directory.join("series.toml")]
+            };
+            if required.iter().any(|path| !path.is_file()) {
+                return Err(stale_import_error(state_path));
+            }
+            Ok(())
+        },
+        trace_operation_result,
+    )
+}
+
+fn stale_import_error(path: &Path) -> OperationError {
+    trace_observation_call(
+        "observation_imports::stale_import_error",
+        || vec![TraceField::new("path", TraceValue::path(path))],
+        || {
+            config_error(format!(
+                "artefatti osservazioni obsoleti o non coerenti in {}; rieseguire l'importazione prima di modificare gli output",
+                path.display()
+            ))
+        },
+        trace_error,
+    )
+}
+
+fn trace_candidate_toml(text: &str) -> TraceValue {
+    trace_observation_call(
+        "observation_imports::trace_candidate_toml",
+        || {
+            vec![TraceField::new(
+                "text_length",
+                TraceValue::data(text.len() as u64),
+            )]
+        },
+        || {
+            toml::from_str::<Value>(text)
+                .map(|value| trace_toml_value(&value))
+                .unwrap_or(TraceValue::Secret)
+        },
+        TraceValue::clone,
+    )
+}
+
 /// Rifiuta layout Python e Rust coesistenti quando i loro output generati divergono.
 ///
 /// Non verifica la freschezza rispetto ai documenti sorgente: serve al loader
@@ -1188,6 +2154,51 @@ pub(crate) fn validate_coexisting_observation_layouts(
                 "metadata_dir",
                 TraceValue::path(metadata_dir),
             )]
+        },
+        || validate_coexisting_observation_layouts_with_candidate_inner(metadata_dir, None),
+        trace_operation_result,
+    )
+}
+
+pub(crate) fn validate_coexisting_observation_layouts_with_candidate(
+    metadata_dir: impl AsRef<Path>,
+    candidate_path: &Path,
+    candidate_contents: &str,
+) -> Result<(), OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    trace_observation_call(
+        "observation_imports::validate_coexisting_observation_layouts_with_candidate",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new("candidate_path", TraceValue::path(candidate_path)),
+                TraceField::new(
+                    "candidate_bytes",
+                    TraceValue::data(candidate_contents.len() as u64),
+                ),
+            ]
+        },
+        || {
+            validate_coexisting_observation_layouts_with_candidate_inner(
+                metadata_dir,
+                Some((candidate_path, candidate_contents)),
+            )
+        },
+        trace_operation_result,
+    )
+}
+
+fn validate_coexisting_observation_layouts_with_candidate_inner(
+    metadata_dir: &Path,
+    candidate: Option<(&Path, &str)>,
+) -> Result<(), OperationError> {
+    trace_observation_call(
+        "observation_imports::validate_coexisting_observation_layouts_with_candidate_inner",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new("candidate_present", TraceValue::data(candidate.is_some())),
+            ]
         },
         || {
             let observations_dir = metadata_dir.join("observations");
@@ -1214,11 +2225,22 @@ pub(crate) fn validate_coexisting_observation_layouts(
                 .map(|series| series.series)
                 .collect::<Vec<_>>();
             let source_references = manifest_source_references(root, &manifest_path)?;
-            match crate::metadata::observation_import_layouts_match(
-                metadata_dir,
-                &expected_series,
-                &source_references,
-            ) {
+            let layouts_match = match candidate {
+                Some((candidate_path, candidate_contents)) => {
+                    crate::metadata::observation_import_layouts_match_with_candidate(
+                        metadata_dir,
+                        &expected_series,
+                        &source_references,
+                        Some((candidate_path, candidate_contents)),
+                    )
+                }
+                None => crate::metadata::observation_import_layouts_match(
+                    metadata_dir,
+                    &expected_series,
+                    &source_references,
+                ),
+            };
+            match layouts_match {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(config_error(format!(
                     "output osservazioni Python e Rust divergenti in {}; riconciliare gli artefatti prima di caricare i metadati",
@@ -1284,6 +2306,7 @@ pub(crate) fn current_observation_import_layout(
     source_documents_dir: impl AsRef<Path>,
 ) -> Result<Option<ObservationImportLayout>, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
+    let source_documents_dir = source_documents_dir.as_ref();
     trace_observation_call(
         "observation_imports::current_observation_import_layout",
         || {
@@ -1291,8 +2314,65 @@ pub(crate) fn current_observation_import_layout(
                 TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
                 TraceField::new(
                     "source_documents_dir",
-                    TraceValue::path(source_documents_dir.as_ref()),
+                    TraceValue::path(source_documents_dir),
                 ),
+            ]
+        },
+        || current_observation_import_layout_inner(metadata_dir, source_documents_dir, None),
+        trace_operation_result,
+    )
+}
+
+pub(crate) fn current_observation_import_layout_with_candidate(
+    metadata_dir: impl AsRef<Path>,
+    source_documents_dir: impl AsRef<Path>,
+    candidate_path: &Path,
+    candidate_contents: &str,
+) -> Result<Option<ObservationImportLayout>, OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    let source_documents_dir = source_documents_dir.as_ref();
+    trace_observation_call(
+        "observation_imports::current_observation_import_layout_with_candidate",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir),
+                ),
+                TraceField::new("candidate_path", TraceValue::path(candidate_path)),
+                TraceField::new(
+                    "candidate_bytes",
+                    TraceValue::data(candidate_contents.len() as u64),
+                ),
+            ]
+        },
+        || {
+            current_observation_import_layout_inner(
+                metadata_dir,
+                source_documents_dir,
+                Some((candidate_path, candidate_contents)),
+            )
+        },
+        trace_operation_result,
+    )
+}
+
+fn current_observation_import_layout_inner(
+    metadata_dir: &Path,
+    source_documents_dir: &Path,
+    candidate: Option<(&Path, &str)>,
+) -> Result<Option<ObservationImportLayout>, OperationError> {
+    trace_observation_call(
+        "observation_imports::current_observation_import_layout_inner",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new(
+                    "source_documents_dir",
+                    TraceValue::path(source_documents_dir),
+                ),
+                TraceField::new("candidate_present", TraceValue::data(candidate.is_some())),
             ]
         },
         || {
@@ -1317,7 +2397,7 @@ pub(crate) fn current_observation_import_layout(
             let root = manifest
                 .as_table()
                 .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
-            let sources = parse_sources(root, &manifest_path, source_documents_dir.as_ref())?;
+            let sources = parse_sources(root, &manifest_path, source_documents_dir)?;
             let expected_sources = hash_sources(&sources)?;
             let observations_dir = metadata_dir.join("observations");
             let stale = || {
@@ -1354,14 +2434,26 @@ pub(crate) fn current_observation_import_layout(
                             .map(|extract| extract.source_reference.clone())
                     })
                     .collect::<Vec<_>>();
-                match crate::metadata::observation_import_layouts_match(
-                    metadata_dir,
-                    &expected_series
-                        .iter()
-                        .map(|series| series.series.clone())
-                        .collect::<Vec<_>>(),
-                    &source_references,
-                ) {
+                let expected_series = expected_series
+                    .iter()
+                    .map(|series| series.series.clone())
+                    .collect::<Vec<_>>();
+                let layouts_match = match candidate {
+                    Some((candidate_path, candidate_contents)) => {
+                        crate::metadata::observation_import_layouts_match_with_candidate(
+                            metadata_dir,
+                            &expected_series,
+                            &source_references,
+                            Some((candidate_path, candidate_contents)),
+                        )
+                    }
+                    None => crate::metadata::observation_import_layouts_match(
+                        metadata_dir,
+                        &expected_series,
+                        &source_references,
+                    ),
+                };
+                match layouts_match {
                     Ok(true) => Ok(Some(ObservationImportLayout::PythonBaseline)),
                     Ok(false) => Err(config_error(format!(
                         "output osservazioni Python e Rust aggiornati ma divergenti in {}; riconciliare gli artefatti prima della build per preservare i dati",
@@ -1504,12 +2596,21 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Value, OperationError> {
         || {
             vec![
                 TraceField::new("path", TraceValue::path(path)),
-                TraceField::new("raw_toml", trace_sensitive_text(text)),
+                TraceField::new(
+                    "raw_toml",
+                    toml::from_str::<Value>(text)
+                        .map(|value| trace_toml_value(&value))
+                        .unwrap_or(TraceValue::Secret),
+                ),
             ]
         },
         || {
             toml::from_str(text).map_err(|error| {
-                config_error(format!("TOML non valido in {}: {error}", path.display()))
+                OperationError::new_with_trace_projection(
+                    ErrorCode::Configuration,
+                    format!("TOML non valido in {}: {error}", path.display()),
+                    TraceValue::Secret,
+                )
             })
         },
         |result| match result {

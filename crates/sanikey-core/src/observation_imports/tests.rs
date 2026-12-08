@@ -2,7 +2,8 @@
 
 use super::{
     Cell, ObservationImportLayout, current_observation_import_layout,
-    ensure_observation_imports_current, import_observations, sha256, slug,
+    ensure_observation_imports_current, import_observations, is_python_import_output_candidate,
+    sha256, slug, validate_import_draft, validate_import_draft_for_apply,
 };
 use crate::logging::{Component, Level, Session};
 use crate::metadata::{load_curated_metadata, load_curated_metadata_with_current_imports};
@@ -220,6 +221,320 @@ fn imports_normalized_points_without_overwriting_curated_metadata() {
         .expect("loader include l'importazione Rust");
     assert_eq!(loaded.observation_series.len(), 1);
     assert_eq!(loaded.observation_points.len(), 1);
+    drop(directory);
+}
+
+#[test]
+fn manifest_candidate_validation_reads_sources_without_writing_outputs() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    let candidate = manifest.replace("name='Peso'", "name='Peso aggiornato'");
+
+    validate_import_draft(
+        &metadata,
+        &documents,
+        &metadata.join("observation_imports.toml"),
+        &candidate,
+    )
+    .expect("manifest candidato con fonte valida");
+    validate_import_draft_for_apply(
+        &metadata,
+        &documents,
+        &metadata.join("observation_imports.toml"),
+        &candidate,
+    )
+    .expect("verifica completa senza scrittura");
+
+    assert!(!metadata.join("observations/imported").exists());
+    assert_eq!(
+        fs::read_to_string(metadata.join("observation_imports.toml")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        fs::read_dir(&documents).unwrap().count(),
+        1,
+        "la validazione non crea artefatti nella directory delle fonti"
+    );
+
+    let invalid = candidate.replace("series_id='peso'", "series_id='missing'");
+    assert!(
+        validate_import_draft(
+            &metadata,
+            &documents,
+            &metadata.join("observation_imports.toml"),
+            &invalid,
+        )
+        .is_err()
+    );
+    assert!(!metadata.join("observations/imported").exists());
+    drop(directory);
+}
+
+#[test]
+fn manifest_candidate_rejects_series_incompatible_with_curated_series() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    fs::create_dir_all(metadata.join("observations")).expect("directory osservazioni");
+    fs::write(
+        metadata.join("observations/series.toml"),
+        "[[series]]\nid='peso'\nname='Peso curato'\nvalue_type='text'\nunit='kg'\n",
+    )
+    .expect("serie curata sintetica incompatibile");
+
+    assert!(
+        validate_import_draft(
+            &metadata,
+            &documents,
+            &metadata.join("observation_imports.toml"),
+            manifest
+        )
+        .is_err()
+    );
+    assert!(!metadata.join("observations/imported").exists());
+    drop(directory);
+}
+
+#[test]
+fn live_manifest_validation_skips_source_rows_but_apply_validation_reads_them() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\ndate_policy='exact'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\nnot-a-date,70.5\n", manifest);
+    let manifest_path = metadata.join("observation_imports.toml");
+
+    validate_import_draft(&metadata, &documents, &manifest_path, manifest)
+        .expect("validazione live del solo schema sorgente");
+    assert!(
+        validate_import_draft_for_apply(&metadata, &documents, &manifest_path, manifest).is_err()
+    );
+    assert!(!metadata.join("observations/imported").exists());
+    drop(directory);
+}
+
+#[test]
+fn malformed_candidate_trace_omits_unclassified_private_text() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    let private_text = "Patient Falcon-Delta must never appear in traces";
+    let candidate = format!("{private_text}\nunclosed = \"");
+    let (result, trace, records) = traced(|| {
+        validate_import_draft(
+            &metadata,
+            &documents,
+            &metadata.join("observation_imports.toml"),
+            &candidate,
+        )
+    });
+
+    assert!(result.is_err());
+    assert!(!trace.contains(private_text));
+    assert_any_function_span(&records, "observation_imports::validate_import_draft");
+    assert_any_function_span(&records, "observation_imports::validate_import_draft_mode");
+    drop(directory);
+}
+
+#[test]
+fn state_candidate_checks_manifest_and_source_hashes_without_replacing_active_state() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    import_observations(&metadata, &documents).expect("output sintetico");
+    let state_path = metadata.join("observations/imported/import_state.toml");
+    let active = fs::read_to_string(&state_path).expect("stato attivo");
+
+    validate_import_draft_for_apply(&metadata, &documents, &state_path, &active)
+        .expect("stato candidato aggiornato");
+    let stale = active.replace(&sha256(manifest.as_bytes()), &"0".repeat(64));
+    assert!(validate_import_draft_for_apply(&metadata, &documents, &state_path, &stale).is_err());
+    assert_eq!(fs::read_to_string(&state_path).unwrap(), active);
+    drop(directory);
+}
+
+#[test]
+fn generated_points_candidate_allows_valid_edits_and_rejects_bad_references_without_writes() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    import_observations(&metadata, &documents).expect("output sintetico");
+    let points_path = metadata.join("observations/imported/points.toml");
+    let active = fs::read_to_string(&points_path).expect("punti attivi");
+    let edited = active.replace("numeric_value = 70.5", "numeric_value = 71.5");
+    assert_ne!(
+        edited, active,
+        "la fixture deve contenere il valore previsto"
+    );
+
+    validate_import_draft_for_apply(&metadata, &documents, &points_path, &edited)
+        .expect("punto modificato con schema e serie validi");
+    let invalid = edited.replace("series_id = \"peso\"", "series_id = \"missing\"");
+    assert!(
+        validate_import_draft_for_apply(&metadata, &documents, &points_path, &invalid).is_err()
+    );
+    assert_eq!(fs::read_to_string(&points_path).unwrap(), active);
+
+    let series_path = metadata.join("observations/imported/series.toml");
+    let active_series = fs::read_to_string(&series_path).expect("serie attive");
+    let edited_series = active_series.replace("name = \"Peso\"", "name = \"Peso personale\"");
+    assert_ne!(edited_series, active_series);
+    validate_import_draft_for_apply(&metadata, &documents, &series_path, &edited_series)
+        .expect("serie importata modificata con riferimenti validi");
+    assert_eq!(fs::read_to_string(&series_path).unwrap(), active_series);
+    drop(directory);
+}
+
+#[test]
+fn imported_candidates_allow_compatible_curated_series_and_identical_curated_points() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso importato'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    fs::create_dir_all(metadata.join("observations")).expect("directory osservazioni");
+    fs::write(
+        metadata.join("observations/series.toml"),
+        "[[series]]\nid='peso'\nname='Peso curato'\nvalue_type='numeric'\nunit='KG'\n",
+    )
+    .expect("serie curata compatibile");
+    import_observations(&metadata, &documents).expect("output Rust sintetico");
+    let imported_points = metadata.join("observations/imported/points.toml");
+    let point_text = fs::read_to_string(&imported_points).expect("punti importati");
+    fs::write(metadata.join("observations/peso.toml"), &point_text)
+        .expect("punto curato identico all'importazione");
+
+    validate_import_draft_for_apply(&metadata, &documents, &imported_points, &point_text)
+        .expect("serie compatibili e punto importato identico accettati");
+    let conflict = point_text.replace("numeric_value = 70.5", "numeric_value = 71.5");
+    assert!(
+        validate_import_draft_for_apply(&metadata, &documents, &imported_points, &conflict)
+            .is_err()
+    );
+    drop(directory);
+}
+
+#[test]
+fn candidate_validation_accepts_identical_coexisting_python_and_rust_layouts() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+    import_observations(&metadata, &documents).expect("output Rust equivalente");
+    assert_eq!(
+        current_observation_import_layout(&metadata, &documents).expect("layout equivalenti"),
+        Some(ObservationImportLayout::PythonBaseline)
+    );
+
+    let rust_state = metadata.join("observations/imported/import_state.toml");
+    let state_text = fs::read_to_string(&rust_state).expect("stato Rust");
+    validate_import_draft_for_apply(&metadata, &documents, &rust_state, &state_text)
+        .expect("stato Rust con layout equivalenti");
+    let rust_points = metadata.join("observations/imported/points.toml");
+    let points_text = fs::read_to_string(&rust_points).expect("punti Rust");
+    validate_import_draft_for_apply(&metadata, &documents, &rust_points, &points_text)
+        .expect("punti Rust con layout equivalenti");
+    drop(directory);
+}
+
+#[test]
+fn full_import_candidate_must_match_coexisting_layouts_and_can_reconcile_without_writes() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    import_observations(&metadata, &documents).expect("output Rust sintetico");
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+
+    let imported_series = metadata.join("observations/imported/series.toml");
+    let python_series_path = metadata.join("observations/series.toml");
+    let rust_before = fs::read(&imported_series).expect("serie Rust attiva");
+    let python_series = fs::read_to_string(&python_series_path).expect("serie Python attiva");
+    let private_marker = "SYNTHETIC-COEXISTING-IMPORT-PRIVATE";
+    let divergent = rust_before
+        .windows(b"name = \"Peso\"".len())
+        .position(|window| window == b"name = \"Peso\"")
+        .map(|index| {
+            let mut candidate = String::from_utf8(rust_before.clone()).expect("serie Rust UTF-8");
+            candidate.replace_range(
+                index..index + b"name = \"Peso\"".len(),
+                "name = \"Peso Rust\"",
+            );
+            candidate.insert_str(
+                candidate.find("\nunit =").expect("unità della serie") + 1,
+                &format!("api_key = \"{private_marker}\"\n"),
+            );
+            candidate
+        })
+        .expect("nome sintetico nella serie Rust");
+    assert!(
+        validate_import_draft_for_apply(&metadata, &documents, &imported_series, &divergent)
+            .is_err(),
+        "una bozza Rust divergente deve essere rifiutata dal validator pubblico"
+    );
+    let (_, trace, _) = traced(|| {
+        validate_import_draft_for_apply(&metadata, &documents, &imported_series, &divergent)
+    });
+    assert!(
+        !trace.contains(private_marker),
+        "Trace deve redigere chiavi segrete nel candidato respinto"
+    );
+
+    validate_import_draft_for_apply(&metadata, &documents, &imported_series, &python_series)
+        .expect("il candidato che riallinea il layout deve essere accettato");
+    assert_eq!(fs::read(&imported_series).unwrap(), rust_before);
+    assert_eq!(
+        fs::read_to_string(&python_series_path).unwrap(),
+        python_series
+    );
+    drop(directory);
+}
+
+#[test]
+fn legacy_generated_point_candidate_uses_the_python_layout_without_writes() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+    let point_path = metadata.join("observations/peso.toml");
+    let active = fs::read_to_string(&point_path).expect("punto Python attivo");
+    let edited = active.replace("numeric_value = 70.5", "numeric_value = 71.5");
+
+    validate_import_draft_for_apply(&metadata, &documents, &point_path, &edited)
+        .expect("output baseline modificato con schema valido");
+    assert_eq!(fs::read_to_string(&point_path).unwrap(), active);
+    assert!(!metadata.join("observations/imported").exists());
+    drop(directory);
+}
+
+#[test]
+fn python_output_candidate_requires_python_state_and_manifest_slug() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    let observations = metadata.join("observations");
+    fs::create_dir_all(&observations).expect("directory osservazioni sintetica");
+    let series = observations.join("series.toml");
+    let point = observations.join("peso.toml");
+    let curated = observations.join("manual.toml");
+    assert!(!is_python_import_output_candidate(&metadata, &series).unwrap());
+
+    write_python_observation_outputs(&metadata, &documents, 70.5, None);
+
+    assert!(is_python_import_output_candidate(&metadata, &series).unwrap());
+    assert!(is_python_import_output_candidate(&metadata, &point).unwrap());
+    assert!(!is_python_import_output_candidate(&metadata, &curated).unwrap());
+    assert!(
+        !is_python_import_output_candidate(
+            &metadata,
+            &metadata.join("observations/imported/points.toml")
+        )
+        .unwrap()
+    );
+    drop(directory);
+}
+
+#[test]
+fn unrelated_curated_candidate_ignores_malformed_python_state() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (directory, metadata, _documents) = setup("Data,Peso\n2026-01-02,70.5\n", manifest);
+    let observations = metadata.join("observations");
+    fs::create_dir_all(&observations).expect("directory osservazioni sintetica");
+    fs::write(observations.join("import_state.toml"), "not = [valid").expect("stato malformato");
+
+    assert!(
+        !is_python_import_output_candidate(&metadata, &observations.join("manual.toml"))
+            .expect("file curato non collegato al manifest")
+    );
+    assert!(is_python_import_output_candidate(&metadata, &observations.join("peso.toml")).is_err());
+    assert!(
+        is_python_import_output_candidate(&metadata, &observations.join("series.toml")).is_err()
+    );
     drop(directory);
 }
 

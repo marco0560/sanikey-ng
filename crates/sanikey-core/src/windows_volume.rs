@@ -4,18 +4,63 @@
 use crate::config::AccountsConfig;
 #[cfg(any(windows, test))]
 use crate::config::trace::trace_accounts_paths;
+use crate::logging::TraceSpan;
 #[cfg(any(windows, test))]
-use crate::logging::{Component, TraceField, TraceValue, trace_current, trace_sensitive_text};
+use crate::logging::trace_sensitive_text;
+use crate::logging::{Component, TraceField, TraceValue, trace_current};
 #[cfg(any(windows, test))]
 use crate::operation::{ErrorCode, OperationError};
 #[cfg(windows)]
 use sanikey_windows_volume::WindowsVolumeInfo;
-#[cfg(any(windows, test))]
 use sanikey_windows_volume::WindowsVolumeObservation;
-#[cfg(any(windows, test))]
 use serde_json::json;
+use std::cell::RefCell;
 #[cfg(windows)]
 use std::path::Path;
+
+thread_local! {
+    static OBSERVER_SPANS: RefCell<Vec<(&'static str, Option<TraceSpan>)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct ObserverSpanScope {
+    depth: usize,
+}
+
+pub(crate) fn observer_span_scope() -> ObserverSpanScope {
+    let depth = OBSERVER_SPANS.with(|spans| spans.borrow().len());
+    ObserverSpanScope { depth }
+}
+
+impl Drop for ObserverSpanScope {
+    fn drop(&mut self) {
+        OBSERVER_SPANS.with(|spans| spans.borrow_mut().truncate(self.depth));
+    }
+}
+
+fn enter_adapter_span(function: &'static str) {
+    let span = trace_current(Component::Core, function, || {
+        vec![TraceField::new(
+            "arguments",
+            TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
+        )]
+    });
+    OBSERVER_SPANS.with(|spans| spans.borrow_mut().push((function, span)));
+}
+
+fn exit_adapter_span(function: &'static str) {
+    let span = OBSERVER_SPANS.with(|spans| {
+        let mut spans = spans.borrow_mut();
+        spans
+            .iter()
+            .rposition(|(active, _)| *active == function)
+            .map(|index| spans.remove(index).1)
+    });
+    if let Some(Some(span)) = span {
+        let _ = span.finish(TraceValue::Omitted(
+            crate::logging::TraceOmission::UnsupportedType,
+        ));
+    }
+}
 
 /// Legge e convalida il volume Windows che contiene una directory già esistente.
 ///
@@ -28,6 +73,7 @@ pub fn validate_windows_volume(
     target: &Path,
     image_bytes: u64,
 ) -> Result<WindowsVolumeInfo, OperationError> {
+    let _observer_spans = observer_span_scope();
     let trace = trace_current(
         Component::Core,
         "windows_volume::validate_windows_volume",
@@ -40,30 +86,12 @@ pub fn validate_windows_volume(
         },
     );
     let result = (|| {
-        let mut spans = Vec::new();
-        let mut observer = |observation| match observation {
-            WindowsVolumeObservation::FunctionEnter { function } => {
-                spans.push(trace_current(Component::Core, function, || {
-                    vec![TraceField::new(
-                        "arguments",
-                        TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType),
-                    )]
-                }));
-            }
-            WindowsVolumeObservation::FunctionExit { function: _ } => {
-                if let Some(Some(span)) = spans.pop() {
-                    let _ = span.finish(TraceValue::Omitted(
-                        crate::logging::TraceOmission::UnsupportedType,
-                    ));
-                }
-            }
-            other => trace_windows_observation(other),
-        };
-        let info = sanikey_windows_volume::inspect_with_observer(target, &mut observer)
+        let info = sanikey_windows_volume::inspect_with_observer(target, trace_windows_observation)
             .map_err(|error| usb_error(format!("lettura del volume Windows fallita: {error}")))?;
         validate_windows_volume_info(
             config,
-            info.identity.as_str_with_observer(&mut observer),
+            info.identity
+                .as_str_with_observer(trace_windows_observation),
             &info.filesystem,
             info.available_bytes,
             image_bytes,
@@ -88,11 +116,16 @@ pub fn validate_windows_volume(
     result
 }
 
-#[cfg(any(windows, test))]
-fn trace_windows_observation(observation: WindowsVolumeObservation) {
+pub(crate) fn trace_windows_observation(observation: WindowsVolumeObservation) {
     let (call, fields) = match observation {
-        WindowsVolumeObservation::FunctionEnter { .. }
-        | WindowsVolumeObservation::FunctionExit { .. } => return,
+        WindowsVolumeObservation::FunctionEnter { function } => {
+            enter_adapter_span(function);
+            return;
+        }
+        WindowsVolumeObservation::FunctionExit { function } => {
+            exit_adapter_span(function);
+            return;
+        }
         WindowsVolumeObservation::VolumePath {
             target,
             duration_micros,
@@ -457,6 +490,12 @@ mod tests {
             );
             validate_windows_volume_info(&configured, GUID, "exFAT", 2 * 1024 * 1024, 1024)
                 .expect("metadati sintetici validi");
+            trace_windows_observation(WindowsVolumeObservation::FunctionEnter {
+                function: "windows_volume::synthetic_adapter_call",
+            });
+            trace_windows_observation(WindowsVolumeObservation::FunctionExit {
+                function: "windows_volume::synthetic_adapter_call",
+            });
             trace_windows_observation(WindowsVolumeObservation::VolumePath {
                 target: PathBuf::from("/synthetic/usb"),
                 duration_micros: 101,
@@ -509,6 +548,16 @@ mod tests {
         assert_eq!(entry["arguments"][0]["content"], exit["result"]);
         assert!(contents.contains("windows_volume::expected_windows_volume_guid"));
         assert!(contents.contains("windows_volume::validate_windows_volume_info"));
+        let adapter_entry = records
+            .iter()
+            .find(|record| {
+                record["type"] == "function_enter"
+                    && record["function"] == "windows_volume::synthetic_adapter_call"
+            })
+            .expect("ingresso adapter sintetico");
+        assert!(records.iter().any(|record| {
+            record["type"] == "function_exit" && record["call_id"] == adapter_entry["call_id"]
+        }));
         assert!(contents.contains("windows_volume::ffi::GetVolumePathNameW"));
         assert!(contents.contains("windows_volume::ffi::GetVolumeNameForVolumeMountPointW"));
         assert!(contents.contains("windows_volume::ffi::GetVolumeInformationW"));

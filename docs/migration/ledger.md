@@ -6,8 +6,8 @@ Il manutentore ha approvato il seguente piano in quattro commit di attuazione;
 il commit che registra il piano è separato e non conta tra i quattro. Questo
 registro è il punto di ripresa: eseguire le fasi in ordine, aggiornare qui
 risultati, verifiche, blocchi e prossimo passo e committare ogni fase prima
-di iniziare la successiva. Le fasi 1–3 sono descritte qui sotto; la fase
-4 resta da attuare.
+di iniziare la successiva. Le quattro fasi e i relativi limiti di verifica
+sono descritti qui sotto.
 
 Il riferimento visivo scelto è il concetto C: navigazione verticale a schede,
 pannelli contestuali e stato leggibile. Tutte le schede restano accessibili;
@@ -57,7 +57,8 @@ Ogni fase richiede test pertinenti con fixture sintetiche, verifica della
 Trace e protezione dei dati sensibili. Alla chiusura eseguire `cargo xtask
 check` e riportare separatamente verifiche automatiche, GUI nativa e USB fisica.
 Se l'inventario rivela decisioni materiali non risolte su formati o relazioni,
-presentarle al manutentore prima di ampliare l'ambito. Prossimo passo: fase 4.
+presentarle al manutentore prima di ampliare l'ambito. Restano da eseguire le
+verifiche native GUI, USB, Windows e macOS indicate qui sotto.
 
 ### Fase 1 — fondazione e ricognizione — 2026-12-07
 
@@ -165,6 +166,70 @@ salvataggio e ripristino, applicazione impedita, campi incompleti, reset e
 preservazione di sezioni TOML. GUI nativa, USB fisica e Windows/macOS non sono
 stati qualificati. Il commit di fase è quello che contiene questa voce.
 Prossimo passo: fase 4.
+
+### Fase 4 — metadati e Trace — 2026-12-08
+
+L'editor include i metadati clinici e le osservazioni della persona, i file
+d'importazione e gli output generati individuati dall'inventario. La validazione
+in memoria controlla la sintassi, i riferimenti tra file e i ruoli multipli
+dello stesso percorso, anche con directory paziente annidate. Il controllo
+leggero durante la modifica evita di rileggere le sorgenti di importazione;
+quello completo viene eseguito prima dell'applicazione. Un test GUI sintetico
+su due persone ha verificato che solo il file della persona selezionata venga
+modificato. La qualifica GUI nativa e quella dei supporti reali restano aperte.
+Una ricognizione indipendente dei loader ha confrontato il selettore con i
+dieci file metadata fissi, i punti TOML scoperti nella directory osservazioni,
+manifest, stati e output importati, profilo, dizionari con alias e regole
+parametri. Le regole comuni sono mostrate nel contesto della persona scelta:
+quando persone diverse usano dizionari in directory diverse, scegliere la
+rispettiva persona per accedere al relativo file comune. La ricognizione è
+statica e non sostituisce la prova GUI nativa.
+Un test GUI sintetico con due dizionari verifica che una lista di alias vuota
+non sia applicata e che la correzione modifichi soltanto il dizionario della
+persona selezionata.
+Una revisione dei prerequisiti ha rilevato che il pulsante preflight restava
+attivo con un percorso obbligatorio vuoto. Ora è disabilitato e mostra il
+motivo accessibile prima del click; un test GUI sintetico verifica anche che
+non venga registrata un'azione preflight fittizia.
+
+Il report Trace in fondo al registro ora distingue gli indizi statici dalle
+revisioni registrate e dalle eccezioni individuali; il conteggio precedente
+escludeva interi file e non è direttamente confrontabile. Un tentativo del
+gate completo ha individuato una perdita di dati attraverso span aggiunte
+alle funzioni interne di redazione: tali span sono state rimosse e i test AIFA
+e metadata che avevano rilevato il problema sono passati.
+
+Il 2026-12-08 `cargo xtask check` è passato dopo la correzione di
+riconciliazione dei layout, delle etichette Trace e del validatore pubblico:
+577 test core superati e 3 ignorati, 129 desktop, 64 CLI, 5 Windows-volume, 7 macOS-volume,
+24 xtask, doctest, Clippy, build e pubblicabilità. Un precedente tentativo
+era fallito perché il bootstrap degli observer aggiungeva record estranei;
+gli eventi interni sono stati rimossi e i test interessati sono passati.
+Gli observer scoped collegano le chiamate dirette degli adattatori a una
+sessione Trace attiva; i test sintetici coprono nesting, mascheramento,
+unwind, thread e span bilanciate, non le FFI native. Successivamente una
+revisione indipendente ha trovato che il validatore pubblico completo degli
+output importati non confrontava da solo i layout coesistenti: il controllo è
+stato aggiunto e cinque test mirati sono passati; il gate completo è stato
+ripetuto con successo anche dopo la correzione del prerequisito preflight.
+I test desktop esercitano inoltre l'attivazione Trace tramite i parametri di
+avvio e, separatamente, tramite selezione e consenso nella GUI; entrambi
+verificano l'emissione di una span e la chiusura della sessione. La prova GUI
+usa frame sintetici e non qualifica una finestra nativa.
+
+Il manutentore ha scelto l'opzione A approvando le 65 eccezioni individuali
+per gli interni di logging, redazione e gestione observer elencati nella
+[ricognizione dei residui](verification/2026-12-08-trace-residue.md). Ogni
+voce è registrata come non strumentata, con motivazione e criterio di
+riesame. Il report contiene 77 eccezioni nel denominatore di funzioni/metodi:
+le 65 appena approvate e 12 preesistenti. Segnala inoltre 22 lacune statiche
+per funzioni adapter che emettono callback observer non riconosciuti
+dall'euristica: la corrispondenza dei nomi è stata controllata nel sorgente,
+ma non tutte le 22 funzioni sono state asserite individualmente a runtime.
+Le 1.265 voci con soli indizi sintattici non costituiscono copertura runtime
+dimostrata. Queste limitazioni e le verifiche native restano esplicite; non si
+dichiarano coperte le voci non provate. Il commit di fase è quello che contiene
+questa voce ed è il quarto commit di attuazione.
 
 ## Callback Trace degli adattatori nativi — 2026-12-03
 
@@ -1410,23 +1475,19 @@ Non modificare retroattivamente questa cronologia per nascondere tentativi falli
   successiva è P02.01, come registrato sopra.
 
 <!-- trace-gap-report:start -->
-## Ricognizione deterministica delle funzioni senza trace riconosciuto — 2026-12-02
+## Audit riproducibile delle indicazioni Trace — 2026-12-08
 
-Eseguire `python3 -B scripts/report_trace_gaps.py` dalla radice. Il conteggio esclude le funzioni `const`, i file di test, le closure e gli interni di logging e redazione. Include tutti i target presenti nei sorgenti, anche quelli non compilati su Linux. Una funzione è elencata se marcata esplicitamente non strumentata oppure se l'inventario sintattico non riconosce istruzioni di trace nel suo corpo. Il rilevamento dei nomi di macro e wrapper è euristico: può mancare trace effettivo o attribuirlo a una funzione senza provarne il funzionamento. Non è una verifica della correttezza, delle uscite o della copertura dei test.
+Il report usa l'inventario sintattico e il campo `coverage` dei record individuali. Una macro, un wrapper o `instrumented: true` sono indizi; non dimostrano che argomenti, risultati, errori e redazione siano corretti a runtime. Lo stato `covered` è la copertura registrata nell'inventario e non viene rivalutata da questo comando.
 
-Funzioni senza trace riconosciuto: **34**.
+Funzioni e metodi nel perimetro: **1498**. Record per stato `coverage`: `covered` 134, `exception` 77, `unreviewed` 1287.
+Record con condizioni `cfg`: **49**; sono inclusi nel perimetro e richiedono qualificazione sul target previsto.
+Indizi sintattici senza stato `covered`: **1265**; non sono copertura runtime.
+Lacune o eccezioni non verificabili: **22**.
+Eccezioni approvate con ID individuale, motivazione e file prova presente: **77**.
+Record marcati `exception` ma privi di prova completa: **0**; restano lacune.
 
-- `T004319` `crates/sanikey-cli/src/main.rs::classify_additional_cli_arguments`
-- `T000394` `crates/sanikey-cli/src/main.rs::execute_with_progress_notice`
-- `T000389` `crates/sanikey-cli/src/main.rs::main`
-- `T000421` `crates/sanikey-cli/src/main.rs::parse_log_arguments`
-- `T000426` `crates/sanikey-cli/src/main.rs::parse_log_level`
-- `T000417` `crates/sanikey-cli/src/main.rs::secret_assignment_value`
-- `T000544` `crates/sanikey-cli/src/main.rs::trace_cli_text`
-- `T000543` `crates/sanikey-cli/src/main.rs::trace_text`
-- `T004312` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::enter_classification`
-- `T000353` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::trait:Drop::drop`
-- `T000355` `crates/sanikey-cli/src/main.rs::impl:CommandResult::trait:std :: fmt :: Debug::fmt`
+### Lacune da correggere o qualificare
+
 - `T004206` `crates/sanikey-macos-volume/src/ffi.rs::c_string_bytes`
 - `T004200` `crates/sanikey-macos-volume/src/ffi.rs::inspect_statfs`
 - `T004210` `crates/sanikey-macos-volume/src/lib.rs::inspect`
@@ -1444,48 +1505,117 @@ Funzioni senza trace riconosciuto: **34**.
 - `T004233` `crates/sanikey-windows-volume/src/lib.rs::inspect`
 - `T004235` `crates/sanikey-windows-volume/src/lib.rs::inspect_with_observer`
 - `T004231` `crates/sanikey-windows-volume/src/lib.rs::measure_call`
-- `T005077` `crates/sanikey-windows-volume/src/lib.rs::observe_function`
 - `T004236` `crates/sanikey-windows-volume/src/lib.rs::terminated_wide`
 - `T004239` `crates/sanikey-windows-volume/src/lib.rs::wide_to_string`
 - `T004230` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str`
 - `T005075` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str_with_observer`
 - `T004232` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeInfo::from_api_parts`
 
-Intersezione con le funzioni prive di una voce di revisione attiva nell'inventario (`coverage.status = unreviewed`): **34**. Questo stato non indica se un test sia stato eseguito.
+### Eccezioni approvate per singolo record
 
-- `T004319` `crates/sanikey-cli/src/main.rs::classify_additional_cli_arguments`
-- `T000394` `crates/sanikey-cli/src/main.rs::execute_with_progress_notice`
-- `T000389` `crates/sanikey-cli/src/main.rs::main`
-- `T000421` `crates/sanikey-cli/src/main.rs::parse_log_arguments`
-- `T000426` `crates/sanikey-cli/src/main.rs::parse_log_level`
-- `T000417` `crates/sanikey-cli/src/main.rs::secret_assignment_value`
-- `T000544` `crates/sanikey-cli/src/main.rs::trace_cli_text`
-- `T000543` `crates/sanikey-cli/src/main.rs::trace_text`
-- `T004312` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::enter_classification`
-- `T000353` `crates/sanikey-cli/src/main.rs::impl:CliRedactionContext::trait:Drop::drop`
-- `T000355` `crates/sanikey-cli/src/main.rs::impl:CommandResult::trait:std :: fmt :: Debug::fmt`
-- `T004206` `crates/sanikey-macos-volume/src/ffi.rs::c_string_bytes`
-- `T004200` `crates/sanikey-macos-volume/src/ffi.rs::inspect_statfs`
-- `T004210` `crates/sanikey-macos-volume/src/lib.rs::inspect`
-- `T004212` `crates/sanikey-macos-volume/src/lib.rs::inspect_with_observer`
-- `T004209` `crates/sanikey-macos-volume/src/lib.rs::measure_call`
-- `T005058` `crates/sanikey-macos-volume/src/lib.rs::measure_call_with_observer`
-- `T004214` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist`
-- `T004216` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_with_observer`
-- `T005060` `crates/sanikey-macos-volume/src/lib.rs::parse_volume_uuid_plist_xml_with_observer`
-- `T004208` `crates/sanikey-macos-volume/src/lib.rs::impl:MacVolumeUuid::as_str`
-- `T005056` `crates/sanikey-macos-volume/src/lib.rs::impl:MacVolumeUuid::as_str_with_observer`
-- `T004229` `crates/sanikey-windows-volume/src/ffi.rs::encode_wide`
-- `T004221` `crates/sanikey-windows-volume/src/ffi.rs::inspect`
-- `T005065` `crates/sanikey-windows-volume/src/ffi.rs::inspect_inner`
-- `T004233` `crates/sanikey-windows-volume/src/lib.rs::inspect`
-- `T004235` `crates/sanikey-windows-volume/src/lib.rs::inspect_with_observer`
-- `T004231` `crates/sanikey-windows-volume/src/lib.rs::measure_call`
-- `T005077` `crates/sanikey-windows-volume/src/lib.rs::observe_function`
-- `T004236` `crates/sanikey-windows-volume/src/lib.rs::terminated_wide`
-- `T004239` `crates/sanikey-windows-volume/src/lib.rs::wide_to_string`
-- `T004230` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str`
-- `T005075` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeGuidPath::as_str_with_observer`
-- `T004232` `crates/sanikey-windows-volume/src/lib.rs::impl:WindowsVolumeInfo::from_api_parts`
+- `T002022` `crates/sanikey-core/src/logging.rs::timestamp_unix_ms`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T002100` `crates/sanikey-core/src/logging.rs::impl:EventFile::finish_event`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T002101` `crates/sanikey-core/src/logging.rs::impl:EventFile::write_json_inner`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T002095` `crates/sanikey-core/src/logging.rs::impl:Operation::write_terminal`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002096` `crates/sanikey-core/src/logging.rs::impl:Operation::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002053` `crates/sanikey-core/src/logging.rs::impl:Session::create_in_directory`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002054` `crates/sanikey-core/src/logging.rs::impl:Session::create_in_directory_with_level`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002080` `crates/sanikey-core/src/logging.rs::impl:Session::finish`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T002051` `crates/sanikey-core/src/logging.rs::impl:Session::from_file`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002077` `crates/sanikey-core/src/logging.rs::impl:Session::has_failed`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002074` `crates/sanikey-core/src/logging.rs::impl:Session::record`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002060` `crates/sanikey-core/src/logging.rs::impl:Session::record_display_snapshot`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002079` `crates/sanikey-core/src/logging.rs::impl:Session::shutdown_incomplete`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002078` `crates/sanikey-core/src/logging.rs::impl:Session::shutdown_pending`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002082` `crates/sanikey-core/src/logging.rs::impl:Session::start_control_action`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002081` `crates/sanikey-core/src/logging.rs::impl:Session::start_operation`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002083` `crates/sanikey-core/src/logging.rs::impl:Session::start_operation_with_target`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002076` `crates/sanikey-core/src/logging.rs::impl:Session::write_active_record`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T002075` `crates/sanikey-core/src/logging.rs::impl:Session::write_record`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001907` `crates/sanikey-core/src/logging/context.rs::current_operation_id`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T001906` `crates/sanikey-core/src/logging/context.rs::impl:Operation::scoped`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001898` `crates/sanikey-core/src/logging/context.rs::impl:ScopeGuard::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001903` `crates/sanikey-core/src/logging/context.rs::impl:Session::current`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T001900` `crates/sanikey-core/src/logging/context.rs::impl:Session::scoped`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001901` `crates/sanikey-core/src/logging/context.rs::impl:Session::scoped_with_operation`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001938` `crates/sanikey-core/src/logging/trace.rs::decode_url_query_key`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001939` `crates/sanikey-core/src/logging/trace.rs::hex_digit`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001952` `crates/sanikey-core/src/logging/trace.rs::is_key_byte`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001971` `crates/sanikey-core/src/logging/trace.rs::is_secret_key`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001941` `crates/sanikey-core/src/logging/trace.rs::is_uri_scheme_byte`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001916` `crates/sanikey-core/src/logging/trace.rs::json_value_redacted`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001920` `crates/sanikey-core/src/logging/trace.rs::redact_secret_assignments`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001933` `crates/sanikey-core/src/logging/trace.rs::redact_url_query_secrets`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001928` `crates/sanikey-core/src/logging/trace.rs::redact_url_userinfo`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001943` `crates/sanikey-core/src/logging/trace.rs::redact_xml_secret_values`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001954` `crates/sanikey-core/src/logging/trace.rs::secret_assignment_end`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001969` `crates/sanikey-core/src/logging/trace.rs::toml_table_json`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001962` `crates/sanikey-core/src/logging/trace.rs::toml_value_json`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001996` `crates/sanikey-core/src/logging/trace.rs::trace_current`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T001915` `crates/sanikey-core/src/logging/trace.rs::trace_json_value`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001914` `crates/sanikey-core/src/logging/trace.rs::trace_optional_toml_value`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001918` `crates/sanikey-core/src/logging/trace.rs::trace_sensitive_text`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001913` `crates/sanikey-core/src/logging/trace.rs::trace_toml_table`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001912` `crates/sanikey-core/src/logging/trace.rs::trace_toml_value`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001940` `crates/sanikey-core/src/logging/trace.rs::uri_authority_start_after_slashes`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001944` `crates/sanikey-core/src/logging/trace.rs::xml_value_element_end`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001986` `crates/sanikey-core/src/logging/trace.rs::impl:LinkLease::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001988` `crates/sanikey-core/src/logging/trace.rs::impl:ParentGuard::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002005` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_call`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T002004` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_enabled`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T001997` `crates/sanikey-core/src/logging/trace.rs::impl:Session::trace_link`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001991` `crates/sanikey-core/src/logging/trace.rs::impl:TraceLink::scoped`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002014` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::finish`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002015` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::write_exit`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T002017` `crates/sanikey-core/src/logging/trace.rs::impl:TraceSpan::trait:Drop::drop`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T001973` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::data`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001977` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::path`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001974` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::record`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T001981` `crates/sanikey-core/src/logging/trace.rs::impl:TraceValue::to_json`; prova registrata: `docs/process/verification/2026-11-29-logger-bootstrap-current-ids.md`
+- `T005762` `crates/sanikey-core/src/macos_volume.rs::exit_adapter_span`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005754` `crates/sanikey-core/src/macos_volume.rs::observer_span_scope`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005756` `crates/sanikey-core/src/macos_volume.rs::impl:ObserverSpanScope::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T003587` `crates/sanikey-core/src/txt_pipeline.rs::redact_trace_json`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T003589` `crates/sanikey-core/src/txt_pipeline.rs::sanitize_trace_field`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T003588` `crates/sanikey-core/src/txt_pipeline.rs::sanitize_trace_value`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005784` `crates/sanikey-core/src/windows_volume.rs::exit_adapter_span`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005776` `crates/sanikey-core/src/windows_volume.rs::observer_span_scope`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005778` `crates/sanikey-core/src/windows_volume.rs::impl:ObserverSpanScope::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005808` `crates/sanikey-macos-volume/src/lib.rs::active_observer`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005800` `crates/sanikey-macos-volume/src/lib.rs::has_active_observer`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005796` `crates/sanikey-macos-volume/src/lib.rs::observer_scope`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005803` `crates/sanikey-macos-volume/src/lib.rs::impl:ObserverScope::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005824` `crates/sanikey-windows-volume/src/lib.rs::active_observer`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005816` `crates/sanikey-windows-volume/src/lib.rs::has_active_observer`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005077` `crates/sanikey-windows-volume/src/lib.rs::observe_function`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005812` `crates/sanikey-windows-volume/src/lib.rs::observer_scope`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+- `T005819` `crates/sanikey-windows-volume/src/lib.rs::impl:ObserverScope::trait:Drop::drop`; prova registrata: `docs/migration/verification/2026-12-08-trace-residue.md`
+
+### Eccezioni registrate senza prova completa
+
+- Nessuna.
+
+### Indizi sintattici senza verifica runtime registrata
+
+Record: **1265**. La presenza di un indizio non basta a marcare un record come coperto.
+
+### Tipi fuori dal denominatore funzioni/metodi
+
+Questi record non sono conteggiati come funzioni runtime dal report; restano visibili per revisione separata.
+
+- `closure`: 1795
+- `const_fn`: 1
+- `const_method`: 20
+- `macro_definition`: 44
+- `macro_invocation`: 2163
+- `trait_declaration`: 6
+- `trait_default`: 1
+
+### Macro non espanse
+
+Le chiamate macro restano indizi; il report non deduce funzioni generate né comportamento espanso.
+
+- `definition`: 44
+- `invocation`: 2163
 
 <!-- trace-gap-report:end -->

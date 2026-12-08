@@ -179,11 +179,25 @@ unmodeled_note = "campo preservato solo nel trace"
         &trace,
         "metadata::parse_summary",
         json!([expected_argument("path", expected_path(&summary_path))]),
+        summary_result.clone(),
+    );
+    let tags_candidate_id = assert_span(
+        &trace,
+        "metadata::parse_document_tags_with_candidate",
+        json!([expected_argument("path", expected_path(&tags_path))]),
+        expected_debug(&expected_tags),
+    );
+    let summary_candidate_id = assert_span(
+        &trace,
+        "metadata::parse_summary_with_candidate",
+        json!([expected_argument("path", expected_path(&summary_path))]),
         summary_result,
     );
     assert_ne!(event_id, tags_id);
     assert_ne!(event_id, summary_id);
     assert_ne!(tags_id, summary_id);
+    assert_ne!(tags_candidate_id, tags_id);
+    assert_ne!(summary_candidate_id, summary_id);
     let log = fs::read_to_string(log_path).expect("log Trace sintetico");
     assert!(!log.contains("SECRET-TIMELINE-SYNTHETIC"));
     assert!(!log.contains("SYNTHETIC-SECRET-OUTPUT"));

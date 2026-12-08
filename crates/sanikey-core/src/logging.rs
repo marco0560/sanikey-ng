@@ -21,6 +21,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+macro_rules! trace_logging_call {
+    ($function:literal, $fields:expr, $body:expr, $project:expr) => {{
+        let trace = trace_current(Component::Core, $function, || $fields);
+        let result = $body;
+        if let Some(trace) = trace {
+            let _ = trace.finish($project(&result));
+        }
+        result
+    }};
+}
+
 #[cfg(unix)]
 use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
 
@@ -148,7 +159,36 @@ impl DisplayControl {
     }
 
     fn to_json(self) -> Value {
-        json!({"name": self.name, "index": self.index, "child_index": self.child_index, "leaf_index": self.leaf_index, "part": self.part.as_str()})
+        trace_logging_call!(
+            "logging::DisplayControl::to_json",
+            vec![
+                TraceField::new("name", TraceValue::data(self.name)),
+                TraceField::new(
+                    "index",
+                    self.index
+                        .map_or(TraceValue::Data(Value::Null), |index| TraceValue::data(
+                            index as u64
+                        ))
+                ),
+                TraceField::new(
+                    "child_index",
+                    self.child_index
+                        .map_or(TraceValue::Data(Value::Null), |index| TraceValue::data(
+                            index as u64
+                        ))
+                ),
+                TraceField::new(
+                    "leaf_index",
+                    self.leaf_index
+                        .map_or(TraceValue::Data(Value::Null), |index| TraceValue::data(
+                            index as u64
+                        ))
+                ),
+                TraceField::new("part", TraceValue::data(self.part.as_str())),
+            ],
+            json!({"name": self.name, "index": self.index, "child_index": self.child_index, "leaf_index": self.leaf_index, "part": self.part.as_str()}),
+            |_| TraceValue::data("encoded")
+        )
     }
 }
 
@@ -169,37 +209,71 @@ impl DisplayPart {
 ///
 /// Returns an error when no suitable absolute user directory is configured.
 pub fn default_log_directory() -> io::Result<PathBuf> {
-    #[cfg(target_os = "windows")]
-    let base = absolute_environment_path("LOCALAPPDATA");
-    #[cfg(target_os = "macos")]
-    let base = absolute_environment_path("HOME").map(|home| home.join("Library/Logs"));
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let base = xdg_state_directory(
-        std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
-        std::env::var_os("HOME").map(PathBuf::from),
-    );
-    base.map(|directory| directory.join("sanikey").join("logs"))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "directory locale per i log non disponibile",
-            )
-        })
+    trace_logging_call!(
+        "logging::default_log_directory",
+        Vec::new(),
+        {
+            #[cfg(target_os = "windows")]
+            let base = absolute_environment_path("LOCALAPPDATA");
+            #[cfg(target_os = "macos")]
+            let base = absolute_environment_path("HOME").map(|home| home.join("Library/Logs"));
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let base = xdg_state_directory(
+                std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
+                std::env::var_os("HOME").map(PathBuf::from),
+            );
+            base.map(|directory| directory.join("sanikey").join("logs"))
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "directory locale per i log non disponibile",
+                    )
+                })
+        },
+        |result: &io::Result<PathBuf>| {
+            TraceValue::data(if result.is_ok() {
+                "available"
+            } else {
+                "unavailable"
+            })
+        }
+    )
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn xdg_state_directory(state: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
-    state.filter(|path| path.is_absolute()).or_else(|| {
-        home.filter(|path| path.is_absolute())
-            .map(|home| home.join(".local/state"))
-    })
+    trace_logging_call!(
+        "logging::xdg_state_directory",
+        vec![
+            TraceField::new("state_home_present", TraceValue::data(state.is_some()),),
+            TraceField::new(
+                "state_home_absolute",
+                TraceValue::data(state.as_ref().is_some_and(|path| path.is_absolute())),
+            ),
+            TraceField::new("home_present", TraceValue::data(home.is_some())),
+            TraceField::new(
+                "home_absolute",
+                TraceValue::data(home.as_ref().is_some_and(|path| path.is_absolute())),
+            ),
+        ],
+        state.filter(|path| path.is_absolute()).or_else(|| {
+            home.filter(|path| path.is_absolute())
+                .map(|home| home.join(".local/state"))
+        }),
+        |result: &Option<PathBuf>| TraceValue::data(result.is_some())
+    )
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn absolute_environment_path(variable: &str) -> Option<PathBuf> {
-    std::env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
+    trace_logging_call!(
+        "logging::absolute_environment_path",
+        Vec::new(),
+        std::env::var_os(variable)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute()),
+        |result: &Option<PathBuf>| TraceValue::data(result.is_some())
+    )
 }
 
 /// Component producing a low-detail event.
@@ -474,17 +548,48 @@ impl Event {
     /// Builds the structured representation without any free-form fields.
     #[must_use]
     pub fn to_json(self) -> Value {
-        json!({
-            "timestamp_unix_ms": timestamp_unix_ms(),
-            "component": self.component.as_str(),
-            "event": self.kind.as_str(),
-            "activity": self.activity.as_str(),
-            "failure_category": self.failure_category.map(FailureCategory::as_str),
-            "operation_id": self.operation_id,
-            "parent_operation_id": self.parent_operation_id,
-            "target": self.target.map(DisplayControl::to_json),
-            "duration_ms": self.duration_ms,
-        })
+        trace_logging_call!(
+            "logging::Event::to_json",
+            vec![
+                TraceField::new("component", TraceValue::data(self.component.as_str())),
+                TraceField::new("event", TraceValue::data(self.kind.as_str())),
+                TraceField::new("activity", TraceValue::data(self.activity.as_str())),
+                TraceField::new(
+                    "failure_category",
+                    self.failure_category
+                        .map_or(TraceValue::Data(Value::Null), |category| TraceValue::data(
+                            category.as_str()
+                        ))
+                ),
+                TraceField::new(
+                    "operation_id",
+                    self.operation_id
+                        .map_or(TraceValue::Data(Value::Null), TraceValue::data)
+                ),
+                TraceField::new(
+                    "parent_operation_id",
+                    self.parent_operation_id
+                        .map_or(TraceValue::Data(Value::Null), TraceValue::data)
+                ),
+                TraceField::new(
+                    "duration_ms",
+                    self.duration_ms
+                        .map_or(TraceValue::Data(Value::Null), TraceValue::data)
+                ),
+            ],
+            json!({
+                "timestamp_unix_ms": timestamp_unix_ms(),
+                "component": self.component.as_str(),
+                "event": self.kind.as_str(),
+                "activity": self.activity.as_str(),
+                "failure_category": self.failure_category.map(FailureCategory::as_str),
+                "operation_id": self.operation_id,
+                "parent_operation_id": self.parent_operation_id,
+                "target": self.target.map(DisplayControl::to_json),
+                "duration_ms": self.duration_ms,
+            }),
+            |_| TraceValue::data("encoded")
+        )
     }
 }
 
@@ -634,13 +739,28 @@ impl Session {
         control: DisplayControl,
         text: Option<&str>,
     ) -> io::Result<()> {
-        if self.state.level < Level::Diagnostic {
-            return Ok(());
-        }
-        let snapshot = text.map_or(DisplaySnapshot::Secret, |value| {
-            DisplaySnapshot::Text(value.to_owned())
-        });
-        self.record_display_snapshot(control, snapshot)
+        trace_logging_call!(
+            "logging::Session::record_displayed_text",
+            vec![
+                TraceField::new("control", TraceValue::data(control.name)),
+                TraceField::new("text", TraceValue::Secret),
+            ],
+            {
+                if self.state.level < Level::Diagnostic {
+                    Ok(())
+                } else {
+                    let snapshot = text.map_or(DisplaySnapshot::Secret, |value| {
+                        DisplaySnapshot::Text(value.to_owned())
+                    });
+                    self.record_display_snapshot(control, snapshot)
+                }
+            },
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "recorded"
+            } else {
+                "error"
+            })
+        )
     }
 
     /// Records displayed text that cannot be safely reconstructed.
@@ -649,7 +769,16 @@ impl Session {
     ///
     /// Returns an error on a poisoned lock, write or flush failure.
     pub fn record_displayed_text_unsupported(&self, control: DisplayControl) -> io::Result<()> {
-        self.record_display_snapshot(control, DisplaySnapshot::Unsupported)
+        trace_logging_call!(
+            "logging::Session::record_displayed_text_unsupported",
+            vec![TraceField::new("control", TraceValue::data(control.name))],
+            self.record_display_snapshot(control, DisplaySnapshot::Unsupported),
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "recorded"
+            } else {
+                "error"
+            })
+        )
     }
 
     fn record_display_snapshot(
@@ -697,16 +826,28 @@ impl Session {
     ///
     /// Returns an error on a write or flush failure.
     pub fn record_native_dialog_omission(&self, dialog: NativeDialog) -> io::Result<()> {
-        if self.state.level < Level::Diagnostic {
-            return Ok(());
-        }
-        self.write_record(&json!({
-            "type": "content_omitted",
-            "timestamp_unix_ms": timestamp_unix_ms(),
-            "source": "native_dialog",
-            "dialog": dialog.as_str(),
-            "reason": "external_component_unobservable",
-        }))
+        trace_logging_call!(
+            "logging::Session::record_native_dialog_omission",
+            vec![TraceField::new("dialog", TraceValue::data(dialog.as_str()))],
+            {
+                if self.state.level < Level::Diagnostic {
+                    Ok(())
+                } else {
+                    self.write_record(&json!({
+                        "type": "content_omitted",
+                        "timestamp_unix_ms": timestamp_unix_ms(),
+                        "source": "native_dialog",
+                        "dialog": dialog.as_str(),
+                        "reason": "external_component_unobservable",
+                    }))
+                }
+            },
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "recorded"
+            } else {
+                "error"
+            })
+        )
     }
 
     /// Starts one GUI frame so later removals can be distinguished from unchanged text.
@@ -715,20 +856,36 @@ impl Session {
     ///
     /// Returns an error if a frame is already active or the capture lock is poisoned.
     pub fn begin_display_frame(&self) -> io::Result<()> {
-        if self.state.level < Level::Diagnostic {
-            return Ok(());
-        }
-        let mut display = self.state.displayed.lock().map_err(|_| {
-            self.state.failed.store(true, Ordering::Relaxed);
-            io::Error::other("display capture lock poisoned")
-        })?;
-        if display.in_frame {
-            self.state.failed.store(true, Ordering::Relaxed);
-            return Err(io::Error::other("display frame already active"));
-        }
-        display.seen.clear();
-        display.in_frame = true;
-        Ok(())
+        trace_logging_call!(
+            "logging::Session::begin_display_frame",
+            Vec::new(),
+            {
+                if self.state.level < Level::Diagnostic {
+                    Ok(())
+                } else {
+                    match self.state.displayed.lock() {
+                        Err(_) => {
+                            self.state.failed.store(true, Ordering::Relaxed);
+                            Err(io::Error::other("display capture lock poisoned"))
+                        }
+                        Ok(display) if display.in_frame => {
+                            self.state.failed.store(true, Ordering::Relaxed);
+                            Err(io::Error::other("display frame already active"))
+                        }
+                        Ok(mut display) => {
+                            display.seen.clear();
+                            display.in_frame = true;
+                            Ok(())
+                        }
+                    }
+                }
+            },
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "started"
+            } else {
+                "error"
+            })
+        )
     }
 
     /// Ends one GUI frame and records controls no longer present.
@@ -737,39 +894,59 @@ impl Session {
     ///
     /// Returns an error for an invalid frame, a poisoned lock or a write failure.
     pub fn end_display_frame(&self) -> io::Result<()> {
-        if self.state.level < Level::Diagnostic {
-            return Ok(());
-        }
-        let mut display = self.state.displayed.lock().map_err(|_| {
-            self.state.failed.store(true, Ordering::Relaxed);
-            io::Error::other("display capture lock poisoned")
-        })?;
-        if !display.in_frame {
-            self.state.failed.store(true, Ordering::Relaxed);
-            return Err(io::Error::other("display frame not active"));
-        }
-        display.in_frame = false;
-        let mut removed: Vec<_> = display
-            .last
-            .keys()
-            .filter(|key| !display.seen.contains(key))
-            .copied()
-            .collect();
-        removed.sort_by_key(|key| {
-            (
-                key.name,
-                key.index,
-                key.child_index,
-                key.leaf_index,
-                key.part,
-            )
-        });
-        for control in removed {
-            let record = json!({"type": "displayed_text_removed", "timestamp_unix_ms": timestamp_unix_ms(), "control": control.name, "index": control.index, "child_index": control.child_index, "leaf_index": control.leaf_index, "part": control.part.as_str()});
-            self.write_record(&record)?;
-            display.last.remove(&control);
-        }
-        Ok(())
+        trace_logging_call!(
+            "logging::Session::end_display_frame",
+            Vec::new(),
+            {
+                if self.state.level < Level::Diagnostic {
+                    Ok(())
+                } else {
+                    match self.state.displayed.lock() {
+                        Err(_) => {
+                            self.state.failed.store(true, Ordering::Relaxed);
+                            Err(io::Error::other("display capture lock poisoned"))
+                        }
+                        Ok(display) if !display.in_frame => {
+                            self.state.failed.store(true, Ordering::Relaxed);
+                            Err(io::Error::other("display frame not active"))
+                        }
+                        Ok(mut display) => {
+                            display.in_frame = false;
+                            let mut removed: Vec<_> = display
+                                .last
+                                .keys()
+                                .filter(|key| !display.seen.contains(key))
+                                .copied()
+                                .collect();
+                            removed.sort_by_key(|key| {
+                                (
+                                    key.name,
+                                    key.index,
+                                    key.child_index,
+                                    key.leaf_index,
+                                    key.part,
+                                )
+                            });
+                            let mut result = Ok(());
+                            for control in removed {
+                                let record = json!({"type": "displayed_text_removed", "timestamp_unix_ms": timestamp_unix_ms(), "control": control.name, "index": control.index, "child_index": control.child_index, "leaf_index": control.leaf_index, "part": control.part.as_str()});
+                                if let Err(error) = self.write_record(&record) {
+                                    result = Err(error);
+                                    break;
+                                }
+                                display.last.remove(&control);
+                            }
+                            result
+                        }
+                    }
+                }
+            },
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "finished"
+            } else {
+                "error"
+            })
+        )
     }
 
     /// Records an event and retains any failure for later inspection.
@@ -935,65 +1112,101 @@ impl Session {
 
 #[cfg(unix)]
 fn open_verified_log_directory(directory: &Path) -> io::Result<std::os::fd::OwnedFd> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let handle = if let Some(name) = directory.file_name() {
-        let parent_path = directory
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let parent = open(
-            parent_path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        openat(&parent, name, flags, Mode::empty())?
-    } else {
-        open(directory, flags, Mode::empty())?
-    };
-    let metadata = fstat(&handle)?;
-    if !FileType::from_raw_mode(metadata.st_mode).is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "la directory dei log deve essere una directory reale",
-        ));
-    }
-    if metadata.st_mode & 0o022 != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "la directory dei log è scrivibile da altri utenti o gruppi",
-        ));
-    }
-    Ok(handle)
+    trace_logging_call!(
+        "logging::open_verified_log_directory",
+        Vec::new(),
+        {
+            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let handle = if let Some(name) = directory.file_name() {
+                let parent_path = directory
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                let parent = open(
+                    parent_path,
+                    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?;
+                openat(&parent, name, flags, Mode::empty())?
+            } else {
+                open(directory, flags, Mode::empty())?
+            };
+            let metadata = fstat(&handle)?;
+            if !FileType::from_raw_mode(metadata.st_mode).is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "la directory dei log deve essere una directory reale",
+                ));
+            }
+            if metadata.st_mode & 0o022 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "la directory dei log è scrivibile da altri utenti o gruppi",
+                ));
+            }
+            Ok(handle)
+        },
+        |result: &io::Result<std::os::fd::OwnedFd>| {
+            TraceValue::data(if result.is_ok() { "verified" } else { "error" })
+        }
+    )
 }
 
 #[cfg(unix)]
 fn create_session_file_at(directory: &std::os::fd::OwnedFd, name: &str) -> io::Result<File> {
-    let file = openat(
-        directory,
-        name,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )?;
-    Ok(File::from(file))
+    trace_logging_call!(
+        "logging::create_session_file_at",
+        Vec::new(),
+        {
+            let file = openat(
+                directory,
+                name,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_raw_mode(0o600),
+            )?;
+            Ok(File::from(file))
+        },
+        |result: &io::Result<File>| {
+            TraceValue::data(if result.is_ok() { "created" } else { "error" })
+        }
+    )
 }
 
 #[cfg(not(unix))]
 fn verify_log_directory(directory: &Path) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(directory)?;
-    if !metadata.file_type().is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "la directory dei log deve essere una directory reale",
-        ));
-    }
-    Ok(())
+    trace_logging_call!(
+        "logging::verify_log_directory",
+        Vec::new(),
+        {
+            let metadata = std::fs::symlink_metadata(directory)?;
+            if !metadata.file_type().is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "la directory dei log deve essere una directory reale",
+                ));
+            }
+            Ok(())
+        },
+        |result: &io::Result<()>| {
+            TraceValue::data(if result.is_ok() { "verified" } else { "error" })
+        }
+    )
 }
 
 #[cfg(not(unix))]
 fn create_session_file(path: &Path) -> io::Result<File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    options.open(path)
+    trace_logging_call!(
+        "logging::create_session_file",
+        Vec::new(),
+        {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            options.open(path)
+        },
+        |result: &io::Result<File>| {
+            TraceValue::data(if result.is_ok() { "created" } else { "error" })
+        }
+    )
 }
 
 /// Timed operation tied to one logging session.
@@ -1028,16 +1241,28 @@ impl Operation {
     ///
     /// Returns an error if the phase record cannot be written.
     pub fn phase(&self, phase: ProgressPhase) -> io::Result<()> {
-        self.session.write_record(&json!({
-            "type": "operation_phase",
-            "timestamp_unix_ms": timestamp_unix_ms(),
-            "component": self.component.as_str(),
-            "activity": self.activity.as_str(),
-            "operation_id": self.id,
-            "parent_operation_id": self.parent_operation_id,
-            "target": self.target.map(DisplayControl::to_json),
-            "phase": phase.as_str(),
-        }))
+        trace_logging_call!(
+            "logging::Operation::phase",
+            vec![
+                TraceField::new("operation_id", TraceValue::data(self.id)),
+                TraceField::new("phase", TraceValue::data(phase.as_str())),
+            ],
+            self.session.write_record(&json!({
+                "type": "operation_phase",
+                "timestamp_unix_ms": timestamp_unix_ms(),
+                "component": self.component.as_str(),
+                "activity": self.activity.as_str(),
+                "operation_id": self.id,
+                "parent_operation_id": self.parent_operation_id,
+                "target": self.target.map(DisplayControl::to_json),
+                "phase": phase.as_str(),
+            })),
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "recorded"
+            } else {
+                "error"
+            })
+        )
     }
 
     /// Records numeric progress without accepting private free-form text.
@@ -1051,18 +1276,35 @@ impl Operation {
         completed: u64,
         total: Option<u64>,
     ) -> io::Result<()> {
-        self.session.write_record(&json!({
-            "type": "operation_progress",
-            "timestamp_unix_ms": timestamp_unix_ms(),
-            "component": self.component.as_str(),
-            "activity": self.activity.as_str(),
-            "operation_id": self.id,
-            "parent_operation_id": self.parent_operation_id,
-            "target": self.target.map(DisplayControl::to_json),
-            "phase": phase.as_str(),
-            "completed": completed,
-            "total": total,
-        }))
+        trace_logging_call!(
+            "logging::Operation::progress",
+            vec![
+                TraceField::new("operation_id", TraceValue::data(self.id)),
+                TraceField::new("phase", TraceValue::data(phase.as_str())),
+                TraceField::new("completed", TraceValue::data(completed)),
+                TraceField::new(
+                    "total",
+                    total.map_or(TraceValue::Data(Value::Null), TraceValue::data)
+                ),
+            ],
+            self.session.write_record(&json!({
+                "type": "operation_progress",
+                "timestamp_unix_ms": timestamp_unix_ms(),
+                "component": self.component.as_str(),
+                "activity": self.activity.as_str(),
+                "operation_id": self.id,
+                "parent_operation_id": self.parent_operation_id,
+                "target": self.target.map(DisplayControl::to_json),
+                "phase": phase.as_str(),
+                "completed": completed,
+                "total": total,
+            })),
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "recorded"
+            } else {
+                "error"
+            })
+        )
     }
 
     /// Records the terminal event and elapsed duration.
@@ -1071,15 +1313,35 @@ impl Operation {
     ///
     /// Returns an error if the terminal event cannot be written.
     pub fn finish(mut self, outcome: Outcome) -> io::Result<()> {
-        let duration_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let (kind, failure_category) = match outcome {
-            Outcome::Succeeded => (EventKind::Succeeded, None),
-            Outcome::Failed => (EventKind::Failed, Some(FailureCategory::Other)),
-            Outcome::FailedWith(category) => (EventKind::Failed, Some(category)),
-            Outcome::Cancelled => (EventKind::Cancelled, None),
-        };
-        self.finished = true;
-        self.write_terminal(kind, failure_category, duration_ms)
+        trace_logging_call!(
+            "logging::Operation::finish",
+            vec![TraceField::new(
+                "outcome",
+                TraceValue::data(match outcome {
+                    Outcome::Succeeded => "succeeded",
+                    Outcome::Failed => "failed",
+                    Outcome::FailedWith(_) => "failed_with_category",
+                    Outcome::Cancelled => "cancelled",
+                })
+            )],
+            {
+                let duration_ms =
+                    u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let (kind, failure_category) = match outcome {
+                    Outcome::Succeeded => (EventKind::Succeeded, None),
+                    Outcome::Failed => (EventKind::Failed, Some(FailureCategory::Other)),
+                    Outcome::FailedWith(category) => (EventKind::Failed, Some(category)),
+                    Outcome::Cancelled => (EventKind::Cancelled, None),
+                };
+                self.finished = true;
+                self.write_terminal(kind, failure_category, duration_ms)
+            },
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "finished"
+            } else {
+                "error"
+            })
+        )
     }
 
     fn write_terminal(
@@ -1145,15 +1407,20 @@ enum ActiveTransition {
 /// Serializes session records and remembers write failures.
 impl EventFile {
     fn from_file(file: File) -> Self {
-        Self {
-            state: Mutex::new(FileState {
-                file,
-                failed: false,
-                closed: false,
-                next_sequence: 0,
-                active: HashSet::new(),
-            }),
-        }
+        trace_logging_call!(
+            "logging::EventFile::from_file",
+            Vec::new(),
+            Self {
+                state: Mutex::new(FileState {
+                    file,
+                    failed: false,
+                    closed: false,
+                    next_sequence: 0,
+                    active: HashSet::new(),
+                }),
+            },
+            |_| TraceValue::data("initialized")
+        )
     }
 
     /// Writes and flushes one complete JSON line.
@@ -1162,11 +1429,29 @@ impl EventFile {
     ///
     /// Returns an error if the lock is poisoned or writing or flushing fails.
     pub fn write_event(&self, event: Event) -> io::Result<()> {
-        self.write_json(&event.to_json())
+        trace_logging_call!(
+            "logging::EventFile::write_event",
+            vec![TraceField::new("event", TraceValue::Secret)],
+            self.write_json(&event.to_json()),
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "written"
+            } else {
+                "error"
+            })
+        )
     }
 
     fn write_json(&self, value: &Value) -> io::Result<()> {
-        self.write_json_inner(value, ActiveTransition::None)
+        trace_logging_call!(
+            "logging::EventFile::write_json",
+            vec![TraceField::new("record", TraceValue::Secret)],
+            self.write_json_inner(value, ActiveTransition::None),
+            |result: &io::Result<()>| TraceValue::data(if result.is_ok() {
+                "written"
+            } else {
+                "error"
+            })
+        )
     }
 
     fn finish_event(&self, event: Event) -> io::Result<()> {
@@ -1244,7 +1529,7 @@ impl EventFile {
 mod tests {
     use super::{
         Activity, Component, DisplayControl, Event, EventFile, EventKind, Level, NativeDialog,
-        Outcome, Session,
+        Outcome, Session, default_log_directory,
     };
     #[cfg(unix)]
     use super::{create_session_file_at, open_verified_log_directory};
@@ -1277,6 +1562,192 @@ mod tests {
         );
     }
 
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[test]
+    fn log_directory_resolution_traces_nesting_without_recording_paths() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-log-path-trace-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("create synthetic trace session");
+        let state_path = PathBuf::from("/synthetic/private/state-root");
+        let home_path = PathBuf::from("/synthetic/private/home-root");
+
+        let operation = session
+            .start_operation(Component::Core, super::Activity::Build)
+            .expect("start synthetic operation");
+        operation.scoped(|| {
+            assert_eq!(
+                super::xdg_state_directory(Some(state_path.clone()), Some(home_path.clone())),
+                Some(state_path.clone())
+            );
+            assert!(default_log_directory().is_ok());
+        });
+        operation
+            .finish(Outcome::Succeeded)
+            .expect("finish synthetic operation");
+        session
+            .finish(Component::Core)
+            .expect("finish synthetic trace session");
+
+        let contents = fs::read_to_string(&path).expect("read synthetic trace");
+        assert!(!contents.contains("/synthetic/private"));
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("parse trace record"))
+            .collect();
+        let enters: Vec<_> = records
+            .iter()
+            .filter(|record| record["type"] == "function_enter")
+            .collect();
+        let exits: Vec<_> = records
+            .iter()
+            .filter(|record| record["type"] == "function_exit")
+            .collect();
+        let default_enter = enters
+            .iter()
+            .find(|record| record["function"] == "logging::default_log_directory")
+            .expect("default directory span");
+        let nested_xdg_enter = enters
+            .iter()
+            .find(|record| {
+                record["function"] == "logging::xdg_state_directory"
+                    && record["parent_call_id"] == default_enter["call_id"]
+            })
+            .expect("nested XDG directory span");
+        assert_eq!(default_enter["operation_id"], 1);
+        assert_eq!(nested_xdg_enter["operation_id"], 1);
+        for entry in [default_enter, nested_xdg_enter] {
+            assert!(exits.iter().any(|exit| exit["call_id"] == entry["call_id"]));
+        }
+        assert!(!session.has_failed());
+        drop(session);
+        fs::remove_file(path).expect("remove synthetic trace");
+        fs::remove_dir(directory).expect("remove synthetic trace directory");
+    }
+
+    #[test]
+    fn logger_helpers_trace_status_without_private_paths_or_recursion() {
+        let root = std::env::temp_dir().join(format!(
+            "sanikey-log-helper-private-root-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let trace_directory = root.join("trace-private-path");
+        let helper_directory = root.join("helper-private-path");
+        fs::create_dir_all(&helper_directory).expect("create synthetic helper directory");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&helper_directory, fs::Permissions::from_mode(0o700))
+                .expect("make synthetic helper directory private");
+        }
+        let (session, path) = Session::create_in_directory_with_level(
+            &trace_directory,
+            Component::Core,
+            Level::Trace,
+        )
+        .expect("create synthetic trace session");
+        let auxiliary_path = root.join("auxiliary-private-file");
+
+        let operation = session
+            .start_operation(Component::Core, Activity::Build)
+            .expect("start synthetic operation");
+        operation.scoped(|| {
+            #[cfg(unix)]
+            {
+                let directory_handle = open_verified_log_directory(&helper_directory)
+                    .expect("verify synthetic helper directory");
+                drop(
+                    create_session_file_at(&directory_handle, "session-private-name")
+                        .expect("create synthetic helper file"),
+                );
+            }
+            #[cfg(not(unix))]
+            {
+                super::verify_log_directory(&helper_directory)
+                    .expect("verify synthetic helper directory");
+                drop(
+                    super::create_session_file(&helper_directory.join("session-private-name"))
+                        .expect("create synthetic helper file"),
+                );
+            }
+            let file = fs::File::create(&auxiliary_path).expect("create synthetic sink file");
+            drop(EventFile::from_file(file));
+            assert!(!session.has_failed());
+        });
+        operation
+            .finish(Outcome::Succeeded)
+            .expect("finish synthetic operation");
+        session
+            .finish(Component::Core)
+            .expect("finish synthetic trace session");
+
+        let contents = fs::read_to_string(&path).expect("read synthetic trace");
+        for private_fragment in [
+            "log-helper-private-root",
+            "trace-private-path",
+            "helper-private-path",
+            "session-private-name",
+            "auxiliary-private-file",
+        ] {
+            assert!(
+                !contents.contains(private_fragment),
+                "private path fragment leaked: {private_fragment}"
+            );
+        }
+        let records: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("parse trace record"))
+            .collect();
+        let function_names = [
+            #[cfg(unix)]
+            "logging::open_verified_log_directory",
+            #[cfg(unix)]
+            "logging::create_session_file_at",
+            #[cfg(not(unix))]
+            "logging::verify_log_directory",
+            #[cfg(not(unix))]
+            "logging::create_session_file",
+            "logging::EventFile::from_file",
+        ];
+        for function in function_names {
+            let enters: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                })
+                .collect();
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit" && record["function"] == function
+                })
+                .collect();
+            assert_eq!(enters.len(), 1, "unexpected entries for {function}");
+            assert_eq!(exits.len(), 1, "unexpected exits for {function}");
+            assert_eq!(enters[0]["operation_id"], 1);
+            assert_eq!(exits[0]["call_id"], enters[0]["call_id"]);
+            assert_eq!(enters[0]["arguments"], json!([]));
+        }
+        assert!(!records.iter().any(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "logging::Session::has_failed"
+        }));
+        assert!(!session.has_failed());
+        drop(session);
+        fs::remove_file(path).expect("remove synthetic trace");
+        fs::remove_file(helper_directory.join("session-private-name"))
+            .expect("remove synthetic helper file");
+        fs::remove_file(auxiliary_path).expect("remove synthetic sink file");
+        fs::remove_dir(helper_directory).expect("remove synthetic helper directory");
+        fs::remove_dir(trace_directory).expect("remove synthetic trace directory");
+        fs::remove_dir(root).expect("remove synthetic root");
+    }
+
     #[test]
     fn event_format_has_only_fixed_identifiers_and_numeric_context() {
         let event = Event {
@@ -1296,6 +1767,163 @@ mod tests {
             encoded,
             json!({"component": "desktop", "event": "failed", "activity": "build", "failure_category": "other", "operation_id": 7, "parent_operation_id": null, "target": null, "duration_ms": 42})
         );
+    }
+
+    #[test]
+    fn trace_event_serialization_and_event_writer_do_not_recurse() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-trace-log-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("create synthetic trace session");
+        let event = Event {
+            component: Component::Desktop,
+            kind: EventKind::Failed,
+            activity: Activity::Build,
+            failure_category: Some(super::FailureCategory::Other),
+            operation_id: Some(7),
+            parent_operation_id: Some(3),
+            target: Some(DisplayControl::indexed("build_button", 2, Some(1))),
+            duration_ms: Some(42),
+        };
+
+        session.scoped(|| {
+            let encoded = event.to_json();
+            assert_eq!(encoded["component"], "desktop");
+            assert_eq!(encoded["target"]["name"], "build_button");
+            session.record(event).expect("write synthetic event");
+        });
+        assert!(!session.has_failed());
+        session
+            .finish(Component::Core)
+            .expect("finish trace session");
+
+        let records: Vec<Value> = fs::read_to_string(&path)
+            .expect("read synthetic trace")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("parse trace record"))
+            .collect();
+        for function in [
+            "logging::DisplayControl::to_json",
+            "logging::Event::to_json",
+            "logging::EventFile::write_event",
+            "logging::EventFile::write_json",
+        ] {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                })
+                .collect();
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit" && record["function"] == function
+                })
+                .collect();
+            assert!(!entries.is_empty(), "missing trace entry for {function}");
+            assert_eq!(
+                entries.len(),
+                exits.len(),
+                "unbalanced trace for {function}"
+            );
+            for entry in entries {
+                assert!(exits.iter().any(|exit| exit["call_id"] == entry["call_id"]));
+            }
+        }
+        assert!(records.iter().any(|record| {
+            record["event"] == "failed"
+                && record["component"] == "desktop"
+                && record["activity"] == "build"
+        }));
+        drop(session);
+        fs::remove_file(path).expect("remove synthetic trace");
+        fs::remove_dir(directory).expect("remove synthetic trace directory");
+    }
+
+    #[test]
+    fn logging_trace_wrappers_are_silent_below_trace_level() {
+        for level in [Level::Events, Level::Diagnostic] {
+            let directory = std::env::temp_dir().join(format!(
+                "sanikey-log-level-test-{}-{:?}-{level:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let (session, path) =
+                Session::create_in_directory_with_level(&directory, Component::Core, level)
+                    .expect("create synthetic session");
+            let event = Event {
+                component: Component::Desktop,
+                kind: EventKind::Succeeded,
+                activity: Activity::Build,
+                failure_category: None,
+                operation_id: None,
+                parent_operation_id: None,
+                target: Some(DisplayControl::new("build_button")),
+                duration_ms: Some(5),
+            };
+
+            session.scoped(|| {
+                session.record(event).expect("write synthetic event");
+                let _ = default_log_directory();
+                #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+                let _ = super::xdg_state_directory(None, None);
+                assert!(!session.has_failed());
+                let helper_directory = directory.join("helper-private-path");
+                fs::create_dir(&helper_directory).expect("create synthetic helper directory");
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&helper_directory, fs::Permissions::from_mode(0o700))
+                        .expect("make synthetic helper directory private");
+                    let handle = open_verified_log_directory(&helper_directory)
+                        .expect("verify synthetic helper directory");
+                    drop(
+                        create_session_file_at(&handle, "session-private-name")
+                            .expect("create synthetic helper file"),
+                    );
+                }
+                #[cfg(not(unix))]
+                {
+                    super::verify_log_directory(&helper_directory)
+                        .expect("verify synthetic helper directory");
+                    drop(
+                        super::create_session_file(&helper_directory.join("session-private-name"))
+                            .expect("create synthetic helper file"),
+                    );
+                }
+                let auxiliary_path = helper_directory.join("auxiliary-private-file");
+                let file = fs::File::create(&auxiliary_path).expect("create synthetic sink file");
+                drop(EventFile::from_file(file));
+                fs::remove_file(helper_directory.join("session-private-name"))
+                    .expect("remove synthetic helper file");
+                fs::remove_file(auxiliary_path).expect("remove synthetic sink file");
+                fs::remove_dir(helper_directory).expect("remove synthetic helper directory");
+            });
+            session
+                .finish(Component::Core)
+                .expect("finish synthetic session");
+
+            let records: Vec<Value> = fs::read_to_string(&path)
+                .expect("read synthetic session")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("parse event record"))
+                .collect();
+            assert_eq!(records.len(), 4, "unexpected records at {level:?}");
+            assert_eq!(records[0]["event"], "started");
+            assert_eq!(records[1]["type"], "coverage");
+            assert_eq!(records[2]["event"], "succeeded");
+            assert_eq!(records[3]["event"], "finished");
+            assert!(!records.iter().any(|record| {
+                record["type"] == "function_enter" || record["type"] == "function_exit"
+            }));
+            drop(session);
+            fs::remove_file(path).expect("remove synthetic session");
+            fs::remove_dir(directory).expect("remove synthetic session directory");
+        }
     }
 
     #[test]

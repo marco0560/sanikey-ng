@@ -4,20 +4,60 @@
 use crate::config::AccountsConfig;
 #[cfg(any(target_os = "macos", test))]
 use crate::config::trace::trace_accounts_paths;
-#[cfg(any(target_os = "macos", test))]
 use crate::logging::TraceOmission;
-#[cfg(any(target_os = "macos", test))]
+use crate::logging::TraceSpan;
 use crate::logging::{Component, TraceField, TraceValue, trace_current, trace_sensitive_text};
 #[cfg(any(target_os = "macos", test))]
 use crate::operation::{ErrorCode, OperationError};
 #[cfg(target_os = "macos")]
 use sanikey_macos_volume::MacVolumeInfo;
-#[cfg(any(target_os = "macos", test))]
 use sanikey_macos_volume::MacVolumeObservation;
-#[cfg(any(target_os = "macos", test))]
 use serde_json::json;
+use std::cell::RefCell;
 #[cfg(target_os = "macos")]
 use std::path::Path;
+
+thread_local! {
+    static OBSERVER_SPANS: RefCell<Vec<(&'static str, Option<TraceSpan>)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) struct ObserverSpanScope {
+    depth: usize,
+}
+
+pub(crate) fn observer_span_scope() -> ObserverSpanScope {
+    let depth = OBSERVER_SPANS.with(|spans| spans.borrow().len());
+    ObserverSpanScope { depth }
+}
+
+impl Drop for ObserverSpanScope {
+    fn drop(&mut self) {
+        OBSERVER_SPANS.with(|spans| spans.borrow_mut().truncate(self.depth));
+    }
+}
+
+fn enter_adapter_span(function: &'static str) {
+    let span = trace_current(Component::Core, function, || {
+        vec![TraceField::new(
+            "arguments",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    OBSERVER_SPANS.with(|spans| spans.borrow_mut().push((function, span)));
+}
+
+fn exit_adapter_span(function: &'static str) {
+    let span = OBSERVER_SPANS.with(|spans| {
+        let mut spans = spans.borrow_mut();
+        spans
+            .iter()
+            .rposition(|(active, _)| *active == function)
+            .map(|index| spans.remove(index).1)
+    });
+    if let Some(Some(span)) = span {
+        let _ = span.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
+    }
+}
 
 /// Legge e convalida il volume macOS configurato che contiene il target.
 ///
@@ -29,6 +69,7 @@ pub fn validate_macos_volume(
     target: &Path,
     image_bytes: u64,
 ) -> Result<MacVolumeInfo, OperationError> {
+    let _observer_spans = observer_span_scope();
     let trace = trace_current(
         Component::Core,
         "macos_volume::validate_macos_volume",
@@ -45,30 +86,13 @@ pub fn validate_macos_volume(
         },
     );
     let result = (|| {
-        let mut spans = Vec::new();
-        let mut observer = |observation| match observation {
-            MacVolumeObservation::FunctionEnter { function } => {
-                spans.push(trace_current(Component::Core, function, || {
-                    vec![TraceField::new(
-                        "arguments",
-                        TraceValue::Omitted(TraceOmission::UnsupportedType),
-                    )]
-                }));
-            }
-            MacVolumeObservation::FunctionExit { function: _ } => {
-                if let Some(Some(span)) = spans.pop() {
-                    let _ = span.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
-                }
-            }
-            other => trace_macos_observation(other),
-        };
-        let info = sanikey_macos_volume::inspect_with_observer(target, &mut observer)
+        let info = sanikey_macos_volume::inspect_with_observer(target, trace_macos_observation)
             .map_err(|error| usb_error(format!("lettura del volume USB macOS fallita: {error}")))?;
         validate_volume_info(
             config,
             info.identity
                 .as_ref()
-                .map(|uuid| uuid.as_str_with_observer(&mut observer)),
+                .map(|uuid| uuid.as_str_with_observer(trace_macos_observation)),
             &info.filesystem,
             info.available_bytes,
             image_bytes,
@@ -93,10 +117,14 @@ pub fn validate_macos_volume(
     result
 }
 
-#[cfg(any(target_os = "macos", test))]
-fn trace_macos_observation(observation: MacVolumeObservation) {
+pub(crate) fn trace_macos_observation(observation: MacVolumeObservation) {
     let (call, fields) = match observation {
-        MacVolumeObservation::FunctionEnter { .. } | MacVolumeObservation::FunctionExit { .. } => {
+        MacVolumeObservation::FunctionEnter { function } => {
+            enter_adapter_span(function);
+            return;
+        }
+        MacVolumeObservation::FunctionExit { function } => {
+            exit_adapter_span(function);
             return;
         }
         MacVolumeObservation::Statfs {
@@ -476,6 +504,12 @@ mod tests {
                 assert_eq!(expected_volume_uuid(&configured).unwrap(), Some(UUID));
                 validate_volume_info(&configured, Some(UUID), "exFAT", 2 * 1024 * 1024, 1024)
                     .expect("metadati sintetici validi");
+                trace_macos_observation(MacVolumeObservation::FunctionEnter {
+                    function: "macos_volume::synthetic_adapter_call",
+                });
+                trace_macos_observation(MacVolumeObservation::FunctionExit {
+                    function: "macos_volume::synthetic_adapter_call",
+                });
                 trace_macos_observation(MacVolumeObservation::Statfs {
                     target: PathBuf::from("/synthetic/usb"),
                     duration_micros: 101,
@@ -552,6 +586,7 @@ mod tests {
                 assert!(contents.contains("macos_volume::ffi::statfs"));
                 assert!(contents.contains("macos_volume::diskutil_info"));
                 assert!(contents.contains("macos_volume::parse_volume_uuid_plist"));
+                assert!(contents.contains("macos_volume::synthetic_adapter_call"));
                 assert!(contents.contains("stdout"));
                 assert!(contents.contains("stdout_byte_count"));
                 assert!(contents.contains("measured_duration_micros"));

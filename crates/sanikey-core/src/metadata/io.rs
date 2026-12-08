@@ -8,22 +8,44 @@ use std::fs;
 use std::path::Path;
 use toml::{Table, Value};
 
-pub(super) fn load_toml(path: &Path) -> Result<Table, OperationError> {
+#[derive(Clone, Copy)]
+pub(super) struct CandidateFile<'a> {
+    pub path: &'a Path,
+    pub contents: &'a str,
+}
+
+pub(super) fn load_toml_with_candidate(
+    path: &Path,
+    candidate: Option<CandidateFile<'_>>,
+) -> Result<Table, OperationError> {
     trace_metadata_call(
         "metadata::load_toml",
         || vec![TraceField::new("path", TraceValue::path(path))],
         || {
-            if !path.exists() {
-                return Ok(Table::new());
-            }
-            let source = fs::read_to_string(path).map_err(|cause| {
-                value_error(format!(
-                    "impossibile leggere metadati {}: {cause}",
-                    path.display()
-                ))
-            })?;
+            let candidate_matches = candidate.is_some_and(|candidate| candidate.path == path);
+            let source =
+                if let Some(candidate) = candidate.filter(|candidate| candidate.path == path) {
+                    candidate.contents.to_owned()
+                } else if !path.exists() {
+                    return Ok(Table::new());
+                } else {
+                    fs::read_to_string(path).map_err(|cause| {
+                        value_error(format!(
+                            "impossibile leggere metadati {}: {cause}",
+                            path.display()
+                        ))
+                    })?
+                };
             let value: Value = toml::from_str(&source).map_err(|cause| {
-                value_error(format!("TOML non valido in {}: {cause}", path.display()))
+                let message = format!("TOML non valido in {}: {cause}", path.display());
+                if candidate_matches {
+                    crate::operation::OperationError::new_secret(
+                        crate::operation::ErrorCode::Configuration,
+                        message,
+                    )
+                } else {
+                    value_error(message)
+                }
             })?;
             value.as_table().cloned().ok_or_else(|| {
                 value_error(format!(
@@ -42,6 +64,7 @@ pub(super) fn load_toml(path: &Path) -> Result<Table, OperationError> {
     )
 }
 
+#[cfg(test)]
 pub(super) fn load_items<T: std::fmt::Debug>(
     path: &Path,
     key: &str,
@@ -59,8 +82,31 @@ pub(super) fn load_items<T: std::fmt::Debug>(
                 ),
             ]
         },
+        || load_items_with_candidate(path, key, parser, None),
+        trace_metadata_result,
+    )
+}
+
+pub(super) fn load_items_with_candidate<T: std::fmt::Debug>(
+    path: &Path,
+    key: &str,
+    parser: fn(&Table, &Path, usize) -> Result<T, OperationError>,
+    candidate: Option<CandidateFile<'_>>,
+) -> Result<Vec<T>, OperationError> {
+    trace_metadata_call(
+        "metadata::load_items_with_candidate",
         || {
-            let table = load_toml(path)?;
+            vec![
+                TraceField::new("path", TraceValue::path(path)),
+                TraceField::new("key", TraceValue::data(key)),
+                TraceField::new(
+                    "parser",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+        || {
+            let table = load_toml_with_candidate(path, candidate)?;
             let Some(raw_items) = table.get(key) else {
                 return Ok(Vec::new());
             };

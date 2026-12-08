@@ -33,8 +33,20 @@ pub(in crate::metadata) fn parse_document_tags(
     trace_metadata_call(
         "metadata::parse_document_tags",
         || vec![TraceField::new("path", TraceValue::path(path))],
+        || parse_document_tags_with_candidate(path, None),
+        trace_metadata_result,
+    )
+}
+
+pub(in crate::metadata) fn parse_document_tags_with_candidate(
+    path: &Path,
+    candidate: Option<super::super::io::CandidateFile<'_>>,
+) -> Result<IndexMap<String, Vec<String>>, OperationError> {
+    trace_metadata_call(
+        "metadata::parse_document_tags_with_candidate",
+        || vec![TraceField::new("path", TraceValue::path(path))],
         || {
-            let data = super::super::io::load_toml(path)?;
+            let data = super::super::io::load_toml_with_candidate(path, candidate)?;
             let Some(tags) = data.get("tags") else {
                 return Ok(IndexMap::new());
             };
@@ -59,8 +71,20 @@ pub(in crate::metadata) fn parse_summary(path: &Path) -> Result<Option<String>, 
     trace_metadata_call(
         "metadata::parse_summary",
         || vec![TraceField::new("path", TraceValue::path(path))],
+        || parse_summary_with_candidate(path, None),
+        trace_metadata_result,
+    )
+}
+
+pub(in crate::metadata) fn parse_summary_with_candidate(
+    path: &Path,
+    candidate: Option<super::super::io::CandidateFile<'_>>,
+) -> Result<Option<String>, OperationError> {
+    trace_metadata_call(
+        "metadata::parse_summary_with_candidate",
+        || vec![TraceField::new("path", TraceValue::path(path))],
         || {
-            let data = super::super::io::load_toml(path)?;
+            let data = super::super::io::load_toml_with_candidate(path, candidate)?;
             let Some(summary) = data.get("summary") else {
                 return Ok(None);
             };

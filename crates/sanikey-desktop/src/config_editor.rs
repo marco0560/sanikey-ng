@@ -13,7 +13,8 @@ use sanikey_core::editor::{EditorSession, PatientIdentity, SyntaxValidation};
 use sanikey_core::logging::{
     Component, DisplayControl, Session, TraceField, TraceValue, trace_current,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -106,6 +107,14 @@ pub enum ConfigDocumentKind {
     CommonParameters,
     /// Regole dei parametri specifiche della persona.
     PatientParameters,
+    /// Metadati clinici curati e punti osservati della persona.
+    PatientMetadata,
+    /// Manifest sorgente dell'importazione delle osservazioni.
+    ObservationManifest,
+    /// Stato di provenienza generato dall'importazione.
+    ObservationState,
+    /// Serie e punti generati dall'importazione isolata.
+    ImportedObservations,
 }
 
 /// Documento scoperto dal profilo attivo, con la relativa descrizione italiana.
@@ -179,16 +188,14 @@ impl ConfigEditorState {
                 .iter()
                 .find(|person| person.id == selected_person_id)
                 .ok_or_else(|| "La persona selezionata non appartiene al profilo caricato.".to_owned())?;
-            let (specs, no_dictionary) = discover_documents(accounts, selected_person_id, &selected.search.dictionary, &selected.metadata_directory);
+            let (specs, no_dictionary) = discover_documents(accounts, selected_person_id, &selected.search.dictionary, &selected.metadata_directory)?;
             let identity = Some(PatientIdentity::new(selected_person_id.to_owned()));
             let documents = specs
                 .into_iter()
                 .map(|info| {
-                    let patient_identity = if info.kind == ConfigDocumentKind::PatientParameters { Some(selected_person_id.to_owned()) } else { None };
-                    let document_identity = match info.kind {
-                        ConfigDocumentKind::PatientParameters => identity.clone(),
-                        ConfigDocumentKind::Accounts | ConfigDocumentKind::SearchDictionary | ConfigDocumentKind::CommonParameters => None,
-                    };
+                    let is_patient = matches!(info.kind, ConfigDocumentKind::PatientParameters | ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations);
+                    let patient_identity = is_patient.then(|| selected_person_id.to_owned());
+                    let document_identity = if is_patient { identity.clone() } else { None };
                     let result = EditorSession::open(&info.path, document_identity);
                     match result {
                         Ok(session) => {
@@ -340,7 +347,7 @@ impl ConfigEditorState {
             "person_id" => TraceValue::Secret,
         ], output |result: &bool| TraceValue::data(*result), {
             let Some(person) = effective_accounts.people.iter().find(|person| person.id == selected_person_id) else { return false; };
-            let (expected, _) = discover_documents(effective_accounts, selected_person_id, &person.search.dictionary, &person.metadata_directory);
+            let Ok((expected, _)) = discover_documents(effective_accounts, selected_person_id, &person.search.dictionary, &person.metadata_directory) else { return false; };
             self.selected_person_id.as_deref() == Some(selected_person_id)
                 && self.accounts.as_ref() == Some(effective_accounts)
                 && self.persisted_accounts.as_ref() == Some(persisted_accounts)
@@ -423,14 +430,19 @@ impl ConfigEditorState {
                     _ => false,
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                for (index, document) in self.documents.iter().enumerate() {
-                    let response = ui.add_enabled_ui(!current_pending_form_input || index == self.selected_document, |ui| {
-                        ui.selectable_value(&mut self.selected_document, index, &document.info.label)
-                    }).inner;
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioButton, true, &document.info.label));
-                }
+            let selected_label = self.documents.get(self.selected_document).map_or("Seleziona un file", |document| document.info.label.as_str());
+            ui.add_enabled_ui(!current_pending_form_input, |ui| {
+                egui::ComboBox::from_label("File da modificare")
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        for (index, document) in self.documents.iter().enumerate() {
+                            ui.selectable_value(&mut self.selected_document, index, &document.info.label);
+                        }
+                    });
             });
+            if current_pending_form_input {
+                ui.label("Salva la bozza o scarta le modifiche prima di scegliere un altro file.");
+            }
             let index = self.selected_document.min(self.documents.len() - 1);
             let other_unsaved_drafts = self.documents.iter().enumerate().any(|(other_index, item)| {
                 other_index != index && match (&item.session, &item.initial_draft) {
@@ -444,12 +456,15 @@ impl ConfigEditorState {
             let any_external_change = external_changes.iter().any(|changed| *changed);
             let mut action = UiAction::None;
             let document = &mut self.documents[index];
+            if matches!(document.info.kind, ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
+                ui.label("File generato: una successiva importazione può sovrascrivere le modifiche.");
+            }
             let pending_form_input = !document.pending_form_inputs.is_empty();
             ui.separator();
             show_presented(ui, &format!("Percorso: {}", document.info.path.display()), Classification::Secret, None, log_session, capture_failed, "config_editor_path");
             if let Some(error) = &document.open_error {
                 show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
-                if matches!(document.info.kind, ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters)
+                if matches!(document.info.kind, ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters | ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations)
                     && let Some(parent) = document.info.path.parent()
                     && !parent.exists()
                     && ui.add_enabled(!operation_active, egui::Button::new("Crea cartella metadata privata")).clicked()
@@ -482,7 +497,7 @@ impl ConfigEditorState {
             let external_change = external_changes[index];
             let stale_other_context = external_changes.iter().enumerate().any(|(other, changed)| other != index && *changed);
             document.semantic_error = if document.syntax.valid {
-                validate_live(&document.info, session.draft(), self.persisted_accounts.as_ref(), self.accounts.as_ref(), self.selected_person_id.as_deref()).err()
+                validate_live(&document.info, session.draft(), self.persisted_accounts.as_ref(), self.accounts.as_ref(), self.selected_person_id.as_deref(), false).err()
             } else { None };
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!pending_form_input, egui::Button::new("Editor guidato")).clicked() { self.advanced_mode = false; }
@@ -540,7 +555,10 @@ impl ConfigEditorState {
             } else if let Some(message) = &document.semantic_error {
                 show_presented(ui, &format!("Validazione semantica: {message}"), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_semantic_error");
             } else {
-                ui.colored_label(egui::Color32::DARK_GREEN, "Sintassi e validazione semantica valide.");
+                let message = if matches!(document.info.kind, ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
+                    "Controllo preliminare valido; la verifica completa viene eseguita all'applicazione."
+                } else { "Sintassi e validazione semantica valide." };
+                ui.colored_label(egui::Color32::DARK_GREEN, message);
             }
             if self.advanced_mode {
                 let mut draft = session.draft().to_owned();
@@ -640,7 +658,7 @@ impl ConfigEditorState {
                         let persisted_accounts = self.persisted_accounts.as_ref();
                         let accounts = self.accounts.as_ref();
                         let person_id = self.selected_person_id.as_deref();
-                        match session.apply(|_| validate_live(&info, &draft, persisted_accounts, accounts, person_id)) {
+                        match session.apply(|_| validate_live(&info, &draft, persisted_accounts, accounts, person_id, true)) {
                             Ok(()) => {
                                 document.initial_draft = Some(draft);
                                 document.persisted_draft = None;
@@ -689,12 +707,12 @@ fn discover_documents(
     person_id: &str,
     selected_dictionary: &Option<PathBuf>,
     metadata_directory: &Path,
-) -> (Vec<ConfigDocumentInfo>, bool) {
+) -> Result<(Vec<ConfigDocumentInfo>, bool), String> {
     trace_config_editor_call!("desktop::config_editor::discover_documents", fields [
         "accounts_path" => TraceValue::path(&accounts.path),
         "person_id" => TraceValue::Secret,
         "has_dictionary" => TraceValue::data(selected_dictionary.is_some()),
-    ], output |result: &(Vec<ConfigDocumentInfo>, bool)| TraceValue::data(serde_json::json!({"documents":result.0.len(),"no_dictionary":result.1})), {
+    ], output |result: &Result<(Vec<ConfigDocumentInfo>, bool), String>| trace_status(if result.is_ok() { "discovered" } else { "error" }), {
         let mut documents = Vec::new();
         documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, path: accounts.path.clone(), label: "Account globali e override persona".to_owned() });
         let mut dictionaries = BTreeMap::<PathBuf, Vec<String>>::new();
@@ -720,7 +738,46 @@ fn discover_documents(
             .unwrap_or_else(|| metadata_directory.join("parameters.common.toml"));
         documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::CommonParameters, path: common_path, label: "Regole parametri condivise".to_owned() });
         documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientParameters, path: metadata_directory.join("parameters.toml"), label: "Regole parametri della persona".to_owned() });
-        (documents, dictionaries_is_empty(accounts))
+        for (relative, label) in [
+            ("problems.toml", "Problemi"), ("medications.toml", "Farmaci"),
+            ("medication_leaflets.toml", "Foglietti dei farmaci"), ("therapies.toml", "Terapie"),
+            ("procedures.toml", "Procedure"), ("observations.toml", "Osservazioni"),
+            ("observations/series.toml", "Serie osservazioni"), ("timeline_events.toml", "Eventi cronologia"),
+            ("document_tags.toml", "Etichette documenti"), ("clinical_summary.toml", "Riepilogo clinico"),
+        ] {
+            documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, path: metadata_directory.join(relative), label: format!("Metadati · {label}") });
+        }
+        let observations = metadata_directory.join("observations");
+        match fs::read_dir(&observations) {
+            Ok(entries) => {
+                let mut paths = Vec::new();
+                for entry in entries {
+                    let entry = entry.map_err(|error| format!("Impossibile leggere la directory osservazioni: {error}"))?;
+                    let path = entry.path();
+                    if path.extension().is_some_and(|ext| ext == "toml")
+                        && path.file_name().is_some_and(|name| name != "series.toml" && name != "import_state.toml") {
+                        paths.push(path);
+                    }
+                }
+                paths.sort();
+                for path in paths {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, label: format!("Punti osservazioni · {name}"), path: path.clone() });
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Impossibile leggere la directory osservazioni: {error}")),
+        }
+        for (relative, kind, label) in [
+            ("observation_imports.toml", ConfigDocumentKind::ObservationManifest, "Importazione · manifest"),
+            ("observations/import_state.toml", ConfigDocumentKind::ObservationState, "Importazione · stato originale"),
+            ("observations/imported/import_state.toml", ConfigDocumentKind::ObservationState, "Importazione · stato isolato"),
+            ("observations/imported/series.toml", ConfigDocumentKind::ImportedObservations, "Importazione · serie generate"),
+            ("observations/imported/points.toml", ConfigDocumentKind::ImportedObservations, "Importazione · punti generati"),
+        ] {
+            documents.push(ConfigDocumentInfo { kind, path: metadata_directory.join(relative), label: label.to_owned() });
+        }
+        Ok((documents, dictionaries_is_empty(accounts)))
     })
 }
 
@@ -738,24 +795,36 @@ fn validate_live(
     persisted_accounts: Option<&AccountsConfig>,
     accounts: Option<&AccountsConfig>,
     person_id: Option<&str>,
+    for_apply: bool,
 ) -> Result<(), String> {
     trace_config_editor_call!("desktop::config_editor::validate_live", fields [
         "kind" => TraceValue::data(format!("{:?}", info.kind)),
         "path" => TraceValue::path(&info.path),
         "draft" => TraceValue::Secret,
         "person_id" => person_id.map_or(TraceValue::Data(serde_json::Value::Null), |_| TraceValue::Secret),
+        "for_apply" => TraceValue::data(for_apply),
     ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
-        match info.kind {
-            ConfigDocumentKind::Accounts => match (persisted_accounts, accounts) {
+        let mut candidate_accounts = None;
+        let validation = match info.kind {
+            ConfigDocumentKind::Accounts => {
+                let parsed = match (persisted_accounts, accounts) {
                 (Some(persisted), Some(effective)) => sanikey_core::config::validate_accounts_draft_with_session(
                     draft,
                     &info.path,
                     person_id,
                     persisted,
                     effective,
-                ).map(|_| ()).map_err(|error| error.to_string()),
-                _ => validate_accounts_draft(draft, &info.path, person_id).map(|_| ()).map_err(|error| error.to_string()),
-            },
+                ).map_err(|error| error.to_string()),
+                _ => validate_accounts_draft(draft, &info.path, person_id).map_err(|error| error.to_string()),
+                };
+                match parsed {
+                    Ok(parsed) => {
+                        candidate_accounts = Some(parsed);
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             ConfigDocumentKind::SearchDictionary => match accounts {
                 Some(accounts) => validate_search_dictionary_draft(draft, &info.path, accounts).map(|_| ()).map_err(|error| error.to_string()),
                 None => Err("Ricaricare un profilo valido prima di validare il dizionario.".to_owned()),
@@ -768,7 +837,231 @@ fn validate_live(
                 } else { sanikey_core::config::ParameterRulesDraftTarget::Patient };
                 validate_parameter_rules_draft(draft, target, accounts, person_id).map(|_| ()).map_err(|error| error.to_string())
             }
+            ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations => {
+                let accounts = accounts.ok_or_else(|| "Ricaricare un profilo valido prima di modificare i metadati.".to_owned())?;
+                let selected = accounts.people.iter().find(|person| Some(person.id.as_str()) == person_id)
+                    .ok_or_else(|| "Selezionare una persona valida prima di modificare i metadati.".to_owned())?;
+                let candidate_path = canonical_file_path(&info.path)
+                    .ok_or_else(|| "Impossibile risolvere il percorso candidato metadata.".to_owned())?;
+                let selected_root = fs::canonicalize(&selected.metadata_directory)
+                    .map_err(|_| "Impossibile risolvere la directory metadata selezionata.".to_owned())?;
+                let relative = candidate_path.strip_prefix(selected_root)
+                    .map_err(|_| "Il file non appartiene alla directory metadata selezionata.".to_owned())?;
+                let roles = metadata_candidate_roles(relative);
+                let expected_role = match info.kind {
+                    ConfigDocumentKind::PatientMetadata => roles.contains(&MetadataCandidateRole::Curated),
+                    ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState => roles.contains(&MetadataCandidateRole::Import),
+                    ConfigDocumentKind::ImportedObservations => roles.contains(&MetadataCandidateRole::Curated) && roles.contains(&MetadataCandidateRole::Import),
+                    _ => false,
+                };
+                if expected_role { Ok(()) } else {
+                    Err("Il percorso metadata selezionato non corrisponde al ruolo del documento.".to_owned())
+                }
+            }
+        };
+        validation?;
+        if let Some(accounts) = accounts {
+            let candidate_path = canonical_file_path(&info.path)
+                .ok_or_else(|| "Impossibile risolvere il percorso candidato.".to_owned())?;
+            validate_metadata_alias_roles(&candidate_path, draft, accounts, for_apply)?;
+            validate_configuration_alias_roles(
+                &candidate_path,
+                draft,
+                persisted_accounts,
+                accounts,
+                person_id,
+                info.kind == ConfigDocumentKind::Accounts,
+            )?;
         }
+        if let Some(accounts) = candidate_accounts {
+            let candidate_path = canonical_file_path(&info.path)
+                .ok_or_else(|| "Impossibile risolvere il percorso candidato.".to_owned())?;
+            validate_metadata_alias_roles(&candidate_path, draft, &accounts, for_apply)?;
+            validate_configuration_alias_roles(
+                &candidate_path,
+                draft,
+                None,
+                &accounts,
+                None,
+                true,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum MetadataCandidateRole {
+    Curated,
+    Import,
+}
+
+fn validate_metadata_alias_roles(
+    candidate_path: &Path,
+    draft: &str,
+    accounts: &AccountsConfig,
+    for_apply: bool,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::validate_metadata_alias_roles", fields [
+        "target" => TraceValue::path(candidate_path),
+        "draft" => TraceValue::Secret,
+        "person_count" => TraceValue::data(accounts.people.len()),
+        "for_apply" => TraceValue::data(for_apply),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
+        let validate_import = if for_apply {
+            sanikey_core::observation_imports::validate_import_draft_for_apply
+        } else {
+            sanikey_core::observation_imports::validate_import_draft
+        };
+        let mut validated_roles = BTreeSet::new();
+        for person in &accounts.people {
+            let Some(metadata_root) = fs::canonicalize(&person.metadata_directory).ok() else { continue; };
+            let Ok(relative) = candidate_path.strip_prefix(&metadata_root) else { continue; };
+            let mut roles = metadata_candidate_roles(relative);
+            if roles.contains(&MetadataCandidateRole::Curated)
+                && sanikey_core::observation_imports::is_python_import_output_candidate(
+                    &metadata_root,
+                    &metadata_root.join(relative),
+                )
+                .map_err(|error| error.to_string())?
+            {
+                roles.push(MetadataCandidateRole::Import);
+            }
+            for role in roles {
+                if !validated_roles.insert((metadata_root.clone(), person.source_documents.clone(), role)) {
+                    continue;
+                }
+                let target = metadata_root.join(relative);
+                if role == MetadataCandidateRole::Curated {
+                    let validation = if for_apply {
+                        sanikey_core::metadata::validate_metadata_draft(
+                            &metadata_root,
+                            &person.source_documents,
+                            &target,
+                            draft,
+                        )
+                    } else {
+                        sanikey_core::metadata::validate_metadata_draft_live(
+                            &metadata_root,
+                            &target,
+                            draft,
+                        )
+                    };
+                    validation.map_err(|error| error.to_string())?;
+                }
+                if role == MetadataCandidateRole::Import {
+                    validate_import(&metadata_root, &person.source_documents, &target, draft)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn validate_configuration_alias_roles(
+    candidate_path: &Path,
+    draft: &str,
+    persisted_accounts: Option<&AccountsConfig>,
+    accounts: &AccountsConfig,
+    person_id: Option<&str>,
+    skip_accounts_role: bool,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::validate_configuration_alias_roles", fields [
+        "target" => TraceValue::path(candidate_path),
+        "draft" => TraceValue::Secret,
+        "person_count" => TraceValue::data(accounts.people.len()),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
+        if !skip_accounts_role && canonical_file_path(&accounts.path).as_deref() == Some(candidate_path) {
+            if let Some(persisted) = persisted_accounts {
+                sanikey_core::config::validate_accounts_draft_with_session(
+                    draft,
+                    &accounts.path,
+                    person_id,
+                    persisted,
+                    accounts,
+                ).map_err(|error| error.to_string())?;
+            } else {
+                validate_accounts_draft(draft, &accounts.path, person_id)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+
+        let mut dictionary_targets = BTreeSet::new();
+        if let Some(path) = accounts.search.dictionary.as_deref()
+            && canonical_file_path(path).as_deref() == Some(candidate_path)
+        {
+            dictionary_targets.insert(path.to_path_buf());
+        }
+        let mut parameter_targets = Vec::<(PathBuf, sanikey_core::config::ParameterRulesDraftTarget, String)>::new();
+        for person in &accounts.people {
+            if let Some(path) = person.search.dictionary.as_deref()
+                && canonical_file_path(path).as_deref() == Some(candidate_path)
+            {
+                dictionary_targets.insert(path.to_path_buf());
+            }
+            let common = person.search.dictionary.as_deref()
+                .and_then(Path::parent)
+                .map(|directory| directory.join("parameters.toml"))
+                .unwrap_or_else(|| person.metadata_directory.join("parameters.common.toml"));
+            let patient = person.metadata_directory.join("parameters.toml");
+            for (path, target) in [
+                (common, sanikey_core::config::ParameterRulesDraftTarget::Common),
+                (patient, sanikey_core::config::ParameterRulesDraftTarget::Patient),
+            ] {
+                if canonical_file_path(&path).as_deref() != Some(candidate_path) {
+                    continue;
+                }
+                if !parameter_targets.iter().any(|(existing, existing_target, _)| {
+                    *existing_target == target && canonical_file_path(existing).as_deref() == Some(candidate_path)
+                }) {
+                    parameter_targets.push((path, target, person.id.clone()));
+                }
+            }
+        }
+        for path in dictionary_targets {
+            validate_search_dictionary_draft(draft, &path, accounts)
+                .map_err(|error| error.to_string())?;
+        }
+        for (_, target, consumer_id) in parameter_targets {
+            validate_parameter_rules_draft(draft, target, accounts, &consumer_id)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })
+}
+
+fn metadata_candidate_roles(relative: &Path) -> Vec<MetadataCandidateRole> {
+    trace_config_editor_call!("desktop::config_editor::metadata_candidate_roles", fields [
+        "relative_path" => TraceValue::Secret,
+    ], output |result: &Vec<MetadataCandidateRole>| TraceValue::data(result.len()), {
+        let components = relative.iter().filter_map(|component| component.to_str()).collect::<Vec<_>>();
+        let mut roles = Vec::new();
+        match components.as_slice() {
+            ["observation_imports.toml"]
+            | ["observations", "import_state.toml"]
+            | ["observations", "imported", "import_state.toml"] => roles.push(MetadataCandidateRole::Import),
+            ["observations", "imported", "series.toml" | "points.toml"] => {
+                roles.push(MetadataCandidateRole::Import);
+                roles.push(MetadataCandidateRole::Curated);
+            }
+            ["problems.toml" | "medications.toml" | "medication_leaflets.toml" | "therapies.toml" | "procedures.toml" | "observations.toml" | "timeline_events.toml" | "document_tags.toml" | "clinical_summary.toml"] => roles.push(MetadataCandidateRole::Curated),
+            ["observations", name] if name.ends_with(".toml") && *name != "import_state.toml" => roles.push(MetadataCandidateRole::Curated),
+            _ => {}
+        }
+        roles
+    })
+}
+
+fn canonical_file_path(path: &Path) -> Option<PathBuf> {
+    trace_config_editor_call!("desktop::config_editor::canonical_file_path", fields [
+        "path" => TraceValue::path(path),
+    ], output |result: &Option<PathBuf>| result.as_ref().map_or(TraceValue::Data(serde_json::Value::Null), |path| TraceValue::path(path)), {
+        let file_name = path.file_name()?;
+        if let Ok(canonical) = fs::canonicalize(path) {
+            return Some(canonical);
+        }
+        Some(fs::canonicalize(path.parent()?).ok()?.join(file_name))
     })
 }
 
@@ -1407,6 +1700,7 @@ fn create_private_directory(path: &Path) -> Result<(), String> {
             Err(_) => return Err("Impossibile controllare il percorso metadata.".to_owned()),
         }
         let parent = path.parent().ok_or_else(|| "La cartella metadata non ha una directory padre.".to_owned())?;
+        if !parent.exists() { create_private_directory(parent)?; }
         std::fs::canonicalize(parent).map_err(|_| "La directory padre metadata non esiste o non è accessibile.".to_owned())?;
         #[cfg(unix)]
         {
@@ -1839,7 +2133,8 @@ mod tests {
             "patient-a",
             &Some(global_dictionary.clone()),
             &patient_directory,
-        );
+        )
+        .expect("inventario sintetico");
         assert!(!no_dictionary);
         assert_eq!(
             documents
@@ -1861,6 +2156,113 @@ mod tests {
         assert!(documents.iter().any(|document| document.path
             == patient_directory.join("parameters.toml")
             && document.kind == ConfigDocumentKind::PatientParameters));
+    }
+
+    #[test]
+    fn patient_metadata_discovery_is_scoped_and_includes_dynamic_observations() {
+        let fixture = Fixture::new();
+        let metadata = fixture.0.join("metadata");
+        let observations = metadata.join("observations");
+        fs::create_dir(&observations).expect("osservazioni sintetiche");
+        fs::write(observations.join("z.toml"), "").expect("punto sintetico");
+        fs::write(observations.join("a.toml"), "").expect("punto sintetico");
+        fs::write(observations.join("ignored.txt"), "").expect("altro file");
+        let path = fixture.account_path();
+        let accounts =
+            super::validate_accounts_draft(&fixture.account_text("Synthetic patient"), &path, None)
+                .expect("profilo sintetico");
+        let editor = ConfigEditorState::open(&accounts, "synthetic-patient").expect("editor");
+        let patient_docs: Vec<_> = editor
+            .documents
+            .iter()
+            .filter(|document| document.info.kind == ConfigDocumentKind::PatientMetadata)
+            .collect();
+        assert!(
+            patient_docs
+                .iter()
+                .any(|document| document.info.path == metadata.join("problems.toml"))
+        );
+        let points: Vec<_> = patient_docs
+            .iter()
+            .filter(|document| {
+                document.info.path == observations.join("a.toml")
+                    || document.info.path == observations.join("z.toml")
+            })
+            .collect();
+        assert_eq!(points.len(), 2);
+        assert!(points[0].info.path < points[1].info.path);
+        assert!(
+            patient_docs
+                .iter()
+                .all(|document| document.patient_identity.as_deref() == Some("synthetic-patient"))
+        );
+        assert!(
+            !editor
+                .documents
+                .iter()
+                .any(|document| document.info.path == observations.join("ignored.txt"))
+        );
+        assert!(editor.documents.iter().any(|document| document.info.kind
+            == ConfigDocumentKind::ObservationState
+            && document.info.path == observations.join("imported/import_state.toml")));
+        assert!(editor.documents.iter().any(|document| document.info.kind
+            == ConfigDocumentKind::ImportedObservations
+            && document.info.path == observations.join("imported/points.toml")));
+    }
+
+    #[test]
+    fn metadata_draft_validates_nested_roots_that_consume_the_same_file_in_other_roles() {
+        let fixture = Fixture::new();
+        let metadata = fixture.0.join("metadata");
+        let observations = metadata.join("observations");
+        fs::create_dir_all(&observations).expect("osservazioni sintetiche");
+        fs::write(
+            observations.join("series.toml"),
+            "[[series]]\nid = 'weight'\nname = 'Peso'\nvalue_type = 'numeric'\nunit = 'kg'\nsynonyms = []\n",
+        )
+        .expect("serie sintetica");
+        fs::create_dir_all(fixture.0.join("source-b")).expect("sorgenti seconda persona");
+        fs::create_dir_all(fixture.0.join("build-b")).expect("build seconda persona");
+        let accounts_text = format!(
+            "{}\n[[person]]\nid = 'synthetic-patient-b'\ndisplay_name = 'Patient B'\nsource_documents = '{}'\nmetadata_directory = '{}'\nlocal_build = '{}'\nusb_uuid = '1A2B-3C4D'\nenabled = true\n",
+            fixture.account_text("Synthetic patient"),
+            fixture.0.join("source-b").display(),
+            observations.display(),
+            fixture.0.join("build-b").display(),
+        );
+        let accounts =
+            super::validate_accounts_draft(&accounts_text, &fixture.account_path(), None)
+                .expect("profilo con radice metadata annidata");
+        let candidate_path = observations.join("problems.toml");
+        let candidate = "[[point]]\nid = 'point-a'\nseries_id = 'weight'\nobservation_date = '2026-01-03'\nsource_type = 'manual'\nsource_reference = 'diario sintetico'\nnumeric_value = 70.5\n\n[[problem]]\nid = 'problem-a'\n";
+
+        sanikey_core::metadata::validate_metadata_draft_live(&metadata, &candidate_path, candidate)
+            .expect("candidato valido come punti osservazione per la prima persona");
+        let info = super::ConfigDocumentInfo {
+            kind: ConfigDocumentKind::PatientMetadata,
+            path: candidate_path,
+            label: "Metadati sintetici".to_owned(),
+        };
+
+        let result = validate_live(
+            &info,
+            candidate,
+            None,
+            Some(&accounts),
+            Some("synthetic-patient"),
+            false,
+        );
+
+        assert!(
+            result.is_err(),
+            "la stessa destinazione è anche problems.toml per la radice annidata"
+        );
+        assert!(
+            result
+                .expect_err("schema del secondo contesto rifiutato")
+                .contains("title"),
+            "diagnostica schema seconda persona"
+        );
     }
 
     #[test]
@@ -1895,9 +2297,9 @@ mod tests {
         let corrected = fixture.account_text("Updated synthetic patient");
         recovery.set_draft(corrected.clone());
         assert!(recovery.validate_syntax().valid);
-        assert!(validate_live(&info, &corrected, None, None, None).is_ok());
+        assert!(validate_live(&info, &corrected, None, None, None, false).is_ok());
         recovery
-            .apply(|_| validate_live(&info, &corrected, None, None, None))
+            .apply(|_| validate_live(&info, &corrected, None, None, None, true))
             .expect("validazione e applicazione esplicite");
         assert_eq!(
             fs::read_to_string(&path).expect("account aggiornato"),
@@ -1929,7 +2331,7 @@ mod tests {
             Level::Trace,
         )
         .expect("sessione trace sintetica");
-        let result = session.scoped(|| validate_live(&info, &malformed, None, None, None));
+        let result = session.scoped(|| validate_live(&info, &malformed, None, None, None, false));
         assert!(result.is_err());
         drop(session);
         let trace = fs::read_to_string(&trace_path).expect("trace sintetico");

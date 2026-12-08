@@ -3716,12 +3716,17 @@ impl DesktopApp {
         }
 
         let selected = self.selections.iter().any(|person| person.selected);
+        let selected_paths_complete = self.selections.iter().filter(|person| person.selected).all(|person| {
+            [&person.source_documents, &person.metadata_directory, &person.local_build]
+                .iter()
+                .all(|path| !path.as_os_str().is_empty())
+        });
         match active_tab {
             DesktopTab::People => {
                 ui.separator();
                 if ui
                     .add_enabled(
-                        !busy && self.profile.is_some() && selected && self.review.is_none(),
+                        !busy && self.profile.is_some() && selected && selected_paths_complete && self.review.is_none(),
                         egui::Button::new(presented!(
                             self,
                             DisplayControl::new("start_preflight"),
@@ -3745,6 +3750,8 @@ impl DesktopApp {
                     ui.label(presented!(self, DisplayControl::new("preflight_profile_prerequisite"), Classification::Public, "Per avviare il preflight, carica prima un profilo nella scheda Profilo."));
                 } else if !selected {
                     ui.label(presented!(self, DisplayControl::new("preflight_people_prerequisite"), Classification::Public, "Seleziona almeno una persona per avviare il preflight."));
+                } else if !selected_paths_complete {
+                    ui.label(presented!(self, DisplayControl::new("preflight_paths_prerequisite"), Classification::Public, "Completa tutti i percorsi delle persone selezionate prima del preflight."));
                 } else if self.review.is_some() {
                     ui.label(presented!(self, DisplayControl::new("preflight_review_prerequisite"), Classification::Public, "Il preflight è già disponibile qui sotto; modifica la selezione o ripetilo."));
                 }
@@ -4831,13 +4838,15 @@ mod tests {
         let mut app = super::desktop_from_startup(startup);
         assert_eq!(app.active_log_level, Some(Level::Trace));
         assert_eq!(app.log_directory.as_deref(), Some(directory.0.as_path()));
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
         let path = app.log_path.clone().expect("percorso della sessione");
         eframe::App::on_exit(&mut app);
-        assert!(
-            fs::read_to_string(path)
-                .unwrap()
-                .contains("\"event\":\"finished\"")
-        );
+        let log = fs::read_to_string(path).unwrap();
+        assert!(log.contains("\"type\":\"function_enter\""));
+        assert!(log.contains("desktop::eframe::App::ui"));
+        assert!(log.contains("\"event\":\"finished\""));
     }
 
     struct TestDirectory(PathBuf);
@@ -5728,6 +5737,41 @@ mod tests {
         assert!(ended_diagnostic.contains("logging_heading"));
         assert!(ended_diagnostic.contains("\"event\":\"finished\""));
         assert_single_start_action(&diagnostic_path);
+    }
+
+    #[test]
+    fn gui_can_activate_trace_with_consent_record_a_span_and_stop() {
+        use sanikey_core::logging::Level;
+
+        let directory = TestDirectory::new();
+        let mut app = DesktopApp {
+            log_directory: Some(directory.0.clone()),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        context.style_mut_of(egui::Theme::Light, |style| style.animation_time = 0.0);
+        let mut frame = eframe::Frame::_new_kittest();
+
+        click_text(&mut app, &context, &mut frame, "Registrazione");
+        click_text(&mut app, &context, &mut frame, "Traccia completa");
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            "Confermo di voler registrare contenuti privati per questa sessione.",
+        );
+        click_text(&mut app, &context, &mut frame, "Attiva / applica livello");
+
+        assert_eq!(app.active_log_level, Some(Level::Trace));
+        let path = app.log_path.clone().expect("percorso log Trace GUI");
+        let _ = app.trace_status_text();
+        click_text(&mut app, &context, &mut frame, "Disattiva");
+
+        assert!(app.log_session.is_none());
+        assert!(app.active_log_level.is_none());
+        let log = fs::read_to_string(path).expect("log Trace GUI terminato");
+        assert!(log.contains("desktop::DesktopApp::trace_status_text"));
+        assert!(log.contains("\"event\":\"finished\""));
     }
 
     #[test]
@@ -9294,7 +9338,7 @@ text_value='nota'
     }
 
     #[test]
-    fn clicking_preflight_with_an_empty_path_shows_accessible_error() {
+    fn preflight_with_an_empty_path_is_disabled_and_explains_why() {
         use sanikey_core::logging::{Component, Level, Session};
 
         let directory = TestDirectory::new();
@@ -9311,12 +9355,27 @@ text_value='nota'
         };
         app.import_profile(profile.source_path());
         app.selections[0].source_documents = PathBuf::new();
+        let initial_status = app.status.clone();
 
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
         click_text(&mut app, &context, &mut frame, "Persone");
         let initial = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let tree = initial
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("albero accessibile");
+        assert!(
+            tree.nodes.iter().any(|(_, node)| {
+                node.label() == Some("Controlla preflight e anomalie") && node.is_disabled()
+            }),
+            "il preflight deve essere disabilitato"
+        );
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            [node.label(), node.value()].into_iter().flatten().any(|text| text.contains("Completa tutti i percorsi delle persone selezionate prima del preflight."))
+        }), "il prerequisito deve essere accessibile");
         let button_position = initial
             .shapes
             .iter()
@@ -9361,22 +9420,9 @@ text_value='nota'
                 modifiers: egui::Modifiers::NONE,
             }],
         );
-        let error_is_accessible = released
-            .platform_output
-            .accesskit_update
-            .as_ref()
-            .is_some_and(|tree| {
-                tree.nodes
-                    .iter()
-                    .any(|(_, node)| node.value() == Some(app.status.as_str()))
-            });
         released.drop_without_applying_deltas();
 
-        assert_eq!(
-            app.status,
-            "Completa tutti i percorsi delle persone selezionate prima del preflight."
-        );
-        assert!(error_is_accessible);
+        assert_eq!(app.status, initial_status);
         assert!(!app.log_failure);
         session.finish(Component::Desktop).expect("fine sessione");
         drop(app);
@@ -9393,9 +9439,10 @@ text_value='nota'
                     && record["target"]["name"] == "start_preflight"
             })
             .collect::<Vec<_>>();
-        assert_eq!(action.len(), 2, "azione GUI avviata e completata");
-        assert_eq!(action[0]["event"], "started");
-        assert_eq!(action[1]["event"], "succeeded");
+        assert!(
+            action.is_empty(),
+            "nessuna azione GUI quando il preflight è disabilitato"
+        );
         assert!(
             records
                 .iter()

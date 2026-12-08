@@ -548,6 +548,187 @@ fn reset_discards_pending_integer_buffer_and_restores_active_value() {
 }
 
 #[test]
+fn patient_problem_file_is_selected_validated_and_applied_for_the_right_person() {
+    let fixture = Fixture::new();
+    let path = fixture.accounts_path();
+    for name in ["source-b", "metadata-b", "build-b"] {
+        fs::create_dir(fixture.0.join(name)).expect("cartella seconda persona sintetica");
+    }
+    let accounts_text = format!(
+        "{}\n[[person]]\nid = 'synthetic-patient-b'\ndisplay_name = 'Patient B'\nsource_documents = '{}'\nmetadata_directory = '{}'\nlocal_build = '{}'\nusb_uuid = '1A2B-3C4D'\nenabled = true\n",
+        fixture.accounts_text("Synthetic patient"),
+        fixture.0.join("source-b").display(),
+        fixture.0.join("metadata-b").display(),
+        fixture.0.join("build-b").display()
+    );
+    fs::write(&path, &accounts_text).expect("profilo sintetico");
+    let other_path = fixture.0.join("metadata/problems.toml");
+    let metadata_path = fixture.0.join("metadata-b/problems.toml");
+    let original = "[[problem]]\nid = 'synthetic-problem'\ntitle = 'Original'\n";
+    fs::write(&metadata_path, original).expect("metadati sintetici");
+    fs::write(&other_path, original).expect("metadati altra persona");
+    let accounts = sanikey_core::config::validate_accounts_draft(&accounts_text, &path, None)
+        .expect("profilo sintetico valido");
+    let context = egui::Context::default();
+    context.enable_accesskit();
+    let mut editor = ConfigEditorState::open(&accounts, "synthetic-patient-b").expect("editor");
+    click_text(&mut editor, &context, "Account globali e override persona");
+    click_text(&mut editor, &context, "Metadati · Problemi");
+    click_text(&mut editor, &context, "TOML avanzato");
+    let invalid = "[[problem]]\nid = 'synthetic-problem'\n";
+    replace_text(
+        &mut editor,
+        &context,
+        |node| {
+            node.role() == accesskit::Role::TextInput
+                && node
+                    .value()
+                    .is_some_and(|value| value.contains("synthetic-problem"))
+        },
+        invalid,
+    );
+    let invalid_frame = frame(&mut editor, &context, Vec::new());
+    let displayed = visible_text(&invalid_frame);
+    invalid_frame.drop_without_applying_deltas();
+    assert!(
+        displayed
+            .iter()
+            .any(|text| text.contains("validazione") || text.contains("title")),
+        "{displayed:?}"
+    );
+    click_text(&mut editor, &context, "Applica");
+    assert_eq!(
+        fs::read_to_string(&metadata_path).expect("metadati attivi"),
+        original
+    );
+    let corrected = "[[problem]]\nid = 'synthetic-problem'\ntitle = 'Updated'\n";
+    replace_text(
+        &mut editor,
+        &context,
+        |node| {
+            node.role() == accesskit::Role::TextInput
+                && node
+                    .value()
+                    .is_some_and(|value| value.contains("synthetic-problem"))
+        },
+        corrected,
+    );
+    click_text(&mut editor, &context, "Applica");
+    assert_eq!(
+        fs::read_to_string(&metadata_path).expect("metadati applicati"),
+        corrected
+    );
+    assert_eq!(
+        fs::read_to_string(&other_path).expect("metadati altra persona"),
+        original
+    );
+    assert_eq!(editor.outcome(), ConfigEditorOutcome::ReloadRequired);
+}
+
+#[test]
+fn patient_search_dictionary_alias_draft_blocks_invalid_values_and_applies_corrections() {
+    let fixture = Fixture::new();
+    let accounts_path = fixture.accounts_path();
+    let patient_b_source = fixture.0.join("source-b");
+    let patient_b_metadata = fixture.0.join("metadata-b");
+    let patient_b_build = fixture.0.join("build-b");
+    for path in [&patient_b_source, &patient_b_metadata, &patient_b_build] {
+        fs::create_dir(path).expect("directory sintetica per la seconda persona");
+    }
+
+    let patient_a_dictionary = fixture.0.join("dictionary-a.toml");
+    let patient_b_dictionary = fixture.0.join("dictionary-b.toml");
+    let patient_a_original = "[terms]\nrx = [\"radiografia\"]\n";
+    let patient_b_original = "[terms]\nct = [\"tomografia\"]\n";
+    fs::write(&patient_a_dictionary, patient_a_original).expect("dizionario sintetico A");
+    fs::write(&patient_b_dictionary, patient_b_original).expect("dizionario sintetico B");
+
+    let account_template = fixture.accounts_text("Patient A");
+    let (account_header, patient_a_body) = account_template
+        .split_once("[[person]]")
+        .expect("account fixture contiene una persona");
+    let accounts_text = format!(
+        "{account_header}[global.search]\ndictionary = '{}'\n[[person]]\n{}\n[[person]]\nid = 'synthetic-patient-b'\ndisplay_name = 'Patient B'\nsource_documents = '{}'\nmetadata_directory = '{}'\nlocal_build = '{}'\nusb_uuid = '1A2B-3C4D'\nenabled = true\n[person.search]\ndictionary = '{}'\n",
+        patient_a_dictionary.display(),
+        patient_a_body,
+        patient_b_source.display(),
+        patient_b_metadata.display(),
+        patient_b_build.display(),
+        patient_b_dictionary.display(),
+    );
+    fs::write(&accounts_path, &accounts_text).expect("account sintetici");
+    let accounts =
+        sanikey_core::config::validate_accounts_draft(&accounts_text, &accounts_path, None)
+            .expect("account sintetici validi");
+
+    let context = egui::Context::default();
+    context.enable_accesskit();
+    let mut editor =
+        ConfigEditorState::open(&accounts, "synthetic-patient-b").expect("editor persona B");
+    click_text(&mut editor, &context, "Account globali e override persona");
+    click_text(
+        &mut editor,
+        &context,
+        "Dizionario della persona selezionata",
+    );
+    click_text(&mut editor, &context, "TOML avanzato");
+
+    let invalid = "[terms]\nct = []\n";
+    replace_text(
+        &mut editor,
+        &context,
+        |node| {
+            node.role() == accesskit::Role::TextInput
+                && node
+                    .value()
+                    .is_some_and(|value| value.contains("tomografia"))
+        },
+        invalid,
+    );
+    let invalid_frame = frame(&mut editor, &context, Vec::new());
+    let displayed = visible_text(&invalid_frame);
+    invalid_frame.drop_without_applying_deltas();
+    assert!(
+        displayed
+            .iter()
+            .any(|text| text.contains("lista non vuota")),
+        "errore di validazione alias visibile: {displayed:?}"
+    );
+    click_text(&mut editor, &context, "Applica");
+    assert_eq!(editor.outcome(), ConfigEditorOutcome::Unchanged);
+    assert_eq!(
+        fs::read_to_string(&patient_b_dictionary).expect("dizionario B invariato"),
+        patient_b_original
+    );
+    assert_eq!(
+        fs::read_to_string(&patient_a_dictionary).expect("dizionario A invariato"),
+        patient_a_original
+    );
+
+    let corrected = "[terms]\nct = [\"tomografia computerizzata\"]\n";
+    replace_text(
+        &mut editor,
+        &context,
+        |node| {
+            node.role() == accesskit::Role::TextInput
+                && node.value().is_some_and(|value| value.contains("ct = []"))
+        },
+        corrected,
+    );
+    click_text(&mut editor, &context, "Applica");
+
+    assert_eq!(editor.outcome(), ConfigEditorOutcome::ReloadRequired);
+    assert_eq!(
+        fs::read_to_string(&patient_b_dictionary).expect("dizionario B applicato"),
+        corrected
+    );
+    assert_eq!(
+        fs::read_to_string(&patient_a_dictionary).expect("dizionario A non modificato"),
+        patient_a_original
+    );
+}
+
+#[test]
 fn guided_typed_integer_addition_can_be_applied_across_frames() {
     let fixture = Fixture::new();
     let path = fixture.accounts_path();

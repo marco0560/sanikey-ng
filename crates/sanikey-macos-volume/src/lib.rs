@@ -4,17 +4,87 @@
 
 #[cfg(any(target_os = "macos", test))]
 use std::io;
+use std::marker::PhantomData;
 #[cfg(target_os = "macos")]
 use std::path::Path;
 use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::process::Command;
+use std::rc::Rc;
 #[cfg(any(target_os = "macos", test))]
 use std::time::Instant;
+use std::{cell::RefCell, thread_local};
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod ffi;
+
+type ObserverEntry = (Rc<()>, Option<fn(MacVolumeObservation)>);
+
+thread_local! {
+    static OBSERVERS: RefCell<Vec<ObserverEntry>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Scoped registration of the application trace observer for this thread.
+#[doc(hidden)]
+pub struct ObserverScope {
+    scope_id: Rc<()>,
+    _not_send: PhantomData<Rc<()>>,
+}
+
+/// Installs or masks the observer used by direct adapter calls on this thread.
+///
+/// `None` masks an observer from an outer scope. The returned guard restores
+/// the preceding observer on normal return and during unwinding.
+#[doc(hidden)]
+pub fn observer_scope(observer: Option<fn(MacVolumeObservation)>) -> ObserverScope {
+    let scope_id = Rc::new(());
+    OBSERVERS.with(|observers| {
+        observers
+            .borrow_mut()
+            .push((Rc::clone(&scope_id), observer))
+    });
+    ObserverScope {
+        scope_id,
+        _not_send: PhantomData,
+    }
+}
+
+/// Reports whether direct calls currently have an observer on this thread.
+#[doc(hidden)]
+#[must_use]
+pub fn has_active_observer() -> bool {
+    OBSERVERS.with(|observers| {
+        observers
+            .borrow()
+            .last()
+            .is_some_and(|(_, item)| item.is_some())
+    })
+}
+
+/// Restores the preceding observer when this scope exits.
+impl Drop for ObserverScope {
+    fn drop(&mut self) {
+        OBSERVERS.with(|observers| {
+            let mut observers = observers.borrow_mut();
+            if let Some(position) = observers
+                .iter()
+                .rposition(|(scope_id, _)| Rc::ptr_eq(scope_id, &self.scope_id))
+            {
+                observers.remove(position);
+            }
+        });
+    }
+}
+
+fn active_observer() -> Option<fn(MacVolumeObservation)> {
+    OBSERVERS.with(|observers| {
+        observers
+            .borrow()
+            .last()
+            .and_then(|(_, observer)| *observer)
+    })
+}
 
 /// Identità nativa VolumeUUID di un volume macOS.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,7 +95,18 @@ impl MacVolumeUuid {
     /// Restituisce l'identità nativa del volume senza convertirla in UUID Linux.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        self.as_str_with_observer(|_| {})
+        if let Some(observer) = active_observer() {
+            observer(MacVolumeObservation::FunctionEnter {
+                function: "MacVolumeUuid::as_str",
+            });
+            let value = &self.0;
+            observer(MacVolumeObservation::FunctionExit {
+                function: "MacVolumeUuid::as_str",
+            });
+            value
+        } else {
+            &self.0
+        }
     }
 
     /// Variante osservabile per il trace dell'applicazione.
@@ -100,7 +181,18 @@ pub enum MacVolumeObservation {
 
 #[cfg(any(target_os = "macos", test))]
 fn measure_call<T>(call: impl FnOnce() -> T) -> (T, u64) {
-    measure_call_with_observer(call, |_| {})
+    if let Some(mut observer) = active_observer() {
+        observer(MacVolumeObservation::FunctionEnter {
+            function: "measure_call",
+        });
+        let result = measure_call_with_observer(call, &mut observer);
+        observer(MacVolumeObservation::FunctionExit {
+            function: "measure_call",
+        });
+        result
+    } else {
+        measure_call_with_observer(call, |_| {})
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -109,13 +201,13 @@ fn measure_call_with_observer<T>(
     mut observer: impl FnMut(MacVolumeObservation),
 ) -> (T, u64) {
     observer(MacVolumeObservation::FunctionEnter {
-        function: "measure_call",
+        function: "measure_call_with_observer",
     });
     let started = Instant::now();
     let result = call();
     let duration_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
     observer(MacVolumeObservation::FunctionExit {
-        function: "measure_call",
+        function: "measure_call_with_observer",
     });
     (result, duration_micros)
 }
@@ -126,13 +218,25 @@ fn measure_call_with_observer<T>(
 /// riportato come non disponibile; volume smontato ed errori sono espliciti.
 #[cfg(target_os = "macos")]
 pub fn inspect(target: &Path) -> io::Result<MacVolumeInfo> {
-    inspect_with_observer(target, |_| {})
+    if let Some(mut observer) = active_observer() {
+        observer(MacVolumeObservation::FunctionEnter {
+            function: "inspect",
+        });
+        let result = inspect_with_observer(target, &mut observer);
+        observer(MacVolumeObservation::FunctionExit {
+            function: "inspect",
+        });
+        result
+    } else {
+        inspect_with_observer(target, |_| {})
+    }
 }
 
 /// Variante osservabile di [`inspect`] per il logger dell'applicazione.
 ///
 /// Il callback riceve l'esito dei confini `statfs` e `diskutil`. La API
-/// ordinaria `inspect` resta invariata e usa un callback vuoto.
+/// ordinaria `inspect` usa l'eventuale observer attivo nel thread, altrimenti
+/// un callback vuoto.
 #[cfg(target_os = "macos")]
 pub fn inspect_with_observer(
     target: &Path,
@@ -208,7 +312,18 @@ pub fn inspect_with_observer(
 
 #[cfg(any(target_os = "macos", test))]
 fn parse_volume_uuid_plist(xml: &[u8]) -> io::Result<Option<String>> {
-    parse_volume_uuid_plist_with_observer(xml, |_| {})
+    if let Some(mut observer) = active_observer() {
+        observer(MacVolumeObservation::FunctionEnter {
+            function: "parse_volume_uuid_plist",
+        });
+        let result = parse_volume_uuid_plist_with_observer(xml, &mut observer);
+        observer(MacVolumeObservation::FunctionExit {
+            function: "parse_volume_uuid_plist",
+        });
+        result
+    } else {
+        parse_volume_uuid_plist_with_observer(xml, |_| {})
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -241,7 +356,7 @@ fn parse_volume_uuid_plist_xml_with_observer(
     mut observer: impl FnMut(MacVolumeObservation),
 ) -> io::Result<Option<String>> {
     observer(MacVolumeObservation::FunctionEnter {
-        function: "parse_volume_uuid_plist_xml",
+        function: "parse_volume_uuid_plist_xml_with_observer",
     });
     let result = (|| {
         use quick_xml::Reader;
@@ -315,16 +430,159 @@ fn parse_volume_uuid_plist_xml_with_observer(
         Ok(volume_uuid)
     })();
     observer(MacVolumeObservation::FunctionExit {
-        function: "parse_volume_uuid_plist_xml",
+        function: "parse_volume_uuid_plist_xml_with_observer",
     });
     result
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{measure_call, parse_volume_uuid_plist, parse_volume_uuid_plist_with_observer};
-    use crate::MacVolumeObservation;
+    use super::{
+        MacVolumeObservation, MacVolumeUuid, measure_call, measure_call_with_observer,
+        observer_scope, parse_volume_uuid_plist, parse_volume_uuid_plist_with_observer,
+    };
+    use std::cell::RefCell;
     use std::io::ErrorKind;
+
+    thread_local! {
+        static OBSERVED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static OBSERVED_FUNCTIONS: RefCell<Vec<(bool, &'static str)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn record_outer(observation: MacVolumeObservation) {
+        record("outer", observation);
+    }
+
+    fn record_inner(observation: MacVolumeObservation) {
+        record("inner", observation);
+    }
+
+    fn record_functions(observation: MacVolumeObservation) {
+        let event = match observation {
+            MacVolumeObservation::FunctionEnter { function } => Some((true, function)),
+            MacVolumeObservation::FunctionExit { function } => Some((false, function)),
+            _ => None,
+        };
+        if let Some(event) = event {
+            OBSERVED_FUNCTIONS.with(|observed| observed.borrow_mut().push(event));
+        }
+    }
+
+    fn take_observed_functions() -> Vec<(bool, &'static str)> {
+        OBSERVED_FUNCTIONS.with(|observed| std::mem::take(&mut *observed.borrow_mut()))
+    }
+
+    fn record(label: &str, observation: MacVolumeObservation) {
+        let (edge, function) = match observation {
+            MacVolumeObservation::FunctionEnter { function } => ("enter", function),
+            MacVolumeObservation::FunctionExit { function } => ("exit", function),
+            _ => ("other", "other"),
+        };
+        if function != "MacVolumeUuid::as_str" {
+            return;
+        }
+        OBSERVED.with(|observed| {
+            observed
+                .borrow_mut()
+                .push(format!("{label}:{edge}:{function}"))
+        });
+    }
+
+    fn take_observed() -> Vec<String> {
+        OBSERVED.with(|observed| std::mem::take(&mut *observed.borrow_mut()))
+    }
+
+    #[test]
+    fn direct_getter_uses_scoped_observer_and_restores_nested_mask() {
+        let identity = MacVolumeUuid("SYNTHETIC-UUID".to_owned());
+        assert_eq!(identity.as_str(), "SYNTHETIC-UUID");
+        assert!(take_observed().is_empty());
+
+        let outer = observer_scope(Some(record_outer));
+        assert!(super::has_active_observer());
+        assert_eq!(identity.as_str(), "SYNTHETIC-UUID");
+        {
+            let _masked = observer_scope(None);
+            assert!(!super::has_active_observer());
+            assert_eq!(identity.as_str(), "SYNTHETIC-UUID");
+        }
+        assert!(super::has_active_observer());
+        {
+            let _inner = observer_scope(Some(record_inner));
+            assert_eq!(identity.as_str(), "SYNTHETIC-UUID");
+        }
+        assert_eq!(identity.as_str(), "SYNTHETIC-UUID");
+        drop(outer);
+        assert!(!super::has_active_observer());
+        assert_eq!(
+            take_observed(),
+            [
+                "outer:enter:MacVolumeUuid::as_str",
+                "outer:exit:MacVolumeUuid::as_str",
+                "inner:enter:MacVolumeUuid::as_str",
+                "inner:exit:MacVolumeUuid::as_str",
+                "outer:enter:MacVolumeUuid::as_str",
+                "outer:exit:MacVolumeUuid::as_str",
+            ]
+        );
+    }
+
+    #[test]
+    fn explicit_getter_observer_does_not_duplicate_to_ambient_observer() {
+        let identity = MacVolumeUuid("SYNTHETIC-UUID".to_owned());
+        let _ambient = observer_scope(Some(record_outer));
+        let mut explicit = Vec::new();
+        assert_eq!(
+            identity.as_str_with_observer(|observation| explicit.push(observation)),
+            "SYNTHETIC-UUID"
+        );
+        assert!(take_observed().is_empty());
+        assert_eq!(explicit.len(), 2);
+    }
+
+    #[test]
+    fn direct_private_wrappers_and_observer_helpers_have_distinct_balanced_spans() {
+        let _scope = observer_scope(Some(record_functions));
+        assert_eq!(measure_call(|| 17).0, 17);
+        let plist = b"<plist><dict><key>VolumeUUID</key><string>SYNTHETIC</string></dict></plist>";
+        assert_eq!(
+            parse_volume_uuid_plist(plist).unwrap().as_deref(),
+            Some("SYNTHETIC")
+        );
+
+        assert_eq!(
+            take_observed_functions(),
+            [
+                (true, "measure_call"),
+                (true, "measure_call_with_observer"),
+                (false, "measure_call_with_observer"),
+                (false, "measure_call"),
+                (true, "parse_volume_uuid_plist"),
+                (true, "parse_volume_uuid_plist_with_observer"),
+                (true, "parse_volume_uuid_plist_xml_with_observer"),
+                (false, "parse_volume_uuid_plist_xml_with_observer"),
+                (false, "parse_volume_uuid_plist_with_observer"),
+                (false, "parse_volume_uuid_plist"),
+            ]
+        );
+
+        let mut explicit = Vec::new();
+        assert_eq!(
+            measure_call_with_observer(|| 23, |observation| explicit.push(observation)).0,
+            23
+        );
+        assert!(matches!(
+            explicit.as_slice(),
+            [
+                MacVolumeObservation::FunctionEnter {
+                    function: "measure_call_with_observer"
+                },
+                MacVolumeObservation::FunctionExit {
+                    function: "measure_call_with_observer"
+                }
+            ]
+        ));
+    }
 
     #[test]
     fn extracts_the_volume_uuid_from_diskutil_property_list() {

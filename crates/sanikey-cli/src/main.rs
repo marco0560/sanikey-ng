@@ -68,17 +68,43 @@ impl CliRedactionContext {
     }
 
     fn enter_classification(classification: CliRedactionClassification) -> Self {
-        let previous = CLI_REDACTION.with(|current| current.replace(Some(classification)));
-        Self(previous)
+        let summary = serde_json::json!({
+            "secret_value_count": classification.secret_values.len(),
+            "secret_option_count": classification.secret_options.len(),
+            "classified_option_count": classification.classified_options.len(),
+            "classified_assignment_count": classification.classified_assignments.len(),
+        });
+        trace_cli_call(
+            "cli::CliRedactionContext::enter_classification",
+            || vec![TraceField::new("classification", TraceValue::data(summary))],
+            || {
+                let previous = CLI_REDACTION.with(|current| current.replace(Some(classification)));
+                Self(previous)
+            },
+            |context| TraceValue::data(context.0.is_some()),
+        )
     }
 }
 
 /// Restores the previous redaction context when the command exits or unwinds.
 impl Drop for CliRedactionContext {
     fn drop(&mut self) {
-        CLI_REDACTION.with(|current| {
-            current.replace(self.0.take());
-        });
+        let had_previous = self.0.is_some();
+        trace_cli_call(
+            "cli::CliRedactionContext::drop",
+            || {
+                vec![TraceField::new(
+                    "had_previous_context",
+                    TraceValue::data(had_previous),
+                )]
+            },
+            || {
+                CLI_REDACTION.with(|current| {
+                    current.replace(self.0.take());
+                });
+            },
+            |_| TraceValue::data("restored"),
+        );
     }
 }
 
@@ -93,12 +119,25 @@ struct CommandResult {
 /// Formats the operator-facing result without the Trace-only sidecar.
 impl std::fmt::Debug for CommandResult {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CommandResult")
-            .field("stdout", &self.stdout)
-            .field("stderr", &self.stderr)
-            .field("status", &self.status)
-            .finish()
+        trace_cli_call(
+            "cli::CommandResult::Debug::fmt",
+            || {
+                vec![
+                    TraceField::new("stdout", trace_text(&self.stdout)),
+                    TraceField::new("stderr", trace_text(&self.stderr)),
+                    TraceField::new("status", TraceValue::data(u64::from(self.status))),
+                ]
+            },
+            || {
+                formatter
+                    .debug_struct("CommandResult")
+                    .field("stdout", &self.stdout)
+                    .field("stderr", &self.stderr)
+                    .field("status", &self.status)
+                    .finish()
+            },
+            |result| TraceValue::data(result.is_ok()),
+        )
     }
 }
 
@@ -415,10 +454,25 @@ struct LogArguments {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = execute_with_progress_notice(&args, |notice| eprint!("{notice}"));
-    print!("{}", result.stdout);
-    eprint!("{}", result.stderr);
-    ExitCode::from(result.status)
+    // Nel processo reale la sessione viene creata più avanti: senza un contesto
+    // attivo questa span resta assente, quindi il bootstrap non viene simulato.
+    trace_cli_call(
+        "cli::main",
+        || {
+            vec![
+                TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
+                TraceField::new("arguments", TraceValue::Secret),
+            ]
+        },
+        || {
+            let result = execute_with_progress_notice(&args, |notice| eprint!("{notice}"));
+            print!("{}", result.stdout);
+            eprint!("{}", result.stderr);
+            result.status
+        },
+        |status| TraceValue::data(u64::from(*status)),
+    )
+    .into()
 }
 
 #[cfg(test)]
@@ -435,91 +489,112 @@ fn execute_with_progress_notice(
     args: &[String],
     mut report_progress_notice: impl FnMut(&str),
 ) -> CommandResult {
-    // Il parsing delle opzioni log e l'apertura della sessione sono bootstrap:
-    // nessun contesto Session è attivo finché Session non è stata creata.
-    let (log_args, command_args) = match parse_log_arguments(args) {
-        Ok(parsed) => parsed,
-        Err(error) => return CommandResult::usage_error(error),
-    };
-    let Some(level) = log_args.level else {
-        return execute_command(command_args, &mut report_progress_notice);
-    };
-
-    let directory = match log_args.directory {
-        Some(directory) => Ok(directory),
-        None => sanikey_core::logging::default_log_directory(),
-    };
-    let directory = match directory {
-        Ok(directory) => directory,
-        Err(error) => {
-            let mut result = execute_command(command_args, &mut report_progress_notice);
-            result.stderr.push_str(&format!(
-                "sanikey: registrazione non avviata; log incompleto: {error}\n"
-            ));
-            return result;
-        }
-    };
-    let (session, path) =
-        match Session::create_in_directory_with_level(&directory, Component::Cli, level) {
-            Ok(created) => created,
-            Err(error) => {
-                let mut result = execute_command(command_args, &mut report_progress_notice);
-                result.stderr.push_str(&format!(
-                    "sanikey: registrazione non avviata; log incompleto: {error}\n"
-                ));
-                return result;
-            }
-        };
-    let activity = match command_args.first().map(String::as_str) {
-        Some("info") => Activity::CliInfo,
-        Some("build-patient") => Activity::CliBuildPatient,
-        Some("build-all") => Activity::CliBuildAll,
-        Some("--version" | "-V") => Activity::CliVersion,
-        Some("--help" | "-h") | None => Activity::CliHelp,
-        _ => Activity::Command,
-    };
-    let operation = session.start_operation(Component::Cli, activity);
-    let mut result = match &operation {
-        Ok(operation) => {
-            operation.scoped(|| execute_command(command_args, &mut report_progress_notice))
-        }
-        Err(_) => session.scoped(|| execute_command(command_args, &mut report_progress_notice)),
-    };
-    match operation {
-        Ok(operation) => {
-            let outcome = match result.status {
-                0 => Outcome::Succeeded,
-                2 => Outcome::FailedWith(FailureCategory::Usage),
-                _ => Outcome::FailedWith(FailureCategory::Other),
+    trace_cli_call(
+        "cli::execute_with_progress_notice",
+        || {
+            vec![
+                TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
+                TraceField::new("arguments", TraceValue::Secret),
+                TraceField::new(
+                    "report_progress_notice",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+        || {
+            // Il parsing delle opzioni log e l'apertura della sessione sono bootstrap:
+            // nessun contesto Session è attivo finché Session non è stata creata.
+            let (log_args, command_args) = match parse_log_arguments(args) {
+                Ok(parsed) => parsed,
+                Err(error) => return CommandResult::usage_error(error),
             };
-            if let Err(error) = operation.finish(outcome) {
+            let Some(level) = log_args.level else {
+                return execute_command(command_args, &mut report_progress_notice);
+            };
+
+            let directory = match log_args.directory {
+                Some(directory) => Ok(directory),
+                None => sanikey_core::logging::default_log_directory(),
+            };
+            let directory = match directory {
+                Ok(directory) => directory,
+                Err(error) => {
+                    let mut result = execute_command(command_args, &mut report_progress_notice);
+                    result.stderr.push_str(&format!(
+                        "sanikey: registrazione non avviata; log incompleto: {error}\n"
+                    ));
+                    return result;
+                }
+            };
+            let (session, path) =
+                match Session::create_in_directory_with_level(&directory, Component::Cli, level) {
+                    Ok(created) => created,
+                    Err(error) => {
+                        let mut result = execute_command(command_args, &mut report_progress_notice);
+                        result.stderr.push_str(&format!(
+                            "sanikey: registrazione non avviata; log incompleto: {error}\n"
+                        ));
+                        return result;
+                    }
+                };
+            let activity = match command_args.first().map(String::as_str) {
+                Some("info") => Activity::CliInfo,
+                Some("build-patient") => Activity::CliBuildPatient,
+                Some("build-all") => Activity::CliBuildAll,
+                Some("--version" | "-V") => Activity::CliVersion,
+                Some("--help" | "-h") | None => Activity::CliHelp,
+                _ => Activity::Command,
+            };
+            let operation = session.start_operation(Component::Cli, activity);
+            let mut result =
+                match &operation {
+                    Ok(operation) => operation
+                        .scoped(|| execute_command(command_args, &mut report_progress_notice)),
+                    Err(_) => session
+                        .scoped(|| execute_command(command_args, &mut report_progress_notice)),
+                };
+            match operation {
+                Ok(operation) => {
+                    let outcome = match result.status {
+                        0 => Outcome::Succeeded,
+                        2 => Outcome::FailedWith(FailureCategory::Usage),
+                        _ => Outcome::FailedWith(FailureCategory::Other),
+                    };
+                    if let Err(error) = operation.finish(outcome) {
+                        result.stderr.push_str(&format!(
+                            "sanikey: errore di scrittura del log; log incompleto: {error}\n"
+                        ));
+                    }
+                }
+                Err(error) => result.stderr.push_str(&format!(
+                    "sanikey: errore di scrittura del log; log incompleto: {error}\n"
+                )),
+            }
+            if let Err(error) = session.finish(Component::Cli) {
                 result.stderr.push_str(&format!(
                     "sanikey: errore di scrittura del log; log incompleto: {error}\n"
                 ));
             }
-        }
-        Err(error) => result.stderr.push_str(&format!(
-            "sanikey: errore di scrittura del log; log incompleto: {error}\n"
-        )),
-    }
-    if let Err(error) = session.finish(Component::Cli) {
-        result.stderr.push_str(&format!(
-            "sanikey: errore di scrittura del log; log incompleto: {error}\n"
-        ));
-    }
-    if session.has_failed() && !result.stderr.contains("log incompleto") {
-        result
-            .stderr
-            .push_str("sanikey: registrazione interrotta; log incompleto\n");
-    }
-    result
-        .stderr
-        .push_str(&format!("sanikey: log sessione: {}\n", path.display()));
-    #[cfg(not(unix))]
+            if session.has_failed() && !result.stderr.contains("log incompleto") {
+                result
+                    .stderr
+                    .push_str("sanikey: registrazione interrotta; log incompleto\n");
+            }
+            result
+                .stderr
+                .push_str(&format!("sanikey: log sessione: {}\n", path.display()));
+            #[cfg(not(unix))]
     result.stderr.push_str(
         "sanikey: i permessi del log dipendono dalle ACL ereditate; verificarli prima della condivisione.\n",
     );
-    result
+            result
+        },
+        |result| {
+            TraceValue::data(serde_json::json!({
+                "status": result.status,
+            }))
+        },
+    )
 }
 
 fn execute_command(
@@ -660,26 +735,52 @@ fn trace_cli_call<T>(
 
 /// Redacts recognized secret assignments and option values from CLI arguments.
 pub(crate) fn redact_cli_arguments(args: &[String]) -> Vec<String> {
-    CLI_REDACTION.with(|current| {
-        let mut active = current.borrow_mut();
-        match active.as_mut() {
-            Some(classification) => {
-                classify_additional_cli_arguments(args, classification);
-                redact_cli_arguments_with_classification(args, classification)
-            }
-            None => {
-                let classification = classify_cli_secrets(args);
-                redact_cli_arguments_with_classification(args, &classification)
-            }
-        }
-    })
+    trace_cli_call(
+        "cli::redact_cli_arguments",
+        || vec![TraceField::new("args", TraceValue::Secret)],
+        || {
+            CLI_REDACTION.with(|current| {
+                let mut active = current.borrow_mut();
+                match active.as_mut() {
+                    Some(classification) => {
+                        classify_additional_cli_arguments(args, classification);
+                        redact_cli_arguments_with_classification(args, classification)
+                    }
+                    None => {
+                        let classification = classify_cli_secrets(args);
+                        redact_cli_arguments_with_classification(args, &classification)
+                    }
+                }
+            })
+        },
+        |redacted| {
+            TraceValue::data(serde_json::json!({
+                "argument_count": redacted.len(),
+                "redacted_count": redacted.iter().filter(|item| item.as_str() == "[secret_omitted]").count(),
+            }))
+        },
+    )
 }
 
 fn classify_cli_arguments(args: &[String]) -> (Vec<String>, CliRedactionClassification) {
-    let classification = classify_cli_secrets(args);
-    (
-        redact_cli_arguments_with_classification(args, &classification),
-        classification,
+    trace_cli_call(
+        "cli::classify_cli_arguments",
+        || vec![TraceField::new("args", TraceValue::Secret)],
+        || {
+            let classification = classify_cli_secrets(args);
+            (
+                redact_cli_arguments_with_classification(args, &classification),
+                classification,
+            )
+        },
+        |(redacted, classification)| {
+            TraceValue::data(serde_json::json!({
+                "argument_count": redacted.len(),
+                "redacted_count": redacted.iter().filter(|item| item.as_str() == "[secret_omitted]").count(),
+                "secret_value_count": classification.secret_values.len(),
+                "secret_option_count": classification.secret_options.len(),
+            }))
+        },
     )
 }
 
@@ -687,195 +788,343 @@ fn redact_cli_arguments_with_classification(
     args: &[String],
     classification: &CliRedactionClassification,
 ) -> Vec<String> {
-    let mut redacted = Vec::with_capacity(args.len());
-    let mut redact_next_value = false;
-    for argument in args {
-        if std::mem::take(&mut redact_next_value) {
-            redacted.push("[secret_omitted]".to_owned());
-            continue;
-        }
-        redact_next_value = classification
-            .secret_options
-            .iter()
-            .any(|option| option == argument);
-        let preclassified = classification
-            .redacted_arguments
-            .get(argument)
-            .map_or(argument.as_str(), String::as_str);
-        redacted.push(redact_known_cli_secrets(
-            preclassified,
-            &classification.secret_values,
-        ));
-    }
-    redacted
+    trace_cli_call(
+        "cli::redact_cli_arguments_with_classification",
+        || {
+            vec![
+                TraceField::new("args", TraceValue::Secret),
+                TraceField::new("classification", TraceValue::Secret),
+            ]
+        },
+        || {
+            let mut redacted = Vec::with_capacity(args.len());
+            let mut redact_next_value = false;
+            for argument in args {
+                if std::mem::take(&mut redact_next_value) {
+                    redacted.push("[secret_omitted]".to_owned());
+                    continue;
+                }
+                redact_next_value = classification
+                    .secret_options
+                    .iter()
+                    .any(|option| option == argument);
+                let preclassified = classification
+                    .redacted_arguments
+                    .get(argument)
+                    .map_or(argument.as_str(), String::as_str);
+                redacted.push(redact_known_cli_secrets(
+                    preclassified,
+                    &classification.secret_values,
+                ));
+            }
+            redacted
+        },
+        |redacted| {
+            TraceValue::data(serde_json::json!({
+                "argument_count": redacted.len(),
+                "redacted_count": redacted.iter().filter(|item| item.as_str() == "[secret_omitted]").count(),
+            }))
+        },
+    )
 }
 
 /// Redacts secrets identified by the CLI arguments from a textual result.
 pub(crate) fn redact_cli_text(text: &str, args: &[String]) -> String {
-    CLI_REDACTION.with(|current| {
-        let mut active = current.borrow_mut();
-        match active.as_mut() {
-            Some(classification) => {
-                classify_additional_cli_arguments(args, classification);
-                redact_cli_text_with_secrets(text, &classification.secret_values)
-            }
-            None => {
-                let classification = classify_cli_secrets(args);
-                redact_cli_text_with_secrets(text, &classification.secret_values)
-            }
-        }
-    })
+    trace_cli_call(
+        "cli::redact_cli_text",
+        || {
+            vec![
+                TraceField::new("text", TraceValue::Secret),
+                TraceField::new("args", TraceValue::Secret),
+            ]
+        },
+        || {
+            CLI_REDACTION.with(|current| {
+                let mut active = current.borrow_mut();
+                match active.as_mut() {
+                    Some(classification) => {
+                        classify_additional_cli_arguments(args, classification);
+                        redact_cli_text_with_secrets(text, &classification.secret_values)
+                    }
+                    None => {
+                        let classification = classify_cli_secrets(args);
+                        redact_cli_text_with_secrets(text, &classification.secret_values)
+                    }
+                }
+            })
+        },
+        |redacted| {
+            TraceValue::data(serde_json::json!({
+                "bytes": redacted.len(),
+                "contains_redaction_marker": redacted.contains("[secret_omitted]"),
+            }))
+        },
+    )
 }
 
 fn classify_cli_secrets(args: &[String]) -> CliRedactionClassification {
-    let mut classification = CliRedactionClassification::default();
-    classify_additional_cli_arguments(args, &mut classification);
-    classification
+    trace_cli_call(
+        "cli::classify_cli_secrets",
+        || vec![TraceField::new("args", TraceValue::Secret)],
+        || {
+            let mut classification = CliRedactionClassification::default();
+            classify_additional_cli_arguments(args, &mut classification);
+            classification
+        },
+        |classification| {
+            TraceValue::data(serde_json::json!({
+                "secret_value_count": classification.secret_values.len(),
+                "secret_option_count": classification.secret_options.len(),
+                "classified_option_count": classification.classified_options.len(),
+                "classified_assignment_count": classification.classified_assignments.len(),
+            }))
+        },
+    )
 }
 
 fn classify_additional_cli_arguments(
     args: &[String],
     classification: &mut CliRedactionClassification,
 ) {
-    let mut index = 0;
-    while index < args.len() {
-        let argument = &args[index];
-        classification
-            .redacted_arguments
-            .entry(argument.clone())
-            .or_insert_with(|| redact_secret_assignments(argument));
-        let is_option = !argument.contains(['=', ':']) && argument.starts_with('-');
-        let known_option = is_option
-            && classification
-                .classified_options
-                .iter()
-                .any(|known| known == argument);
-        let is_secret_option = if known_option {
-            classification
-                .secret_options
-                .iter()
-                .any(|option| option == argument)
-        } else if is_option {
-            let probe = format!("{argument}=synthetic");
-            let is_secret = redact_secret_assignments(&probe).contains("[secret_omitted]");
-            classification.classified_options.push(argument.clone());
-            if is_secret {
-                classification.secret_options.push(argument.clone());
+    trace_cli_call(
+        "cli::classify_additional_cli_arguments",
+        || vec![TraceField::new("args", TraceValue::Secret)],
+        || {
+            let mut index = 0;
+            while index < args.len() {
+                let argument = &args[index];
+                classification
+                    .redacted_arguments
+                    .entry(argument.clone())
+                    .or_insert_with(|| redact_secret_assignments(argument));
+                let is_option = !argument.contains(['=', ':']) && argument.starts_with('-');
+                let known_option = is_option
+                    && classification
+                        .classified_options
+                        .iter()
+                        .any(|known| known == argument);
+                let is_secret_option = if known_option {
+                    classification
+                        .secret_options
+                        .iter()
+                        .any(|option| option == argument)
+                } else if is_option {
+                    let probe = format!("{argument}=synthetic");
+                    let is_secret = redact_secret_assignments(&probe).contains("[secret_omitted]");
+                    classification.classified_options.push(argument.clone());
+                    if is_secret {
+                        classification.secret_options.push(argument.clone());
+                    }
+                    is_secret
+                } else {
+                    false
+                };
+                let secret = if is_secret_option {
+                    let value = args.get(index + 1).map(String::as_str);
+                    index += 2;
+                    value
+                } else {
+                    index += 1;
+                    if argument.contains(['=', ':'])
+                        && !classification.classified_assignments.contains(argument)
+                    {
+                        classification.classified_assignments.push(argument.clone());
+                        secret_assignment_value(argument)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(secret) = secret.filter(|secret| !secret.is_empty())
+                    && !classification
+                        .secret_values
+                        .iter()
+                        .any(|known| known == secret)
+                {
+                    classification.secret_values.push(secret.to_owned());
+                }
             }
-            is_secret
-        } else {
-            false
-        };
-        let secret = if is_secret_option {
-            let value = args.get(index + 1).map(String::as_str);
-            index += 2;
-            value
-        } else {
-            index += 1;
-            if argument.contains(['=', ':'])
-                && !classification.classified_assignments.contains(argument)
-            {
-                classification.classified_assignments.push(argument.clone());
-                secret_assignment_value(argument)
-            } else {
-                None
-            }
-        };
-        if let Some(secret) = secret.filter(|secret| !secret.is_empty())
-            && !classification
-                .secret_values
-                .iter()
-                .any(|known| known == secret)
-        {
-            classification.secret_values.push(secret.to_owned());
-        }
-    }
+            (
+                classification.secret_values.len(),
+                classification.secret_options.len(),
+                classification.classified_options.len(),
+                classification.classified_assignments.len(),
+            )
+        },
+        |(secret_values, secret_options, classified_options, classified_assignments)| {
+            TraceValue::data(serde_json::json!({
+                "secret_value_count": secret_values,
+                "secret_option_count": secret_options,
+                "classified_option_count": classified_options,
+                "classified_assignment_count": classified_assignments,
+            }))
+        },
+    );
 }
 
 fn redact_cli_text_with_secrets(text: &str, secrets: &[String]) -> String {
-    redact_known_cli_secrets(&redact_secret_assignments(text), secrets)
+    trace_cli_call(
+        "cli::redact_cli_text_with_secrets",
+        || {
+            vec![
+                TraceField::new("text", TraceValue::Secret),
+                TraceField::new("secrets", TraceValue::Secret),
+            ]
+        },
+        || redact_known_cli_secrets(&redact_secret_assignments(text), secrets),
+        |redacted| {
+            TraceValue::data(serde_json::json!({
+                "bytes": redacted.len(),
+                "contains_redaction_marker": redacted.contains("[secret_omitted]"),
+            }))
+        },
+    )
 }
 
 fn redact_known_cli_secrets(text: &str, secrets: &[String]) -> String {
-    secrets
-        .iter()
-        .filter(|secret| !secret.is_empty())
-        .fold(text.to_owned(), |redacted, secret| {
-            redacted.replace(secret, "[secret_omitted]")
-        })
+    trace_cli_call(
+        "cli::redact_known_cli_secrets",
+        || {
+            vec![
+                TraceField::new("text", TraceValue::Secret),
+                TraceField::new("secret_count", TraceValue::data(secrets.len() as u64)),
+            ]
+        },
+        || {
+            secrets
+                .iter()
+                .filter(|secret| !secret.is_empty())
+                .fold(text.to_owned(), |redacted, secret| {
+                    redacted.replace(secret, "[secret_omitted]")
+                })
+        },
+        |redacted| {
+            TraceValue::data(serde_json::json!({
+                "bytes": redacted.len(),
+                "contains_redaction_marker": redacted.contains("[secret_omitted]"),
+            }))
+        },
+    )
 }
 
 fn secret_assignment_value(argument: &str) -> Option<&str> {
-    let value = argument.char_indices().find_map(|(index, delimiter)| {
-        if !matches!(delimiter, '=' | ':') {
-            return None;
-        }
-        let probe = format!("{}=synthetic", &argument[..index]);
-        redact_secret_assignments(&probe)
-            .contains("[secret_omitted]")
-            .then_some(&argument[index + delimiter.len_utf8()..])
-    })?;
-    let value = value.trim();
-    match value.as_bytes().first().copied() {
-        Some(quote @ (b'\'' | b'"')) if value.as_bytes().last() == Some(&quote) => {
-            value.get(1..value.len() - 1)
-        }
-        _ => Some(value),
-    }
+    trace_cli_call(
+        "cli::secret_assignment_value",
+        || vec![TraceField::new("argument", TraceValue::Secret)],
+        || {
+            let value = argument.char_indices().find_map(|(index, delimiter)| {
+                if !matches!(delimiter, '=' | ':') {
+                    return None;
+                }
+                let probe = format!("{}=synthetic", &argument[..index]);
+                redact_secret_assignments(&probe)
+                    .contains("[secret_omitted]")
+                    .then_some(&argument[index + delimiter.len_utf8()..])
+            })?;
+            let value = value.trim();
+            match value.as_bytes().first().copied() {
+                Some(quote @ (b'\'' | b'"')) if value.as_bytes().last() == Some(&quote) => {
+                    value.get(1..value.len() - 1)
+                }
+                _ => Some(value),
+            }
+        },
+        |value| {
+            if value.is_some() {
+                TraceValue::Secret
+            } else {
+                TraceValue::data(serde_json::Value::Null)
+            }
+        },
+    )
 }
 
 fn parse_log_arguments(args: &[String]) -> Result<(LogArguments, &[String]), String> {
-    let mut parsed = LogArguments::default();
-    let mut index = 0;
-    while let Some(argument) = args.get(index) {
-        if argument == "--log-level" {
-            index += 1;
-            parsed.level = Some(parse_log_level(
-                args.get(index)
-                    .map(String::as_str)
-                    .ok_or_else(|| "--log-level: atteso events, diagnostic o trace".to_owned())?,
-            )?);
-        } else if let Some(value) = argument.strip_prefix("--log-level=") {
-            parsed.level = Some(parse_log_level(value)?);
-        } else if argument == "--log-dir" {
-            index += 1;
-            let value = args
-                .get(index)
-                .filter(|value| !value.starts_with('-'))
-                .ok_or_else(|| "--log-dir: atteso un percorso".to_owned())?;
-            parsed.directory = Some(PathBuf::from(value));
-        } else if let Some(value) = argument.strip_prefix("--log-dir=") {
-            ensure_value(value, "--log-dir")?;
-            parsed.directory = Some(PathBuf::from(value));
-        } else if argument == "--confirm-sensitive-logging" {
-            parsed.confirmed_sensitive = true;
-        } else {
-            break;
-        }
-        index += 1;
-    }
-    if parsed.directory.is_some() && parsed.level.is_none() {
-        return Err("--log-dir richiede --log-level".to_owned());
-    }
-    if parsed.confirmed_sensitive && parsed.level.is_none() {
-        return Err("--confirm-sensitive-logging richiede --log-level".to_owned());
-    }
-    if matches!(parsed.level, Some(Level::Diagnostic | Level::Trace)) && !parsed.confirmed_sensitive
-    {
-        return Err(
-            "Diagnostic e trace possono contenere dati sanitari o privati; aggiungere --confirm-sensitive-logging per acconsentire".to_owned(),
-        );
-    }
-    Ok((parsed, &args[index..]))
+    trace_cli_call(
+        "cli::parse_log_arguments",
+        || {
+            vec![
+                TraceField::new("argument_count", TraceValue::data(args.len() as u64)),
+                TraceField::new("arguments", TraceValue::Secret),
+            ]
+        },
+        || {
+            let mut parsed = LogArguments::default();
+            let mut index = 0;
+            while let Some(argument) = args.get(index) {
+                if argument == "--log-level" {
+                    index += 1;
+                    parsed.level = Some(parse_log_level(
+                        args.get(index).map(String::as_str).ok_or_else(|| {
+                            "--log-level: atteso events, diagnostic o trace".to_owned()
+                        })?,
+                    )?);
+                } else if let Some(value) = argument.strip_prefix("--log-level=") {
+                    parsed.level = Some(parse_log_level(value)?);
+                } else if argument == "--log-dir" {
+                    index += 1;
+                    let value = args
+                        .get(index)
+                        .filter(|value| !value.starts_with('-'))
+                        .ok_or_else(|| "--log-dir: atteso un percorso".to_owned())?;
+                    parsed.directory = Some(PathBuf::from(value));
+                } else if let Some(value) = argument.strip_prefix("--log-dir=") {
+                    ensure_value(value, "--log-dir")?;
+                    parsed.directory = Some(PathBuf::from(value));
+                } else if argument == "--confirm-sensitive-logging" {
+                    parsed.confirmed_sensitive = true;
+                } else {
+                    break;
+                }
+                index += 1;
+            }
+            if parsed.directory.is_some() && parsed.level.is_none() {
+                return Err("--log-dir richiede --log-level".to_owned());
+            }
+            if parsed.confirmed_sensitive && parsed.level.is_none() {
+                return Err("--confirm-sensitive-logging richiede --log-level".to_owned());
+            }
+            if matches!(parsed.level, Some(Level::Diagnostic | Level::Trace))
+                && !parsed.confirmed_sensitive
+            {
+                return Err(
+                    "Diagnostic e trace possono contenere dati sanitari o privati; aggiungere --confirm-sensitive-logging per acconsentire".to_owned(),
+                );
+            }
+            Ok((parsed, &args[index..]))
+        },
+        |result| match result {
+            Ok((parsed, command_args)) => TraceValue::data(serde_json::json!({
+                "level": parsed.level.map(|level| match level {
+                    Level::Events => "events",
+                    Level::Diagnostic => "diagnostic",
+                    Level::Trace => "trace",
+                }),
+                "directory_provided": parsed.directory.is_some(),
+                "confirmed_sensitive": parsed.confirmed_sensitive,
+                "command_argument_count": command_args.len(),
+            })),
+            Err(_) => TraceValue::data("error"),
+        },
+    )
 }
 
 fn parse_log_level(value: &str) -> Result<Level, String> {
-    match value {
-        "events" => Ok(Level::Events),
-        "diagnostic" => Ok(Level::Diagnostic),
-        "trace" => Ok(Level::Trace),
-        _ => Err("livello log non valido: scegliere events, diagnostic o trace".to_owned()),
-    }
+    trace_cli_call(
+        "cli::parse_log_level",
+        || vec![TraceField::new("value", TraceValue::Secret)],
+        || match value {
+            "events" => Ok(Level::Events),
+            "diagnostic" => Ok(Level::Diagnostic),
+            "trace" => Ok(Level::Trace),
+            _ => Err("livello log non valido: scegliere events, diagnostic o trace".to_owned()),
+        },
+        |result| match result {
+            Ok(Level::Events) => TraceValue::data("events"),
+            Ok(Level::Diagnostic) => TraceValue::data("diagnostic"),
+            Ok(Level::Trace) => TraceValue::data("trace"),
+            Err(_) => TraceValue::data("invalid"),
+        },
+    )
 }
 
 fn has_help_flag(args: &[String]) -> bool {
@@ -1529,16 +1778,28 @@ fn relative_text(value: &str) -> String {
 }
 
 fn trace_text(value: &str) -> TraceValue {
-    TraceValue::data(trace_cli_text(value))
+    trace_cli_call(
+        "cli::trace_text",
+        || vec![TraceField::new("value", TraceValue::Secret)],
+        || TraceValue::data(trace_cli_text(value)),
+        TraceValue::clone,
+    )
 }
 
 fn trace_cli_text(value: &str) -> String {
-    CLI_REDACTION.with(|current| {
+    let trace = trace_current(Component::Cli, "cli::trace_cli_text", || {
+        vec![TraceField::new("value", TraceValue::Secret)]
+    });
+    let result = CLI_REDACTION.with(|current| {
         current.borrow().as_ref().map_or_else(
             || redact_secret_assignments(value),
             |classification| redact_cli_text_with_secrets(value, &classification.secret_values),
         )
-    })
+    });
+    if let Some(trace) = trace {
+        let _ = trace.finish(TraceValue::data(result.clone()));
+    }
+    result
 }
 
 #[cfg(test)]
@@ -3392,6 +3653,195 @@ mod tests {
         assert!(!log.contains(secret));
         assert!(log.contains("secret_omitted"));
         assert!(log.contains("cli::CommandResult::usage_error"));
+    }
+
+    #[test]
+    fn trace_cli_redaction_helpers_are_nested_without_relogging_secrets() {
+        let temp = TestDirectory::new();
+        let secret = "SECRET-SYNTHETIC-REENTRANT-CLI";
+        let secret_argument = format!("api_key={secret}");
+        let secret_args = vec![secret_argument.clone()];
+        let (session, log_path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace per helper CLI");
+
+        session.scoped(|| {
+            let (_, classification) = super::classify_cli_arguments(&secret_args);
+            let context = super::CliRedactionContext::enter_classification(classification);
+            let redacted_args = super::redact_cli_arguments(&secret_args);
+            assert!(!redacted_args.join(" ").contains(secret));
+            let redacted_text = super::redact_cli_text(&secret_argument, &secret_args);
+            assert!(!redacted_text.contains(secret));
+            let projected = super::trace_text(&secret_argument).to_json();
+            assert!(!projected.to_string().contains(secret));
+
+            let result = CommandResult::success(format!("password = \"{secret}\""), String::new());
+            let debug = format!("{result:?}");
+            assert!(debug.contains(secret), "la formattazione CLI non cambia");
+            drop(context);
+        });
+        session
+            .finish(Component::Cli)
+            .expect("chiusura sessione Trace");
+        drop(session);
+
+        let log = fs::read_to_string(&log_path).expect("log Trace dei helper CLI");
+        assert!(
+            !log.contains(secret),
+            "un segreto sintetico è finito nel log"
+        );
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+            .collect();
+        for function in [
+            "cli::classify_cli_arguments",
+            "cli::classify_cli_secrets",
+            "cli::classify_additional_cli_arguments",
+            "cli::secret_assignment_value",
+            "cli::CliRedactionContext::enter_classification",
+            "cli::CliRedactionContext::drop",
+            "cli::redact_cli_arguments",
+            "cli::redact_cli_arguments_with_classification",
+            "cli::redact_cli_text",
+            "cli::redact_cli_text_with_secrets",
+            "cli::redact_known_cli_secrets",
+            "cli::trace_text",
+            "cli::trace_cli_text",
+            "cli::CommandResult::Debug::fmt",
+        ] {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                })
+                .collect();
+            assert!(!entries.is_empty(), "entry mancante per {function}");
+            for entry in entries {
+                let call_id = entry["call_id"].as_u64().expect("call id numerico");
+                assert!(
+                    records.iter().any(|record| {
+                        record["type"] == "function_exit"
+                            && record["function"] == function
+                            && record["call_id"].as_u64() == Some(call_id)
+                            && record["outcome"] == "returned"
+                    }),
+                    "exit mancante per {function}#{call_id}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn trace_option_parsers_remain_outside_the_session_bootstrap_boundary() {
+        let temp = TestDirectory::new();
+        let result = execute(&args(&[
+            "--log-level=trace",
+            "--confirm-sensitive-logging",
+            "--log-dir",
+            temp.0.to_str().expect("path UTF-8"),
+            "info",
+        ]));
+        assert_eq!(result.status, 0);
+
+        let log = read_log(&temp.0);
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+            .collect();
+        for function in [
+            "cli::execute_with_progress_notice",
+            "cli::parse_log_arguments",
+            "cli::parse_log_level",
+        ] {
+            assert!(
+                !records.iter().any(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                }),
+                "bootstrap fuori sessione inatteso: {function}"
+            );
+        }
+        assert!(records.iter().any(|record| {
+            record["type"] == "function_enter" && record["function"] == "cli::execute_command"
+        }));
+    }
+
+    #[test]
+    fn scoped_log_option_parsers_trace_only_redacted_summaries() {
+        let temp = TestDirectory::new();
+        let (session, path) =
+            Session::create_in_directory_with_level(&temp.0, Component::Cli, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let private_directory = temp.0.join("PRIVATE-CLI-LOG-DIRECTORY");
+        let raw_args = vec![
+            "--log-level=trace".to_owned(),
+            "--confirm-sensitive-logging".to_owned(),
+            "--log-dir".to_owned(),
+            private_directory.to_string_lossy().into_owned(),
+            "build-patient".to_owned(),
+            "PRIVATE-PATIENT-ID".to_owned(),
+        ];
+
+        session.scoped(|| {
+            let (parsed, command_args) =
+                super::parse_log_arguments(&raw_args).expect("opzioni log valide");
+            assert_eq!(parsed.level, Some(Level::Trace));
+            assert_eq!(
+                parsed.directory.as_deref(),
+                Some(private_directory.as_path())
+            );
+            assert!(parsed.confirmed_sensitive);
+            assert_eq!(command_args, ["build-patient", "PRIVATE-PATIENT-ID"]);
+            assert_eq!(super::parse_log_level("diagnostic"), Ok(Level::Diagnostic));
+            assert_eq!(
+                super::parse_log_arguments(&args(&["--log-level=PRIVATE-INVALID-LEVEL"])),
+                Err("livello log non valido: scegliere events, diagnostic o trace".to_owned())
+            );
+            let result = super::execute_with_progress_notice(&args(&["info"]), |_| {});
+            assert_eq!(result.status, 0);
+            assert!(result.stdout.contains("progetto=sanikey\n"));
+        });
+        session
+            .finish(Component::Cli)
+            .expect("chiudi sessione Trace");
+
+        let log = fs::read_to_string(&path).expect("leggi Trace sintetico");
+        assert!(!log.contains("PRIVATE-CLI-LOG-DIRECTORY"));
+        assert!(!log.contains("PRIVATE-PATIENT-ID"));
+        assert!(!log.contains("PRIVATE-INVALID-LEVEL"));
+        let records: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+            .collect();
+        for function in ["cli::parse_log_arguments", "cli::parse_log_level"] {
+            let entries: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_enter" && record["function"] == function
+                })
+                .collect();
+            let exits: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record["type"] == "function_exit" && record["function"] == function
+                })
+                .collect();
+            assert!(!entries.is_empty(), "manca entry Trace per {function}");
+            assert_eq!(
+                entries.len(),
+                exits.len(),
+                "span sbilanciata per {function}"
+            );
+            for entry in entries {
+                assert!(exits.iter().any(|exit| exit["call_id"] == entry["call_id"]));
+            }
+        }
+        assert!(records.iter().any(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "cli::execute_with_progress_notice"
+        }));
+        drop(session);
+        fs::remove_file(path).expect("rimuovi Trace sintetico");
     }
 
     #[test]

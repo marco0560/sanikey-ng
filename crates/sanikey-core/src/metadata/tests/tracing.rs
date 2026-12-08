@@ -21,6 +21,7 @@ use crate::metadata::load::{
 use crate::metadata::trace_metadata_result;
 use crate::metadata::{
     load_curated_metadata, load_curated_metadata_with_current_imports, prepare_people_metadata,
+    validate_metadata_draft,
 };
 use crate::observation_imports::ObservationImportLayout;
 use crate::operation::{ErrorCode, OperationError};
@@ -54,7 +55,7 @@ api_key = "SYNTHETIC-SECRET-DO-NOT-LOG"
     for function in [
         "metadata::load_curated_metadata",
         "metadata::load_toml",
-        "metadata::load_items",
+        "metadata::load_items_with_candidate",
         "metadata::parse_problem",
         "metadata::required_string",
         "metadata::validate_curated_metadata",
@@ -119,6 +120,8 @@ fn public_metadata_loaders_trace_correlated_outer_boundaries() {
         "metadata::load_curated_metadata",
         "metadata::load_curated_metadata_with_current_imports",
         "metadata::load_curated_metadata_with_import_layout",
+        "metadata::load_curated_metadata_with_candidate",
+        "metadata::load_items_with_candidate",
     ] {
         let entries = records
             .iter()
@@ -134,6 +137,69 @@ fn public_metadata_loaders_trace_correlated_outer_boundaries() {
             );
         }
     }
+}
+
+#[test]
+fn load_items_and_candidate_loader_keep_distinct_nested_spans() {
+    use crate::metadata::io::load_items;
+    use crate::metadata::parse::parse_problem;
+
+    let directory = TestDirectory::new();
+    directory.write("problems.toml", "problem = []\n");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let items = session
+        .scoped(|| {
+            load_items(
+                &directory.path().join("problems.toml"),
+                "problem",
+                parse_problem,
+            )
+        })
+        .expect("caricamento sintetico valido");
+    assert!(items.is_empty());
+    session.finish(Component::Core).expect("chiusura Trace");
+
+    let records = fs::read_to_string(log_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record JSON"))
+        .collect::<Vec<_>>();
+    let load_items = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter" && record["function"] == "metadata::load_items"
+        })
+        .expect("span load_items");
+    let candidate_load = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "metadata::load_items_with_candidate"
+        })
+        .expect("span load_items_with_candidate");
+    assert_ne!(load_items["call_id"], candidate_load["call_id"]);
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit" && record["call_id"] == load_items["call_id"]
+    }));
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit" && record["call_id"] == candidate_load["call_id"]
+    }));
+    let candidate_wrapper = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "metadata::trace_metadata_call"
+                && record["arguments"][0]["content"]["value"]
+                    == "metadata::load_items_with_candidate"
+        })
+        .expect("wrapper del caricamento candidato");
+    assert_eq!(candidate_wrapper["parent_call_id"], load_items["call_id"]);
 }
 
 #[test]
@@ -293,6 +359,144 @@ fn malformed_toml_error_text_is_unchanged_and_diagnostic_does_not_leak_secret() 
 
     let log = fs::read_to_string(log_path).expect("log Trace sintetico");
     assert!(!log.contains(secret));
+}
+
+#[test]
+fn metadata_draft_trace_omits_unclassifiable_syntax_and_semantic_values() {
+    let directory = TestDirectory::new();
+    let source_documents = directory.path().join("source-documents");
+    fs::create_dir(&source_documents).expect("directory documenti sintetica");
+    let syntax_marker = "SYNTHETIC-METADATA-DRAFT-SYNTAX-PRIVATE";
+    let semantic_marker = "SYNTHETIC-METADATA-DRAFT-SEMANTIC-PRIVATE";
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("draft-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let syntax_error = session
+        .scoped(|| {
+            validate_metadata_draft(
+                directory.path(),
+                &source_documents,
+                directory.path().join("problems.toml"),
+                &format!("[[problem]]\nid = \"{syntax_marker}\"\ntitle = \"broken\" trailing\n"),
+            )
+        })
+        .expect_err("TOML candidato malformato");
+    assert!(syntax_error.message().contains("TOML non valido"));
+
+    let semantic_error = session
+        .scoped(|| {
+            validate_metadata_draft(
+                directory.path(),
+                &source_documents,
+                directory.path().join("therapies.toml"),
+                &format!("[[therapy]]\nmedication_id = \"{semantic_marker}\"\n"),
+            )
+        })
+        .expect_err("riferimento candidato non valido");
+    assert!(semantic_error.message().contains(semantic_marker));
+    session.finish(Component::Core).expect("chiusura Trace");
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(log.contains("metadata::validate_metadata_draft"));
+    assert!(log.contains("\"kind\":\"secret_omitted\""));
+    assert!(!log.contains(syntax_marker));
+    assert!(!log.contains(semantic_marker));
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("record Trace"))
+        .collect::<Vec<_>>();
+    let candidate_item_load = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "metadata::load_items_with_candidate"
+        })
+        .expect("span di caricamento candidato metadata");
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit" && record["call_id"] == candidate_item_load["call_id"]
+    }));
+    let guard_drop = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "metadata::MetadataDraftTraceGuard::drop"
+        })
+        .expect("span di ripristino del guard draft");
+    assert!(records.iter().any(|record| {
+        record["type"] == "function_exit"
+            && record["call_id"] == guard_drop["call_id"]
+            && record["result"]["value"] == "restored"
+    }));
+}
+
+#[test]
+fn coexisting_candidate_layout_validation_redacts_unclassifiable_toml() {
+    let directory = TestDirectory::new();
+    let source_documents = directory.path().join("source-documents");
+    fs::create_dir(&source_documents).expect("directory documenti sintetica");
+    fs::write(
+        source_documents.join("input.csv"),
+        "Date,Weight\n2026-01-02,70.5\n",
+    )
+    .expect("fonte sintetica");
+    directory.write(
+        "observation_imports.toml",
+        "[[series]]\nid = \"weight\"\nname = \"Peso\"\nvalue_type = \"numeric\"\nunit = \"kg\"\n\n[[source]]\npath = \"input.csv\"\nseries_id = \"weight\"\n[source.columns]\ndate = \"Date\"\nnumeric_value = \"Weight\"\n",
+    );
+    crate::observation_imports::import_observations(directory.path(), &source_documents)
+        .expect("output Rust isolato sintetico");
+    let observations = directory.path().join("observations");
+    let imported = observations.join("imported");
+    fs::copy(
+        imported.join("series.toml"),
+        observations.join("series.toml"),
+    )
+    .expect("serie Python sintetica");
+    fs::copy(
+        imported.join("points.toml"),
+        observations.join("weight.toml"),
+    )
+    .expect("punti Python sintetici");
+    fs::copy(
+        imported.join("import_state.toml"),
+        observations.join("import_state.toml"),
+    )
+    .expect("stato Python sintetico");
+
+    let candidate_path = imported.join("series.toml");
+    let before = fs::read(&candidate_path).expect("serie Rust attiva");
+    let private_marker = "SYNTHETIC-COEXISTING-CANDIDATE-PRIVATE";
+    let candidate = format!("api_key = \"{private_marker}\n");
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("coexisting-draft-logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+
+    let error = session
+        .scoped(|| {
+            validate_metadata_draft(
+                directory.path(),
+                &source_documents,
+                &candidate_path,
+                &candidate,
+            )
+        })
+        .expect_err("TOML candidato malformato");
+    assert!(error.message().contains("TOML non valido"));
+    session.finish(Component::Core).expect("chiusura Trace");
+
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    assert!(!log.contains(private_marker));
+    assert_eq!(
+        fs::read(&candidate_path).expect("serie attiva invariata"),
+        before
+    );
 }
 
 #[cfg(unix)]

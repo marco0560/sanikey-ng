@@ -913,8 +913,8 @@ mod tests {
 
     use super::{
         Component, Level, Session, TraceField, TraceOmission, TraceValue,
-        redact_secret_assignments, trace_current, trace_json_value, trace_sensitive_text,
-        trace_toml_value,
+        redact_secret_assignments, trace_current, trace_json_value, trace_optional_toml_value,
+        trace_sensitive_text, trace_toml_table, trace_toml_value,
     };
 
     #[test]
@@ -984,6 +984,55 @@ mod tests {
         drop(session);
         fs::remove_file(path).unwrap();
         fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn trace_projection_helpers_do_not_emit_independent_spans() {
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-trace-projections-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("create synthetic trace session");
+        let toml: toml::Value = toml::from_str(
+            "password = 'TRACE-PROJECTION-SECRET'\nordinary = 'synthetic ordinary value'\n",
+        )
+        .expect("parse synthetic TOML");
+        let json = json!({
+            "token": "TRACE-PROJECTION-SECRET",
+            "ordinary": "synthetic ordinary value",
+        });
+
+        session.scoped(|| {
+            assert_eq!(trace_toml_value(&toml).to_json()["value"]["ordinary"]["value"], "synthetic ordinary value");
+            assert_eq!(trace_toml_table(toml.as_table().unwrap()).to_json()["value"]["password"]["kind"], "secret_omitted");
+            assert_eq!(trace_optional_toml_value(Some(&toml)).to_json()["value"]["password"]["kind"], "secret_omitted");
+            assert_eq!(trace_json_value(&json).to_json()["value"]["token"]["kind"], "secret_omitted");
+            assert_eq!(trace_sensitive_text("password=TRACE-PROJECTION-SECRET").to_json()["value"]["value"], "password=[secret_omitted]");
+        });
+        session
+            .finish(Component::Core)
+            .expect("finish trace session");
+
+        let contents = fs::read_to_string(&path).expect("read synthetic trace");
+        assert!(!contents.contains("TRACE-PROJECTION-SECRET"));
+        for function in [
+            "logging::trace_toml_value",
+            "logging::trace_toml_table",
+            "logging::trace_optional_toml_value",
+            "logging::trace_json_value",
+            "logging::trace_sensitive_text",
+        ] {
+            assert!(
+                !contents.contains(function),
+                "unexpected span for {function}"
+            );
+        }
+        drop(session);
+        fs::remove_file(path).expect("remove synthetic trace");
+        fs::remove_dir(directory).expect("remove synthetic trace directory");
     }
 
     #[cfg(unix)]

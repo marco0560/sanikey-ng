@@ -12,6 +12,48 @@ use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, trace_current, trace_sensitive_text,
 };
 use crate::operation::OperationError;
+use std::cell::Cell;
+
+thread_local! {
+    pub(super) static METADATA_DRAFT_TRACE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(super) struct MetadataDraftTraceGuard {
+    was_active: bool,
+}
+
+impl MetadataDraftTraceGuard {
+    pub(super) fn enter() -> Self {
+        trace_metadata_call(
+            "metadata::MetadataDraftTraceGuard::enter",
+            Vec::new,
+            || {
+                let was_active = METADATA_DRAFT_TRACE_ACTIVE.with(|active| active.replace(true));
+                Self { was_active }
+            },
+            |_| TraceValue::data("active"),
+        )
+    }
+}
+
+impl Drop for MetadataDraftTraceGuard {
+    fn drop(&mut self) {
+        let trace = trace_current(
+            Component::Core,
+            "metadata::MetadataDraftTraceGuard::drop",
+            || {
+                vec![TraceField::new(
+                    "previously_active",
+                    TraceValue::data(self.was_active),
+                )]
+            },
+        );
+        METADATA_DRAFT_TRACE_ACTIVE.with(|active| active.set(self.was_active));
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::data("restored"));
+        }
+    }
+}
 
 /// Esegue una chiamata del loader lasciandola registrabile solo al livello Trace.
 pub(super) fn trace_metadata_call<T>(
@@ -20,6 +62,7 @@ pub(super) fn trace_metadata_call<T>(
     action: impl FnOnce() -> T,
     result: impl FnOnce(&T) -> TraceValue,
 ) -> T {
+    let redact_draft = METADATA_DRAFT_TRACE_ACTIVE.with(Cell::get);
     let wrapper = trace_current(Component::Core, "metadata::trace_metadata_call", || {
         vec![
             TraceField::new("function", TraceValue::data(function)),
@@ -37,16 +80,30 @@ pub(super) fn trace_metadata_call<T>(
             ),
         ]
     });
-    let trace = trace_current(Component::Core, function, arguments);
+    let trace_arguments = if redact_draft {
+        vec![TraceField::new("arguments", TraceValue::Secret)]
+    } else {
+        arguments()
+    };
+    let trace = trace_current(Component::Core, function, || trace_arguments);
     let value = action();
     match (trace, wrapper) {
         (Some(trace), Some(wrapper)) => {
-            let projected = result(&value);
+            let projected = if redact_draft {
+                TraceValue::Secret
+            } else {
+                result(&value)
+            };
             let _ = trace.finish(projected.clone());
             let _ = wrapper.finish(projected);
         }
         (Some(trace), None) => {
-            let _ = trace.finish(result(&value));
+            let projected = if redact_draft {
+                TraceValue::Secret
+            } else {
+                result(&value)
+            };
+            let _ = trace.finish(projected);
         }
         (None, Some(wrapper)) => {
             let _ = wrapper.finish(TraceValue::Omitted(TraceOmission::UnsupportedType));
@@ -81,9 +138,13 @@ pub(super) fn trace_metadata_result<T: std::fmt::Debug>(
 #[cfg(test)]
 mod tests;
 
-pub use load::load_curated_metadata;
-pub use load::load_curated_metadata_with_current_imports;
-pub(crate) use load::observation_import_layouts_match;
+pub use load::{
+    load_curated_metadata, load_curated_metadata_with_current_imports, validate_metadata_draft,
+    validate_metadata_draft_live,
+};
+pub(crate) use load::{
+    observation_import_layouts_match, observation_import_layouts_match_with_candidate,
+};
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,
     MedicationLeafletExclusion, Observation, ObservationPoint, ObservationSeries, Procedure,
