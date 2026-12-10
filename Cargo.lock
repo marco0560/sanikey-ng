@@ -4143,7 +4143,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-cli"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "sanikey-core",
  "serde_json",
@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-core"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -4184,18 +4184,19 @@ dependencies = [
 
 [[package]]
 name = "sanikey-desktop"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "eframe",
  "rfd",
  "sanikey-core",
  "serde_json",
+ "tempfile",
  "toml_edit",
 ]
 
 [[package]]
 name = "sanikey-macos-volume"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "libc",
  "quick-xml",
@@ -4203,7 +4204,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-windows-volume"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -5894,7 +5895,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "quote",
  "rusqlite",

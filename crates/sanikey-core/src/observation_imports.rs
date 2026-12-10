@@ -17,6 +17,9 @@ use toml::{Table, Value};
 
 const MANIFEST_FILE: &str = "observation_imports.toml";
 const OUTPUT_DIR: &str = "observations/imported";
+const DIVERGENT_LAYOUT_GUIDANCE: &str = "questo controllo non modifica i file. Fare prima un backup privato di observations e confrontare per serie id, nome, tipo, unità e descrizione; confrontare i punti per id, data, fonte e valore. Per mantenere Python, verificare gli hash nel suo import_state.toml, conservare observations/series.toml e i punti Python, archiviare observations/imported e poi validare. Per mantenere Rust, riportare nel manifest o nelle fonti correnti i dati Python da conservare e rieseguire l'importazione Rust. Poi riconciliare observations/series.toml voce per voce: mantenere nel file le serie curate; copiare nel backup e rimuovere solo le voci generate di cui è verificata l'origine. Se una voce è dubbia, fermarsi senza toccare il file. Spostare nel backup i file punto Python e import_state.toml, validare e ricaricare i metadati.";
+const STALE_PYTHON_LAYOUT_GUIDANCE: &str = "questo controllo non modifica i file. Fare prima un backup privato di observations e confrontare per serie id, nome, tipo, unità e descrizione; confrontare i punti per id, data, fonte e valore. Per mantenere Python, ripristinare il manifest e le fonti che corrispondono agli hash nel suo import_state.toml; se non sono disponibili, fermarsi. Per mantenere Rust, riportare nel manifest o nelle fonti correnti i dati Python da conservare e rieseguire l'importazione Rust. Poi riconciliare observations/series.toml voce per voce: mantenere nel file le serie curate; copiare nel backup e rimuovere solo le voci generate di cui è verificata l'origine. Se una voce è dubbia, fermarsi senza toccare il file. Spostare nel backup i file punto Python e import_state.toml, poi validare e ricaricare i metadati.";
+const UNCOMPARABLE_LAYOUT_GUIDANCE: &str = "questo controllo non modifica i file. Fare un backup privato di observations, verificare manualmente entrambi i layout e gli hash in import_state.toml, poi applicare la procedura di riconciliazione per singola serie; se la provenienza di una serie non è chiara, fermarsi senza archiviare.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ObservationImportLayout {
@@ -2243,11 +2246,11 @@ fn validate_coexisting_observation_layouts_with_candidate_inner(
             match layouts_match {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(config_error(format!(
-                    "output osservazioni Python e Rust divergenti in {}; riconciliare gli artefatti prima di caricare i metadati",
+                    "output osservazioni Python e Rust divergenti in {}; il caricamento dei metadati, anche per la revisione AIFA, è bloccato. {DIVERGENT_LAYOUT_GUIDANCE}",
                     observations_dir.display()
                 ))),
                 Err(error) => Err(config_error(format!(
-                    "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}",
+                    "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}. Il caricamento dei metadati, anche per la revisione AIFA, è bloccato. {UNCOMPARABLE_LAYOUT_GUIDANCE}",
                     observations_dir.display(),
                     error.message()
                 ))),
@@ -2456,11 +2459,11 @@ fn current_observation_import_layout_inner(
                 match layouts_match {
                     Ok(true) => Ok(Some(ObservationImportLayout::PythonBaseline)),
                     Ok(false) => Err(config_error(format!(
-                        "output osservazioni Python e Rust aggiornati ma divergenti in {}; riconciliare gli artefatti prima della build per preservare i dati",
+                        "output osservazioni Python e Rust aggiornati ma divergenti in {}; {DIVERGENT_LAYOUT_GUIDANCE}",
                         observations_dir.display()
                     ))),
                     Err(error) => Err(config_error(format!(
-                        "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}",
+                        "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}. {UNCOMPARABLE_LAYOUT_GUIDANCE}",
                         observations_dir.display(),
                         error.message()
                     ))),
@@ -2469,7 +2472,7 @@ fn current_observation_import_layout_inner(
                 Ok(Some(ObservationImportLayout::PythonBaseline))
             } else if rust_current && python_output.join("import_state.toml").is_file() {
                 Err(config_error(format!(
-                    "output osservazioni Python obsoleto e output Rust aggiornato coesistono in {}; riconciliare gli artefatti legacy prima della build per preservare i metadati curati",
+                    "output osservazioni Python obsoleto e output Rust aggiornato coesistono in {}; {STALE_PYTHON_LAYOUT_GUIDANCE}",
                     observations_dir.display()
                 )))
             } else if rust_current {

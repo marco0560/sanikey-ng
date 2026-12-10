@@ -117,11 +117,19 @@ pub enum ConfigDocumentKind {
     ImportedObservations,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConfigDocumentScope {
+    Global,
+    Person,
+    Shared,
+}
+
 /// Documento scoperto dal profilo attivo, con la relativa descrizione italiana.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigDocumentInfo {
     /// Ruolo semantico del file.
     pub kind: ConfigDocumentKind,
+    scope: ConfigDocumentScope,
     /// Percorso reale configurato dal profilo.
     pub path: PathBuf,
     /// Testo mostrato per distinguere documenti e ambiti.
@@ -264,7 +272,7 @@ impl ConfigEditorState {
             let initial_draft = Some(session.draft().to_owned());
             Ok(Self {
                 documents: vec![ConfigDocument {
-                    info: ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, label: "Account globali e override persona".to_owned(), path },
+                    info: ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, scope: ConfigDocumentScope::Shared, label: "Account globali e override persona".to_owned(), path },
                     session: Some(session),
                     patient_identity: None,
                     initial_draft,
@@ -430,13 +438,25 @@ impl ConfigEditorState {
                     _ => false,
                 }
             });
+            ui.separator();
+            ui.heading("Scelta del file");
             let selected_label = self.documents.get(self.selected_document).map_or("Seleziona un file", |document| document.info.label.as_str());
             ui.add_enabled_ui(!current_pending_form_input, |ui| {
                 egui::ComboBox::from_label("File da modificare")
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
-                        for (index, document) in self.documents.iter().enumerate() {
-                            ui.selectable_value(&mut self.selected_document, index, &document.info.label);
+                        for (scope, heading) in [
+                            (ConfigDocumentScope::Global, "File globali"),
+                            (ConfigDocumentScope::Person, "File della persona"),
+                            (ConfigDocumentScope::Shared, "File condivisi o misti"),
+                        ] {
+                            let mut group = self.documents.iter().enumerate().filter(|(_, document)| document.info.scope == scope).peekable();
+                            if group.peek().is_some() {
+                                ui.label(egui::RichText::new(heading).strong());
+                                for (index, document) in group {
+                                    ui.selectable_value(&mut self.selected_document, index, &document.info.label);
+                                }
+                            }
                         }
                     });
             });
@@ -461,6 +481,7 @@ impl ConfigEditorState {
             }
             let pending_form_input = !document.pending_form_inputs.is_empty();
             ui.separator();
+            ui.heading("Modifica del file");
             show_presented(ui, &format!("Percorso: {}", document.info.path.display()), Classification::Secret, None, log_session, capture_failed, "config_editor_path");
             if let Some(error) = &document.open_error {
                 show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
@@ -714,21 +735,31 @@ fn discover_documents(
         "has_dictionary" => TraceValue::data(selected_dictionary.is_some()),
     ], output |result: &Result<(Vec<ConfigDocumentInfo>, bool), String>| trace_status(if result.is_ok() { "discovered" } else { "error" }), {
         let mut documents = Vec::new();
-        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, path: accounts.path.clone(), label: "Account globali e override persona".to_owned() });
-        let mut dictionaries = BTreeMap::<PathBuf, Vec<String>>::new();
+        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, scope: ConfigDocumentScope::Shared, path: accounts.path.clone(), label: "Account globali e override persona".to_owned() });
+        let mut dictionaries = BTreeMap::<PathBuf, DictionaryScopes>::new();
         if let Some(path) = accounts.search.dictionary.as_ref() {
-            dictionaries.entry(path.clone()).or_default().push("Dizionario globale".to_owned());
+            let scopes = dictionaries.entry(path.clone()).or_default();
+            scopes.global = true;
+            scopes.labels.push("Dizionario globale".to_owned());
         }
         for person in &accounts.people {
             if let Some(path) = person.search.dictionary.as_ref() {
-                dictionaries.entry(path.clone()).or_default().push(if person.id == person_id { "Dizionario della persona selezionata".to_owned() } else { "Dizionario condiviso".to_owned() });
+                let scopes = dictionaries.entry(path.clone()).or_default();
+                if person.id == person_id {
+                    scopes.selected_person = true;
+                    scopes.labels.push("Dizionario della persona selezionata".to_owned());
+                } else {
+                    scopes.other_people = true;
+                    scopes.labels.push("Dizionario condiviso".to_owned());
+                }
             }
         }
         for (path, scopes) in dictionaries {
             documents.push(ConfigDocumentInfo {
                 kind: ConfigDocumentKind::SearchDictionary,
                 path,
-                label: scopes.join(" · "),
+                scope: dictionary_scope(&scopes),
+                label: scopes.labels.join(" · "),
             });
         }
         let common_path = selected_dictionary
@@ -736,8 +767,8 @@ fn discover_documents(
             .and_then(|path| path.parent())
             .map(|directory| directory.join("parameters.toml"))
             .unwrap_or_else(|| metadata_directory.join("parameters.common.toml"));
-        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::CommonParameters, path: common_path, label: "Regole parametri condivise".to_owned() });
-        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientParameters, path: metadata_directory.join("parameters.toml"), label: "Regole parametri della persona".to_owned() });
+        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::CommonParameters, scope: ConfigDocumentScope::Shared, path: common_path, label: "Regole parametri condivise".to_owned() });
+        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientParameters, scope: ConfigDocumentScope::Person, path: metadata_directory.join("parameters.toml"), label: "Regole parametri della persona".to_owned() });
         for (relative, label) in [
             ("problems.toml", "Problemi"), ("medications.toml", "Farmaci"),
             ("medication_leaflets.toml", "Foglietti dei farmaci"), ("therapies.toml", "Terapie"),
@@ -745,7 +776,7 @@ fn discover_documents(
             ("observations/series.toml", "Serie osservazioni"), ("timeline_events.toml", "Eventi cronologia"),
             ("document_tags.toml", "Etichette documenti"), ("clinical_summary.toml", "Riepilogo clinico"),
         ] {
-            documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, path: metadata_directory.join(relative), label: format!("Metadati · {label}") });
+            documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, path: metadata_directory.join(relative), label: format!("Metadati · {label}") });
         }
         let observations = metadata_directory.join("observations");
         match fs::read_dir(&observations) {
@@ -762,7 +793,7 @@ fn discover_documents(
                 paths.sort();
                 for path in paths {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, label: format!("Punti osservazioni · {name}"), path: path.clone() });
+                    documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, label: format!("Punti osservazioni · {name}"), path: path.clone() });
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -775,9 +806,39 @@ fn discover_documents(
             ("observations/imported/series.toml", ConfigDocumentKind::ImportedObservations, "Importazione · serie generate"),
             ("observations/imported/points.toml", ConfigDocumentKind::ImportedObservations, "Importazione · punti generati"),
         ] {
-            documents.push(ConfigDocumentInfo { kind, path: metadata_directory.join(relative), label: label.to_owned() });
+            documents.push(ConfigDocumentInfo { kind, scope: ConfigDocumentScope::Person, path: metadata_directory.join(relative), label: label.to_owned() });
         }
         Ok((documents, dictionaries_is_empty(accounts)))
+    })
+}
+
+#[derive(Default)]
+struct DictionaryScopes {
+    labels: Vec<String>,
+    global: bool,
+    selected_person: bool,
+    other_people: bool,
+}
+
+fn dictionary_scope(scopes: &DictionaryScopes) -> ConfigDocumentScope {
+    trace_config_editor_call!("desktop::config_editor::dictionary_scope", fields [
+        "global_reference" => TraceValue::data(scopes.global),
+        "selected_person_reference" => TraceValue::data(scopes.selected_person),
+        "other_person_reference" => TraceValue::data(scopes.other_people),
+    ], output |result: &ConfigDocumentScope| TraceValue::data(match result {
+        ConfigDocumentScope::Global => "global",
+        ConfigDocumentScope::Person => "person",
+        ConfigDocumentScope::Shared => "shared",
+    }), {
+        if scopes.other_people || (scopes.global && scopes.selected_person) {
+            ConfigDocumentScope::Shared
+        } else if scopes.global {
+            ConfigDocumentScope::Global
+        } else if scopes.selected_person {
+            ConfigDocumentScope::Person
+        } else {
+            ConfigDocumentScope::Shared
+        }
     })
 }
 
@@ -1117,7 +1178,22 @@ fn show_table_form<'a>(
             let full_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
             ui.push_id((scope, &full_path), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(&key);
+                        ui.label(&key);
+                        let help = config_field_help(&full_path, item);
+                        let help_button = ui
+                            .small_button("ⓘ")
+                            .on_hover_text("Apri l'aiuto per questo campo");
+                        help_button.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                help_button.enabled(),
+                                format!("Aiuto per {full_path}"),
+                            )
+                        });
+                        egui::Popup::from_toggle_button_response(&help_button).show(|ui| {
+                            ui.set_max_width(320.0);
+                            ui.label(help);
+                        });
                     if item.is_table() {
                         if ui.small_button("Rimuovi sezione").clicked()
                             && let Some(child) = item.as_table()
@@ -1802,6 +1878,32 @@ fn item_kind(item: &Item) -> &'static str {
     })
 }
 
+fn config_field_help(path: &str, item: &Item) -> String {
+    trace_config_editor_call!("desktop::config_editor::config_field_help", fields [
+        "path" => TraceValue::Secret,
+        "item_kind" => TraceValue::data(item_kind(item)),
+    ], output |_result: &String| TraceValue::Secret, {
+        let (kind, guidance) = match item {
+            Item::None => ("chiave vuota", "Completa il valore nel TOML avanzato."),
+            Item::Value(value) => match value {
+                Value::String(_) => ("testo", "Modifica il testo nel campo accanto."),
+                Value::Integer(_) => ("intero", "Inserisci un numero intero."),
+                Value::Float(_) => ("numero decimale", "Inserisci un numero decimale valido."),
+                Value::Boolean(_) => ("booleano", "Seleziona o deseleziona il controllo."),
+                Value::Datetime(_) => ("data/ora", "Inserisci una data/ora valida per TOML."),
+                Value::Array(_) => ("elenco", "Modifica gli elementi uno alla volta."),
+                Value::InlineTable(_) => ("tabella inline", "Modifica i campi della tabella."),
+            },
+            Item::Table(_) => ("sezione", "Espandi la sezione per modificare i campi."),
+            Item::ArrayOfTables(_) => (
+                "elenco di record",
+                "Ogni record può essere modificato separatamente.",
+            ),
+        };
+        format!("Percorso TOML: {path}\nTipo: {kind}. {guidance}")
+    })
+}
+
 fn value_kind(value: &Value) -> &'static str {
     trace_config_editor_call!("desktop::config_editor::value_kind", fields [
         "value" => TraceValue::data("toml_value"),
@@ -1813,9 +1915,11 @@ fn value_kind(value: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConfigDocumentKind, ConfigEditorState, apply_source_edits, array_append_edit,
+        ConfigDocumentKind, ConfigDocumentScope, ConfigEditorState, DictionaryScopes,
+        apply_source_edits, array_append_edit, config_field_help, dictionary_scope,
         discover_documents, inline_edits_to_source, table_insert_edit, validate_live,
     };
+    use eframe::egui::{self, accesskit};
     use sanikey_core::config::{
         AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, SearchDictionary, UiConfig,
         UsbConfig,
@@ -1890,6 +1994,118 @@ mod tests {
         assert!(changed.contains("\r\n"));
         assert!(!changed.ends_with('\n'));
         Document::parse(changed).expect("TOML aggiornato");
+    }
+
+    #[test]
+    fn field_help_identifies_toml_path_and_type_without_exposing_value() {
+        let item = Item::Value(Value::from("private synthetic value"));
+
+        let help = config_field_help("global.search.dictionary", &item);
+
+        assert!(help.contains("Percorso TOML: global.search.dictionary"));
+        assert!(help.contains("Tipo: testo"));
+        assert!(help.contains("Modifica il testo nel campo accanto."));
+        assert!(!help.contains("private synthetic value"));
+    }
+
+    #[test]
+    fn field_help_button_is_accessible_and_opens_its_popup() {
+        fn has_help(output: &egui::FullOutput) -> bool {
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => {
+                    text.galley.text().contains("Percorso TOML: config_version")
+                        && text.galley.text().contains("Tipo: intero")
+                }
+                _ => false,
+            })
+        }
+
+        fn visible_text(output: &egui::FullOutput) -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn render_form(context: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
+            let mut pending = Vec::new();
+            context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    super::show_document_form(
+                        ui,
+                        "config_version = 1\n",
+                        "synthetic-scope",
+                        &mut pending,
+                    )
+                    .expect("modulo sintetico");
+                },
+            )
+        }
+
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let output = render_form(&context, Vec::new());
+        let tree = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("albero accessibile del modulo");
+        let button = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| {
+                node.role() == accesskit::Role::Button
+                    && node.label() == Some("Aiuto per config_version")
+            })
+            .map(|(node_id, _)| *node_id);
+        let node_labels = tree
+            .nodes
+            .iter()
+            .map(|(node_id, node)| {
+                (
+                    *node_id,
+                    node.role(),
+                    node.label().map(str::to_owned),
+                    node.value().map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>();
+        output.drop_without_applying_deltas();
+        let button =
+            button.unwrap_or_else(|| panic!("pulsante aiuto non accessibile: {node_labels:?}"));
+        let clicked = render_form(
+            &context,
+            vec![egui::Event::AccessKitActionRequest(
+                accesskit::ActionRequest {
+                    action: accesskit::Action::Click,
+                    target_tree: accesskit::TreeId::ROOT,
+                    target_node: button,
+                    data: None,
+                },
+            )],
+        );
+        let opened_on_click = has_help(&clicked);
+        clicked.drop_without_applying_deltas();
+        let opened = render_form(&context, Vec::new());
+        let popup_text = opened_on_click || has_help(&opened);
+        let text = visible_text(&opened);
+        opened.drop_without_applying_deltas();
+        assert!(
+            popup_text,
+            "popup non visibile al click né al frame successivo: {text:?}"
+        );
     }
 
     #[test]
@@ -2146,16 +2362,73 @@ mod tests {
         assert_eq!(
             documents
                 .iter()
+                .find(|document| document.kind == ConfigDocumentKind::Accounts)
+                .map(|document| document.scope),
+            Some(ConfigDocumentScope::Shared)
+        );
+        assert_eq!(
+            documents
+                .iter()
                 .filter(|document| document.kind == ConfigDocumentKind::SearchDictionary)
                 .count(),
             1
         );
+        assert_eq!(
+            documents
+                .iter()
+                .find(|document| document.kind == ConfigDocumentKind::SearchDictionary)
+                .map(|document| document.scope),
+            Some(ConfigDocumentScope::Shared)
+        );
         assert!(documents.iter().any(|document| document.path
             == shared_directory.join("parameters.toml")
-            && document.kind == ConfigDocumentKind::CommonParameters));
+            && document.kind == ConfigDocumentKind::CommonParameters
+            && document.scope == ConfigDocumentScope::Shared));
         assert!(documents.iter().any(|document| document.path
             == patient_directory.join("parameters.toml")
-            && document.kind == ConfigDocumentKind::PatientParameters));
+            && document.kind == ConfigDocumentKind::PatientParameters
+            && document.scope == ConfigDocumentScope::Person));
+    }
+
+    #[test]
+    fn dictionary_scope_distinguishes_global_person_and_mixed_references() {
+        assert_eq!(
+            dictionary_scope(&DictionaryScopes {
+                global: true,
+                ..DictionaryScopes::default()
+            }),
+            ConfigDocumentScope::Global
+        );
+        assert_eq!(
+            dictionary_scope(&DictionaryScopes {
+                selected_person: true,
+                ..DictionaryScopes::default()
+            }),
+            ConfigDocumentScope::Person
+        );
+        assert_eq!(
+            dictionary_scope(&DictionaryScopes {
+                global: true,
+                selected_person: true,
+                ..DictionaryScopes::default()
+            }),
+            ConfigDocumentScope::Shared
+        );
+        assert_eq!(
+            dictionary_scope(&DictionaryScopes {
+                selected_person: true,
+                other_people: true,
+                ..DictionaryScopes::default()
+            }),
+            ConfigDocumentScope::Shared
+        );
+        assert_eq!(
+            dictionary_scope(&DictionaryScopes {
+                other_people: true,
+                ..DictionaryScopes::default()
+            }),
+            ConfigDocumentScope::Shared
+        );
     }
 
     #[test]
@@ -2240,6 +2513,7 @@ mod tests {
             .expect("candidato valido come punti osservazione per la prima persona");
         let info = super::ConfigDocumentInfo {
             kind: ConfigDocumentKind::PatientMetadata,
+            scope: ConfigDocumentScope::Person,
             path: candidate_path,
             label: "Metadati sintetici".to_owned(),
         };
@@ -2318,6 +2592,7 @@ mod tests {
         let malformed = format!("api_key = \"{marker}");
         let info = super::ConfigDocumentInfo {
             kind: ConfigDocumentKind::Accounts,
+            scope: ConfigDocumentScope::Shared,
             path,
             label: "Account sintetico".to_owned(),
         };

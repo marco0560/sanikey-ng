@@ -9,6 +9,8 @@ mod guided_removal;
 mod launch;
 mod presentation;
 
+use std::collections::HashSet;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -25,9 +27,11 @@ use sanikey_core::aifa::{
     confirm_aifa_candidate, lookup_aifa_candidate_search, medication_fingerprint,
     probe_leaflet_documents, update_confirmed_reference,
 };
-use sanikey_core::build::{BuildOptions, PatientBuildResult, build_patient};
+#[cfg(test)]
+use sanikey_core::build::build_patient;
+use sanikey_core::build::{BuildOptions, PatientBuildResult, build_patient_with_excluded_sources};
 use sanikey_core::config::{AccountsConfig, AccountsProfile, PersonConfig};
-use sanikey_core::inventory::{find_duplicate_documents, scan_document_inventory};
+use sanikey_core::inventory::{find_duplicate_documents, scan_document_inventory_with_progress};
 #[cfg(target_os = "linux")]
 use sanikey_core::linux_volume::{LinuxVolumeInfo, inspect_linux_volume};
 use sanikey_core::logging::{
@@ -260,6 +264,10 @@ fn trace_review_result(result: &Result<ReviewSummary, String>) -> TraceValue {
             TraceValue::data(if result.is_ok() { "complete" } else { "error" }),
         ),
         TraceField::new("value", trace_desktop_debug(result)),
+        TraceField::new(
+            "duplicate_sha256",
+            TraceValue::data(result.as_ref().ok().map(|summary| summary.duplicate_groups.iter().map(|(_, digest, _)| digest.clone()).collect::<Vec<_>>()).unwrap_or_default()),
+        ),
         TraceField::new(
             "duplicate_paths",
             result
@@ -830,9 +838,10 @@ enum DesktopTab {
     Aifa,
     Build,
     Usb,
+    Help,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct PersonSelection {
     selected: bool,
     source_documents: PathBuf,
@@ -843,7 +852,9 @@ struct PersonSelection {
 #[derive(Clone, Debug, Default)]
 struct ReviewSummary {
     document_count: usize,
+    person_document_counts: Vec<(String, usize)>,
     duplicate_groups: Vec<(String, String, Vec<PathBuf>)>,
+    duplicate_person_ids: Vec<String>,
     selected_people: Vec<String>,
 }
 
@@ -936,6 +947,8 @@ enum AifaUiAction {
 }
 
 struct DesktopApp {
+    confirm_new_session: bool,
+    new_session_pending: bool,
     log_session: Option<Session>,
     log_failure: bool,
     log_path: Option<PathBuf>,
@@ -960,11 +973,17 @@ struct DesktopApp {
     receiver: Option<Receiver<DesktopEvent>>,
     cancellation: Option<CancellationToken>,
     review: Option<ReviewSummary>,
+    editing_selection: bool,
+    show_preflight_summary: bool,
+    preflight_summary_file: Option<tempfile::NamedTempFile>,
+    preflight_summary_text: String,
+    excluded_duplicates: HashSet<(String, PathBuf)>,
     observation_import: Option<ObservationImportSummary>,
     aifa_people: Option<Vec<AifaPersonReview>>,
     progress: Option<f32>,
     completed_people: Vec<String>,
     completed_builds: Vec<PatientBuildResult>,
+    build_failure: Option<ClassifiedStatus>,
     usb_image: Option<UsbImageResult>,
     #[cfg(target_os = "linux")]
     usb_target: Option<PathBuf>,
@@ -990,6 +1009,8 @@ impl Default for DesktopApp {
             ),
         };
         Self {
+            confirm_new_session: false,
+            new_session_pending: false,
             log_session: None,
             log_failure: false,
             log_path: None,
@@ -1014,11 +1035,17 @@ impl Default for DesktopApp {
             receiver: None,
             cancellation: None,
             review: None,
+            editing_selection: false,
+            show_preflight_summary: false,
+            preflight_summary_file: None,
+            preflight_summary_text: String::new(),
+            excluded_duplicates: HashSet::new(),
             observation_import: None,
             aifa_people: None,
             progress: Some(0.0),
             completed_people: Vec::new(),
             completed_builds: Vec::new(),
+            build_failure: None,
             usb_image: None,
             #[cfg(target_os = "linux")]
             usb_target: None,
@@ -1287,6 +1314,7 @@ impl DesktopApp {
         self.progress = None;
         self.review = None;
         self.observation_import = None;
+        self.build_failure = None;
         self.status_trace = None;
         self.completed_people.clear();
         self.completed_builds.clear();
@@ -1300,7 +1328,14 @@ impl DesktopApp {
         }
         self.status = "Controllo privacy, metadati, documenti e duplicati…".to_owned();
         self.launch_operation_worker(Activity::Preflight, move |_| {
-            let result = review_profile(&config, &root);
+            let progress_sender = sender.clone();
+            let result = review_profile_with_progress(&config, &root, |completed, total| {
+                let _ = progress_sender.send(DesktopEvent::Progress(OperationEvent::Progress {
+                    phase: OperationPhase::Preparing,
+                    completed,
+                    total: Some(total.max(1)),
+                }));
+            });
             let outcome = outcome_from_result(&result, FailureCategory::Other);
             let _ = sender.send(DesktopEvent::Preflight(result));
             outcome
@@ -1333,6 +1368,7 @@ impl DesktopApp {
         self.progress = Some(0.0);
         self.completed_people.clear();
         self.completed_builds.clear();
+        self.build_failure = None;
         self.usb_image = None;
         #[cfg(target_os = "linux")]
         {
@@ -1344,7 +1380,11 @@ impl DesktopApp {
         self.status =
             "Build in corso; l'annullamento viene applicato al termine della persona corrente."
                 .to_owned();
-        self.launch_session_worker(move || build_selected_people(selected, cancellation, sender));
+        let excluded = self.excluded_duplicates.clone();
+        self.launch_session_worker(move || build_selected_people_with(selected, cancellation, sender, |person| {
+            let paths = excluded.iter().filter(|(id, _)| id == &person.id).map(|(_, path)| path.clone()).collect::<Vec<_>>();
+            build_patient_with_excluded_sources(person, BuildOptions::default(), &paths)
+        }));
         })
     }
 
@@ -1366,6 +1406,7 @@ impl DesktopApp {
         self.receiver = Some(receiver);
         self.progress = None;
         self.observation_import = None;
+        self.build_failure = None;
         self.status_trace = None;
         self.completed_people.clear();
         self.completed_builds.clear();
@@ -1771,13 +1812,15 @@ impl DesktopApp {
         for message in messages {
             match message {
                 DesktopEvent::Preflight(Ok(review)) => {
+                    self.excluded_duplicates.clear();
                     self.status = format!(
-                        "Controlli completati: {} persone, {} documenti, {} gruppi duplicati. Esamina il riepilogo prima della build.",
+                        "Controlli completati: {} persone, {} documenti, {} gruppi duplicati.",
                         review.selected_people.len(),
                         review.document_count,
                         review.duplicate_groups.len()
                     );
                     self.review = Some(review);
+                    self.progress = Some(1.0);
                     self.receiver = None;
                 }
                 DesktopEvent::Preflight(Err(error)) => {
@@ -1946,11 +1989,19 @@ impl DesktopApp {
                         completed,
                         total,
                     } => {
-                        self.progress = total
-                            .filter(|total| *total > 0)
-                            .map(|total| completed as f32 / total as f32);
+                        self.progress = total.filter(|total| *total > 0).map(|total| {
+                            let value = completed as f32 / total as f32;
+                            if phase == OperationPhase::Preparing {
+                                value.min(0.99)
+                            } else {
+                                value
+                            }
+                        });
                         self.status = match phase {
-                            OperationPhase::Preparing => "Preparazione build…".to_owned(),
+                            OperationPhase::Preparing => format!(
+                                "Preflight: {completed} unità esaminate su {} individuate (stima).",
+                                total.unwrap_or(0)
+                            ),
                             OperationPhase::Processing => format!(
                                 "Build completate: {completed}{}",
                                 total.map_or(String::new(), |total| format!("/{total}"))
@@ -1970,6 +2021,14 @@ impl DesktopApp {
                         }
                         OperationEvent::Failed(error) => {
                             let prefix = format!("Build fallita ({}): ", error.code().as_str());
+                            self.build_failure = Some(ClassifiedStatus {
+                                display: format!("{prefix}{}", error.message()),
+                                trace_projection: status_error_projection(
+                                    &prefix,
+                                    error.trace_message_projection(),
+                                )
+                                .to_json(),
+                            });
                             self.set_status_with_trace_projection(
                                 format!("{prefix}{}", error.message()),
                                 status_error_projection(&prefix, error.trace_message_projection()),
@@ -2118,17 +2177,144 @@ fn resolve_session_path(base_directory: &Path, path: &Path) -> PathBuf {
     })
 }
 
+fn diagnose_person_folder(base_directory: &Path, path: &Path, must_exist: bool) -> Option<String> {
+    trace_desktop_call!("desktop::diagnose_person_folder", fields [
+        "base_directory" => trace_desktop_path(base_directory),
+        "path" => trace_desktop_path(path),
+        "path_is_required_to_exist" => TraceValue::data(must_exist),
+    ], output |result: &Option<String>| TraceValue::data(result.is_some()), || {
+    if path.as_os_str().is_empty() {
+        return Some("Indica il percorso della cartella.".to_owned());
+    }
+    let resolved = resolve_session_path(base_directory, path);
+    match std::fs::metadata(&resolved) {
+        Ok(metadata) => {
+            if !metadata.is_dir() {
+                return Some("Il percorso indicato non è una cartella.".to_owned());
+            }
+            if must_exist {
+                return None;
+            }
+            if folder_is_read_only(&metadata.permissions()) {
+                return Some("La cartella esistente risulta non scrivibile.".to_owned());
+            }
+            None
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && must_exist => {
+            Some("La cartella indicata non esiste.".to_owned())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut ancestor = resolved.as_path();
+            loop {
+                ancestor = ancestor.parent()?;
+                match std::fs::metadata(ancestor) {
+                    Ok(metadata) if !metadata.is_dir() => {
+                        return Some("La destinazione non è creabile: un percorso antenato è un file.".to_owned());
+                    }
+                    Ok(metadata) if folder_is_read_only(&metadata.permissions()) => {
+                        return Some("La cartella antenata risulta non scrivibile: la destinazione potrebbe non essere creabile.".to_owned());
+                    }
+                    Ok(_) => return None,
+                    Err(parent_error) if parent_error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Some("Non è possibile verificare la cartella antenata della destinazione.".to_owned()),
+                }
+            }
+        }
+        Err(_) => Some("Non è possibile accedere al percorso indicato.".to_owned()),
+    }
+    })
+}
+
+fn folder_is_read_only(permissions: &std::fs::Permissions) -> bool {
+    trace_desktop_call!("desktop::folder_is_read_only", fields [
+        "permissions" => TraceValue::Secret,
+    ], || {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.mode() & 0o222 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        permissions.readonly()
+    }
+    })
+}
+
+fn diagnose_profile_file(base_directory: &Path, path: Option<&Path>) -> Option<String> {
+    trace_desktop_call!("desktop::diagnose_profile_file", fields [
+        "base_directory" => trace_desktop_path(base_directory),
+        "configured_path" => path.map_or(TraceValue::data("not configured"), trace_desktop_path),
+    ], output |result: &Option<String>| TraceValue::data(result.is_some()), || {
+        let path = path?;
+        let resolved = resolve_session_path(base_directory, path);
+        match std::fs::metadata(resolved) {
+            Ok(metadata) if metadata.is_file() => None,
+            Ok(_) => Some("Il file configurato non esiste oppure non è un file regolare.".to_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Some("Il file configurato non è stato trovato.".to_owned())
+            }
+            Err(_) => Some("Non è possibile accedere al file configurato.".to_owned()),
+        }
+    })
+}
+
+#[cfg(test)]
 fn review_profile(config: &AccountsConfig, root: &Path) -> Result<ReviewSummary, String> {
+    review_profile_with_progress(config, root, |_, _| {})
+}
+
+fn create_preflight_summary_file(
+    review: &ReviewSummary,
+    excluded: &HashSet<(String, PathBuf)>,
+) -> std::io::Result<(tempfile::NamedTempFile, String)> {
+    trace_desktop_call!("desktop::create_preflight_summary_file", fields [
+        "review" => TraceValue::Secret,
+        "excluded" => TraceValue::Secret,
+    ], output |result: &std::io::Result<(tempfile::NamedTempFile, String)>| TraceValue::data(if result.is_ok() { "created" } else { "error" }), || {
+        let mut text = String::from("Riepilogo preflight\n\n");
+        for (name, count) in &review.person_document_counts {
+            text.push_str(&format!("{name}: {count} documenti esaminati\n"));
+        }
+        for (index, (name, _, paths)) in review.duplicate_groups.iter().enumerate() {
+            text.push_str(&format!("\n{name} · gruppo duplicati {}\n", index + 1));
+            for path in paths {
+                let is_excluded = review.duplicate_person_ids.get(index).is_some_and(|id| excluded.contains(&(id.clone(), path.clone())));
+                text.push_str(&format!("{} · {}\n", if is_excluded { "Escluso" } else { "Incluso" }, path.display()));
+            }
+        }
+        let mut file = tempfile::Builder::new().prefix("sanikey-preflight-").suffix(".txt").tempfile()?;
+        file.write_all(text.as_bytes())?;
+        file.flush()?;
+        let mut contents = String::new();
+        file.reopen()?.read_to_string(&mut contents)?;
+        Ok((file, contents))
+    })
+}
+
+fn review_profile_with_progress(
+    config: &AccountsConfig,
+    root: &Path,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<ReviewSummary, String> {
     trace_desktop_call!("desktop::review_profile", fields ["config" => trace_desktop_debug(config), "native_paths" => trace_config_paths(config), "root" => trace_desktop_path(root)], output trace_review_result, || {
     prepare_people_metadata(config, root)
         .map_err(|error| format!("{}: {}", error.code().as_str(), error.message()))?;
     let mut summary = ReviewSummary::default();
+    let mut previous_weight = 0;
     for person in config.enabled_people() {
         summary.selected_people.push(person.display_name.clone());
-        let inventory = scan_document_inventory(person)
+        let mut current_weight = 0;
+        let inventory = scan_document_inventory_with_progress(person, |state| {
+            current_weight = state.total_weight;
+            progress(previous_weight + state.completed_weight, previous_weight + state.total_weight);
+        })
             .map_err(|error| format!("{}: {}", error.code().as_str(), error.message()))?;
+        previous_weight += current_weight;
         summary.document_count += inventory.len();
+        summary.person_document_counts.push((person.display_name.clone(), inventory.len()));
         for (digest, documents) in find_duplicate_documents(&inventory) {
+            summary.duplicate_person_ids.push(person.id.clone());
             summary.duplicate_groups.push((
                 person.display_name.clone(),
                 digest,
@@ -2183,7 +2369,7 @@ fn import_selected_observations(
 
 fn load_aifa_people(people: &[PersonConfig]) -> Result<Vec<AifaPersonReview>, String> {
     trace_desktop_call!("desktop::load_aifa_people", fields ["people" => trace_people(people)], output trace_aifa_people_result, || {
-    people
+    let results: Vec<Result<AifaPersonReview, String>> = people
         .iter()
         .map(|person| {
             let metadata = load_curated_metadata(&person.metadata_directory).map_err(|error| {
@@ -2214,7 +2400,13 @@ fn load_aifa_people(people: &[PersonConfig]) -> Result<Vec<AifaPersonReview>, St
                 medications,
             })
         })
-        .collect()
+        .collect();
+    let errors: Vec<_> = results.iter().filter_map(|result| result.as_ref().err().cloned()).collect();
+    if errors.is_empty() {
+        Ok(results.into_iter().filter_map(Result::ok).collect())
+    } else {
+        Err(errors.join("\n"))
+    }
     })
 }
 
@@ -2450,6 +2642,7 @@ fn save_aifa_decision_with(
     })
 }
 
+#[cfg(test)]
 fn build_selected_people(
     people: Vec<PersonConfig>,
     cancellation: CancellationToken,
@@ -2499,7 +2692,16 @@ fn build_selected_people_with(
                     completed: index as u64,
                     total: None,
                 }));
-                let result = build(&person)?;
+                let result = build(&person).map_err(|error| {
+                    let prefix = format!("{}: ", person.display_name);
+                    let projection = TraceValue::data(serde_json::json!({"parts": [
+                        trace_sensitive_text(&prefix).to_json(),
+                        error.trace_message_projection().to_json()
+                    ]}));
+                    sanikey_core::operation::OperationError::new_with_trace_projection(
+                        error.code(), format!("{prefix}{}", error.message()), projection,
+                    )
+                })?;
                 let _ = sender.send(DesktopEvent::PatientBuilt(result));
                 let completed = index as u64 + 1;
                 context.report_progress(completed, Some(total));
@@ -2682,6 +2884,12 @@ fn choose_folder_with_picker(
         "native_dialog" => trace_egui_boundary(),
         "picker_callback" => TraceValue::Omitted(TraceOmission::UnsupportedType),
     ], || {
+    let help = match label_text {
+        "Documenti" => "Cartella contenente i documenti originali della persona. Gli originali non vengono modificati dalla build.",
+        "Metadati" => "Cartella privata con i metadati e le osservazioni della persona.",
+        "Destinazione build" => "Cartella in cui SaniKey scrive i risultati della build della persona.",
+        _ => "Scegli una cartella oppure inseriscine il percorso.",
+    };
     let label_text = PresentedText::new(label_text, Classification::Public);
     let label =
         ui.label(label_text.capture(session, log_failure, control.with_part(DisplayPart::Label)));
@@ -2692,6 +2900,8 @@ fn choose_folder_with_picker(
             *path = PathBuf::from(&text);
             record_ui_action(session, log_failure, Activity::GuiFolderEdited, control);
         }
+        let icon = PresentedText::new("ⓘ", Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Action));
+        ui.menu_button(icon, |ui| { ui.label(PresentedText::new(help, Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Label))); });
         let button = PresentedText::new("Scegli…", Classification::Public);
         if ui
             .button(button.capture(session, log_failure, control.with_part(DisplayPart::Action)))
@@ -3177,6 +3387,7 @@ impl eframe::App for DesktopApp {
                 (DesktopTab::Aifa, "AIFA", "tab_aifa"),
                 (DesktopTab::Build, "Build", "tab_build"),
                 (DesktopTab::Usb, "USB", "tab_usb"),
+                (DesktopTab::Help, "Help", "tab_help"),
             ];
             let tab_id = egui::Id::unique(DESKTOP_TAB_ID);
             let mut active_tab = ui
@@ -3209,16 +3420,19 @@ impl eframe::App for DesktopApp {
                                 "SaniKey"
                             ));
                             navigation.separator();
+                            if navigation.button(presented!(self, DisplayControl::new("new_session"), Classification::Public, "Nuova sessione")).clicked() {
+                                self.confirm_new_session = true;
+                            }
                             for (tab, label, control) in tabs {
                                 let response = navigation.selectable_value(
                                     &mut active_tab,
                                     tab,
-                                    presented!(
+                                    egui::RichText::new(presented!(
                                         self,
                                         DisplayControl::new(control),
                                         Classification::Public,
                                         label
-                                    ),
+                                    )).size(17.0).color(SIDEBAR_TEXT),
                                 );
                                 if response.changed() {
                                     record_ui_action(
@@ -3232,6 +3446,28 @@ impl eframe::App for DesktopApp {
                         });
                 });
             ui.ctx().data_mut(|data| data.insert_temp(tab_id, active_tab));
+            if self.confirm_new_session {
+                egui::Window::new(presented!(self, DisplayControl::new("new_session_heading"), Classification::Public, "Nuova sessione")).collapsible(false).show(ui.ctx(), |ui| {
+                    ui.label(presented!(self, DisplayControl::new("new_session_warning"), Classification::Public, "Le scelte e i risultati della sessione saranno azzerati. I file salvati non saranno cancellati; eventuali bozze non salvate andranno perse."));
+                    if ui.button(presented!(self, DisplayControl::new("new_session_confirm"), Classification::Public, "Conferma nuova sessione")).clicked() {
+                        self.confirm_new_session = false;
+                        self.new_session_pending = true;
+                        if let Some(cancellation) = &self.cancellation { cancellation.cancel(); }
+                    }
+                    if ui.button(presented!(self, DisplayControl::new("new_session_cancel"), Classification::Public, "Annulla")).clicked() { self.confirm_new_session = false; }
+                });
+            }
+            if self.show_preflight_summary {
+                let mut open = true;
+                egui::Window::new(presented!(self, DisplayControl::new("summary_window"), Classification::Public, "Riepilogo preflight")).open(&mut open).show(ui.ctx(), |ui| {
+                    ui.label(presented!(self, DisplayControl::new("summary_intro"), Classification::Public, "File temporaneo della sessione, visualizzato in sola lettura."));
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.label(presented!(self, DisplayControl::new("summary_file_contents"), Classification::Private, &self.preflight_summary_text));
+                    });
+                });
+                self.show_preflight_summary = open;
+                if !open { self.preflight_summary_file = None; self.preflight_summary_text.clear(); }
+            }
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::NONE
@@ -3243,14 +3479,14 @@ impl eframe::App for DesktopApp {
                 )
                 .show(ui, |content| {
                     egui::ScrollArea::vertical().show(content, |content| {
-                        egui::CollapsingHeader::new(presented!(
+                        if active_tab == DesktopTab::Help { egui::CollapsingHeader::new(presented!(
                             self,
                             DisplayControl::new("logging_controls_heading"),
                             Classification::Public,
                             "Registrazione"
                         ))
                         .default_open(false)
-                        .show(content, |content| self.show_logging_controls(content));
+                        .show(content, |content| self.show_logging_controls(content)); }
                         if let Some(error) = &self.log_action_error {
                             content.colored_label(
                                 warning_text_color(content.visuals().dark_mode),
@@ -3460,10 +3696,29 @@ impl DesktopApp {
                 DesktopTab::Aifa => "aifa",
                 DesktopTab::Build => "build",
                 DesktopTab::Usb => "usb",
+                DesktopTab::Help => "help",
             }),
             "presentation_values" => TraceValue::data("captured by PresentedText"),
         ], || {
         self.receive_worker_events();
+        if self.new_session_pending {
+            if self.worker_handle.is_none() && self.receiver.is_none() {
+                let log_session = self.log_session.take();
+                let log_path = self.log_path.take();
+                let active_log_level = self.active_log_level;
+                let selected_log_level = self.selected_log_level;
+                let log_failure = self.log_failure;
+                *self = Self::default();
+                self.log_session = log_session;
+                self.log_path = log_path;
+                self.active_log_level = active_log_level;
+                self.selected_log_level = selected_log_level;
+                self.log_failure = log_failure;
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::unique(DESKTOP_TAB_ID), DesktopTab::Profile));
+            } else {
+                self.status = "Attendo la fine dell'operazione prima di iniziare una nuova sessione.".to_owned();
+            }
+        }
         if let Some(requested_at) = self.shutdown_requested_at {
             if self.worker_handle.is_none() {
                 self.shutdown_requested_at = None;
@@ -3501,18 +3756,15 @@ impl DesktopApp {
             &mut self.log_failure,
             DisplayControl::new("window_title"),
         );
-        let heading = PresentedText::new(WINDOW_TITLE, Classification::Public);
-        ui.heading(heading.capture(
-            self.log_session.as_ref(),
-            &mut self.log_failure,
-            DisplayControl::new("heading"),
-        ));
-        ui.label(presented!(
-            self,
-            DisplayControl::new("intro"),
-            Classification::Public,
-            "Importa un profilo e scegli persone e cartelle per questa sessione."
-        ));
+        if active_tab == DesktopTab::Help {
+            ui.heading(presented!(self, DisplayControl::new("help_guide_heading"), Classification::Public, "Guida all'uso"));
+            ui.label(presented!(self, DisplayControl::new("help_guide"), Classification::Public, "Carica un profilo, verifica le persone e i percorsi, esegui il preflight, importa le osservazioni e avvia la build. Dopo una build riuscita puoi preparare la copia USB."));
+            ui.label(presented!(self, DisplayControl::new("help_progress"), Classification::Public, "Il progresso del preflight conta un'unità per file e quattro per archivio. Il totale cresce durante il censimento delle persone: è una stima del lavoro, non del tempo rimanente."));
+            ui.heading(presented!(self, DisplayControl::new("help_config_heading"), Classification::Public, "Configurazione"));
+            ui.label(presented!(self, DisplayControl::new("help_config"), Classification::Public, "Nella scheda Configurazione puoi modificare i file del profilo e le impostazioni disponibili. La registrazione di questa sessione si controlla qui sopra."));
+            ui.heading(presented!(self, DisplayControl::new("help_about_heading"), Classification::Public, "Informazioni"));
+            ui.label(presented!(self, DisplayControl::new("help_about"), Classification::Public, format!("SaniKey {} · Copyright © 2026 Marco Coppola · Licenza MIT", env!("CARGO_PKG_VERSION"))));
+        }
         if active_tab == DesktopTab::Configuration {
             ui.heading(presented!(
                 self,
@@ -3523,7 +3775,7 @@ impl DesktopApp {
             self.show_configuration_editor(ui, busy);
         }
 
-        let can_edit = !busy && self.review.is_none();
+        let can_edit = !busy && (self.review.is_none() || self.editing_selection);
         if active_tab == DesktopTab::Profile {
         ui.heading(presented!(
             self,
@@ -3531,6 +3783,7 @@ impl DesktopApp {
             Classification::Public,
             "Profilo"
         ));
+        ui.label(presented!(self, DisplayControl::new("profile_configuration_hint"), Classification::Public, "Per creare o modificare il file dei profili usa la scheda Configurazione."));
         if self.profile.is_none() {
             ui.label(presented!(
                 self,
@@ -3550,6 +3803,7 @@ impl DesktopApp {
             ui.horizontal_wrapped(|ui| {
                 let path_edit =
                     add_responsive_path_edit(ui, label.id, &mut self.profile_path, 180.0);
+                ui.menu_button(presented!(self, DisplayControl::new("profile_help_button"), Classification::Public, "ⓘ"), |ui| { ui.label(presented!(self, DisplayControl::new("profile_help"), Classification::Public, "File TOML degli account. I percorsi relativi sono risolti rispetto alla base del profilo.")); });
                 if path_edit.changed() {
                     record_ui_action(
                         self.log_session.as_ref(),
@@ -3597,7 +3851,63 @@ impl DesktopApp {
         ));
         }
 
+        let selected = self.selections.iter().any(|person| person.selected);
+        let selected_paths_complete = self.selections.iter().filter(|person| person.selected).all(|person| {
+            [&person.source_documents, &person.metadata_directory, &person.local_build]
+                .iter()
+                .all(|path| !path.as_os_str().is_empty())
+        });
         if active_tab == DesktopTab::People {
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        !busy && self.profile.is_some() && selected && selected_paths_complete && self.review.is_none(),
+                        egui::Button::new(presented!(
+                            self,
+                            DisplayControl::new("start_preflight"),
+                            Classification::Public,
+                            "Controlla preflight e anomalie"
+                        )),
+                    )
+                    .clicked()
+                {
+                    record_ui_action(
+                        self.log_session.as_ref(),
+                        &mut self.log_failure,
+                        Activity::GuiPreflightRequested,
+                        DisplayControl::new("start_preflight"),
+                    );
+                    self.start_preflight();
+                }
+                if busy {
+                    ui.label(presented!(self, DisplayControl::new("preflight_busy_prerequisite"), Classification::Public, "Attendi la fine dell'operazione in corso."));
+                } else if self.profile.is_none() {
+                    ui.label(presented!(self, DisplayControl::new("preflight_profile_prerequisite"), Classification::Public, "Per avviare il preflight, carica prima un profilo nella scheda Profilo."));
+                } else if !selected {
+                    ui.label(presented!(self, DisplayControl::new("preflight_people_prerequisite"), Classification::Public, "Seleziona almeno una persona per avviare il preflight."));
+                } else if !selected_paths_complete {
+                    ui.label(presented!(self, DisplayControl::new("preflight_paths_prerequisite"), Classification::Public, "Completa tutti i percorsi delle persone selezionate prima del preflight."));
+                } else if self.review.is_some() {
+                    ui.label(presented!(self, DisplayControl::new("preflight_review_prerequisite"), Classification::Public, "Il preflight è già disponibile qui sotto; modifica la selezione o ripetilo."));
+                }
+                if self.review.is_some() && !busy {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(presented!(self, DisplayControl::new("edit_selection"), Classification::Public, "Modifica selezione")).clicked() {
+                            record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiReviewEdit, DisplayControl::new("edit_selection"));
+                            self.editing_selection = !self.editing_selection;
+                        }
+                        if ui.button(presented!(self, DisplayControl::new("repeat_preflight"), Classification::Public, "Rifai preflight")).clicked() {
+                            record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiPreflightRepeatRequested, DisplayControl::new("repeat_preflight"));
+                            self.review = None;
+                            self.aifa_people = None;
+                            self.start_preflight();
+                        }
+                    });
+                }
+        }
+
+        if active_tab == DesktopTab::People {
+        let previous_selections = self.selections.clone();
         ui.heading(presented!(
             self,
             DisplayControl::new("people_tab_heading"),
@@ -3625,7 +3935,6 @@ impl DesktopApp {
                     ),
                 );
             }
-            ui.add_enabled_ui(can_edit, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (person_index, (person, selection)) in profile
                         .accounts()
@@ -3634,6 +3943,37 @@ impl DesktopApp {
                         .zip(&mut self.selections)
                         .enumerate()
                     {
+                        let (source_issue, metadata_issue, build_issue, dictionary_issue) =
+                            if busy {
+                                (None, None, None, None)
+                            } else {
+                                let dictionary_path = person
+                                    .search
+                                    .dictionary
+                                    .as_deref()
+                                    .or(profile.accounts().search.dictionary.as_deref());
+                                (
+                                    diagnose_person_folder(
+                                        profile.base_directory(),
+                                        &selection.source_documents,
+                                        true,
+                                    ),
+                                    diagnose_person_folder(
+                                        profile.base_directory(),
+                                        &selection.metadata_directory,
+                                        false,
+                                    ),
+                                    diagnose_person_folder(
+                                        profile.base_directory(),
+                                        &selection.local_build,
+                                        false,
+                                    ),
+                                    diagnose_profile_file(
+                                        profile.base_directory(),
+                                        dictionary_path,
+                                    ),
+                                )
+                            };
                         let label = format!("{} ({})", person.display_name, person.id);
                         let presented = PresentedText::new(&label, Classification::Private);
                         let label = presented.capture(
@@ -3642,8 +3982,9 @@ impl DesktopApp {
                             DisplayControl::indexed("person_heading", person_index, None),
                         );
                         let header = egui::CollapsingHeader::new(label.to_owned())
-                            .default_open(true)
+                            .default_open(source_issue.is_some() || metadata_issue.is_some() || build_issue.is_some() || dictionary_issue.is_some())
                             .show(ui, |ui| {
+                                ui.add_enabled_ui(can_edit, |ui| {
                                 let label = presented!(
                                     self,
                                     DisplayControl::indexed("include_person", person_index, None),
@@ -3690,6 +4031,20 @@ impl DesktopApp {
                                     &mut self.log_failure,
                                     DisplayControl::indexed("local_build", person_index, None),
                                 );
+                                });
+                                for (control, issue) in [
+                                    ("source_documents_issue", source_issue.as_deref()),
+                                    ("metadata_directory_issue", metadata_issue.as_deref()),
+                                    ("local_build_issue", build_issue.as_deref()),
+                                    ("search_dictionary_issue", dictionary_issue.as_deref()),
+                                ] {
+                                    if let Some(issue) = issue {
+                                        ui.colored_label(
+                                            warning_text_color(ui.visuals().dark_mode),
+                                            presented!(self, DisplayControl::indexed(control, person_index, None), Classification::Public, issue),
+                                        );
+                                    }
+                                }
                             });
                         if header.header_response.clicked() {
                             record_ui_action(
@@ -3701,7 +4056,6 @@ impl DesktopApp {
                         }
                     }
                 });
-            });
         } else {
             ui.colored_label(
                 warning_text_color(ui.visuals().dark_mode),
@@ -3713,66 +4067,19 @@ impl DesktopApp {
                 ),
             );
         }
+        if self.selections != previous_selections {
+            self.review = None;
+            self.aifa_people = None;
+            self.editing_selection = false;
+        }
         }
 
-        let selected = self.selections.iter().any(|person| person.selected);
-        let selected_paths_complete = self.selections.iter().filter(|person| person.selected).all(|person| {
-            [&person.source_documents, &person.metadata_directory, &person.local_build]
-                .iter()
-                .all(|path| !path.as_os_str().is_empty())
-        });
         match active_tab {
-            DesktopTab::People => {
-                ui.separator();
-                if ui
-                    .add_enabled(
-                        !busy && self.profile.is_some() && selected && selected_paths_complete && self.review.is_none(),
-                        egui::Button::new(presented!(
-                            self,
-                            DisplayControl::new("start_preflight"),
-                            Classification::Public,
-                            "Controlla preflight e anomalie"
-                        )),
-                    )
-                    .clicked()
-                {
-                    record_ui_action(
-                        self.log_session.as_ref(),
-                        &mut self.log_failure,
-                        Activity::GuiPreflightRequested,
-                        DisplayControl::new("start_preflight"),
-                    );
-                    self.start_preflight();
-                }
-                if busy {
-                    ui.label(presented!(self, DisplayControl::new("preflight_busy_prerequisite"), Classification::Public, "Attendi la fine dell'operazione in corso."));
-                } else if self.profile.is_none() {
-                    ui.label(presented!(self, DisplayControl::new("preflight_profile_prerequisite"), Classification::Public, "Per avviare il preflight, carica prima un profilo nella scheda Profilo."));
-                } else if !selected {
-                    ui.label(presented!(self, DisplayControl::new("preflight_people_prerequisite"), Classification::Public, "Seleziona almeno una persona per avviare il preflight."));
-                } else if !selected_paths_complete {
-                    ui.label(presented!(self, DisplayControl::new("preflight_paths_prerequisite"), Classification::Public, "Completa tutti i percorsi delle persone selezionate prima del preflight."));
-                } else if self.review.is_some() {
-                    ui.label(presented!(self, DisplayControl::new("preflight_review_prerequisite"), Classification::Public, "Il preflight è già disponibile qui sotto; modifica la selezione o ripetilo."));
-                }
-                if self.review.is_some() && !busy {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button(presented!(self, DisplayControl::new("edit_selection"), Classification::Public, "Modifica selezione")).clicked() {
-                            record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiReviewEdit, DisplayControl::new("edit_selection"));
-                            self.review = None;
-                            self.aifa_people = None;
-                        }
-                        if ui.button(presented!(self, DisplayControl::new("repeat_preflight"), Classification::Public, "Rifai preflight")).clicked() {
-                            record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiPreflightRepeatRequested, DisplayControl::new("repeat_preflight"));
-                            self.review = None;
-                            self.aifa_people = None;
-                            self.start_preflight();
-                        }
-                    });
-                }
-            }
             DesktopTab::Observations => {
                 ui.heading(presented!(self, DisplayControl::new("observations_heading"), Classification::Public, "Osservazioni"));
+                if self.observation_import.is_some() && self.build_failure.is_some() {
+                    ui.label(presented!(self, DisplayControl::new("observations_build_error_hint"), Classification::Public, "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build."));
+                }
                 let ready = self.review.is_some() && selected && !busy;
                 if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("import_observations"), Classification::Public, "Importa/aggiorna osservazioni"))).clicked() {
                     record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiObservationImportRequested, DisplayControl::new("import_observations"));
@@ -3813,6 +4120,11 @@ impl DesktopApp {
             }
             DesktopTab::Build => {
                 ui.heading(presented!(self, DisplayControl::new("build_heading"), Classification::Public, "Build"));
+                if let Some(error) = &self.build_failure {
+                    let projection = trace_desktop_projection(&error.trace_projection);
+                    let text = PresentedText::with_trace_projection(&error.display, &projection).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("build_failure"));
+                    ui.colored_label(warning_text_color(ui.visuals().dark_mode), text);
+                }
                 let ready = self.review.is_some() && selected && !busy;
                 if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("start_build"), Classification::Public, "Avvia build incrementale"))).clicked() {
                     record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiBuildRequested, DisplayControl::new("start_build"));
@@ -4012,6 +4324,16 @@ impl DesktopApp {
         if active_tab == DesktopTab::People
             && let Some(review) = &self.review
         {
+            if ui.button(presented!(self, DisplayControl::new("show_preflight_summary"), Classification::Public, "Visualizza riepilogo in sola lettura")).clicked() {
+                match create_preflight_summary_file(review, &self.excluded_duplicates) {
+                    Ok((file, contents)) => {
+                        self.preflight_summary_file = Some(file);
+                        self.preflight_summary_text = contents;
+                        self.show_preflight_summary = true;
+                    }
+                    Err(error) => self.status = format!("Impossibile creare il riepilogo temporaneo: {error}"),
+                }
+            }
             ui.heading(presented!(
                 self,
                 DisplayControl::new("preflight_heading"),
@@ -4029,6 +4351,9 @@ impl DesktopApp {
                     review.duplicate_groups.len()
                 )
             ));
+            for (index, (name, count)) in review.person_document_counts.iter().enumerate() {
+                ui.label(presented!(self, DisplayControl::indexed("person_document_count", index, None), Classification::Private, format!("{name}: {count} documenti esaminati")));
+            }
             let duplicate_header = egui::CollapsingHeader::new(presented!(
                 self,
                 DisplayControl::new("duplicate_heading"),
@@ -4045,28 +4370,31 @@ impl DesktopApp {
                         "Nessun duplicato rilevato."
                     ));
                 }
-                for (group_index, (person, digest, paths)) in
+                for (group_index, (person, _digest, paths)) in
                     review.duplicate_groups.iter().enumerate()
                 {
                     ui.label(presented!(
                         self,
                         DisplayControl::indexed("duplicate_group", group_index, None),
                         Classification::Private,
-                        format!("{person} · SHA-256 {digest}")
+                        format!("{person} · gruppo {}", group_index + 1)
                     ));
                     for (path_index, path) in paths.iter().enumerate() {
-                        show_captured_path(
-                            ui,
-                            "Documento:",
-                            path,
-                            self.log_session.as_ref(),
-                            &mut self.log_failure,
-                            DisplayControl::indexed(
-                                "duplicate_document",
-                                group_index,
-                                Some(path_index),
-                            ),
-                        );
+                        let path_text = path.display().to_string();
+                        let label = PresentedText::new(&path_text, Classification::Private)
+                            .capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::indexed("duplicate_document", group_index, Some(path_index)));
+                        if let Some(person_id) = review.duplicate_person_ids.get(group_index) {
+                            let key = (person_id.clone(), path.clone());
+                            let mut included = !self.excluded_duplicates.contains(&key);
+                            if ui.add_enabled(!busy, egui::Checkbox::new(&mut included, label)).changed() {
+                                if included { self.excluded_duplicates.remove(&key); } else { self.excluded_duplicates.insert(key); }
+                                self.completed_people.clear();
+                                self.completed_builds.clear();
+                                self.usb_image = None;
+                            }
+                        } else {
+                            ui.label(label);
+                        }
                     }
                 }
             });
@@ -4655,7 +4983,12 @@ impl DesktopApp {
             &mut self.log_failure,
             DisplayControl::new("status"),
         );
-        ui.add(egui::Label::new(displayed).wrap_mode(egui::TextWrapMode::Wrap));
+        let status_color = if self.status.contains("fallit") || self.status.contains("errore") {
+            warning_text_color(ui.visuals().dark_mode)
+        } else {
+            BLUE_TEXT
+        };
+        ui.add(egui::Label::new(egui::RichText::new(displayed).strong().color(status_color)).wrap_mode(egui::TextWrapMode::Wrap));
         if self.log_failure {
             ui.colored_label(
                 warning_text_color(ui.visuals().dark_mode),
@@ -4777,7 +5110,17 @@ fn main() -> eframe::Result {
     }, || {
         eframe::run_native(
             WINDOW_TITLE,
-            eframe::NativeOptions::default(),
+            eframe::NativeOptions {
+                viewport: eframe::egui::ViewportBuilder::default()
+                    .with_app_id("org.sanikey.SaniKey")
+                    .with_icon(
+                        eframe::icon_data::from_png_bytes(include_bytes!(
+                            "../assets/sanikey-icon.png"
+                        ))
+                        .expect("l'icona SaniKey incorporata deve essere un PNG valido"),
+                    ),
+                ..eframe::NativeOptions::default()
+            },
             Box::new(move |creation_context| {
                 configure_desktop_theme(&creation_context.egui_ctx);
                 created_by_factory.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -4816,7 +5159,7 @@ mod tests {
         CuratedMetadata, Medication, MedicationLeafletExclusion, load_curated_metadata,
     };
     use sanikey_core::operation::{CancellationToken, OperationEvent};
-    use std::{fs, path::PathBuf, sync::mpsc, thread, time::SystemTime};
+    use std::{collections::HashSet, fs, path::PathBuf, sync::mpsc, thread, time::SystemTime};
 
     #[test]
     fn command_line_trace_session_is_installed_and_closed_by_desktop() {
@@ -4869,6 +5212,78 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn person_folder_diagnostics_resolve_relative_paths_without_creating_destinations() {
+        let directory = TestDirectory::new();
+        fs::create_dir(directory.0.join("docs")).unwrap();
+        fs::write(directory.0.join("not-a-folder"), "synthetic").unwrap();
+        fs::write(directory.0.join("file-ancestor"), "synthetic").unwrap();
+
+        assert_eq!(
+            super::diagnose_person_folder(&directory.0, PathBuf::from("docs").as_path(), true),
+            None,
+        );
+        assert_eq!(
+            super::diagnose_person_folder(&directory.0, PathBuf::from("missing").as_path(), true)
+                .as_deref(),
+            Some("La cartella indicata non esiste."),
+        );
+        assert_eq!(
+            super::diagnose_person_folder(
+                &directory.0,
+                PathBuf::from("not-a-folder").as_path(),
+                true,
+            )
+            .as_deref(),
+            Some("Il percorso indicato non è una cartella."),
+        );
+        assert!(
+            super::diagnose_person_folder(
+                &directory.0,
+                PathBuf::from("file-ancestor/output").as_path(),
+                false,
+            )
+            .is_some()
+        );
+        assert_eq!(super::diagnose_profile_file(&directory.0, None), None);
+        let missing_dictionary = PathBuf::from("missing-dictionary.toml");
+        assert_eq!(
+            super::diagnose_profile_file(&directory.0, Some(missing_dictionary.as_path()))
+                .as_deref(),
+            Some("Il file configurato non è stato trovato."),
+        );
+        assert!(!directory.0.join("missing").exists());
+        assert!(!directory.0.join("file-ancestor/output").exists());
+    }
+
+    #[test]
+    fn preflight_summary_temp_file_matches_review_and_is_removed_on_drop() {
+        let included = PathBuf::from("documents/included.txt");
+        let excluded = PathBuf::from("documents/excluded.txt");
+        let review = ReviewSummary {
+            document_count: 2,
+            person_document_counts: vec![("Persona sintetica".into(), 2)],
+            duplicate_groups: vec![(
+                "Persona sintetica".into(),
+                "checksum-sintetico".into(),
+                vec![included.clone(), excluded.clone()],
+            )],
+            duplicate_person_ids: vec!["persona-sintetica".into()],
+            selected_people: vec!["persona-sintetica".into()],
+        };
+        let exclusions = HashSet::from([("persona-sintetica".into(), excluded.clone())]);
+
+        let (file, contents) = super::create_preflight_summary_file(&review, &exclusions).unwrap();
+        let path = file.path().to_path_buf();
+        assert!(path.exists());
+        assert!(contents.contains("Persona sintetica: 2 documenti esaminati"));
+        assert!(contents.contains(&format!("Incluso · {}", included.display())));
+        assert!(contents.contains(&format!("Escluso · {}", excluded.display())));
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        drop(file);
+        assert!(!path.exists());
     }
 
     fn profile_with_document(directory: &TestDirectory) -> AccountsProfile {
@@ -5000,6 +5415,17 @@ mod tests {
         frame: &mut eframe::Frame,
         text: &str,
     ) {
+        if matches!(
+            text,
+            "Registrazione"
+                | "Attiva / applica livello"
+                | "Diagnostica"
+                | "Traccia completa"
+                | "Confermo di voler registrare contenuti privati per questa sessione."
+                | "Disattiva"
+        ) {
+            click_text(app, context, frame, "Help");
+        }
         let mut run = |events| {
             context.run_ui(
                 egui::RawInput {
@@ -5379,6 +5805,8 @@ mod tests {
                     vec![PathBuf::from("/sintetico/documento-a.pdf")],
                 )],
                 selected_people: vec!["persona-sintetica".into()],
+                person_document_counts: Vec::new(),
+                duplicate_person_ids: Vec::new(),
             }),
             aifa_people: Some(vec![AifaPersonReview {
                 id: "person-synthetic".into(),
@@ -7064,7 +7492,7 @@ mod tests {
             .accesskit_update
             .as_ref()
             .unwrap();
-        let output = fs::read_to_string(log_path).expect("log sintetico");
+        let output = fs::read_to_string(&log_path).expect("log sintetico");
         let missing = tree
             .nodes
             .iter()
@@ -7079,6 +7507,27 @@ mod tests {
             "Testo accessibile assente dal log: {missing:?}"
         );
         assert!(output.contains("Persona A (patient-a)"));
+        click_text(&mut app, &context, &mut frame, "Persona A (patient-a)");
+        let frame_output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let tree = frame_output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap();
+        let output = fs::read_to_string(&log_path).expect("log sintetico dopo espansione persona");
+        let missing = tree
+            .nodes
+            .iter()
+            .flat_map(|(_, node)| [node.label(), node.value()])
+            .flatten()
+            .filter(|text| !text.is_empty() && !output.contains(text))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        frame_output.drop_without_applying_deltas();
+        assert!(
+            missing.is_empty(),
+            "Testo accessibile assente dal log dopo espansione: {missing:?}"
+        );
         assert!(output.contains("\"control\":\"person_heading\""));
         assert!(output.contains("\"index\":0"));
         assert!(output.contains("\"control\":\"source_documents\""));
@@ -7191,8 +7640,8 @@ mod tests {
             .expect("record titolo finestra");
         let heading = log
             .lines()
-            .find(|line| line.contains("\"control\":\"heading\""))
-            .expect("record heading egui");
+            .find(|line| line.contains("\"control\":\"navigation_heading\""))
+            .expect("record heading sidebar");
         assert!(title.contains("\"text\":\"SaniKey\""));
         assert!(heading.contains("\"text\":\"SaniKey\""));
     }
@@ -7377,6 +7826,8 @@ mod tests {
                     vec![PathBuf::from("/documento/sintetico")],
                 )],
                 selected_people: vec!["persona-sintetica".into()],
+                person_document_counts: Vec::new(),
+                duplicate_person_ids: Vec::new(),
             }),
             ..DesktopApp::default()
         };
@@ -8026,6 +8477,8 @@ enabled = false
                     vec![directory.0.join("duplicate-private.pdf")],
                 )],
                 selected_people: vec!["PERSON-SYNTHETIC-WORKER".into()],
+                person_document_counts: Vec::new(),
+                duplicate_person_ids: Vec::new(),
             })))
             .expect("evento Preflight sintetico");
         sender
@@ -8318,6 +8771,8 @@ enabled = false
                 document_count: 1,
                 duplicate_groups: Vec::new(),
                 selected_people: vec!["PRIVATE-SYNTHETIC-PERSON".into()],
+                person_document_counts: Vec::new(),
+                duplicate_person_ids: Vec::new(),
             })))
             .expect("Preflight privato sintetico");
         sender
@@ -9532,6 +9987,167 @@ text_value='nota'
 
         assert!(review_is_accessible);
         assert!(status_is_accessible);
+    }
+
+    #[test]
+    fn duplicate_checkbox_selection_is_applied_by_the_build_worker() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let person = profile.accounts().people[0].clone();
+        let review = review_profile(profile.accounts(), profile.base_directory())
+            .expect("preflight sintetico per duplicati");
+        let (person_name, _, duplicate_paths) = review
+            .duplicate_groups
+            .first()
+            .expect("gruppo duplicati sintetico");
+        assert_eq!(person_name, &person.display_name);
+        assert_eq!(duplicate_paths.len(), 2);
+        let excluded = duplicate_paths[0].clone();
+        let retained = duplicate_paths[1].clone();
+
+        let mut app = DesktopApp {
+            profile: Some(profile.clone()),
+            profile_path: profile.source_path().display().to_string(),
+            selections: vec![selection_from_person(&person)],
+            review: Some(review),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Persone");
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            &excluded.display().to_string(),
+        );
+        assert!(
+            app.excluded_duplicates
+                .contains(&(person.id.clone(), excluded.clone()))
+        );
+
+        app.start_build();
+        while app
+            .worker_handle
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            std::thread::yield_now();
+        }
+        app.join_worker();
+        app.receive_worker_events();
+
+        assert_eq!(app.completed_builds.len(), 1);
+        let result = &app.completed_builds[0];
+        assert_eq!(result.counts.documents, 1);
+        let payload = fs::read_to_string(result.build_root.join("web/data/documents.json"))
+            .expect("export documenti build");
+        let documents: serde_json::Value =
+            serde_json::from_str(&payload).expect("JSON documenti build");
+        let paths = documents
+            .as_array()
+            .expect("array documenti")
+            .iter()
+            .filter_map(|document| document["path"].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].contains(&retained.file_name().unwrap().to_string_lossy().to_string()));
+        assert!(!paths[0].contains(&excluded.file_name().unwrap().to_string_lossy().to_string()));
+        assert_eq!(
+            fs::read(&excluded).expect("originale escluso intatto"),
+            b"documento sintetico"
+        );
+        assert_eq!(
+            fs::read(&retained).expect("originale incluso intatto"),
+            b"documento sintetico"
+        );
+    }
+
+    #[test]
+    fn editing_selection_without_changes_preserves_the_preflight_summary() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let person = profile.accounts().people[0].clone();
+        let review = review_profile(profile.accounts(), profile.base_directory())
+            .expect("preflight sintetico");
+        let expected_people = review.selected_people.clone();
+        let expected_duplicates = review.duplicate_groups.clone();
+        let mut app = DesktopApp {
+            profile: Some(profile.clone()),
+            profile_path: profile.source_path().display().to_string(),
+            selections: vec![selection_from_person(&person)],
+            review: Some(review),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+
+        click_button(&mut app, &context, &mut frame, "Modifica selezione");
+
+        assert!(app.editing_selection);
+        let review = app.review.as_ref().expect("riepilogo conservato");
+        assert_eq!(review.selected_people, expected_people);
+        assert_eq!(review.duplicate_groups, expected_duplicates);
+    }
+
+    #[test]
+    fn new_session_waits_for_the_worker_then_resets_session_state() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let person = profile.accounts().people[0].clone();
+        let (event_sender, event_receiver) = std::sync::mpsc::channel();
+        let (release_sender, release_receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            release_receiver.recv().expect("rilascio worker sintetico");
+            event_sender
+                .send(DesktopEvent::Terminal(OperationEvent::Cancelled))
+                .expect("esito worker sintetico");
+        });
+        let cancellation = CancellationToken::default();
+        let mut app = DesktopApp {
+            profile: Some(profile.clone()),
+            profile_path: profile.source_path().display().to_string(),
+            selections: vec![selection_from_person(&person)],
+            review: Some(
+                review_profile(profile.accounts(), profile.base_directory())
+                    .expect("preflight sintetico"),
+            ),
+            receiver: Some(event_receiver),
+            cancellation: Some(cancellation.clone()),
+            worker_handle: Some(worker),
+            completed_people: vec![person.id.clone()],
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+
+        click_button(&mut app, &context, &mut frame, "Nuova sessione");
+        click_button(&mut app, &context, &mut frame, "Conferma nuova sessione");
+        assert!(cancellation.is_cancelled());
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
+        assert!(app.new_session_pending);
+        assert!(
+            app.profile.is_some(),
+            "la sessione attende il worker attivo"
+        );
+        assert!(app.completed_people.contains(&person.id));
+
+        release_sender.send(()).expect("rilascio worker");
+        while app
+            .worker_handle
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            std::thread::yield_now();
+        }
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
+
+        assert!(!app.new_session_pending);
+        assert!(app.profile.is_none());
+        assert!(app.profile_path.is_empty());
+        assert!(app.selections.is_empty());
+        assert!(app.review.is_none());
+        assert!(app.completed_people.is_empty());
     }
 
     #[test]

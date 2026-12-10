@@ -650,7 +650,28 @@ fn selects_the_current_layout_when_python_and_rust_outputs_coexist() {
     assert!(
         ambiguous
             .message()
-            .contains("riconciliare gli artefatti legacy")
+            .contains("rieseguire l'importazione Rust")
+    );
+    assert!(
+        ambiguous
+            .message()
+            .contains("questo controllo non modifica i file")
+    );
+    assert!(
+        ambiguous
+            .message()
+            .contains("confrontare per serie id, nome")
+    );
+    assert!(ambiguous.message().contains("voce per voce"));
+    assert!(
+        ambiguous
+            .message()
+            .contains("fermarsi senza toccare il file")
+    );
+    assert!(
+        ambiguous
+            .message()
+            .contains("ripristinare il manifest e le fonti")
     );
     let python_value: toml::Value =
         toml::from_str(&fs::read_to_string(rust_metadata.join("observations/peso.toml")).unwrap())
@@ -728,6 +749,16 @@ fn current_python_and_rust_outputs_must_be_equivalent_before_selecting_python() 
         .expect_err("output aggiornati divergenti non vanno scelti silenziosamente");
     assert!(error.message().contains("Python e Rust"));
     assert!(
+        error
+            .message()
+            .contains("questo controllo non modifica i file")
+    );
+    assert!(error.message().contains("confrontare per serie id, nome"));
+    assert!(error.message().contains("observations/imported"));
+    assert!(error.message().contains("backup privato"));
+    assert!(error.message().contains("voce per voce"));
+    assert!(error.message().contains("fermarsi senza toccare il file"));
+    assert!(
         different_metadata
             .join("observations/import_state.toml")
             .is_file()
@@ -740,6 +771,22 @@ fn current_python_and_rust_outputs_must_be_equivalent_before_selecting_python() 
     let validation_error = load_curated_metadata(&different_metadata)
         .expect_err("validatore legacy deve rilevare il conflitto");
     assert!(validation_error.message().contains("divergenti"));
+    assert!(
+        validation_error
+            .message()
+            .contains("backup privato di observations")
+    );
+    assert!(
+        validation_error
+            .message()
+            .contains("caricamento dei metadati, anche per la revisione AIFA")
+    );
+    assert!(validation_error.message().contains("voce per voce"));
+    assert!(
+        validation_error
+            .message()
+            .contains("fermarsi senza toccare il file")
+    );
     assert_eq!(
         fs::read(different_metadata.join("observations/peso.toml")).unwrap(),
         python_output_before,

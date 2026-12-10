@@ -512,6 +512,24 @@ pub fn build_patient(
     person: &PersonConfig,
     options: BuildOptions,
 ) -> Result<PatientBuildResult, OperationError> {
+    build_patient_with_excluded_sources(person, options, &[])
+}
+
+/// Costruisce gli artefatti locali omettendo dalla build i percorsi sorgente indicati.
+///
+/// I percorsi devono corrispondere a quelli restituiti dall'inventario della
+/// persona. L'esclusione vale solo per questa build: gli originali non vengono
+/// modificati e gli altri input mantengono il comportamento ordinario.
+///
+/// # Errors
+///
+/// Restituisce gli stessi errori di [`build_patient`]. I percorsi non presenti
+/// nell'inventario vengono ignorati.
+pub fn build_patient_with_excluded_sources(
+    person: &PersonConfig,
+    options: BuildOptions,
+    excluded_source_paths: &[PathBuf],
+) -> Result<PatientBuildResult, OperationError> {
     trace_build_operation_call!(
         "build::build_patient",
         ["person" => person, "options" => &options],
@@ -520,7 +538,10 @@ pub fn build_patient(
             "metadata_directory" => &person.metadata_directory,
             "local_build" => &person.local_build,
         ],
-        fields ["person_native_paths" => trace_person_paths(person)],
+        fields [
+            "person_native_paths" => trace_person_paths(person),
+            "excluded_source_paths" => trace_path_vector(excluded_source_paths),
+        ],
         result_paths ["patient_native_paths" => trace_patient_result_paths],
         || {
             let parameter_rules = load_person_parameter_rules(person)?;
@@ -528,7 +549,13 @@ pub fn build_patient(
                 &person.metadata_directory,
                 &person.source_documents,
             )?;
-            build_prepared_patient(person.clone(), metadata, parameter_rules, options)
+            build_prepared_patient(
+                person.clone(),
+                metadata,
+                parameter_rules,
+                options,
+                excluded_source_paths,
+            )
         }
     )
 }
@@ -582,6 +609,7 @@ pub fn build_all(
                         patient.metadata,
                         patient.parameter_rules,
                         options,
+                        &[],
                     )
                 })
                 .collect()
@@ -594,6 +622,7 @@ fn build_prepared_patient(
     mut metadata: CuratedMetadata,
     parameter_rules: Option<ParameterRules>,
     options: BuildOptions,
+    excluded_source_paths: &[PathBuf],
 ) -> Result<PatientBuildResult, OperationError> {
     trace_build_operation_call!(
         "build::build_prepared_patient",
@@ -604,7 +633,10 @@ fn build_prepared_patient(
             "options" => &options,
         ],
         paths [],
-        fields ["person_native_paths" => trace_person_paths(&person)],
+        fields [
+            "person_native_paths" => trace_person_paths(&person),
+            "excluded_source_paths" => trace_path_vector(excluded_source_paths),
+        ],
         result_paths ["patient_native_paths" => trace_patient_result_paths],
         || {
     let build_root = &person.local_build;
@@ -621,7 +653,11 @@ fn build_prepared_patient(
     ensure_therapy_leaflets_complete(&person, &metadata)?;
     ensure_observation_imports_current(&person.metadata_directory, &person.source_documents)?;
 
-    let inventory = scan_document_inventory(&person)?;
+    let excluded_source_paths: HashSet<_> = excluded_source_paths.iter().collect();
+    let inventory: Vec<_> = scan_document_inventory(&person)?
+        .into_iter()
+        .filter(|document| !excluded_source_paths.contains(&document.path))
+        .collect();
     let documents = deduplicate_documents(&inventory);
     let staging = stage_container_documents(&person, &documents)?;
     let mut catalog_candidates = inventory;

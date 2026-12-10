@@ -80,6 +80,11 @@ Non riscrivere storia pubblicata. Non generare release a ogni push.
 La pubblicazione del repository sanikey-ng è approvata; il repository
 Python e le decisioni G1–G4 hanno controlli distinti.
 
+La versione del workspace è definita in `Cargo.toml` e segue Semantic
+Versioning. Durante la fase `0.x`, aumentare la versione minor per cambiamenti
+incompatibili e la patch per correzioni compatibili. Aggiornare `Cargo.lock`
+e i riferimenti verificabili alla versione insieme al manifest.
+
 ### Hook locali
 
 Installare gli hook versionati una volta per checkout, dalla radice:

@@ -519,31 +519,173 @@ pub fn scan_document_inventory(
         paths [],
         fields ["person_native_paths" => trace_person_paths(person)],
         result_paths trace_document_result,
-        || {
-    let root = &person.source_documents;
-    match fs::metadata(root) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Ok(Vec::new()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(filesystem_error(
-                "impossibile leggere la directory",
-                root,
-                error,
-            ));
-        }
-    };
-    let filters = IngestionMatcher::new(&person.ingestion);
-    let mut files = Vec::new();
-    collect_files(root, root, &filters, &mut files, 0)?;
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-
-    files
-        .into_iter()
-        .map(|(_, path)| document_record(path, root, &person.id))
-        .collect()
-        }
+        || scan_document_inventory_inner(person, |_| {})
     )
+}
+
+/// Avanzamento della scansione dell'inventario dopo il censimento iniziale.
+///
+/// I pesi sono unità convenzionali: gli archivi valgono 4 e tutti gli altri
+/// file valgono 1. Non rappresentano byte né una stima del tempo rimanente.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InventoryProgress {
+    /// File completati nell'ordine deterministico della scansione.
+    pub completed_files: usize,
+    /// File inclusi nel censimento iniziale.
+    pub total_files: usize,
+    /// Unità di lavoro completate.
+    pub completed_weight: u64,
+    /// Unità di lavoro totali, note prima del calcolo dei digest.
+    pub total_weight: u64,
+    /// Percorso relativo del file appena completato; assente nell'evento iniziale.
+    pub current_file: Option<PathBuf>,
+}
+
+/// Scansiona l'inventario e invia il progresso dopo il censimento iniziale e
+/// dopo il completamento di ciascun file.
+///
+/// Il callback iniziale riceve `completed_files = 0` e il totale esatto dei
+/// file ammessi e dei loro pesi convenzionali. I callback successivi seguono
+/// lo stesso ordine lessicografico relativo di [`scan_document_inventory`].
+/// Il peso è 4 per i file classificati come archivio e 1 per tutti gli altri;
+/// è un indicatore convenzionale, non una previsione precisa del tempo, perché
+/// il costo effettivo del digest dipende anche dalla dimensione dei file.
+///
+/// # Errors
+///
+/// Restituisce gli stessi errori di [`scan_document_inventory`].
+pub fn scan_document_inventory_with_progress(
+    person: &PersonConfig,
+    mut progress: impl FnMut(&InventoryProgress),
+) -> Result<Vec<DocumentRecord>, OperationError> {
+    trace_inventory_call!(
+        "inventory::scan_document_inventory_with_progress",
+        ["person" => person],
+        paths [],
+        fields [
+            "person_native_paths" => trace_person_paths(person),
+            "progress_callback" => TraceValue::Omitted(TraceOmission::UnsupportedType),
+        ],
+        result_paths trace_document_result,
+        || scan_document_inventory_inner(person, &mut progress)
+    )
+}
+
+fn scan_document_inventory_inner(
+    person: &PersonConfig,
+    mut progress: impl FnMut(&InventoryProgress),
+) -> Result<Vec<DocumentRecord>, OperationError> {
+    let trace = trace_current(
+        LogComponent::Core,
+        "inventory::scan_document_inventory_inner",
+        || {
+            vec![
+                TraceField::new("source_root", TraceValue::Secret),
+                TraceField::new(
+                    "progress_callback",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ]
+        },
+    );
+    let mut total_files = 0;
+    let mut total_weight = 0;
+    let mut completed_files = 0;
+    let mut completed_weight = 0;
+    let result = (|| {
+        let root = &person.source_documents;
+        match fs::metadata(root) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                progress(&InventoryProgress {
+                    completed_files: 0,
+                    total_files: 0,
+                    completed_weight: 0,
+                    total_weight: 0,
+                    current_file: None,
+                });
+                return Ok(Vec::new());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                progress(&InventoryProgress {
+                    completed_files: 0,
+                    total_files: 0,
+                    completed_weight: 0,
+                    total_weight: 0,
+                    current_file: None,
+                });
+                return Ok(Vec::new());
+            }
+            Err(error) => {
+                return Err(filesystem_error(
+                    "impossibile leggere la directory",
+                    root,
+                    error,
+                ));
+            }
+        };
+        let filters = IngestionMatcher::new(&person.ingestion);
+        let mut files = Vec::new();
+        collect_files(root, root, &filters, &mut files, 0)?;
+        files.sort_by(|left, right| left.0.cmp(&right.0));
+
+        let weighted_files = files
+            .into_iter()
+            .map(|(relative, path)| {
+                let weight = if classify::kind(&path) == "archive" {
+                    4
+                } else {
+                    1
+                };
+                (relative, path, weight)
+            })
+            .collect::<Vec<_>>();
+        total_files = weighted_files.len();
+        total_weight = weighted_files.iter().map(|(_, _, weight)| *weight).sum();
+        progress(&InventoryProgress {
+            completed_files: 0,
+            total_files,
+            completed_weight: 0,
+            total_weight,
+            current_file: None,
+        });
+
+        let mut records = Vec::with_capacity(weighted_files.len());
+        for (index, (relative, path, weight)) in weighted_files.into_iter().enumerate() {
+            records.push(document_record(path, root, &person.id)?);
+            completed_files = index + 1;
+            completed_weight += weight;
+            progress(&InventoryProgress {
+                completed_files,
+                total_files,
+                completed_weight,
+                total_weight,
+                current_file: Some(PathBuf::from(relative)),
+            });
+        }
+        Ok(records)
+    })();
+    if let Some(trace) = trace {
+        let result_fields = match &result {
+            Ok(_) => vec![
+                TraceField::new("state", TraceValue::data("ok")),
+                TraceField::new("total_files", TraceValue::data(total_files)),
+                TraceField::new("total_weight", TraceValue::data(total_weight)),
+                TraceField::new("completed_files", TraceValue::data(completed_files)),
+                TraceField::new("completed_weight", TraceValue::data(completed_weight)),
+            ],
+            Err(error) => vec![
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("error_code", TraceValue::data(error.code().as_str())),
+                TraceField::new("total_files", TraceValue::data(total_files)),
+                TraceField::new("total_weight", TraceValue::data(total_weight)),
+                TraceField::new("completed_files", TraceValue::data(completed_files)),
+                TraceField::new("completed_weight", TraceValue::data(completed_weight)),
+            ],
+        };
+        let _ = trace.finish(TraceValue::record(&result_fields));
+    }
+    result
 }
 
 /// Restituisce i file regolari esclusi dalle regole d'ingestione.

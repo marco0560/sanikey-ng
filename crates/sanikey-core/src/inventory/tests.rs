@@ -26,8 +26,8 @@ fn document_path_projection_redacts_secret_assignment_in_identifier() {
 }
 
 use super::{
-    excluded_source_files, find_duplicate_documents, scan_document_inventory, scan_documents,
-    sha256_file, trace_source_paths,
+    InventoryProgress, excluded_source_files, find_duplicate_documents, scan_document_inventory,
+    scan_document_inventory_with_progress, scan_documents, sha256_file, trace_source_paths,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::logging::{Component, Level, Session};
@@ -365,6 +365,125 @@ fn inventory_classifies_service_categories_compound_suffixes_and_dicom_magic() {
     assert_eq!(records["20260108 Digital.pdf"].kind, "pdf");
     assert_eq!(records["plain.txt"].category, "uncategorized");
     assert_eq!(records["IM000001"].kind, "dicom_file");
+}
+
+#[test]
+fn weighted_inventory_progress_has_known_total_and_preserves_scan_order() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory sorgente");
+    fs::write(person.source_documents.join("a.txt"), b"ordinary").expect("testo");
+    fs::write(person.source_documents.join("b.zip"), b"archive").expect("archivio");
+    fs::write(person.source_documents.join("c.pdf"), b"pdf").expect("PDF");
+
+    let mut progress = Vec::<InventoryProgress>::new();
+    let documents = scan_document_inventory_with_progress(&person, |event| {
+        progress.push(event.clone());
+    })
+    .expect("inventario con progresso");
+    let ordinary = scan_document_inventory(&person).expect("API preesistente");
+
+    assert_eq!(
+        documents, ordinary,
+        "l'API nuova conserva l'output esistente"
+    );
+    assert_eq!(
+        documents
+            .iter()
+            .map(|document| document.path.file_name().unwrap().to_string_lossy())
+            .collect::<Vec<_>>(),
+        ["a.txt", "b.zip", "c.pdf"]
+    );
+    assert_eq!(progress.len(), 4, "evento iniziale più un evento per file");
+    assert_eq!(progress[0].completed_files, 0);
+    assert_eq!(progress[0].total_files, 3);
+    assert_eq!(progress[0].completed_weight, 0);
+    assert_eq!(progress[0].total_weight, 6);
+    assert_eq!(progress[0].current_file, None);
+    assert_eq!(
+        progress[1].current_file.as_deref(),
+        Some(Path::new("a.txt"))
+    );
+    assert_eq!(progress[1].completed_weight, 1);
+    assert_eq!(
+        progress[2].current_file.as_deref(),
+        Some(Path::new("b.zip"))
+    );
+    assert_eq!(progress[2].completed_weight, 5);
+    assert_eq!(
+        progress[3].current_file.as_deref(),
+        Some(Path::new("c.pdf"))
+    );
+    assert_eq!(progress[3].completed_files, 3);
+    assert_eq!(progress[3].completed_weight, progress[3].total_weight);
+}
+
+#[test]
+fn weighted_inventory_trace_omits_callback_and_secret_source_paths() {
+    let directory = TestDirectory::new();
+    let mut person = person(directory.path());
+    person.source_documents = directory
+        .path()
+        .join("api_key=INVENTORY_SOURCE_PATH_SECRET");
+    fs::create_dir_all(&person.source_documents).expect("directory sorgente riservata");
+    fs::write(
+        person.source_documents.join("report.txt"),
+        b"synthetic report",
+    )
+    .expect("documento sintetico");
+
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.path().join("trace"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let callback_marker = "api_key=INVENTORY_CALLBACK_SECRET".to_owned();
+    session.scoped(|| {
+        scan_document_inventory_with_progress(&person, |event| {
+            let _ = &callback_marker;
+            assert_eq!(event.total_files, 1);
+        })
+        .expect("scansione tracciata sintetica");
+    });
+    session.finish(Component::Core).expect("chiusura Trace");
+    let log = fs::read_to_string(log_path).expect("log Trace sintetico");
+    let records = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("JSON valido"))
+        .collect::<Vec<_>>();
+    let enter = records
+        .iter()
+        .find(|record| {
+            record["type"] == "function_enter"
+                && record["function"] == "inventory::scan_document_inventory_inner"
+        })
+        .expect("span helper con progresso");
+    let arguments = enter["arguments"].to_string();
+    assert!(arguments.contains("progress_callback"));
+    assert!(arguments.contains("unsupported_type"));
+    assert!(arguments.contains("secret_omitted"));
+    let exit = records
+        .iter()
+        .find(|record| record["type"] == "function_exit" && record["call_id"] == enter["call_id"])
+        .expect("uscita span helper con progresso");
+    let result_fields = exit["result"]["value"]
+        .as_array()
+        .expect("risultato proiettato come record");
+    let result_value = |name| {
+        result_fields
+            .iter()
+            .find(|field| field["name"] == name)
+            .expect("campo nel risultato")
+            .pointer("/content/value")
+            .expect("valore nel risultato")
+            .clone()
+    };
+    assert_eq!(result_value("state"), "ok");
+    assert_eq!(result_value("total_files"), 1);
+    assert_eq!(result_value("completed_files"), 1);
+    assert!(!log.contains("INVENTORY_SOURCE_PATH_SECRET"));
+    assert!(!log.contains("INVENTORY_CALLBACK_SECRET"));
 }
 
 #[test]

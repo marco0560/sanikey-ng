@@ -7,6 +7,37 @@ piattaforma. OS minimi e architetture saranno fissati con le prove P04 e P12.
 P03.04 ha provato la sola CLI minima su Linux in un'installazione temporanea;
 nessun pacchetto di prodotto è disponibile.
 
+## Integrazione desktop KDE su Wayland
+
+Il desktop assegna alla finestra l'application ID `org.sanikey.SaniKey` e
+incorpora `crates/sanikey-desktop/assets/sanikey-icon.png`. Il file
+`packaging/linux/org.sanikey.SaniKey.desktop` usa lo stesso ID come nome file
+e dichiara l'icona `org.sanikey.SaniKey`. Su Wayland, Plasma associa
+l'application ID al file `.desktop` per raggruppare la finestra e mostrare
+l'icona. L'icona della finestra da sola non basta.
+
+L'installazione seguente è system-wide e richiede un binario già compilato e
+le librerie runtime richieste dalla distribuzione. Dal checkout:
+
+```bash
+cargo build --release --locked -p sanikey-desktop
+sudo install -Dm755 target/release/sanikey-desktop /usr/local/bin/sanikey-desktop
+sudo install -Dm644 packaging/linux/org.sanikey.SaniKey.desktop /usr/local/share/applications/org.sanikey.SaniKey.desktop
+sudo install -Dm644 crates/sanikey-desktop/assets/sanikey-icon.png /usr/local/share/icons/hicolor/256x256/apps/org.sanikey.SaniKey.png
+kbuildsycoca6 --noincremental
+```
+
+La voce `Exec` usa il percorso assoluto installato sopra. Dopo l'installazione,
+avviare SaniKey dal menu applicazioni di
+Plasma, verificare l'icona e il raggruppamento nella taskbar e, se desiderato,
+fissare l'applicazione. Chiudere prima eventuali istanze avviate dal checkout:
+un processo già aperto non acquisisce retroattivamente l'application ID.
+`desktop-file-validate packaging/linux/org.sanikey.SaniKey.desktop` controlla
+la sintassi della voce prima dell'installazione. Questi passaggi non sono
+ancora stati provati su una sessione KDE Wayland pulita e non qualificano il
+binario come pacchetto autonomo; le dipendenze runtime restano soggette alla
+valutazione P04.
+
 ## Classificazione delle dipendenze
 
 Per ogni funzione registrare: dipendenza di compilazione, libreria incorporata,

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=SaniKey
+Name[it_IT]=SaniKey
+GenericName=Generatore desktop SaniKey
+GenericName[it_IT]=Generatore desktop SaniKey
+Comment=Organizza documenti sanitari in una consultazione locale
+Comment[it_IT]=Organizza documenti sanitari in una consultazione locale
+Exec=/usr/local/bin/sanikey-desktop
+Icon=org.sanikey.SaniKey
+Terminal=false
+Categories=Office;
+StartupNotify=true

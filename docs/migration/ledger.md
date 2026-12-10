@@ -1,5 +1,33 @@
 # Registro di avanzamento
 
+## Correzioni dopo prova GUI — 2026-12-10
+
+Le richieste della prova desktop riguardano guida e registrazione, versione,
+accessibilità e responsività, preflight e duplicati, configurazione, diagnosi
+di osservazioni/AIFA, build e icona. Le scelte di esclusione dei duplicati
+sono limitate alla sessione e non modificano i file sorgente; il confronto
+degli output osservazioni divergenti richiede invece una riconciliazione
+manuale, senza sovrascritture automatiche.
+
+Il preflight usa un peso convenzionale di un'unità per file e quattro per
+archivio; il totale cresce con il censimento e non predice la durata. Le
+prove automatiche usano fixture sintetiche. Restano da qualificare la GUI
+nativa, l'icona su Plasma e il flusso USB con un dispositivo fisico.
+
+Verifica integrata: `cargo xtask check` superato il 2026-12-10, inclusi
+Clippy, test del workspace (core 580 passati e 3 ignorati; desktop 137
+passati), doctest, smoke CLI 0.5.0 e controlli documentali e di pubblicabilità.
+`desktop-file-validate packaging/linux/org.sanikey.SaniKey.desktop` superato.
+La procedura per installare la voce Wayland è in `docs/deployment.md`; non è
+stata eseguita sul sistema. Prossimo passo: prova operatore della GUI e USB.
+Il riepilogo è un file temporaneo privato letto dalla GUI e rimosso alla
+chiusura; i controlli preventivi dei permessi sono indicativi e non verificano
+ACL o effettiva scrivibilità. A riposo, controlli su filesystem remoti lenti
+possono ancora ritardare la finestra.
+Il primo tentativo di commit si è fermato sul lockfile del prototipo
+`gui-protocol`, rimasto alla versione 0.1.0; i tre lockfile dei prototipi sono
+stati riallineati alla versione dei crate condivisi prima del nuovo commit.
+
 ## Piano approvato: interfaccia a schede, editor e Trace — 2026-12-07
 
 Il manutentore ha approvato il seguente piano in quattro commit di attuazione;

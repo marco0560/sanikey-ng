@@ -1,6 +1,7 @@
 use super::{
     BuildCounts, BuildMode, BuildOptions, PatientBuildResult, build_all, build_error,
-    build_patient, collect_files, trace_patient_result_paths, trace_person_paths,
+    build_patient, build_patient_with_excluded_sources, collect_files, trace_patient_result_paths,
+    trace_person_paths,
 };
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
@@ -491,6 +492,79 @@ fn duplicate_source_content_is_built_once_and_reported() {
             .warning_messages
             .iter()
             .any(|warning| warning.contains("duplicato"))
+    );
+}
+
+#[test]
+fn excluded_source_paths_apply_only_to_one_build_and_keep_cache_consistent() {
+    let temp = TestDirectory::new();
+    let person = person(&temp.0, "synthetic-excluded-source");
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    let excluded = person.source_documents.join("a-duplicate.txt");
+    let retained_duplicate = person.source_documents.join("b-duplicate.txt");
+    let unique = person.source_documents.join("c-unique.txt");
+    fs::write(&excluded, "Contenuto duplicato sintetico").expect("duplicato escluso");
+    fs::write(&retained_duplicate, "Contenuto duplicato sintetico").expect("duplicato mantenuto");
+    fs::write(&unique, "Contenuto distinto sintetico").expect("documento distinto");
+
+    let filtered = build_patient_with_excluded_sources(
+        &person,
+        build_options(BuildMode::Full),
+        std::slice::from_ref(&excluded),
+    )
+    .expect("build con esclusione puntuale");
+    assert_eq!(filtered.counts.documents, 2);
+    assert_eq!(filtered.counts.total_records, 2);
+    assert_eq!(filtered.duplicates, 0);
+    assert_eq!(filtered.counts.extracted_documents, 2);
+    assert_eq!(
+        fs::read(&excluded).expect("originale escluso preservato"),
+        b"Contenuto duplicato sintetico"
+    );
+    assert_eq!(
+        fs::read(&retained_duplicate).expect("originale incluso preservato"),
+        b"Contenuto duplicato sintetico"
+    );
+
+    let database = rusqlite::Connection::open(&filtered.database).expect("database filtrato");
+    let included_paths: Vec<String> = database
+        .prepare("SELECT path FROM documents ORDER BY path")
+        .expect("query documenti")
+        .query_map([], |row| row.get(0))
+        .expect("righe documenti")
+        .collect::<Result<_, _>>()
+        .expect("percorsi documenti");
+    assert_eq!(included_paths.len(), 2);
+    assert!(
+        included_paths
+            .iter()
+            .all(|path| !path.contains("a-duplicate.txt"))
+    );
+    assert!(
+        included_paths
+            .iter()
+            .any(|path| path.contains("b-duplicate.txt"))
+    );
+
+    let repeated = build_patient_with_excluded_sources(
+        &person,
+        build_options(BuildMode::Incremental),
+        std::slice::from_ref(&excluded),
+    )
+    .expect("ripetizione incrementale con esclusione");
+    assert_eq!(repeated.counts.cached_documents, 2);
+    assert_eq!(repeated.counts.extracted_documents, 0);
+
+    let restored = build_patient(&person, build_options(BuildMode::Incremental))
+        .expect("build ordinaria successiva");
+    assert_eq!(restored.counts.documents, 2);
+    assert_eq!(restored.duplicates, 1);
+    assert_eq!(restored.counts.cached_documents, 1);
+    assert_eq!(restored.counts.extracted_documents, 1);
+    assert!(
+        fs::read(&excluded)
+            .expect("originale ancora presente")
+            .starts_with(b"Contenuto")
     );
 }
 
