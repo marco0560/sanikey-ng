@@ -16,17 +16,21 @@ e dichiara l'icona `org.sanikey.SaniKey`. Su Wayland, Plasma associa
 l'application ID al file `.desktop` per raggruppare la finestra e mostrare
 l'icona. L'icona della finestra da sola non basta.
 
-L'installazione seguente è system-wide e richiede un binario già compilato e
-le librerie runtime richieste dalla distribuzione. Dal checkout:
+Lo script installa binario, voce desktop e icona in `/usr/local`, sostituendo
+eventuali versioni SaniKey già presenti in quei percorsi. Richiede Cargo e la
+toolchain del progetto, le librerie runtime della distribuzione e `sudo` per
+l'installazione di sistema. Dal checkout:
 
 ```bash
-cargo build --release --locked -p sanikey-desktop
-sudo install -Dm755 target/release/sanikey-desktop /usr/local/bin/sanikey-desktop
-sudo install -Dm644 packaging/linux/org.sanikey.SaniKey.desktop /usr/local/share/applications/org.sanikey.SaniKey.desktop
-sudo install -Dm644 crates/sanikey-desktop/assets/sanikey-icon.png /usr/local/share/icons/hicolor/256x256/apps/org.sanikey.SaniKey.png
-kbuildsycoca6 --noincremental
+./scripts/install_desktop_icon.sh --help
+./scripts/install_desktop_icon.sh --dry-run
+./scripts/install_desktop_icon.sh
+./scripts/install_desktop_icon.sh --check
 ```
 
+`--dry-run` non compila e non modifica file. Con `--binary PERCORSO` si può
+usare un eseguibile già compilato; `--check` verifica file e corrispondenza
+con il checkout, ma non può verificare l'aspetto della finestra.
 La voce `Exec` usa il percorso assoluto installato sopra. Dopo l'installazione,
 avviare SaniKey dal menu applicazioni di
 Plasma, verificare l'icona e il raggruppamento nella taskbar e, se desiderato,
