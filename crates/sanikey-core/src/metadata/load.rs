@@ -9,8 +9,7 @@ use super::{trace_metadata_call, trace_metadata_result};
 use crate::logging::{TraceField, TraceValue};
 use crate::observation_imports::{
     ObservationImportLayout, current_observation_import_layout,
-    current_observation_import_layout_with_candidate, validate_coexisting_observation_layouts,
-    validate_coexisting_observation_layouts_with_candidate,
+    current_observation_import_layout_with_candidate,
 };
 use crate::operation::OperationError;
 use std::collections::HashMap;
@@ -42,10 +41,7 @@ pub fn load_curated_metadata(
         },
         || {
             let observations_dir = metadata_dir.join("observations");
-            validate_coexisting_observation_layouts(metadata_dir)?;
-            let import_layout = if observations_dir.join("import_state.toml").is_file() {
-                Some(ObservationImportLayout::PythonBaseline)
-            } else if observations_dir
+            let import_layout = if observations_dir
                 .join("imported/import_state.toml")
                 .is_file()
             {
@@ -177,15 +173,8 @@ pub fn validate_metadata_draft_live(
                     .canonicalize()
                     .map_err(|_| value_error("directory dei metadati non disponibile"))?;
                 let candidate_path = validate_metadata_candidate_path(&metadata_root, target)?;
-                validate_coexisting_observation_layouts_with_candidate(
-                    &metadata_root,
-                    &candidate_path,
-                    draft,
-                )?;
                 let observations_dir = metadata_root.join("observations");
-                let import_layout = if observations_dir.join("import_state.toml").is_file() {
-                    Some(ObservationImportLayout::PythonBaseline)
-                } else if observations_dir
+                let import_layout = if observations_dir
                     .join("imported/import_state.toml")
                     .is_file()
                 {
@@ -347,132 +336,6 @@ fn validate_metadata_candidate_path(
     )
 }
 
-pub(crate) fn observation_import_layouts_match(
-    metadata_dir: impl AsRef<Path>,
-    expected_series: &[super::models::ObservationSeries],
-    source_references: &[String],
-) -> Result<bool, OperationError> {
-    let metadata_dir = metadata_dir.as_ref();
-    trace_metadata_call(
-        "metadata::observation_import_layouts_match",
-        || {
-            vec![
-                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
-                TraceField::new(
-                    "expected_series",
-                    crate::logging::trace_sensitive_text(&format!("{expected_series:#?}")),
-                ),
-                TraceField::new(
-                    "source_references",
-                    crate::logging::trace_sensitive_text(&format!("{source_references:#?}")),
-                ),
-            ]
-        },
-        || {
-            observation_import_layouts_match_with_candidate(
-                metadata_dir,
-                expected_series,
-                source_references,
-                None,
-            )
-        },
-        trace_metadata_result,
-    )
-}
-
-pub(crate) fn observation_import_layouts_match_with_candidate(
-    metadata_dir: impl AsRef<Path>,
-    expected_series: &[super::models::ObservationSeries],
-    source_references: &[String],
-    candidate: Option<(&Path, &str)>,
-) -> Result<bool, OperationError> {
-    let metadata_dir = metadata_dir.as_ref();
-    trace_metadata_call(
-        "metadata::observation_import_layouts_match_with_candidate",
-        || {
-            vec![
-                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
-                TraceField::new(
-                    "expected_series",
-                    crate::logging::trace_sensitive_text(&format!("{expected_series:#?}")),
-                ),
-                TraceField::new(
-                    "source_references",
-                    crate::logging::trace_sensitive_text(&format!("{source_references:#?}")),
-                ),
-                TraceField::new("candidate_present", TraceValue::data(candidate.is_some())),
-                TraceField::new(
-                    "candidate_bytes",
-                    candidate.map_or(TraceValue::data(0), |(_, text)| {
-                        TraceValue::data(text.len())
-                    }),
-                ),
-            ]
-        },
-        || {
-            let observations_dir = metadata_dir.join("observations");
-            let imported_dir = observations_dir.join("imported");
-            let candidate_file = candidate.map(|(path, contents)| CandidateFile { path, contents });
-            let python_series = load_items_with_candidate(
-                &observations_dir.join("series.toml"),
-                "series",
-                parse::parse_observation_series,
-                candidate_file,
-            )?;
-            let python_points = load_observation_points(&observations_dir, candidate_file)?;
-            let rust_series = load_items_with_candidate(
-                &imported_dir.join("series.toml"),
-                "series",
-                parse::parse_observation_series,
-                candidate_file,
-            )?;
-            let rust_points = load_items_with_candidate(
-                &imported_dir.join("points.toml"),
-                "point",
-                parse::parse_observation_point,
-                candidate_file,
-            )?;
-
-            let expected_series_ids = expected_series
-                .iter()
-                .map(|series| series.id.as_str())
-                .collect::<std::collections::HashSet<_>>();
-            let mut python_imported_series = python_series
-                .into_iter()
-                .filter(|series| expected_series_ids.contains(series.id.as_str()))
-                .collect::<Vec<_>>();
-            let mut rust_imported_series = rust_series
-                .into_iter()
-                .filter(|series| expected_series_ids.contains(series.id.as_str()))
-                .collect::<Vec<_>>();
-            python_imported_series.sort_by(|left, right| left.id.cmp(&right.id));
-            rust_imported_series.sort_by(|left, right| left.id.cmp(&right.id));
-            let mut expected_series = expected_series.to_vec();
-            expected_series.sort_by(|left, right| left.id.cmp(&right.id));
-
-            let source_references = source_references
-                .iter()
-                .map(String::as_str)
-                .collect::<std::collections::HashSet<_>>();
-            let mut python_imported_points = python_points
-                .into_iter()
-                .filter(|point| {
-                    expected_series_ids.contains(point.series_id.as_str())
-                        && source_references.contains(point.source_reference.as_str())
-                })
-                .collect::<Vec<_>>();
-            let mut rust_imported_points = rust_points;
-            python_imported_points.sort_by(|left, right| left.id.cmp(&right.id));
-            rust_imported_points.sort_by(|left, right| left.id.cmp(&right.id));
-
-            Ok(python_imported_series == expected_series
-                && rust_imported_series == expected_series
-                && python_imported_points == rust_imported_points)
-        },
-        trace_metadata_result,
-    )
-}
-
 pub(crate) fn load_curated_metadata_with_import_layout(
     metadata_dir: impl AsRef<Path>,
     import_layout: Option<ObservationImportLayout>,
@@ -487,7 +350,6 @@ pub(crate) fn load_curated_metadata_with_import_layout(
                     "import_layout",
                     import_layout.map_or(TraceValue::Data(serde_json::Value::Null), |layout| {
                         TraceValue::data(match layout {
-                            ObservationImportLayout::PythonBaseline => "python_baseline",
                             ObservationImportLayout::RustIsolated => "rust_isolated",
                         })
                     }),
@@ -515,7 +377,6 @@ fn load_curated_metadata_with_candidate(
                     "import_layout",
                     import_layout.map_or(TraceValue::Data(serde_json::Value::Null), |layout| {
                         TraceValue::data(match layout {
-                            ObservationImportLayout::PythonBaseline => "python_baseline",
                             ObservationImportLayout::RustIsolated => "rust_isolated",
                         })
                     }),
@@ -533,14 +394,6 @@ fn load_curated_metadata_with_candidate(
                 )));
             }
             let observations_dir = metadata_dir.join("observations");
-            if import_layout == Some(ObservationImportLayout::RustIsolated)
-                && observations_dir.join("import_state.toml").is_file()
-            {
-                return Err(value_error(format!(
-                    "output Python e Rust coesistono in {}; selezionare e riconciliare gli artefatti importati prima del caricamento",
-                    observations_dir.display()
-                )));
-            }
             let mut metadata = CuratedMetadata {
                 problems: load_items_with_candidate(
                     &metadata_dir.join("problems.toml"),

@@ -1,4 +1,4 @@
-//! Snapshot dei documenti sorgente compatibili con SaniKey Python.
+//! Snapshot d'integrità dei documenti sorgente.
 
 use crate::logging::{
     Component, Session, TraceField, TraceValue, trace_current, trace_sensitive_text,

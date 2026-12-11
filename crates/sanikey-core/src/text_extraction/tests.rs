@@ -168,7 +168,7 @@ fn document(path: PathBuf, kind: &str) -> DocumentRecord {
 }
 
 #[test]
-fn zip_extraction_matches_python_baseline_sorted_member_inventory() {
+fn zip_extraction_matches_reference_fixture_sorted_member_inventory() {
     let temp = Temp::new();
     let path = temp.0.join("archive.zip");
     let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
@@ -617,7 +617,7 @@ fn text_extraction_trace_is_absent_at_events_level() {
 }
 
 #[test]
-fn tar_xz_extraction_matches_python_baseline_sorted_file_inventory() {
+fn tar_xz_extraction_matches_reference_fixture_sorted_file_inventory() {
     let temp = Temp::new();
     let path = temp.0.join("archive.tar.xz");
     let encoder = xz2::write::XzEncoder::new(Vec::new(), 6);
@@ -678,7 +678,7 @@ fn seven_zip_inventory_uses_the_rust_library_without_a_system_executable() {
 }
 
 #[test]
-fn xlsx_extraction_matches_python_baseline_sheet_and_tab_separated_cells() {
+fn xlsx_extraction_matches_reference_fixture_sheet_and_tab_separated_cells() {
     let temp = Temp::new();
     let path = temp.0.join("workbook.xlsx");
     write_xlsx_fixture(&path);
@@ -762,7 +762,7 @@ fn html_extraction_returns_plain_text_or_the_baseline_dependency_warning() {
 }
 
 #[test]
-fn docx_and_odt_extraction_match_python_baseline_pandoc_output() {
+fn docx_and_odt_extraction_match_reference_fixture_pandoc_output() {
     if find_program("pandoc").is_none() {
         return;
     }
@@ -789,7 +789,7 @@ fn docx_and_odt_extraction_match_python_baseline_pandoc_output() {
 }
 
 #[test]
-fn rtf_extraction_matches_python_baseline_pandoc_output() {
+fn rtf_extraction_matches_reference_fixture_pandoc_output() {
     if find_program("pandoc").is_none() {
         return;
     }
@@ -804,7 +804,7 @@ fn rtf_extraction_matches_python_baseline_pandoc_output() {
 }
 
 #[test]
-fn rar_inventory_matches_python_baseline_sorted_member_names() {
+fn rar_inventory_matches_reference_fixture_sorted_member_names() {
     let Some(rar) = find_program("rar") else {
         return;
     };

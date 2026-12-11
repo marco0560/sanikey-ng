@@ -142,9 +142,6 @@ pub use load::{
     load_curated_metadata, load_curated_metadata_with_current_imports, validate_metadata_draft,
     validate_metadata_draft_live,
 };
-pub(crate) use load::{
-    observation_import_layouts_match, observation_import_layouts_match_with_candidate,
-};
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,
     MedicationLeafletExclusion, Observation, ObservationPoint, ObservationSeries, Procedure,

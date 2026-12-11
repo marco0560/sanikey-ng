@@ -312,7 +312,7 @@ pub fn write_parameter_extraction_reports(
 ///
 /// Le righe aggiuntive possono rappresentare rifiuti di estrattori correlati,
 /// come i segni vitali. La funzione restituisce i due percorsi del report
-/// rifiutato, come fa il generatore Python di riferimento.
+/// rifiutato, mantenendo distinti i casi accettati da quelli respinti.
 ///
 /// # Errors
 ///

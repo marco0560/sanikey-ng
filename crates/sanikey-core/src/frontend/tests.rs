@@ -938,7 +938,7 @@ fn trace_encodes_non_unicode_frontend_paths_losslessly() {
 }
 
 #[test]
-fn vendored_frontend_assets_match_the_pinned_python_baseline() {
+fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
     let assets = [
         (
             "index.html.template",

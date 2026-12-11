@@ -1,5 +1,28 @@
 # Registro di avanzamento
 
+## Correzioni dopo prova desktop — 2026-12-11
+
+Il generatore usa esclusivamente il formato corrente delle importazioni delle
+osservazioni; non rileva o seleziona gli stati di un diverso generatore. I
+file conformi al formato di metadati documentato restano leggibili senza
+attribuirne la provenienza. Non è stata eseguita alcuna modifica dei dati
+privati. La strategia USB portabile usa il valore `portable`; i profili con
+valori non supportati richiedono un aggiornamento esplicito dell'utente.
+
+La versione è 0.6.0. Help apre un manuale integrato con indice navigabile e
+permette di salvare preferenze GUI personali. L'editor esterno opera su una
+bozza in directory temporanea privata; l'importazione della bozza è esplicita
+e non applica il file attivo. L'aspetto distingue stati e tipi di testo e la
+larghezza della navigazione segue la dimensione del carattere.
+
+`cargo xtask check` è superato: 569 test core passati, 3 ignorati e 157 test
+desktop passati, oltre agli altri controlli del gate. Le verifiche DICOM
+indipendenti in `scripts/dev/` sono passate con fixture sintetiche e lettore
+esterno 3.0.2. `scripts/check_gui_prototypes.sh` è superato per tutti e tre i
+prototipi. La prova visiva nativa e il supporto USB fisico restano da
+eseguire; i test automatici non li qualificano. Prossimo passo: verifica
+operatore della GUI e delle proprie configurazioni.
+
 ## Correzioni dopo prova GUI — 2026-12-10
 
 Le richieste della prova desktop riguardano guida e registrazione, versione,

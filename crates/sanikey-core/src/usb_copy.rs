@@ -384,12 +384,8 @@ pub struct UsbCopyResult {
 pub enum UsbCopyStrategy {
     /// Riscrive tutti i file usando le primitive portabili del core.
     ///
-    /// I file obsoleti vengono eliminati solo dopo le copie verificate; il
-    /// baseline svuota il target prima di iniziare, quindi gli esiti parziali
-    /// in caso d'errore o annullamento non sono identici. Questa deviazione
-    /// non è stata approvata come cambio di contratto G2: non costituisce
-    /// parità completa finché la semantica non viene decisa esplicitamente.
-    Python,
+    /// I file obsoleti vengono eliminati solo dopo le copie verificate.
+    Portable,
     /// Usa rsync con `--delete` su Linux se è installato, altrimenti copia tutti i file.
     RsyncPreferred,
 }
@@ -399,7 +395,7 @@ impl UsbCopyStrategy {
     #[must_use]
     pub const fn from_config_value(value: &str) -> Option<Self> {
         match value.as_bytes() {
-            b"python" => Some(Self::Python),
+            b"portable" => Some(Self::Portable),
             b"rsync-preferred" => Some(Self::RsyncPreferred),
             _ => None,
         }
@@ -423,7 +419,7 @@ impl From<UsbCopyStrategy> for CopyMode {
                 TraceValue::data(format!("{strategy:?}"))
             )],
             match strategy {
-                UsbCopyStrategy::Python => Self::AlwaysCopy,
+                UsbCopyStrategy::Portable => Self::AlwaysCopy,
                 UsbCopyStrategy::RsyncPreferred => Self::RsyncPreferred,
             },
             |result: &Self| TraceValue::data(format!("{result:?}"))

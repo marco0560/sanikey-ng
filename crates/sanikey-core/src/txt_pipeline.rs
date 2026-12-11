@@ -527,8 +527,7 @@ type ConfiguredTags = indexmap::IndexMap<String, Vec<String>>;
 /// Legge i documenti `.txt`, crea l'indice SQLite e genera export e pagina HTML.
 ///
 /// Il perimetro comprende solo file con estensione `.txt`, in UTF-8 con
-/// sostituzione dei byte non validi. Le righe CRLF e CR diventano LF, come
-/// nella lettura testuale Python della baseline. Gli altri formati non vengono
+/// sostituzione dei byte non validi. Le righe CRLF e CR diventano LF. Gli altri formati non vengono
 /// estratti né mostrati.
 ///
 /// # Errors

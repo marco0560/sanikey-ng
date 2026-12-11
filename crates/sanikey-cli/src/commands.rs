@@ -2909,7 +2909,7 @@ fn mirror_usb_image(source: &Path, target: &Path, strategy: UsbCopyStrategy) -> 
                 TraceField::new(
                     "strategy",
                     TraceValue::data(match strategy {
-                        UsbCopyStrategy::Python => "python",
+                        UsbCopyStrategy::Portable => "portable",
                         UsbCopyStrategy::RsyncPreferred => "rsync-preferred",
                     }),
                 ),
@@ -3380,7 +3380,7 @@ mod validate_usb_trace_tests {
                     temp.path(),
                     &blocked,
                     1,
-                    UsbCopyStrategy::Python
+                    UsbCopyStrategy::Portable
                 )
                 .is_err()
             );
@@ -3389,7 +3389,7 @@ mod validate_usb_trace_tests {
                 mirror_usb_image(
                     &temp.path().join("missing"),
                     &temp.path().join("target"),
-                    UsbCopyStrategy::Python
+                    UsbCopyStrategy::Portable
                 )
                 .is_err()
             );
@@ -3576,7 +3576,7 @@ mod process_dicom_human_tests {
     use std::path::PathBuf;
 
     #[test]
-    fn scan_dates_match_python_display_format() {
+    fn scan_dates_match_expected_display_format() {
         assert_eq!(format_scan_date(Some("2026-01-02")), "02/01/2026");
         assert_eq!(format_scan_date(Some("dato non ISO")), "dato non ISO");
         assert_eq!(format_scan_date(Some("--")), "--");

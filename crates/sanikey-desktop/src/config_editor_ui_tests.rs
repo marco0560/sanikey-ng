@@ -1,6 +1,7 @@
 //! Multi-frame tests for configuration-editor actions driven through egui.
 
 use crate::config_editor::{ConfigEditorOutcome, ConfigEditorState};
+use crate::settings::Settings;
 use eframe::egui::{self, accesskit};
 use std::fs;
 use std::path::PathBuf;
@@ -62,7 +63,14 @@ fn frame(
         },
         |ui| {
             let mut capture_failed = false;
-            editor.show(ui, false, false, None, &mut capture_failed);
+            editor.show(
+                ui,
+                &Settings::default(),
+                false,
+                false,
+                None,
+                &mut capture_failed,
+            );
         },
     )
 }

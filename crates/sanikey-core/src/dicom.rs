@@ -805,17 +805,15 @@ fn generate_dicom_media_index(
             let (dicomdir, report) = build_dicomdir(&entries, &options)
                 .map_err(|_| "non è possibile costruire il DICOMDIR")?;
 
-            // Match the required keys checked by pydicom's default record creators.
-            // Other values (for example StudyInstanceUID in a STUDY record) may be
-            // synthesized without preventing pydicom from creating the FileSet.
+            // Missing synthesized attributes stop generation only when the
+            // corresponding DICOM directory-record rule marks them required.
             if report
                 .synthesized
                 .iter()
-                .any(|field| pydicom_rejects_missing_key(&field.record_type, &field.attribute))
-                || report
-                    .warnings
-                    .iter()
-                    .any(|warning| dcmnorm_warning_requires_pydicom_fallback(warning) == Some(true))
+                .any(|field| index_requires_attribute(&field.record_type, &field.attribute))
+                || report.warnings.iter().any(|warning| {
+                    dcmnorm_warning_requires_dicomdir_fallback(warning) == Some(true)
+                })
             {
                 return Err("mancano chiavi obbligatorie per i record del File-set");
             }
@@ -879,9 +877,9 @@ fn generate_dicom_media_index(
     )
 }
 
-fn pydicom_rejects_missing_key(record_type: &str, attribute: &str) -> bool {
+fn index_requires_attribute(record_type: &str, attribute: &str) -> bool {
     trace_dicom_call!(
-        "dicom::pydicom_rejects_missing_key",
+        "dicom::index_requires_attribute",
         [
             TraceField::new("record_type", trace_sensitive_text(record_type)),
             TraceField::new("attribute", trace_sensitive_text(attribute)),
@@ -954,8 +952,8 @@ fn pydicom_rejects_missing_key(record_type: &str, attribute: &str) -> bool {
                         "ContentLabel",
                     ]
                 }
-                // Unknown record types need evidence from the pinned Python baseline
-                // before treating dcmnorm synthesis as a reason to discard the index.
+                // Preserve unknown record types; synthesize no required attributes
+                // without format-specific evidence.
                 _ => &[],
             };
             required.contains(&attribute)
@@ -964,9 +962,9 @@ fn pydicom_rejects_missing_key(record_type: &str, attribute: &str) -> bool {
     )
 }
 
-fn dcmnorm_warning_requires_pydicom_fallback(warning: &str) -> Option<bool> {
+fn dcmnorm_warning_requires_dicomdir_fallback(warning: &str) -> Option<bool> {
     trace_dicom_call!(
-        "dicom::dcmnorm_warning_requires_pydicom_fallback",
+        "dicom::dcmnorm_warning_requires_dicomdir_fallback",
         [TraceField::new("warning", trace_sensitive_text(warning))],
         {
             const MISSING_TYPE1_SUFFIX: &str = " is missing in the instance; written empty";
@@ -1017,11 +1015,11 @@ fn dcmnorm_warning_requires_pydicom_fallback(warning: &str) -> Option<bool> {
                 if attribute.is_empty() {
                     return Some(true);
                 }
-                return Some(pydicom_rejects_missing_key(record_type, attribute));
+                return Some(index_requires_attribute(record_type, attribute));
             }
 
-            // dcmnorm 0.20.1 also warns about a VERIFIED SR record without an
-            // optional VerificationDateTime; pydicom's recorder accepts that record.
+            // VerificationDateTime is optional for a VERIFIED SR record;
+            // preserve the DICOMDIR and report the incomplete metadata.
             if warning.starts_with("SR DOCUMENT ")
                 && warning.ends_with(
                     ": VERIFIED but no Verifying Observer Sequence > Verification DateTime",

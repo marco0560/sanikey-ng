@@ -1,4 +1,4 @@
-//! Fixture sintetiche portate dai test di contratto Python della configurazione.
+//! Fixture sintetiche portate dai test sintetici del contratto di configurazione.
 
 use super::{default_accounts_path, load_accounts, parse_accounts_data};
 use std::fs;

@@ -132,13 +132,11 @@ fn check() -> Result<(), String> {
         ],
         false,
     )?;
-    let python = if cfg!(windows) { "python" } else { "python3" };
-    run_step(
-        python,
-        &["-B", "-m", "unittest", "scripts.test_check_publishable"],
-        false,
-    )?;
-    run_step(python, &["scripts/check_publishable.py"], false)?;
+    if cfg!(windows) {
+        run_step("cmd", &["/C", "scripts\\check_documents.cmd"], false)?;
+    } else {
+        run_step("sh", &["scripts/check_documents.sh"], false)?;
+    }
     run_step(
         "cargo",
         &["doc", "--workspace", "--no-deps", "--locked"],

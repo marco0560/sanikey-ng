@@ -411,7 +411,7 @@ mod tests {
                 usb_uuid: global_uuid.map(str::to_owned),
                 require_exfat: false,
                 min_free_space_mb: 1,
-                copy_strategy: "python".to_owned(),
+                copy_strategy: "portable".to_owned(),
             },
         }
     }

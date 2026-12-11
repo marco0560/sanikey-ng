@@ -3,11 +3,13 @@
 mod config_editor;
 #[cfg(test)]
 mod config_editor_ui_tests;
+mod guide;
 mod guided_dotted;
 mod guided_inline;
 mod guided_removal;
 mod launch;
 mod presentation;
+mod settings;
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -819,7 +821,7 @@ fn trace_deferred_log_action(action: &Option<DeferredLogSessionAction>) -> Trace
     })
 }
 
-const STRAW_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(244, 247, 246);
+const STRAW_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(255, 248, 214);
 const FIELD_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
 const BLUE_TEXT: egui::Color32 = egui::Color32::from_rgb(0, 51, 204);
 const SIDEBAR_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(24, 62, 70);
@@ -947,6 +949,11 @@ enum AifaUiAction {
 }
 
 struct DesktopApp {
+    settings: settings::Settings,
+    settings_draft: settings::Settings,
+    settings_error: Option<String>,
+    show_guide: bool,
+    guide: guide::GuideState,
     confirm_new_session: bool,
     new_session_pending: bool,
     log_session: Option<Session>,
@@ -1009,6 +1016,11 @@ impl Default for DesktopApp {
             ),
         };
         Self {
+            settings: settings::Settings::default(),
+            settings_draft: settings::Settings::default(),
+            settings_error: None,
+            show_guide: false,
+            guide: guide::GuideState::default(),
             confirm_new_session: false,
             new_session_pending: false,
             log_session: None,
@@ -2901,7 +2913,8 @@ fn choose_folder_with_picker(
             record_ui_action(session, log_failure, Activity::GuiFolderEdited, control);
         }
         let icon = PresentedText::new("ⓘ", Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Action));
-        ui.menu_button(icon, |ui| { ui.label(PresentedText::new(help, Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Label))); });
+        let icon_color = ui.visuals().text_color();
+        ui.menu_button(egui::RichText::new(icon).color(icon_color).strong(), |ui| { ui.label(PresentedText::new(help, Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Label))); });
         let button = PresentedText::new("Scegli…", Classification::Public);
         if ui
             .button(button.capture(session, log_failure, control.with_part(DisplayPart::Action)))
@@ -2961,10 +2974,13 @@ fn desktop_visuals() -> egui::Visuals {
     visuals.code_bg_color = FIELD_BACKGROUND;
     visuals.override_text_color = Some(BLUE_TEXT);
     visuals.weak_text_color = Some(BLUE_TEXT);
-    visuals.disabled_alpha = 1.0;
+    visuals.disabled_alpha = 0.55;
     visuals.hyperlink_color = BLUE_TEXT;
     visuals.selection.bg_fill = egui::Color32::from_rgb(190, 211, 239);
     visuals.selection.stroke.color = BLUE_TEXT;
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(224, 234, 255);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(191, 212, 255);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(160, 192, 248);
     for widget in [
         &mut visuals.widgets.noninteractive,
         &mut visuals.widgets.inactive,
@@ -2982,6 +2998,74 @@ fn configure_desktop_theme(context: &egui::Context) {
     trace_desktop_call!("desktop::configure_desktop_theme", fields ["context" => trace_egui_boundary()], || {
     context.set_theme(egui::Theme::Light);
     context.set_visuals(desktop_visuals());
+    })
+}
+
+fn configured_color(text: &str, fallback: egui::Color32) -> egui::Color32 {
+    trace_desktop_call!("desktop::configured_color", fields ["value" => TraceValue::data(text)], || {
+        let Some(hex) = text.strip_prefix('#') else { return fallback; };
+        if hex.len() != 6 || !hex.is_ascii() { return fallback; }
+        match (u8::from_str_radix(&hex[0..2], 16), u8::from_str_radix(&hex[2..4], 16), u8::from_str_radix(&hex[4..6], 16)) {
+            (Ok(r), Ok(g), Ok(b)) => egui::Color32::from_rgb(r, g, b),
+            _ => fallback,
+        }
+    })
+}
+
+fn apply_desktop_settings(context: &egui::Context, settings: &settings::Settings) {
+    trace_desktop_call!("desktop::apply_desktop_settings", fields [
+        "ui_font_size" => TraceValue::data(settings.ui_font_size),
+        "editor_font_size" => TraceValue::data(settings.editor_font_size),
+    ], || {
+        let mut visuals = desktop_visuals();
+        let background = configured_color(&settings.background_color, STRAW_BACKGROUND);
+        let text = configured_color(&settings.text_color, BLUE_TEXT);
+        let accent = configured_color(&settings.accent_color, BLUE_TEXT);
+        visuals.dark_mode = color_contrast(background, egui::Color32::WHITE) > color_contrast(background, egui::Color32::BLACK);
+        visuals.panel_fill = background;
+        visuals.window_fill = background;
+        visuals.override_text_color = Some(text);
+        visuals.weak_text_color = Some(text);
+        visuals.hyperlink_color = accent;
+        visuals.selection.stroke.color = accent;
+        let neutral: u16 = if color_contrast(text, egui::Color32::WHITE) >= color_contrast(text, egui::Color32::BLACK) { 255 } else { 0 };
+        let field_background = if neutral == 255 { FIELD_BACKGROUND } else { egui::Color32::from_rgb(25, 30, 38) };
+        visuals.extreme_bg_color = field_background;
+        visuals.text_edit_bg_color = Some(field_background);
+        visuals.code_bg_color = field_background;
+        let tint = |weight: u16| {
+            let blend = |channel: u8| ((u16::from(channel) * weight + neutral * (100 - weight)) / 100) as u8;
+            egui::Color32::from_rgb(blend(accent.r()), blend(accent.g()), blend(accent.b()))
+        };
+        visuals.widgets.inactive.bg_fill = tint(14);
+        visuals.widgets.hovered.bg_fill = tint(26);
+        visuals.widgets.active.bg_fill = tint(38);
+        visuals.selection.bg_fill = tint(30);
+        context.set_theme(egui::Theme::Light);
+        context.set_visuals(visuals);
+        context.style_mut_of(egui::Theme::Light, |style| {
+            let size = f32::from(settings.ui_font_size);
+            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(size));
+            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(size));
+            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional((size - 1.0).max(8.0)));
+            style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(size + 6.0));
+            style.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(f32::from(settings.editor_font_size)));
+        });
+    })
+}
+
+fn color_contrast(first: egui::Color32, second: egui::Color32) -> f64 {
+    trace_desktop_call!("desktop::color_contrast", fields [], || {
+        let luminance = |color: egui::Color32| {
+            let channel = |value: u8| {
+                let value = f64::from(value) / 255.0;
+                if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+        };
+        let a = luminance(first);
+        let b = luminance(second);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     })
 }
 
@@ -3372,9 +3456,9 @@ impl eframe::App for DesktopApp {
                     self.log_failure = true;
                 }
             }
-            configure_desktop_theme(ui.ctx());
+            apply_desktop_settings(ui.ctx(), &self.settings);
             ui.painter()
-                .rect_filled(ui.max_rect(), 0.0, STRAW_BACKGROUND);
+                .rect_filled(ui.max_rect(), 0.0, configured_color(&self.settings.background_color, STRAW_BACKGROUND));
             let tabs = [
                 (DesktopTab::Profile, "Profilo", "tab_profile"),
                 (DesktopTab::People, "Persone", "tab_people"),
@@ -3394,9 +3478,16 @@ impl eframe::App for DesktopApp {
                 .ctx()
                 .data(|data| data.get_temp::<DesktopTab>(tab_id))
                 .unwrap_or_default();
+            let sidebar_font_size = f32::from(self.settings.ui_font_size) + 3.0;
+            let sidebar_font = egui::FontId::proportional(sidebar_font_size);
+            let sidebar_width = ui.fonts_mut(|fonts| {
+                let initial = fonts.layout_no_wrap("Nuova sessione".to_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x;
+                tabs.iter().map(|(_, label, _)| fonts.layout_no_wrap((*label).to_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x)
+                    .fold(initial, f32::max)
+            }) + 48.0;
             egui::Panel::left("sanikey_desktop_navigation")
                 .resizable(false)
-                .default_size(144.0)
+                .exact_size(sidebar_width)
                 .frame(egui::Frame::NONE.fill(SIDEBAR_BACKGROUND))
                 .show(ui, |navigation| {
                     egui::Frame::NONE
@@ -3420,7 +3511,7 @@ impl eframe::App for DesktopApp {
                                 "SaniKey"
                             ));
                             navigation.separator();
-                            if navigation.button(presented!(self, DisplayControl::new("new_session"), Classification::Public, "Nuova sessione")).clicked() {
+                            if navigation.add(egui::Button::new(egui::RichText::new(presented!(self, DisplayControl::new("new_session"), Classification::Public, "Nuova sessione")).color(SIDEBAR_TEXT).strong()).fill(egui::Color32::from_rgb(39, 91, 104))).clicked() {
                                 self.confirm_new_session = true;
                             }
                             for (tab, label, control) in tabs {
@@ -3432,7 +3523,7 @@ impl eframe::App for DesktopApp {
                                         DisplayControl::new(control),
                                         Classification::Public,
                                         label
-                                    )).size(17.0).color(SIDEBAR_TEXT),
+                                    )).size(sidebar_font_size).color(SIDEBAR_TEXT),
                                 );
                                 if response.changed() {
                                     record_ui_action(
@@ -3468,10 +3559,18 @@ impl eframe::App for DesktopApp {
                 self.show_preflight_summary = open;
                 if !open { self.preflight_summary_file = None; self.preflight_summary_text.clear(); }
             }
+            if self.show_guide {
+                let mut open = true;
+                egui::Window::new(presented!(self, DisplayControl::new("guide_window"), Classification::Public, "Guida all'uso"))
+                    .open(&mut open)
+                    .default_size(egui::vec2(850.0, 620.0))
+                    .show(ui.ctx(), |ui| self.guide.ui(ui, self.log_session.as_ref(), &mut self.log_failure));
+                self.show_guide = open;
+            }
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::NONE
-                        .fill(STRAW_BACKGROUND)
+                        .fill(configured_color(&self.settings.background_color, STRAW_BACKGROUND))
                         .inner_margin(egui::Margin {
                             left: 16,
                             ..egui::Margin::ZERO
@@ -3577,6 +3676,89 @@ impl eframe::App for DesktopApp {
 
 /// Rende l'intera vista desktop scorrevole sui viewport ridotti.
 impl DesktopApp {
+    fn show_gui_settings(&mut self, ui: &mut egui::Ui) {
+        trace_desktop_call!("desktop::DesktopApp::show_gui_settings", fields [
+            "ui" => trace_egui_boundary(),
+            "settings" => TraceValue::Secret,
+        ], || {
+            let accent = configured_color(&self.settings.accent_color, BLUE_TEXT);
+            ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("settings_heading"), Classification::Public, "Configurazione della GUI")).color(accent).strong());
+            ui.label(presented!(self, DisplayControl::new("settings_scope"), Classification::Public, "Impostazioni personali, indipendenti dai profili. Salva per applicarle."));
+            for (index, label) in ["Sfondo", "Testo", "Colore principale"].into_iter().enumerate() {
+                let source = match index {
+                    0 => &self.settings_draft.background_color,
+                    1 => &self.settings_draft.text_color,
+                    _ => &self.settings_draft.accent_color,
+                };
+                let color = configured_color(source, BLUE_TEXT);
+                let mut rgb = [color.r(), color.g(), color.b()];
+                ui.horizontal(|ui| {
+                    let label_response = ui.label(presented!(self, DisplayControl::indexed("settings_color_label", index, None), Classification::Public, label));
+                    if ui.color_edit_button_srgb(&mut rgb).labelled_by(label_response.id).changed() {
+                        let value = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                        match index {
+                            0 => self.settings_draft.background_color = value,
+                            1 => self.settings_draft.text_color = value,
+                            _ => self.settings_draft.accent_color = value,
+                        }
+                    }
+                });
+            }
+            let background = configured_color(&self.settings_draft.background_color, STRAW_BACKGROUND);
+            let foreground = configured_color(&self.settings_draft.text_color, BLUE_TEXT);
+            if color_contrast(background, foreground) < 4.5 {
+                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_contrast_warning"), Classification::Public, "Il contrasto fra testo e sfondo è basso: il testo potrebbe essere difficile da leggere."));
+            }
+            let accent = configured_color(&self.settings_draft.accent_color, BLUE_TEXT);
+            if color_contrast(background, accent) < 3.0 {
+                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_accent_contrast_warning"), Classification::Public, "Il colore principale ha poco contrasto con lo sfondo: titoli e collegamenti potrebbero essere poco leggibili."));
+            }
+            let ui_size_label = presented!(self, DisplayControl::new("settings_ui_font"), Classification::Public, "Dimensione carattere interfaccia");
+            let editor_size_label = presented!(self, DisplayControl::new("settings_editor_font"), Classification::Public, "Dimensione carattere editor");
+            ui.add(egui::Slider::new(&mut self.settings_draft.ui_font_size, 10..=30).text(ui_size_label));
+            ui.add(egui::Slider::new(&mut self.settings_draft.editor_font_size, 10..=30).text(editor_size_label));
+            ui.label(presented!(self, DisplayControl::new("settings_editor_label"), Classification::Public, "Editor iniziale"));
+            let guided = presented!(self, DisplayControl::new("settings_editor_guided"), Classification::Public, "Guidato");
+            let advanced = presented!(self, DisplayControl::new("settings_editor_advanced"), Classification::Public, "TOML avanzato");
+            let external = presented!(self, DisplayControl::new("settings_editor_external"), Classification::Public, "Esterno");
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.settings_draft.editor_mode, settings::EditorMode::Guided, guided);
+                ui.selectable_value(&mut self.settings_draft.editor_mode, settings::EditorMode::AdvancedToml, advanced);
+                ui.selectable_value(&mut self.settings_draft.editor_mode, settings::EditorMode::External, external);
+            });
+            if self.settings_draft.editor_mode == settings::EditorMode::External {
+                let program_label = ui.label(presented!(self, DisplayControl::new("settings_external_label"), Classification::Public, "Programma editor esterno (senza argomenti)"));
+                let mut program = self.settings_draft.external_editor.as_ref().map_or_else(String::new, |path| path.display().to_string());
+                let program_edit = ui.text_edit_singleline(&mut program).labelled_by(program_label.id);
+                PresentedText::new(&program, Classification::Secret).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("settings_external_program"));
+                if program_edit.changed() {
+                    self.settings_draft.external_editor = (!program.trim().is_empty()).then(|| PathBuf::from(program));
+                }
+            }
+            let editor_configured = self.settings_draft.editor_mode != settings::EditorMode::External
+                || self.settings_draft.external_editor.as_ref().is_some_and(|path| !path.as_os_str().is_empty());
+            if !editor_configured {
+                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_editor_required"), Classification::Public, "Indica il programma per usare l'editor esterno."));
+            }
+            if ui.add_enabled(editor_configured, egui::Button::new(presented!(self, DisplayControl::new("save_gui_settings"), Classification::Public, "Salva impostazioni GUI"))).clicked() {
+                match self.settings_draft.save_current() {
+                    Ok(()) => { self.settings = self.settings_draft.clone(); self.settings_error = None; }
+                    Err(error) => self.settings_error = Some(format!("Impossibile salvare le impostazioni personali: {error}")),
+                }
+            }
+            let reload_hint = presented!(self, DisplayControl::new("reload_gui_settings_hint"), Classification::Public, "Scarta le modifiche non salvate alle impostazioni GUI.");
+            if ui.button(presented!(self, DisplayControl::new("reload_gui_settings"), Classification::Public, "Ricarica impostazioni salvate")).on_hover_text(reload_hint).clicked() {
+                match settings::Settings::load_current() {
+                    Ok(settings) => { self.settings_draft = settings.clone(); self.settings = settings; self.settings_error = None; }
+                    Err(error) => self.settings_error = Some(format!("Impossibile ricaricare le impostazioni personali: {error}")),
+                }
+            }
+            if let Some(error) = &self.settings_error {
+                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_error"), Classification::Secret, error));
+            }
+        })
+    }
+
     fn show_configuration_editor(&mut self, ui: &mut egui::Ui, busy: bool) {
         trace_desktop_call!("desktop::DesktopApp::show_configuration_editor", fields [
             "ui" => trace_egui_boundary(),
@@ -3653,7 +3835,7 @@ impl DesktopApp {
                 reload_requested = ui.add_enabled(!busy && !unsaved, egui::Button::new(presented!(self, DisplayControl::new("configuration_reload"), Classification::Public, "Ricarica profilo e contesto"))).clicked();
             }
             let outcome = self.config_editor.as_mut().map(|editor| {
-                editor.show(ui, busy, context_stale || needs_reload, self.log_session.as_ref(), &mut self.log_failure)
+                editor.show(ui, &self.settings, busy, context_stale || needs_reload, self.log_session.as_ref(), &mut self.log_failure)
             });
             if reload_requested || outcome == Some(config_editor::ConfigEditorOutcome::ReloadRequired) {
                 if self.config_editor.as_ref().is_some_and(|editor| editor.has_unsaved_drafts()) {
@@ -3708,7 +3890,11 @@ impl DesktopApp {
                 let active_log_level = self.active_log_level;
                 let selected_log_level = self.selected_log_level;
                 let log_failure = self.log_failure;
+                let settings = self.settings.clone();
+                let settings_draft = self.settings_draft.clone();
                 *self = Self::default();
+                self.settings = settings;
+                self.settings_draft = settings_draft;
                 self.log_session = log_session;
                 self.log_path = log_path;
                 self.active_log_level = active_log_level;
@@ -3732,6 +3918,7 @@ impl DesktopApp {
             .ctx()
             .data(|data| data.get_temp::<DesktopTab>(egui::Id::unique(DESKTOP_TAB_ID)))
             .unwrap_or_default();
+        let accent = configured_color(&self.settings.accent_color, BLUE_TEXT);
         if self.worker_handle.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(30));
@@ -3757,32 +3944,30 @@ impl DesktopApp {
             DisplayControl::new("window_title"),
         );
         if active_tab == DesktopTab::Help {
-            ui.heading(presented!(self, DisplayControl::new("help_guide_heading"), Classification::Public, "Guida all'uso"));
-            ui.label(presented!(self, DisplayControl::new("help_guide"), Classification::Public, "Carica un profilo, verifica le persone e i percorsi, esegui il preflight, importa le osservazioni e avvia la build. Dopo una build riuscita puoi preparare la copia USB."));
-            ui.label(presented!(self, DisplayControl::new("help_progress"), Classification::Public, "Il progresso del preflight conta un'unità per file e quattro per archivio. Il totale cresce durante il censimento delle persone: è una stima del lavoro, non del tempo rimanente."));
-            ui.heading(presented!(self, DisplayControl::new("help_config_heading"), Classification::Public, "Configurazione"));
-            ui.label(presented!(self, DisplayControl::new("help_config"), Classification::Public, "Nella scheda Configurazione puoi modificare i file del profilo e le impostazioni disponibili. La registrazione di questa sessione si controlla qui sopra."));
-            ui.heading(presented!(self, DisplayControl::new("help_about_heading"), Classification::Public, "Informazioni"));
+            ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("help_guide_heading"), Classification::Public, "Guida all'uso")).color(accent).strong());
+            if ui.button(presented!(self, DisplayControl::new("open_guide"), Classification::Public, "Apri la guida completa")).clicked() { self.show_guide = true; }
+            self.show_gui_settings(ui);
+            ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("help_about_heading"), Classification::Public, "Informazioni")).color(accent).strong());
             ui.label(presented!(self, DisplayControl::new("help_about"), Classification::Public, format!("SaniKey {} · Copyright © 2026 Marco Coppola · Licenza MIT", env!("CARGO_PKG_VERSION"))));
         }
         if active_tab == DesktopTab::Configuration {
-            ui.heading(presented!(
+            ui.heading(egui::RichText::new(presented!(
                 self,
                 DisplayControl::new("configuration_heading"),
                 Classification::Public,
                 "Configurazione"
-            ));
+            )).color(accent).strong());
             self.show_configuration_editor(ui, busy);
         }
 
         let can_edit = !busy && (self.review.is_none() || self.editing_selection);
         if active_tab == DesktopTab::Profile {
-        ui.heading(presented!(
+        ui.heading(egui::RichText::new(presented!(
             self,
             DisplayControl::new("profile_tab_heading"),
             Classification::Public,
             "Profilo"
-        ));
+        )).color(accent).strong());
         ui.label(presented!(self, DisplayControl::new("profile_configuration_hint"), Classification::Public, "Per creare o modificare il file dei profili usa la scheda Configurazione."));
         if self.profile.is_none() {
             ui.label(presented!(
@@ -3803,7 +3988,8 @@ impl DesktopApp {
             ui.horizontal_wrapped(|ui| {
                 let path_edit =
                     add_responsive_path_edit(ui, label.id, &mut self.profile_path, 180.0);
-                ui.menu_button(presented!(self, DisplayControl::new("profile_help_button"), Classification::Public, "ⓘ"), |ui| { ui.label(presented!(self, DisplayControl::new("profile_help"), Classification::Public, "File TOML degli account. I percorsi relativi sono risolti rispetto alla base del profilo.")); });
+                let icon_color = ui.visuals().text_color();
+                ui.menu_button(egui::RichText::new(presented!(self, DisplayControl::new("profile_help_button"), Classification::Public, "ⓘ")).color(icon_color).strong(), |ui| { ui.label(presented!(self, DisplayControl::new("profile_help"), Classification::Public, "File TOML degli account. I percorsi relativi sono risolti rispetto alla base del profilo.")); });
                 if path_edit.changed() {
                     record_ui_action(
                         self.log_session.as_ref(),
@@ -3908,12 +4094,12 @@ impl DesktopApp {
 
         if active_tab == DesktopTab::People {
         let previous_selections = self.selections.clone();
-        ui.heading(presented!(
+        ui.heading(egui::RichText::new(presented!(
             self,
             DisplayControl::new("people_tab_heading"),
             Classification::Public,
             "Persone"
-        ));
+        )).color(accent).strong());
         if let Some(profile) = &self.profile {
             ui.separator();
             show_captured_path(
@@ -3981,7 +4167,15 @@ impl DesktopApp {
                             &mut self.log_failure,
                             DisplayControl::indexed("person_heading", person_index, None),
                         );
-                        let header = egui::CollapsingHeader::new(label.to_owned())
+                        let person_title = if selection.selected {
+                            egui::RichText::new(label.to_owned())
+                                .color(egui::Color32::from_rgb(25, 35, 90))
+                                .background_color(egui::Color32::from_rgb(255, 226, 130))
+                                .strong()
+                        } else {
+                            egui::RichText::new(label.to_owned())
+                        };
+                        let header = egui::CollapsingHeader::new(person_title)
                             .default_open(source_issue.is_some() || metadata_issue.is_some() || build_issue.is_some() || dictionary_issue.is_some())
                             .show(ui, |ui| {
                                 ui.add_enabled_ui(can_edit, |ui| {
@@ -4076,7 +4270,7 @@ impl DesktopApp {
 
         match active_tab {
             DesktopTab::Observations => {
-                ui.heading(presented!(self, DisplayControl::new("observations_heading"), Classification::Public, "Osservazioni"));
+                ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("observations_heading"), Classification::Public, "Osservazioni")).color(accent).strong());
                 if self.observation_import.is_some() && self.build_failure.is_some() {
                     ui.label(presented!(self, DisplayControl::new("observations_build_error_hint"), Classification::Public, "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build."));
                 }
@@ -4099,7 +4293,7 @@ impl DesktopApp {
                 }
             }
             DesktopTab::Aifa => {
-                ui.heading(presented!(self, DisplayControl::new("aifa_heading"), Classification::Public, "AIFA"));
+                ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("aifa_heading"), Classification::Public, "AIFA")).color(accent).strong());
                 let ready = self.review.is_some() && selected && !busy;
                 if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("review_aifa"), Classification::Public, "Rivedi riferimenti AIFA"))).clicked() {
                     record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiAifaReviewRequested, DisplayControl::new("review_aifa"));
@@ -4119,7 +4313,7 @@ impl DesktopApp {
                 }
             }
             DesktopTab::Build => {
-                ui.heading(presented!(self, DisplayControl::new("build_heading"), Classification::Public, "Build"));
+                ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("build_heading"), Classification::Public, "Build")).color(accent).strong());
                 if let Some(error) = &self.build_failure {
                     let projection = trace_desktop_projection(&error.trace_projection);
                     let text = PresentedText::with_trace_projection(&error.display, &projection).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("build_failure"));
@@ -4986,7 +5180,7 @@ impl DesktopApp {
         let status_color = if self.status.contains("fallit") || self.status.contains("errore") {
             warning_text_color(ui.visuals().dark_mode)
         } else {
-            BLUE_TEXT
+            configured_color(&self.settings.text_color, BLUE_TEXT)
         };
         ui.add(egui::Label::new(egui::RichText::new(displayed).strong().color(status_color)).wrap_mode(egui::TextWrapMode::Wrap));
         if self.log_failure {
@@ -5124,7 +5318,12 @@ fn main() -> eframe::Result {
             Box::new(move |creation_context| {
                 configure_desktop_theme(&creation_context.egui_ctx);
                 created_by_factory.store(true, std::sync::atomic::Ordering::Relaxed);
-                Ok(Box::new(desktop_from_startup(startup)))
+                let mut app = desktop_from_startup(startup);
+                match settings::Settings::load_current() {
+                    Ok(settings) => { app.settings_draft = settings.clone(); app.settings = settings; }
+                    Err(error) => app.settings_error = Some(format!("Impossibile caricare le impostazioni personali: {error}")),
+                }
+                Ok(Box::new(app))
             }),
         )
     });
@@ -8340,11 +8539,208 @@ enabled = false
         assert_eq!(visuals.override_text_color, Some(BLUE_TEXT));
         assert_eq!(BLUE_TEXT.r(), 0);
         assert!(BLUE_TEXT.b() > BLUE_TEXT.g() * 3);
-        assert_eq!(visuals.disabled_alpha(), 1.0);
+        assert!(visuals.disabled_alpha() < 1.0);
         assert_eq!(context.theme(), egui::Theme::Light);
         let configured_visuals = context.style_of(egui::Theme::Light).visuals.clone();
         assert_eq!(configured_visuals.panel_fill, STRAW_BACKGROUND);
         assert_eq!(configured_visuals.override_text_color, Some(BLUE_TEXT));
+    }
+
+    #[test]
+    fn personal_settings_change_colors_and_font_sizes() {
+        let context = egui::Context::default();
+        let mut settings = super::settings::Settings::default();
+        settings.background_color = "#FDF0CA".into();
+        settings.text_color = "#102066".into();
+        settings.accent_color = "#2056A0".into();
+        settings.ui_font_size = 20;
+        settings.editor_font_size = 18;
+        super::apply_desktop_settings(&context, &settings);
+        let style = context.style_of(egui::Theme::Light);
+        assert_eq!(
+            style.visuals.panel_fill,
+            egui::Color32::from_rgb(253, 240, 202)
+        );
+        assert_eq!(
+            style.visuals.override_text_color,
+            Some(egui::Color32::from_rgb(16, 32, 102))
+        );
+        assert_eq!(style.text_styles[&egui::TextStyle::Body].size, 20.0);
+        assert_eq!(style.text_styles[&egui::TextStyle::Monospace].size, 18.0);
+        assert!(style.visuals.disabled_alpha() < 1.0);
+        assert!(super::color_contrast(style.visuals.panel_fill, style.visuals.text_color()) >= 4.5);
+        settings.background_color = "#101820".into();
+        settings.text_color = "#FFFFFF".into();
+        super::apply_desktop_settings(&context, &settings);
+        let dark_style = context.style_of(egui::Theme::Light);
+        assert!(
+            super::color_contrast(
+                dark_style.visuals.widgets.inactive.bg_fill,
+                egui::Color32::WHITE
+            ) >= 4.5
+        );
+        assert!(
+            super::color_contrast(dark_style.visuals.extreme_bg_color, egui::Color32::WHITE) >= 4.5
+        );
+    }
+
+    #[test]
+    fn settings_error_is_visible_but_omitted_from_trace() {
+        use sanikey_core::logging::{Component, Level, Session};
+        let directory = TestDirectory::new();
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory.0, Component::Desktop, Level::Trace)
+                .expect("sessione sintetica");
+        let mut app = DesktopApp {
+            log_session: Some(session.clone()),
+            settings_error: Some("SETTINGS-SECRET-SYNTHETIC".to_owned()),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Help");
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let visible = output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::epaint::Shape::Text(text) if text.galley.text().contains("SETTINGS-SECRET-SYNTHETIC")));
+        output.drop_without_applying_deltas();
+        assert!(visible);
+        session
+            .finish(Component::Desktop)
+            .expect("chiusura log sintetico");
+        assert!(
+            !fs::read_to_string(path)
+                .expect("log sintetico")
+                .contains("SETTINGS-SECRET-SYNTHETIC")
+        );
+    }
+
+    #[test]
+    fn help_opens_the_indexed_guide() {
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp::default();
+        click_text(&mut app, &context, &mut frame, "Help");
+        click_button(&mut app, &context, &mut frame, "Apri la guida completa");
+        assert!(app.show_guide);
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let index_visible = output.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(text) => text.galley.text().contains("A cosa serve SaniKey"),
+            _ => false,
+        });
+        let visible_text = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        output.drop_without_applying_deltas();
+        assert!(
+            index_visible,
+            "il manuale aperto deve mostrare il proprio indice: {visible_text:?}"
+        );
+    }
+
+    #[test]
+    fn navigation_width_follows_the_configured_font_size() {
+        fn profile_heading_x(
+            app: &mut DesktopApp,
+            context: &egui::Context,
+            frame: &mut eframe::Frame,
+        ) -> f32 {
+            let output = run_app_frame(app, context, frame, Vec::new());
+            let position = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == "Profilo" => {
+                        Some(text.pos.x)
+                    }
+                    _ => None,
+                })
+                .fold(0.0, f32::max);
+            output.drop_without_applying_deltas();
+            position
+        }
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp::default();
+        app.settings.ui_font_size = 12;
+        let normal = profile_heading_x(&mut app, &context, &mut frame);
+        app.settings.ui_font_size = 26;
+        let large = profile_heading_x(&mut app, &context, &mut frame);
+        assert!(
+            normal > 0.0 && large > normal + 20.0,
+            "la colonna deve adattarsi al carattere: {normal} -> {large}"
+        );
+    }
+
+    #[test]
+    fn new_session_button_text_contrasts_with_its_background() {
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp::default();
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let text_color = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == "Nuova sessione" => text
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.color),
+                _ => None,
+            });
+        output.drop_without_applying_deltas();
+        let color = text_color.expect("testo del comando nella navigazione");
+        assert!(super::color_contrast(color, egui::Color32::from_rgb(39, 91, 104)) >= 4.5);
+    }
+
+    #[test]
+    fn selected_person_name_is_visibly_highlighted() {
+        fn background(
+            app: &mut DesktopApp,
+            context: &egui::Context,
+            frame: &mut eframe::Frame,
+        ) -> egui::Color32 {
+            let output = run_app_frame(app, context, frame, Vec::new());
+            let color = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text)
+                        if text.galley.text() == "Persona A (patient-a)" =>
+                    {
+                        text.galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| section.format.background)
+                    }
+                    _ => None,
+                });
+            output.drop_without_applying_deltas();
+            color.expect("nome persona presente nel pannello")
+        }
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let selection = selection_from_person(&profile.accounts().people[0]);
+        let mut app = DesktopApp {
+            profile: Some(profile),
+            selections: vec![selection],
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Persone");
+        let selected = background(&mut app, &context, &mut frame);
+        app.selections[0].selected = false;
+        let unselected = background(&mut app, &context, &mut frame);
+        assert_eq!(selected, egui::Color32::from_rgb(255, 226, 130));
+        assert_ne!(selected, unselected);
     }
 
     #[test]

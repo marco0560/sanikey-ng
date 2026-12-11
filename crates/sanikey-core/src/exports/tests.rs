@@ -482,7 +482,7 @@ fn exports_trace_captures_private_payloads_and_native_paths_only_at_trace_level(
             assert!(log.contains("exports::markdown_summary"));
             assert!(log.contains("exports::unsafe_markdown_url"));
             assert!(log.contains("exports::escape_html"));
-            assert!(log.contains("exports::serialize_python_json"));
+            assert!(log.contains("exports::serialize_script_json"));
             assert!(log.contains("exports::export_error"));
             assert!(log.contains("Synthetic private clinical summary"));
             assert!(log.contains("Synthetic private extracted source text"));
@@ -558,7 +558,7 @@ fn export_trace_redacts_secret_keys_and_assignments_without_changing_files() {
             assert!(log.contains("secret_omitted"));
             assert!(log.contains("private export detail"));
             assert!(log.contains("clinical detail retained"));
-            assert!(log.contains("exports::serialize_python_json::serialize"));
+            assert!(log.contains("exports::serialize_script_json::serialize"));
             assert!(!log.contains("synthetic-json-secret"));
             assert!(!log.contains("synthetic-inline-secret"));
             assert!(!log.contains("synthetic-markdown-secret"));

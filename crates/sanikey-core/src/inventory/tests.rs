@@ -260,7 +260,7 @@ fn inventory_creates_stable_records_and_preserves_original_bytes() {
 }
 
 #[test]
-fn migration_corpus_inventory_matches_the_python_baseline() {
+fn migration_corpus_inventory_matches_the_reference_fixture() {
     let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/migration/corpus/minimal/patient-a/documents");
     let mut person = person(Path::new("."));

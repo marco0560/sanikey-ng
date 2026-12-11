@@ -17,13 +17,9 @@ use toml::{Table, Value};
 
 const MANIFEST_FILE: &str = "observation_imports.toml";
 const OUTPUT_DIR: &str = "observations/imported";
-const DIVERGENT_LAYOUT_GUIDANCE: &str = "questo controllo non modifica i file. Fare prima un backup privato di observations e confrontare per serie id, nome, tipo, unità e descrizione; confrontare i punti per id, data, fonte e valore. Per mantenere Python, verificare gli hash nel suo import_state.toml, conservare observations/series.toml e i punti Python, archiviare observations/imported e poi validare. Per mantenere Rust, riportare nel manifest o nelle fonti correnti i dati Python da conservare e rieseguire l'importazione Rust. Poi riconciliare observations/series.toml voce per voce: mantenere nel file le serie curate; copiare nel backup e rimuovere solo le voci generate di cui è verificata l'origine. Se una voce è dubbia, fermarsi senza toccare il file. Spostare nel backup i file punto Python e import_state.toml, validare e ricaricare i metadati.";
-const STALE_PYTHON_LAYOUT_GUIDANCE: &str = "questo controllo non modifica i file. Fare prima un backup privato di observations e confrontare per serie id, nome, tipo, unità e descrizione; confrontare i punti per id, data, fonte e valore. Per mantenere Python, ripristinare il manifest e le fonti che corrispondono agli hash nel suo import_state.toml; se non sono disponibili, fermarsi. Per mantenere Rust, riportare nel manifest o nelle fonti correnti i dati Python da conservare e rieseguire l'importazione Rust. Poi riconciliare observations/series.toml voce per voce: mantenere nel file le serie curate; copiare nel backup e rimuovere solo le voci generate di cui è verificata l'origine. Se una voce è dubbia, fermarsi senza toccare il file. Spostare nel backup i file punto Python e import_state.toml, poi validare e ricaricare i metadati.";
-const UNCOMPARABLE_LAYOUT_GUIDANCE: &str = "questo controllo non modifica i file. Fare un backup privato di observations, verificare manualmente entrambi i layout e gli hash in import_state.toml, poi applicare la procedura di riconciliazione per singola serie; se la provenienza di una serie non è chiara, fermarsi senza archiviare.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ObservationImportLayout {
-    PythonBaseline,
     RustIsolated,
 }
 
@@ -1232,103 +1228,6 @@ pub fn validate_import_draft_for_apply(
     )
 }
 
-/// Indica se un output Python è associato a uno stato d'importazione attivo.
-///
-/// La funzione serve a instradare la validazione di un file che può anche
-/// essere curato manualmente: riconosce solo `observations/series.toml` e i
-/// file slug dichiarati dal manifest, e solo quando `import_state.toml`
-/// contiene uno stato Python strutturalmente valido. Non controlla la
-/// freschezza rispetto alle fonti; la validazione dell'output resta a
-/// [`validate_import_draft`].
-pub fn is_python_import_output_candidate(
-    metadata_dir: &Path,
-    target: &Path,
-) -> Result<bool, OperationError> {
-    trace_observation_call(
-        "observation_imports::is_python_import_output_candidate",
-        || {
-            vec![
-                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
-                TraceField::new("target", TraceValue::path(target)),
-            ]
-        },
-        || {
-            let observations_dir = metadata_dir.join("observations");
-            let Some(relative) = target.strip_prefix(&observations_dir).ok() else {
-                return Ok(false);
-            };
-            let Some(file_name) = relative.file_name().and_then(|name| name.to_str()) else {
-                return Ok(false);
-            };
-            if relative.components().count() != 1 || !file_name.ends_with(".toml") {
-                return Ok(false);
-            }
-            if file_name == "import_state.toml" {
-                return Ok(false);
-            }
-
-            let is_manifest_output = if file_name == "series.toml" {
-                true
-            } else {
-                let manifest_path = metadata_dir.join(MANIFEST_FILE);
-                let manifest_text = match read_text(&manifest_path) {
-                    Ok(text) => text,
-                    Err(_) => return Ok(false),
-                };
-                let manifest = match parse_manifest(&manifest_text, &manifest_path) {
-                    Ok(manifest) => manifest,
-                    Err(_) => return Ok(false),
-                };
-                let Some(root) = manifest.as_table() else {
-                    return Ok(false);
-                };
-                let series = match parse_series(root, &manifest_path) {
-                    Ok(series) => series,
-                    Err(_) => return Ok(false),
-                };
-                series
-                    .iter()
-                    .any(|item| file_name == format!("{}.toml", slug(&item.series.id)))
-            };
-            if !is_manifest_output {
-                return Ok(false);
-            }
-
-            let state_path = observations_dir.join("import_state.toml");
-            if !state_path.is_file() {
-                return Ok(false);
-            }
-            let state_text = read_text(&state_path)?;
-            let state: Value = toml::from_str(&state_text)
-                .map_err(|_| config_error("lo stato importazioni Python non è TOML valido"))?;
-            let Some(state) = state.as_table() else {
-                return Err(config_error(
-                    "lo stato importazioni Python deve essere una tabella",
-                ));
-            };
-            let has_manifest_hash = state
-                .get("manifest_hash")
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.is_empty());
-            let has_source_hashes = state
-                .get("source_hashes")
-                .and_then(Value::as_table)
-                .is_some_and(|hashes| {
-                    hashes
-                        .iter()
-                        .all(|(_, value)| value.as_str().is_some_and(|hash| !hash.is_empty()))
-                });
-            if !has_manifest_hash || !has_source_hashes {
-                return Err(config_error(
-                    "lo stato importazioni Python non identifica manifest e fonti",
-                ));
-            }
-            Ok(true)
-        },
-        trace_operation_result,
-    )
-}
-
 fn validate_import_draft_mode(
     metadata_dir: &Path,
     source_documents_dir: &Path,
@@ -1378,11 +1277,8 @@ fn validate_import_draft_mode(
                 full_validation,
             )?;
 
-            let python_dir = metadata_dir.join("observations");
             let rust_dir = metadata_dir.join(OUTPUT_DIR);
-            if target == python_dir.join("import_state.toml")
-                || target == rust_dir.join("import_state.toml")
-            {
+            if target == rust_dir.join("import_state.toml") {
                 return validate_state_candidate(
                     draft,
                     target,
@@ -1394,12 +1290,8 @@ fn validate_import_draft_mode(
                 );
             }
 
-            let supported_output = target == python_dir.join("series.toml")
-                || target == rust_dir.join("series.toml")
-                || target == rust_dir.join("points.toml")
-                || context.series.iter().any(|item| {
-                    target == python_dir.join(format!("{}.toml", slug(&item.series.id)))
-                });
+            let supported_output =
+                target == rust_dir.join("series.toml") || target == rust_dir.join("points.toml");
             if !supported_output {
                 return Err(config_error(format!(
                     "percorso output osservazioni non riconosciuto: {}",
@@ -1730,11 +1622,12 @@ fn validate_generated_output_candidate(
             let observations = metadata_dir.join("observations");
             let imported = metadata_dir.join(OUTPUT_DIR);
             let rust_target = target.starts_with(&imported);
-            let expected_layout = if rust_target {
-                ObservationImportLayout::RustIsolated
-            } else {
-                ObservationImportLayout::PythonBaseline
-            };
+            if !rust_target {
+                return Err(config_error(
+                    "gli output di importazione devono restare nella directory dedicata observations/imported",
+                ));
+            }
+            let expected_layout = ObservationImportLayout::RustIsolated;
             let state_path = target
                 .parent()
                 .ok_or_else(|| config_error("percorso output osservazioni non valido"))?
@@ -1743,7 +1636,6 @@ fn validate_generated_output_candidate(
                 observation_output_is_current(
                     target.parent().unwrap_or(&observations),
                     expected_layout,
-                    expected_series,
                     manifest_hash,
                     source_hashes,
                 )?
@@ -1757,10 +1649,7 @@ fn validate_generated_output_candidate(
             validate_candidate_output_toml(draft, target)?;
             if full_validation {
                 validate_observation_output_references(metadata_dir, target, draft)?;
-                validate_coexisting_observation_layouts_with_candidate_inner(
-                    metadata_dir,
-                    Some((target, draft)),
-                )
+                Ok(())
             } else {
                 Ok(())
             }
@@ -2142,168 +2031,6 @@ fn trace_candidate_toml(text: &str) -> TraceValue {
     )
 }
 
-/// Rifiuta layout Python e Rust coesistenti quando i loro output generati divergono.
-///
-/// Non verifica la freschezza rispetto ai documenti sorgente: serve al loader
-/// legacy usato dal preflight di configurazione, che non richiede tale controllo.
-pub(crate) fn validate_coexisting_observation_layouts(
-    metadata_dir: impl AsRef<Path>,
-) -> Result<(), OperationError> {
-    let metadata_dir = metadata_dir.as_ref();
-    trace_observation_call(
-        "observation_imports::validate_coexisting_observation_layouts",
-        || {
-            vec![TraceField::new(
-                "metadata_dir",
-                TraceValue::path(metadata_dir),
-            )]
-        },
-        || validate_coexisting_observation_layouts_with_candidate_inner(metadata_dir, None),
-        trace_operation_result,
-    )
-}
-
-pub(crate) fn validate_coexisting_observation_layouts_with_candidate(
-    metadata_dir: impl AsRef<Path>,
-    candidate_path: &Path,
-    candidate_contents: &str,
-) -> Result<(), OperationError> {
-    let metadata_dir = metadata_dir.as_ref();
-    trace_observation_call(
-        "observation_imports::validate_coexisting_observation_layouts_with_candidate",
-        || {
-            vec![
-                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
-                TraceField::new("candidate_path", TraceValue::path(candidate_path)),
-                TraceField::new(
-                    "candidate_bytes",
-                    TraceValue::data(candidate_contents.len() as u64),
-                ),
-            ]
-        },
-        || {
-            validate_coexisting_observation_layouts_with_candidate_inner(
-                metadata_dir,
-                Some((candidate_path, candidate_contents)),
-            )
-        },
-        trace_operation_result,
-    )
-}
-
-fn validate_coexisting_observation_layouts_with_candidate_inner(
-    metadata_dir: &Path,
-    candidate: Option<(&Path, &str)>,
-) -> Result<(), OperationError> {
-    trace_observation_call(
-        "observation_imports::validate_coexisting_observation_layouts_with_candidate_inner",
-        || {
-            vec![
-                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
-                TraceField::new("candidate_present", TraceValue::data(candidate.is_some())),
-            ]
-        },
-        || {
-            let observations_dir = metadata_dir.join("observations");
-            let python_state = observations_dir.join("import_state.toml");
-            let rust_state = metadata_dir.join(OUTPUT_DIR).join("import_state.toml");
-            if !python_state.is_file() || !rust_state.is_file() {
-                return Ok(());
-            }
-
-            let manifest_path = metadata_dir.join(MANIFEST_FILE);
-            if !manifest_path.is_file() {
-                return Err(config_error(format!(
-                    "layout Python e Rust coesistono senza manifest in {}; impossibile verificarne la coerenza",
-                    observations_dir.display()
-                )));
-            }
-            let manifest_text = read_text(&manifest_path)?;
-            let manifest = parse_manifest(&manifest_text, &manifest_path)?;
-            let root = manifest
-                .as_table()
-                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
-            let expected_series = parse_series(root, &manifest_path)?
-                .into_iter()
-                .map(|series| series.series)
-                .collect::<Vec<_>>();
-            let source_references = manifest_source_references(root, &manifest_path)?;
-            let layouts_match = match candidate {
-                Some((candidate_path, candidate_contents)) => {
-                    crate::metadata::observation_import_layouts_match_with_candidate(
-                        metadata_dir,
-                        &expected_series,
-                        &source_references,
-                        Some((candidate_path, candidate_contents)),
-                    )
-                }
-                None => crate::metadata::observation_import_layouts_match(
-                    metadata_dir,
-                    &expected_series,
-                    &source_references,
-                ),
-            };
-            match layouts_match {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(config_error(format!(
-                    "output osservazioni Python e Rust divergenti in {}; il caricamento dei metadati, anche per la revisione AIFA, è bloccato. {DIVERGENT_LAYOUT_GUIDANCE}",
-                    observations_dir.display()
-                ))),
-                Err(error) => Err(config_error(format!(
-                    "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}. Il caricamento dei metadati, anche per la revisione AIFA, è bloccato. {UNCOMPARABLE_LAYOUT_GUIDANCE}",
-                    observations_dir.display(),
-                    error.message()
-                ))),
-            }
-        },
-        trace_operation_result,
-    )
-}
-
-fn manifest_source_references(
-    root: &Table,
-    manifest_path: &Path,
-) -> Result<Vec<String>, OperationError> {
-    trace_observation_call(
-        "observation_imports::manifest_source_references",
-        || {
-            vec![
-                TraceField::new("root", trace_toml_table(root)),
-                TraceField::new("manifest_path", TraceValue::path(manifest_path)),
-            ]
-        },
-        || {
-            let mut references = Vec::new();
-            for (index, source_value) in array(root, "source", manifest_path)?.iter().enumerate() {
-                let source = table(source_value, manifest_path, "source", index)?;
-                let source_path = required_string(source, "path", manifest_path, index)?;
-                let default_reference = optional_string(source, "source_reference", manifest_path)?
-                    .unwrap_or(source_path);
-                match source.get("extract") {
-                    None => references.push(default_reference),
-                    Some(Value::Array(extracts)) => {
-                        for extract in extracts {
-                            let extract = table(extract, manifest_path, "source.extract", index)?;
-                            references.push(
-                                optional_string(extract, "source_reference", manifest_path)?
-                                    .unwrap_or_else(|| default_reference.clone()),
-                            );
-                        }
-                    }
-                    Some(_) => {
-                        return Err(config_error(format!(
-                            "{}: source {index} campo extract deve essere un array",
-                            manifest_path.display()
-                        )));
-                    }
-                }
-            }
-            Ok(references)
-        },
-        trace_operation_result,
-    )
-}
-
 pub(crate) fn current_observation_import_layout(
     metadata_dir: impl AsRef<Path>,
     source_documents_dir: impl AsRef<Path>,
@@ -2381,12 +2108,10 @@ fn current_observation_import_layout_inner(
         || {
             let manifest_path = metadata_dir.join(MANIFEST_FILE);
             if !manifest_path.exists() {
-                let observations_dir = metadata_dir.join("observations");
-                if observations_dir.join("import_state.toml").is_file()
-                    || metadata_dir
-                        .join(OUTPUT_DIR)
-                        .join("import_state.toml")
-                        .is_file()
+                if metadata_dir
+                    .join(OUTPUT_DIR)
+                    .join("import_state.toml")
+                    .is_file()
                 {
                     return Err(config_error(format!(
                         "artefatti di importazione osservazioni presenti ma manifest assente: {}; ripristinare il manifest o riconciliare gli output prima della build",
@@ -2402,7 +2127,6 @@ fn current_observation_import_layout_inner(
                 .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
             let sources = parse_sources(root, &manifest_path, source_documents_dir)?;
             let expected_sources = hash_sources(&sources)?;
-            let observations_dir = metadata_dir.join("observations");
             let stale = || {
                 config_error(format!(
                     "osservazioni importate non aggiornate: eseguire nuovamente l'importazione (`{}`)",
@@ -2410,72 +2134,14 @@ fn current_observation_import_layout_inner(
                 ))
             };
             let manifest_hash = sha256(manifest_text.as_bytes());
-            let expected_series = parse_series(root, &manifest_path)?;
-            let python_output = &observations_dir;
             let rust_output = metadata_dir.join(OUTPUT_DIR);
-            let python_current = observation_output_is_current(
-                python_output,
-                ObservationImportLayout::PythonBaseline,
-                &expected_series,
-                &manifest_hash,
-                &expected_sources,
-            )?;
             let rust_current = observation_output_is_current(
                 &rust_output,
                 ObservationImportLayout::RustIsolated,
-                &expected_series,
                 &manifest_hash,
                 &expected_sources,
             )?;
-            if python_current && rust_current {
-                let source_references = sources
-                    .iter()
-                    .flat_map(|source| {
-                        source
-                            .extracts
-                            .iter()
-                            .map(|extract| extract.source_reference.clone())
-                    })
-                    .collect::<Vec<_>>();
-                let expected_series = expected_series
-                    .iter()
-                    .map(|series| series.series.clone())
-                    .collect::<Vec<_>>();
-                let layouts_match = match candidate {
-                    Some((candidate_path, candidate_contents)) => {
-                        crate::metadata::observation_import_layouts_match_with_candidate(
-                            metadata_dir,
-                            &expected_series,
-                            &source_references,
-                            Some((candidate_path, candidate_contents)),
-                        )
-                    }
-                    None => crate::metadata::observation_import_layouts_match(
-                        metadata_dir,
-                        &expected_series,
-                        &source_references,
-                    ),
-                };
-                match layouts_match {
-                    Ok(true) => Ok(Some(ObservationImportLayout::PythonBaseline)),
-                    Ok(false) => Err(config_error(format!(
-                        "output osservazioni Python e Rust aggiornati ma divergenti in {}; {DIVERGENT_LAYOUT_GUIDANCE}",
-                        observations_dir.display()
-                    ))),
-                    Err(error) => Err(config_error(format!(
-                        "non è possibile confrontare gli output osservazioni Python e Rust in {}: {}. {UNCOMPARABLE_LAYOUT_GUIDANCE}",
-                        observations_dir.display(),
-                        error.message()
-                    ))),
-                }
-            } else if python_current {
-                Ok(Some(ObservationImportLayout::PythonBaseline))
-            } else if rust_current && python_output.join("import_state.toml").is_file() {
-                Err(config_error(format!(
-                    "output osservazioni Python obsoleto e output Rust aggiornato coesistono in {}; {STALE_PYTHON_LAYOUT_GUIDANCE}",
-                    observations_dir.display()
-                )))
-            } else if rust_current {
+            if rust_current {
                 Ok(Some(ObservationImportLayout::RustIsolated))
             } else {
                 Err(stale())
@@ -2488,7 +2154,6 @@ fn current_observation_import_layout_inner(
 fn observation_output_is_current(
     directory: &Path,
     layout: ObservationImportLayout,
-    expected_series: &[SeriesSpec],
     manifest_hash: &str,
     expected_sources: &BTreeMap<String, String>,
 ) -> Result<bool, OperationError> {
@@ -2502,20 +2167,8 @@ fn observation_output_is_current(
         },
         || {
             let state_path = directory.join("import_state.toml");
-            let outputs_present = match layout {
-                ObservationImportLayout::PythonBaseline => {
-                    directory.join("series.toml").is_file()
-                        && expected_series.iter().all(|item| {
-                            directory
-                                .join(format!("{}.toml", slug(&item.series.id)))
-                                .is_file()
-                        })
-                }
-                ObservationImportLayout::RustIsolated => {
-                    directory.join("series.toml").is_file()
-                        && directory.join("points.toml").is_file()
-                }
-            };
+            let outputs_present =
+                directory.join("series.toml").is_file() && directory.join("points.toml").is_file();
             if !directory.is_dir() || !state_path.is_file() || !outputs_present {
                 return Ok(false);
             }
@@ -2966,7 +2619,7 @@ fn read_source(source: &SourceSpec) -> Result<Vec<Row>, OperationError> {
     )
 }
 
-/// Ricostruisce gli indici assoluti del foglio, come `to_python(skip_empty_area=False)`.
+/// Ricostruisce gli indici assoluti nel foglio, includendo le aree vuote iniziali.
 ///
 /// Le coordinate vengono validate con aritmetica controllata e le allocazioni
 /// aggiuntive sono fallibili, senza introdurre una soglia dimensionale arbitraria.
@@ -4713,7 +4366,7 @@ fn cell_text(cell: &Cell, source_column: Option<&str>) -> Option<String> {
         || match cell {
             Cell::Empty => None,
             Cell::Text(value) => Some(value.trim().to_owned()),
-            Cell::Number(value) => Some(python_float_text(
+            Cell::Number(value) => Some(spreadsheet_float_text(
                 *value,
                 source_column,
                 column_is_secret.get(),
@@ -4738,14 +4391,14 @@ fn cell_text(cell: &Cell, source_column: Option<&str>) -> Option<String> {
     )
 }
 
-fn python_float_text(
+fn spreadsheet_float_text(
     value: f64,
     source_column: Option<&str>,
     classified_column_is_secret: Option<bool>,
 ) -> String {
     let column_is_secret = std::cell::Cell::new(classified_column_is_secret);
     trace_observation_call(
-        "observation_imports::python_float_text",
+        "observation_imports::spreadsheet_float_text",
         || {
             let value = Cell::Number(value);
             let value_projection = if let Some(is_secret) = classified_column_is_secret {

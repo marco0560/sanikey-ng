@@ -204,7 +204,7 @@ fn test_load_accounts_parses_ingestion_and_usb_config() {
         usb_uuid = "1A2B-3C4D"
         require_exfat = true
         min_free_space_mb = 512
-        copy_strategy = "python"
+        copy_strategy = "portable"
         [[person]]
         id = "patient-a"
         display_name = "Patient A"
@@ -228,7 +228,7 @@ fn test_load_accounts_parses_ingestion_and_usb_config() {
     assert_eq!(config.usb.usb_uuid.as_deref(), Some("1A2B-3C4D"));
     assert!(config.usb.require_exfat);
     assert_eq!(config.usb.min_free_space_mb, 512);
-    assert_eq!(config.usb.copy_strategy, "python");
+    assert_eq!(config.usb.copy_strategy, "portable");
     assert_eq!(
         config.people[0].ingestion.exclude_patterns,
         ["**/Help/**", "*.tmp", "**/Viewer-Windows/**"]

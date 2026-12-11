@@ -438,6 +438,8 @@ pub enum Activity {
     GuiAifaQueryEdited,
     /// GUI panel expanded or collapsed.
     GuiPanelToggled,
+    /// GUI operator selected a chapter in the integrated guide.
+    GuiGuideChapterSelected,
     /// GUI logging level selection changed.
     GuiLogLevelSelected,
     /// GUI consent selection changed.
@@ -492,6 +494,7 @@ impl Activity {
             Self::GuiProfileDialogOpened => "gui_profile_dialog_opened",
             Self::GuiAifaQueryEdited => "gui_aifa_query_edited",
             Self::GuiPanelToggled => "gui_panel_toggled",
+            Self::GuiGuideChapterSelected => "gui_guide_chapter_selected",
             Self::GuiLogLevelSelected => "gui_log_level_selected",
             Self::GuiConsentChanged => "gui_consent_changed",
             Self::GuiLoggingStartRequested => "gui_logging_start_requested",

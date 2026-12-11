@@ -4,6 +4,7 @@
 //! modificano il file attivo finché la validazione semantica non riesce.
 
 use super::presentation::{Classification, PresentedText};
+use super::settings::{EditorMode, Settings};
 use eframe::egui;
 use sanikey_core::config::{
     AccountsConfig, validate_accounts_draft, validate_parameter_rules_draft,
@@ -15,9 +16,12 @@ use sanikey_core::logging::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{self, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::process::{Child, ExitStatus};
 use std::str::FromStr;
+use tempfile::{Builder as TempFileBuilder, NamedTempFile, TempDir};
 use toml_edit::{Array, Document, InlineTable, Item, Table, Value};
 
 macro_rules! trace_config_editor_call {
@@ -147,6 +151,16 @@ struct ConfigDocument {
     semantic_error: Option<String>,
     syntax: SyntaxValidation,
     pending_form_inputs: Vec<PendingFormInput>,
+    external_edit: Option<ExternalEdit>,
+}
+
+struct ExternalEdit {
+    child: Option<Child>,
+    temporary: NamedTempFile,
+    // Field order drops the file before its private containing directory.
+    _private_directory: TempDir,
+    baseline: String,
+    exit_status: Option<ExitStatus>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -171,6 +185,8 @@ pub struct ConfigEditorState {
     no_dictionary: bool,
     save_all_error: Option<String>,
     context_stale: bool,
+    initial_editor_mode_applied: bool,
+    external_editor_default: bool,
 }
 
 /// Esito della presentazione del pannello.
@@ -184,6 +200,18 @@ pub enum ConfigEditorOutcome {
 }
 
 impl ConfigEditorState {
+    /// Imposta la modalità iniziale dell'editor; la scelta manuale resta valida per la sessione.
+    pub fn set_initial_editor_mode(&mut self, mode: EditorMode) {
+        trace_config_editor_call!("desktop::config_editor::ConfigEditorState::set_initial_editor_mode", fields [
+            "mode" => TraceValue::data(match mode { EditorMode::Guided => "guided", EditorMode::AdvancedToml => "advanced_toml", EditorMode::External => "external" }),
+        ], output |_result: &()| TraceValue::data("set"), {
+            if self.initial_editor_mode_applied { return; }
+            self.advanced_mode = mode == EditorMode::AdvancedToml;
+            self.external_editor_default = mode == EditorMode::External;
+            self.initial_editor_mode_applied = true;
+        })
+    }
+
     /// Scopre i file reali del profilo e apre una bozza separata per ciascuno.
     pub fn open(accounts: &AccountsConfig, selected_person_id: &str) -> Result<Self, String> {
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open", fields [
@@ -209,7 +237,7 @@ impl ConfigEditorState {
                         Ok(session) => {
                             let syntax = session.validate_syntax();
                             let initial_draft = Some(session.draft().to_owned());
-                            ConfigDocument { info, session: Some(session), patient_identity, initial_draft, persisted_draft: None, open_error: None, action_error: None, semantic_error: None, syntax, pending_form_inputs: Vec::new() }
+                            ConfigDocument { info, session: Some(session), patient_identity, initial_draft, persisted_draft: None, open_error: None, action_error: None, semantic_error: None, syntax, pending_form_inputs: Vec::new(), external_edit: None }
                         }
                         Err(error) => ConfigDocument {
                             info,
@@ -222,6 +250,7 @@ impl ConfigEditorState {
                             semantic_error: None,
                             syntax: SyntaxValidation { valid: false, line: None, column: None, message: None },
                             pending_form_inputs: Vec::new(),
+                            external_edit: None,
                         },
                     }
                 })
@@ -237,6 +266,8 @@ impl ConfigEditorState {
                 no_dictionary,
                 save_all_error: None,
                 context_stale: false,
+                initial_editor_mode_applied: false,
+                external_editor_default: false,
             })
         })
     }
@@ -282,6 +313,7 @@ impl ConfigEditorState {
                     semantic_error: None,
                     syntax,
                     pending_form_inputs: Vec::new(),
+                    external_edit: None,
                 }],
                 accounts: None,
                 persisted_accounts: None,
@@ -292,6 +324,8 @@ impl ConfigEditorState {
                 no_dictionary: true,
                 save_all_error: None,
                 context_stale: false,
+                initial_editor_mode_applied: false,
+                external_editor_default: false,
             })
         })
     }
@@ -327,7 +361,7 @@ impl ConfigEditorState {
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::has_unsaved_drafts", fields [
             "document_count" => TraceValue::data(self.documents.len()),
         ], output |result: &bool| TraceValue::data(*result), {
-            self.documents.iter().any(|document| !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
+            self.documents.iter().any(|document| document.external_edit.is_some() || !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
                 (Some(session), Some(initial)) => session.draft() != initial && document.persisted_draft.as_deref() != Some(session.draft()),
                 _ => false,
             })
@@ -401,6 +435,7 @@ impl ConfigEditorState {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
+        settings: &Settings,
         operation_active: bool,
         context_stale: bool,
         log_session: Option<&Session>,
@@ -410,12 +445,16 @@ impl ConfigEditorState {
             "document_count" => TraceValue::data(self.documents.len()),
             "person_id" => self.selected_person_id.as_deref().map_or(TraceValue::Data(serde_json::Value::Null), |_| TraceValue::Secret),
             "advanced_mode" => TraceValue::data(self.advanced_mode),
+            "external_editor_configured" => TraceValue::data(settings.external_editor.is_some()),
             "operation_active" => TraceValue::data(operation_active),
             "context_stale" => TraceValue::data(context_stale || self.context_stale),
         ], output |result: &ConfigEditorOutcome| TraceValue::data(match result {
             ConfigEditorOutcome::ReloadRequired => "reload_required",
             ConfigEditorOutcome::Unchanged => "unchanged",
         }), {
+            if !self.initial_editor_mode_applied {
+                self.set_initial_editor_mode(settings.editor_mode);
+            }
             if self.reload_required {
                 ui.colored_label(egui::Color32::DARK_GREEN, "Configurazione applicata. Ricaricare il profilo prima di continuare.");
             }
@@ -426,7 +465,8 @@ impl ConfigEditorState {
                 ui.label("Nessun documento di configurazione modificabile è stato trovato.");
                 return self.outcome();
             }
-            if ui.button("Salva tutte le bozze modificate").clicked() {
+            let external_editor_active = self.documents.iter().any(|item| item.external_edit.is_some());
+            if ui.add_enabled(!external_editor_active, egui::Button::new("Salva tutte le bozze modificate")).clicked() {
                 self.save_all_error = self.save_all_drafts().err();
             }
             if let Some(error) = &self.save_all_error {
@@ -441,7 +481,7 @@ impl ConfigEditorState {
             ui.separator();
             ui.heading("Scelta del file");
             let selected_label = self.documents.get(self.selected_document).map_or("Seleziona un file", |document| document.info.label.as_str());
-            ui.add_enabled_ui(!current_pending_form_input, |ui| {
+            ui.add_enabled_ui(!current_pending_form_input && !external_editor_active, |ui| {
                 egui::ComboBox::from_label("File da modificare")
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
@@ -476,6 +516,43 @@ impl ConfigEditorState {
             let any_external_change = external_changes.iter().any(|changed| *changed);
             let mut action = UiAction::None;
             let document = &mut self.documents[index];
+            if document.external_edit.is_some() {
+                if let Err(error) = poll_external_editor(document) {
+                    document.action_error = Some(format!("Impossibile controllare l'editor esterno: {error}"));
+                }
+                ui.separator();
+                ui.heading("Editor esterno");
+                ui.label("Modifica la bozza privata nell'editor esterno, salvala e poi importa esplicitamente le modifiche.");
+                let running = document.external_edit.as_ref().is_some_and(|edit| edit.child.is_some());
+                ui.label(if running { "Processo editor attivo." } else { "Processo editor terminato; la bozza temporanea è ancora disponibile." });
+                if let Some(code) = document.external_edit.as_ref()
+                    .and_then(|edit| edit.exit_status.as_ref())
+                    .and_then(ExitStatus::code)
+                {
+                    ui.label(format!("Codice di uscita dell'editor: {code}."));
+                }
+                let mut import_clicked = false;
+                let mut close_clicked = false;
+                ui.horizontal_wrapped(|ui| {
+                    import_clicked = ui.button("Importa modifiche dall'editor").clicked();
+                    close_clicked = ui.button("Chiudi sessione editor").clicked();
+                });
+                if import_clicked {
+                    match import_external_editor_draft(document, self.persisted_accounts.as_ref(), self.accounts.as_ref(), self.selected_person_id.as_deref()) {
+                        Ok(()) => document.action_error = None,
+                        Err(error) => document.action_error = Some(error),
+                    }
+                }
+                if close_clicked {
+                    document.external_edit = None;
+                    document.action_error = None;
+                }
+                if let Some(error) = &document.action_error {
+                    show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_external_error");
+                }
+                ui.label("Chiudere la sessione rimuove il file temporaneo e non termina il processo.");
+                return self.outcome();
+            }
             if matches!(document.info.kind, ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
                 ui.label("File generato: una successiva importazione può sovrascrivere le modifiche.");
             }
@@ -524,6 +601,8 @@ impl ConfigEditorState {
                 if ui.add_enabled(!pending_form_input, egui::Button::new("Editor guidato")).clicked() { self.advanced_mode = false; }
                 if ui.add_enabled(!pending_form_input, egui::Button::new("TOML avanzato")).clicked() { self.advanced_mode = true; }
                 if ui.button("Salva bozza privata").clicked() { action = UiAction::Save; }
+                let external_label = if self.external_editor_default { "Apri editor esterno (predefinito)" } else { "Apri editor esterno" };
+                if ui.add_enabled(settings.external_editor.is_some() && !external_editor_active && !pending_form_input && !operation_active, egui::Button::new(external_label)).clicked() { action = UiAction::ExternalLaunch; }
                 if ui.add_enabled(saved_draft_available && !current_unsaved && !pending_form_input, egui::Button::new("Ripristina bozza")).clicked() { action = UiAction::Restore; }
                 if ui.add_enabled(document.initial_draft.as_deref() != Some(session.draft()) || pending_form_input, egui::Button::new("Scarta modifiche in memoria")).clicked() { action = UiAction::ResetDraft; }
                 if ui.add_enabled(!pending_form_input && !operation_active && !context_stale && !self.context_stale && !any_external_change && !other_unsaved_drafts && document.syntax.valid && document.semantic_error.is_none(), egui::Button::new("Applica")).clicked() { action = UiAction::Apply; }
@@ -626,6 +705,10 @@ impl ConfigEditorState {
                         }
                     }
                 }
+                UiAction::ExternalLaunch => match begin_external_editor(document, settings) {
+                    Ok(()) => document.action_error = None,
+                    Err(error) => document.action_error = Some(error),
+                },
                 UiAction::Restore if document.initial_draft.as_deref() != Some(session.draft()) && document.persisted_draft.as_deref() != Some(session.draft()) => {
                     document.action_error = Some("La bozza corrente è stata modificata. Salvala o scartala prima del ripristino.".to_owned());
                 }
@@ -704,11 +787,108 @@ impl ConfigEditorState {
 enum UiAction {
     None,
     Save,
+    ExternalLaunch,
     Restore,
     ResetDraft,
     Apply,
     Discard,
     Rebase,
+}
+
+fn begin_external_editor(document: &mut ConfigDocument, settings: &Settings) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::begin_external_editor", fields [
+        "kind" => TraceValue::data(format!("{:?}", document.info.kind)),
+        "draft" => TraceValue::Secret,
+        "editor_configured" => TraceValue::data(settings.external_editor.is_some()),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "started" } else { "error" }), {
+        if document.external_edit.is_some() {
+            return Err("Esiste già una sessione di editor esterno per questo documento.".to_owned());
+        }
+        let session = document.session.as_ref().ok_or_else(|| "La bozza non è disponibile.".to_owned())?;
+        if !document.pending_form_inputs.is_empty() {
+            return Err("Completa o scarta i campi guidati incompleti prima di aprire l'editor esterno.".to_owned());
+        }
+        let baseline = session.draft().to_owned();
+        let private_directory = TempFileBuilder::new()
+            .prefix("sanikey-external-")
+            .tempdir()
+            .map_err(|error| format!("Impossibile creare la directory privata dell'editor: {error}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(private_directory.path(), fs::Permissions::from_mode(0o700))
+                .map_err(|error| format!("Impossibile proteggere la directory privata dell'editor: {error}"))?;
+        }
+        let mut temporary = TempFileBuilder::new()
+            .prefix("draft-")
+            .suffix(".toml")
+            .tempfile_in(private_directory.path())
+            .map_err(|error| format!("Impossibile creare la bozza esterna privata: {error}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            temporary.as_file().set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("Impossibile proteggere la bozza esterna privata: {error}"))?;
+        }
+        temporary.write_all(baseline.as_bytes()).and_then(|()| temporary.as_file().sync_all())
+            .map_err(|error| format!("Impossibile preparare la bozza esterna privata: {error}"))?;
+        let mut launch_settings = settings.clone();
+        launch_settings.editor_mode = EditorMode::External;
+        let child = launch_settings.launch_external_editor(temporary.path())
+            .map_err(|error| format!("Impossibile avviare l'editor esterno configurato: {error}"))?;
+        document.external_edit = Some(ExternalEdit { child: Some(child), temporary, _private_directory: private_directory, baseline, exit_status: None });
+        Ok(())
+    })
+}
+
+fn poll_external_editor(document: &mut ConfigDocument) -> io::Result<()> {
+    trace_config_editor_call!("desktop::config_editor::poll_external_editor", fields [
+        "has_external_edit" => TraceValue::data(document.external_edit.is_some()),
+    ], output |result: &io::Result<()>| trace_status(if result.is_ok() { "checked" } else { "error" }), {
+        let Some(edit) = document.external_edit.as_mut() else { return Ok(()); };
+        if let Some(child) = edit.child.as_mut()
+            && let Some(status) = child.try_wait()?
+        {
+            edit.exit_status = Some(status);
+            edit.child = None;
+        }
+        Ok(())
+    })
+}
+
+fn import_external_editor_draft(
+    document: &mut ConfigDocument,
+    persisted_accounts: Option<&AccountsConfig>,
+    accounts: Option<&AccountsConfig>,
+    selected_person_id: Option<&str>,
+) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::import_external_editor_draft", fields [
+        "kind" => TraceValue::data(format!("{:?}", document.info.kind)),
+        "draft" => TraceValue::Secret,
+        "has_external_edit" => TraceValue::data(document.external_edit.is_some()),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "imported" } else { "error" }), {
+        let edit = document.external_edit.as_mut().ok_or_else(|| "Non c'è una bozza esterna da importare.".to_owned())?;
+        let session = document.session.as_mut().ok_or_else(|| "La sessione della bozza non è disponibile.".to_owned())?;
+        if session.draft() != edit.baseline {
+            return Err("La bozza interna è cambiata dall'apertura dell'editor esterno. Chiudi la sessione e riaprila dalla bozza corrente.".to_owned());
+        }
+        if !document.pending_form_inputs.is_empty() {
+            return Err("La bozza contiene campi guidati incompleti; importazione rifiutata.".to_owned());
+        }
+        let imported = fs::read_to_string(edit.temporary.path())
+            .map_err(|error| format!("Impossibile leggere la bozza esterna privata: {error}"))?;
+        session.set_draft(imported.clone());
+        document.syntax = session.validate_syntax();
+        document.semantic_error = if document.syntax.valid {
+            validate_live(&document.info, &imported, persisted_accounts, accounts, selected_person_id, false).err()
+        } else {
+            None
+        };
+        edit.baseline = imported;
+        document.persisted_draft = None;
+        document.action_error = None;
+        Ok(())
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -801,7 +981,6 @@ fn discover_documents(
         }
         for (relative, kind, label) in [
             ("observation_imports.toml", ConfigDocumentKind::ObservationManifest, "Importazione · manifest"),
-            ("observations/import_state.toml", ConfigDocumentKind::ObservationState, "Importazione · stato originale"),
             ("observations/imported/import_state.toml", ConfigDocumentKind::ObservationState, "Importazione · stato isolato"),
             ("observations/imported/series.toml", ConfigDocumentKind::ImportedObservations, "Importazione · serie generate"),
             ("observations/imported/points.toml", ConfigDocumentKind::ImportedObservations, "Importazione · punti generati"),
@@ -978,16 +1157,7 @@ fn validate_metadata_alias_roles(
         for person in &accounts.people {
             let Some(metadata_root) = fs::canonicalize(&person.metadata_directory).ok() else { continue; };
             let Ok(relative) = candidate_path.strip_prefix(&metadata_root) else { continue; };
-            let mut roles = metadata_candidate_roles(relative);
-            if roles.contains(&MetadataCandidateRole::Curated)
-                && sanikey_core::observation_imports::is_python_import_output_candidate(
-                    &metadata_root,
-                    &metadata_root.join(relative),
-                )
-                .map_err(|error| error.to_string())?
-            {
-                roles.push(MetadataCandidateRole::Import);
-            }
+            let roles = metadata_candidate_roles(relative);
             for role in roles {
                 if !validated_roles.insert((metadata_root.clone(), person.source_documents.clone(), role)) {
                     continue;
@@ -1100,7 +1270,6 @@ fn metadata_candidate_roles(relative: &Path) -> Vec<MetadataCandidateRole> {
         let mut roles = Vec::new();
         match components.as_slice() {
             ["observation_imports.toml"]
-            | ["observations", "import_state.toml"]
             | ["observations", "imported", "import_state.toml"] => roles.push(MetadataCandidateRole::Import),
             ["observations", "imported", "series.toml" | "points.toml"] => {
                 roles.push(MetadataCandidateRole::Import);
@@ -1180,8 +1349,16 @@ fn show_table_form<'a>(
                 ui.horizontal(|ui| {
                         ui.label(&key);
                         let help = config_field_help(&full_path, item);
+                        let help_foreground = egui::Color32::from_rgb(0x00, 0x2F, 0x6C);
+                        let help_background = egui::Color32::from_rgb(0xE8, 0xF0, 0xFA);
                         let help_button = ui
-                            .small_button("ⓘ")
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new("ⓘ").color(help_foreground).strong(),
+                                )
+                                .fill(help_background)
+                                .stroke(egui::Stroke::new(1.0, help_foreground)),
+                            )
                             .on_hover_text("Apri l'aiuto per questo campo");
                         help_button.widget_info(|| {
                             egui::WidgetInfo::labeled(
@@ -1915,9 +2092,11 @@ fn value_kind(value: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConfigDocumentKind, ConfigDocumentScope, ConfigEditorState, DictionaryScopes,
-        apply_source_edits, array_append_edit, config_field_help, dictionary_scope,
-        discover_documents, inline_edits_to_source, table_insert_edit, validate_live,
+        ConfigDocument, ConfigDocumentInfo, ConfigDocumentKind, ConfigDocumentScope,
+        ConfigEditorState, DictionaryScopes, EditorSession, Settings, SyntaxValidation,
+        apply_source_edits, array_append_edit, begin_external_editor, config_field_help,
+        dictionary_scope, discover_documents, import_external_editor_draft, inline_edits_to_source,
+        poll_external_editor, table_insert_edit, validate_live,
     };
     use eframe::egui::{self, accesskit};
     use sanikey_core::config::{
@@ -2478,6 +2657,15 @@ mod tests {
         assert!(editor.documents.iter().any(|document| document.info.kind
             == ConfigDocumentKind::ObservationState
             && document.info.path == observations.join("imported/import_state.toml")));
+        assert!(
+            !editor
+                .documents
+                .iter()
+                .any(|document| { document.info.path == observations.join("import_state.toml") })
+        );
+        assert!(
+            super::metadata_candidate_roles(Path::new("observations/import_state.toml")).is_empty()
+        );
         assert!(editor.documents.iter().any(|document| document.info.kind
             == ConfigDocumentKind::ImportedObservations
             && document.info.path == observations.join("imported/points.toml")));
@@ -2616,6 +2804,218 @@ mod tests {
         let _ = fs::remove_dir(trace_directory);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn external_editor_imports_only_into_the_memory_draft_and_trace_omits_private_values() {
+        use sanikey_core::logging::{Component, Level, Session};
+        use std::{os::unix::fs::PermissionsExt, thread, time::Duration};
+
+        let fixture = Fixture::new();
+        let active_path = fixture.account_path();
+        let original = fixture.account_text("Synthetic patient");
+        fs::write(&active_path, &original).expect("account fixture");
+        let session = EditorSession::open(&active_path, None).expect("editor session fixture");
+        let mut document = ConfigDocument {
+            info: ConfigDocumentInfo {
+                kind: ConfigDocumentKind::Accounts,
+                scope: ConfigDocumentScope::Global,
+                path: active_path.clone(),
+                label: "Account sintetico".to_owned(),
+            },
+            session: Some(session),
+            patient_identity: None,
+            initial_draft: Some(original.clone()),
+            persisted_draft: None,
+            open_error: None,
+            action_error: None,
+            semantic_error: None,
+            syntax: SyntaxValidation {
+                valid: true,
+                line: None,
+                column: None,
+                message: None,
+            },
+            pending_form_inputs: Vec::new(),
+            external_edit: None,
+        };
+
+        let script = fixture.0.join("external-editor.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' '# EXTERNAL-PRIVATE-SYNTHETIC' > \"$1.new\"\nchmod 0666 \"$1.new\"\nmv \"$1.new\" \"$1\"\n",
+        )
+        .expect("synthetic editor executable");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
+            .expect("permissions synthetic editor");
+        let settings = Settings::with_external_editor(script.clone());
+
+        let trace_directory = fixture.0.join("trace");
+        fs::create_dir(&trace_directory).expect("trace fixture directory");
+        let (trace_session, trace_path) = Session::create_in_directory_with_level(
+            &trace_directory,
+            Component::Desktop,
+            Level::Trace,
+        )
+        .expect("trace session fixture");
+        trace_session.scoped(|| {
+            begin_external_editor(&mut document, &settings).expect("start external editor");
+            let private_path = document
+                .external_edit
+                .as_ref()
+                .expect("external edit")
+                .temporary
+                .path()
+                .to_owned();
+            let private_directory = document
+                .external_edit
+                .as_ref()
+                .expect("external edit")
+                ._private_directory
+                .path()
+                .to_owned();
+            let metadata = fs::metadata(&private_path).expect("private draft metadata");
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                fs::metadata(&private_directory)
+                    .expect("private directory metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            for _ in 0..100 {
+                poll_external_editor(&mut document).expect("poll synthetic editor");
+                if document
+                    .external_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.child.is_none())
+                {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                document
+                    .external_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.child.is_none())
+            );
+            assert_eq!(
+                fs::metadata(&private_path)
+                    .expect("renamed editor draft metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o666
+            );
+            assert_eq!(
+                fs::metadata(&private_directory)
+                    .expect("private directory remains private")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::read_to_string(&active_path).expect("active file unchanged"),
+                original
+            );
+            import_external_editor_draft(&mut document, None, None, None)
+                .expect("explicitly import draft");
+            assert_eq!(
+                document.session.as_ref().expect("editor session").draft(),
+                "# EXTERNAL-PRIVATE-SYNTHETIC"
+            );
+            assert!(document.syntax.valid);
+            assert!(document.semantic_error.is_some());
+            assert_eq!(
+                fs::read_to_string(&active_path).expect("active file still unchanged"),
+                original
+            );
+            assert!(document.persisted_draft.is_none());
+        });
+        trace_session
+            .finish(Component::Desktop)
+            .expect("finish trace");
+        let trace = fs::read_to_string(trace_path).expect("trace fixture contents");
+        assert!(trace.contains("config_editor::begin_external_editor"));
+        assert!(trace.contains("config_editor::import_external_editor_draft"));
+        assert!(!trace.contains("EXTERNAL-PRIVATE-SYNTHETIC"));
+        assert!(!trace.contains("external-editor.sh"));
+        assert_eq!(
+            fs::read_to_string(&active_path).expect("active file unchanged after trace"),
+            original
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_editor_conflict_keeps_both_drafts_and_active_file_untouched() {
+        use std::{os::unix::fs::PermissionsExt, thread, time::Duration};
+
+        let fixture = Fixture::new();
+        let active_path = fixture.account_path();
+        let original = fixture.account_text("Synthetic patient");
+        fs::write(&active_path, &original).expect("account fixture");
+        let session = EditorSession::open(&active_path, None).expect("editor session fixture");
+        let mut document = ConfigDocument {
+            info: ConfigDocumentInfo {
+                kind: ConfigDocumentKind::Accounts,
+                scope: ConfigDocumentScope::Global,
+                path: active_path.clone(),
+                label: "Account sintetico".to_owned(),
+            },
+            session: Some(session),
+            patient_identity: None,
+            initial_draft: Some(original.clone()),
+            persisted_draft: None,
+            open_error: None,
+            action_error: None,
+            semantic_error: None,
+            syntax: SyntaxValidation {
+                valid: true,
+                line: None,
+                column: None,
+                message: None,
+            },
+            pending_form_inputs: Vec::new(),
+            external_edit: None,
+        };
+        let script = fixture.0.join("external-editor.sh");
+        fs::write(&script, "#!/bin/sh\nprintf '%s' '# external' > \"$1\"\n")
+            .expect("script fixture");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
+            .expect("permissions fixture");
+        let settings = Settings::with_external_editor(script);
+        begin_external_editor(&mut document, &settings).expect("start external editor");
+        for _ in 0..100 {
+            poll_external_editor(&mut document).expect("poll synthetic editor");
+            if document
+                .external_edit
+                .as_ref()
+                .is_some_and(|edit| edit.child.is_none())
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        document
+            .session
+            .as_mut()
+            .expect("session")
+            .set_draft("# internal change");
+        assert!(import_external_editor_draft(&mut document, None, None, None).is_err());
+        assert_eq!(
+            document.session.as_ref().expect("session").draft(),
+            "# internal change"
+        );
+        assert_eq!(
+            fs::read_to_string(&active_path).expect("active file unchanged"),
+            original
+        );
+        assert!(document.external_edit.is_some());
+    }
+
     #[test]
     fn repair_ui_renders_accessible_edit_save_restore_and_apply_actions() {
         let fixture = Fixture::new();
@@ -2626,7 +3026,14 @@ mod tests {
         context.enable_accesskit();
         let mut capture_failed = false;
         let output = context.run_ui(eframe::egui::RawInput::default(), |ui| {
-            editor.show(ui, false, false, None, &mut capture_failed);
+            editor.show(
+                ui,
+                &Settings::default(),
+                false,
+                false,
+                None,
+                &mut capture_failed,
+            );
         });
         let tree = output
             .platform_output

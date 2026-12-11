@@ -316,15 +316,18 @@ fn txt_pipeline_matches_the_synthetic_baseline_and_builds_searchable_outputs() {
     let result = build_txt_pipeline(&person).expect("pipeline TXT sintetica");
 
     assert_eq!(result.documents, 1);
-    let expected: Value = serde_json::from_str(
-        &fs::read_to_string(root.join("docs/migration/corpus/expected/minimal-python.json"))
-            .expect("expected della baseline fissata"),
-    )
-    .expect("JSON expected valido");
+    let expected_document = serde_json::json!({
+        "id": "f1c69fd460ac2e3f88c30c5fca12ea77adb1a06660d053dafcf2e19f642934f7",
+        "path": "duplicate/20260102 Copia sintetica.txt",
+        "title": "Copia sintetica",
+        "category": "duplicate",
+        "kind": "text",
+        "date": "2026-01-02",
+        "tags": []
+    });
     let exported: Value =
         serde_json::from_str(&fs::read_to_string(&result.data).expect("JSON documenti esportato"))
             .expect("JSON esportato valido");
-    let expected_document = &expected["positive"]["exported_documents"][0];
     let actual_document = &exported["documents"][0];
     for key in ["id", "path", "title", "category", "kind", "date", "tags"] {
         assert_eq!(actual_document[key], expected_document[key], "campo {key}");

@@ -291,7 +291,7 @@ fn imported_metadata_candidate_checks_curated_cross_references_without_writes() 
 }
 
 #[test]
-fn coexisting_import_layout_accepts_semantically_equivalent_candidate_and_rejects_divergence() {
+fn legacy_import_state_is_ignored_while_curated_and_rust_outputs_load_unchanged() {
     let directory = TestDirectory::new();
     let source_documents = directory.path().join("documents");
     std::fs::create_dir_all(&source_documents).expect("directory documenti sintetica");
@@ -307,123 +307,46 @@ fn coexisting_import_layout_accepts_semantically_equivalent_candidate_and_reject
     crate::observation_imports::import_observations(directory.path(), &source_documents)
         .expect("output Rust isolato sintetico");
 
-    let observations = directory.path().join("observations");
-    let imported = observations.join("imported");
-    std::fs::copy(
-        imported.join("series.toml"),
-        observations.join("series.toml"),
-    )
-    .expect("serie Python sintetica");
-    std::fs::copy(
-        imported.join("points.toml"),
-        observations.join("weight.toml"),
-    )
-    .expect("punti Python sintetici");
-    std::fs::copy(
-        imported.join("import_state.toml"),
-        observations.join("import_state.toml"),
-    )
-    .expect("stato Python sintetico");
-    let imported_series = imported.join("series.toml");
-    let active = std::fs::read_to_string(&imported_series).expect("serie importata attiva");
-
-    validate_metadata_draft(
-        directory.path(),
-        &source_documents,
-        &imported_series,
-        &active,
-    )
-    .expect("il candidato semanticamente identico mantiene i layout equivalenti");
-
-    let divergent = active.replace("name = \"Peso\"", "name = \"Peso modificato\"");
-    assert_ne!(divergent, active, "candidato differente dalla serie attiva");
-    let error = validate_metadata_draft(
-        directory.path(),
-        &source_documents,
-        &imported_series,
-        &divergent,
-    )
-    .expect_err("un candidato Rust divergente deve essere rifiutato");
-    assert!(error.message().contains("diverge"));
-}
-
-#[test]
-fn coexisting_import_candidate_can_reconcile_divergent_layout_without_writes() {
-    let directory = TestDirectory::new();
-    let source_documents = directory.path().join("documents");
-    std::fs::create_dir_all(&source_documents).expect("directory documenti sintetica");
-    std::fs::write(
-        source_documents.join("input.csv"),
-        "Date,Weight\n2026-01-02,70.5\n",
-    )
-    .expect("fonte sintetica");
     directory.write(
-        "observation_imports.toml",
-        "[[series]]\nid = \"weight\"\nname = \"Peso\"\nvalue_type = \"numeric\"\nunit = \"kg\"\n\n[[source]]\npath = \"input.csv\"\nseries_id = \"weight\"\n[source.columns]\ndate = \"Date\"\nnumeric_value = \"Weight\"\n",
+        "observations/series.toml",
+        "[[series]]\nid = \"weight\"\nname = \"Peso curato\"\nvalue_type = \"numeric\"\nunit = \"kg\"\n",
     );
-    crate::observation_imports::import_observations(directory.path(), &source_documents)
-        .expect("output Rust isolato sintetico");
+    directory.write(
+        "observations/diary.toml",
+        "[[point]]\nid = \"manual-point\"\nseries_id = \"weight\"\nobservation_date = \"2026-01-01\"\nsource_type = \"manual\"\nsource_reference = \"diario\"\nnumeric_value = 72.0\n",
+    );
+    directory.write(
+        "observations/import_state.toml",
+        "not = [a valid TOML state",
+    );
+    let curated_before = std::fs::read(directory.path().join("observations/series.toml"))
+        .expect("serie curata prima del caricamento");
+    let point_before = std::fs::read(directory.path().join("observations/diary.toml"))
+        .expect("punto curato prima del caricamento");
+    let state_before = std::fs::read(directory.path().join("observations/import_state.toml"))
+        .expect("marcatore precedente prima del caricamento");
 
-    let observations = directory.path().join("observations");
-    let imported = observations.join("imported");
-    std::fs::copy(
-        imported.join("series.toml"),
-        observations.join("series.toml"),
-    )
-    .expect("serie Python sintetica");
-    std::fs::copy(
-        imported.join("points.toml"),
-        observations.join("weight.toml"),
-    )
-    .expect("punti Python sintetici");
-    std::fs::copy(
-        imported.join("import_state.toml"),
-        observations.join("import_state.toml"),
-    )
-    .expect("stato Python sintetico");
-
-    let imported_series = imported.join("series.toml");
-    let python_series =
-        std::fs::read_to_string(observations.join("series.toml")).expect("serie Python attiva");
-    let divergent = python_series.replace("name = \"Peso\"", "name = \"Peso Rust\"");
-    std::fs::write(&imported_series, &divergent).expect("divergenza sintetica Rust");
-    let rust_before = std::fs::read(&imported_series).expect("serie Rust prima della prova");
-    let python_before =
-        std::fs::read(observations.join("series.toml")).expect("serie Python prima della prova");
-
-    validate_metadata_draft_live(directory.path(), &imported_series, &python_series)
-        .expect("la sostituzione del candidato riallinea il layout live");
-    validate_metadata_draft(
-        directory.path(),
-        &source_documents,
-        &imported_series,
-        &python_series,
-    )
-    .expect("la sostituzione del candidato riallinea il layout completo");
-    crate::observation_imports::validate_import_draft_for_apply(
-        directory.path(),
-        &source_documents,
-        &imported_series,
-        &python_series,
-    )
-    .expect("la validazione import verifica anche freschezza e riferimenti");
-
-    let still_divergent = python_series.replace("name = \"Peso\"", "name = \"Peso candidato\"");
+    let loaded = load_curated_metadata(directory.path())
+        .expect("il marcatore precedente non viene interpretato");
+    assert_eq!(loaded.observation_series.len(), 1);
+    assert_eq!(loaded.observation_series[0].name, "Peso curato");
+    assert_eq!(loaded.observation_points.len(), 2);
     assert!(
-        validate_metadata_draft_live(directory.path(), &imported_series, &still_divergent).is_err(),
-        "validazione live blocca il candidato ancora divergente"
+        loaded
+            .observation_points
+            .iter()
+            .any(|point| point.id == "manual-point")
     );
-    let error = validate_metadata_draft(
-        directory.path(),
-        &source_documents,
-        &imported_series,
-        &still_divergent,
-    )
-    .expect_err("un candidato ancora divergente resta bloccato");
-    assert!(error.message().contains("divergenti"));
-    assert_eq!(std::fs::read(&imported_series).unwrap(), rust_before);
     assert_eq!(
-        std::fs::read(observations.join("series.toml")).unwrap(),
-        python_before
+        std::fs::read(directory.path().join("observations/series.toml")).unwrap(),
+        curated_before
+    );
+    assert_eq!(
+        std::fs::read(directory.path().join("observations/diary.toml")).unwrap(),
+        point_before
+    );
+    assert_eq!(
+        std::fs::read(directory.path().join("observations/import_state.toml")).unwrap(),
+        state_before
     );
 }

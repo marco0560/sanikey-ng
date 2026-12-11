@@ -10,7 +10,6 @@ use crate::metadata::DocumentRecord;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -35,6 +34,53 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn preserve_interop_fixture(name: &str, source: &Path) {
+    let Some(root) = std::env::var_os("SANIKEY_DICOM_INTEROP_FIXTURE_DIR") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    if source.is_dir() {
+        let destination = root.join(name);
+        fs::create_dir_all(&destination).expect("directory fixture interoperabilità");
+        for entry in fs::read_dir(source).expect("lettura fixture interoperabilità") {
+            let entry = entry.expect("entry fixture interoperabilità");
+            let path = entry.path();
+            let filename = entry.file_name();
+            if entry
+                .file_type()
+                .expect("tipo fixture interoperabilità")
+                .is_dir()
+            {
+                preserve_interop_directory(&path, &destination.join(filename));
+            } else if path.is_file() {
+                fs::copy(&path, destination.join(filename))
+                    .expect("copia fixture interoperabilità");
+            }
+        }
+    } else {
+        fs::create_dir_all(&root).expect("directory fixture interoperabilità");
+        fs::copy(source, root.join(name)).expect("copia fixture interoperabilità");
+    }
+}
+
+fn preserve_interop_directory(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).expect("directory fixture interoperabilità");
+    for entry in fs::read_dir(source).expect("lettura fixture interoperabilità") {
+        let entry = entry.expect("entry fixture interoperabilità");
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if entry
+            .file_type()
+            .expect("tipo fixture interoperabilità")
+            .is_dir()
+        {
+            preserve_interop_directory(&path, &target);
+        } else if path.is_file() {
+            fs::copy(&path, target).expect("copia fixture interoperabilità");
+        }
     }
 }
 
@@ -1225,7 +1271,6 @@ fn media_generates_a_dicomdir_for_a_support_without_an_index() {
     );
     assert_eq!(fs::read(&generated_instance).unwrap(), original_bytes);
     assert_eq!(fs::read(&instance_path).unwrap(), original_bytes);
-    assert_pydicom_resolves_single_instance(&dicomdir);
 }
 
 #[test]
@@ -1355,7 +1400,6 @@ fn media_generation_deduplicates_repeated_sop_instance_uids() {
     );
     let dicomdir = media[0].directory.join("DICOMDIR");
     assert!(super::validate_dicomdir(&dicomdir, &media[0].directory));
-    assert_pydicom_resolves_single_instance(&dicomdir);
 }
 
 #[test]
@@ -1404,7 +1448,6 @@ fn media_replaces_an_invalid_dicomdir_with_a_generated_file_set() {
         original_bytes
     );
     assert_eq!(fs::read(&instance_path).unwrap(), original_bytes);
-    assert_pydicom_resolves_single_instance(&dicomdir);
 }
 
 #[test]
@@ -1447,7 +1490,7 @@ fn media_keeps_original_when_baseline_rejects_missing_file_set_metadata() {
 }
 
 #[test]
-fn media_keeps_encapsulated_doc_when_pydicom_requires_missing_mime_type() {
+fn media_keeps_encapsulated_doc_when_required_mime_type_is_missing() {
     let temp = TempDir::new();
     let support = document(
         temp.path().join("source/studio.iso"),
@@ -1483,7 +1526,8 @@ fn media_keeps_encapsulated_doc_when_pydicom_requires_missing_mime_type() {
         original_bytes
     );
     assert_eq!(fs::read(&instance_path).unwrap(), original_bytes);
-    assert_pydicom_rejects_encapsulated_doc_without_mime_type(&instance_path);
+    preserve_interop_fixture("encapsulated-doc.dcm", &instance_path);
+    preserve_interop_fixture("encapsulated-doc-media", &media[0].directory);
 }
 
 #[test]
@@ -1517,108 +1561,17 @@ fn media_reports_nonfatal_dicomdir_warnings_without_dataset_values() {
         media[0].warnings,
         ["DICOMDIR generato con metadati non completi; verificare le istanze originali"]
     );
-    assert_pydicom_resolves_single_instance(&media[0].directory.join("DICOMDIR"));
-}
-
-fn assert_pydicom_resolves_single_instance(dicomdir: &Path) {
-    let Some(python) = std::env::var_os("SANIKEY_TEST_PYTHON") else {
-        eprintln!("pydicom interop skipped: SANIKEY_TEST_PYTHON is not set");
-        return;
-    };
-    let script = concat!(
-        "import sys\n",
-        "from pathlib import Path\n",
-        "from pydicom.fileset import FileSet\n",
-        "fileset = FileSet(Path(sys.argv[1]))\n",
-        "assert len(fileset) == 1, len(fileset)\n",
-        "instance = next(iter(fileset)).load()\n",
-        "assert str(instance.PatientID) == 'synthetic-patient'\n",
-        "assert str(instance.SOPInstanceUID) == '1.2.826.0.1.3680043.10.999.2'\n",
-    );
-    let output = Command::new(python)
-        .args(["-c", script])
-        .arg(dicomdir)
-        .output()
-        .expect("avvio Python per la verifica d'interoperabilità pydicom");
-    assert!(
-        output.status.success(),
-        "pydicom non ha letto il DICOMDIR generato: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn assert_pydicom_rejects_encapsulated_doc_without_mime_type(instance_path: &Path) {
-    let Some(python) = std::env::var_os("SANIKEY_TEST_PYTHON") else {
-        eprintln!("pydicom baseline check skipped: SANIKEY_TEST_PYTHON is not set");
-        return;
-    };
-    let script = concat!(
-        "import sys\n",
-        "from pydicom import dcmread\n",
-        "from pydicom.fileset import DIRECTORY_RECORDERS\n",
-        "dataset = dcmread(sys.argv[1])\n",
-        "try:\n",
-        "    DIRECTORY_RECORDERS['ENCAP DOC'](dataset)\n",
-        "except ValueError as error:\n",
-        "    assert 'MIME Type of Encapsulated Document' in str(error), str(error)\n",
-        "else:\n",
-        "    raise AssertionError('missing MIMETypeOfEncapsulatedDocument was accepted')\n",
-    );
-    let output = Command::new(python)
-        .args(["-c", script])
-        .arg(instance_path)
-        .output()
-        .expect("avvio Python per il controllo ENCAP DOC pydicom");
-    assert!(
-        output.status.success(),
-        "recorder ENCAP DOC pydicom inatteso: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    preserve_interop_fixture("dicomdir", &media[0].directory);
 }
 
 #[test]
 fn synthesized_optional_study_uid_does_not_force_the_fallback_path() {
-    assert!(!super::pydicom_rejects_missing_key(
+    assert!(!super::index_requires_attribute(
         "STUDY",
         "StudyInstanceUID"
     ));
-    assert!(super::pydicom_rejects_missing_key("STUDY", "StudyDate"));
-    assert!(super::pydicom_rejects_missing_key(
-        "IMAGE",
-        "InstanceNumber"
-    ));
-
-    let Some(python) = std::env::var_os("SANIKEY_TEST_PYTHON") else {
-        eprintln!("pydicom baseline check skipped: SANIKEY_TEST_PYTHON is not set");
-        return;
-    };
-    let script = concat!(
-        "from pydicom.dataset import Dataset\n",
-        "from pydicom.fileset import DIRECTORY_RECORDERS\n",
-        "valid = Dataset()\n",
-        "valid.StudyDate = '20260101'\n",
-        "valid.StudyTime = '000000'\n",
-        "valid.StudyID = '1'\n",
-        "DIRECTORY_RECORDERS['STUDY'](valid)\n",
-        "missing_time = Dataset()\n",
-        "missing_time.StudyDate = '20260101'\n",
-        "missing_time.StudyID = '1'\n",
-        "try:\n",
-        "    DIRECTORY_RECORDERS['STUDY'](missing_time)\n",
-        "except ValueError:\n",
-        "    pass\n",
-        "else:\n",
-        "    raise AssertionError('missing StudyTime was accepted')\n",
-    );
-    let output = Command::new(python)
-        .args(["-c", script])
-        .output()
-        .expect("avvio Python per il controllo dei recorder pydicom");
-    assert!(
-        output.status.success(),
-        "recorder pydicom inatteso: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(super::index_requires_attribute("STUDY", "StudyDate"));
+    assert!(super::index_requires_attribute("IMAGE", "InstanceNumber"));
 }
 
 #[test]
@@ -2592,10 +2545,10 @@ fn synthetic_trace_records_complete_dicom_helper_calls() {
     );
 
     let (required, required_log, required_records) = traced(&temp, || {
-        super::pydicom_rejects_missing_key("STUDY", "StudyDate")
+        super::index_requires_attribute("STUDY", "StudyDate")
     });
     assert!(required);
-    let (enter, exit) = function_span(&required_records, "dicom::pydicom_rejects_missing_key");
+    let (enter, exit) = function_span(&required_records, "dicom::index_requires_attribute");
     assert_eq!(enter["arguments"][0]["name"], "record_type");
     assert_eq!(
         enter["arguments"][0]["content"],
@@ -2612,11 +2565,11 @@ fn synthetic_trace_records_complete_dicom_helper_calls() {
     );
     assert!(!required_log.contains("synthetic-rule-secret"));
     let (secret_rule, secret_rule_log, secret_rule_records) = traced(&temp, || {
-        super::pydicom_rejects_missing_key("api_key=synthetic-rule-secret", "StudyDate")
+        super::index_requires_attribute("api_key=synthetic-rule-secret", "StudyDate")
     });
     assert!(!secret_rule);
     assert!(!secret_rule_log.contains("synthetic-rule-secret"));
-    let (enter, _) = function_span(&secret_rule_records, "dicom::pydicom_rejects_missing_key");
+    let (enter, _) = function_span(&secret_rule_records, "dicom::index_requires_attribute");
     assert_eq!(
         enter["arguments"][0]["content"],
         trace_sensitive_text("api_key=synthetic-rule-secret").to_json()
@@ -2624,12 +2577,12 @@ fn synthetic_trace_records_complete_dicom_helper_calls() {
 
     let warning = "STUDY FILEID: Type 1 key StudyDate is missing in the instance; written empty";
     let (fallback, warning_log, warning_records) = traced(&temp, || {
-        super::dcmnorm_warning_requires_pydicom_fallback(warning)
+        super::dcmnorm_warning_requires_dicomdir_fallback(warning)
     });
     assert_eq!(fallback, Some(true));
     let (enter, exit) = function_span(
         &warning_records,
-        "dicom::dcmnorm_warning_requires_pydicom_fallback",
+        "dicom::dcmnorm_warning_requires_dicomdir_fallback",
     );
     assert_eq!(enter["arguments"][0]["name"], "warning");
     assert_eq!(

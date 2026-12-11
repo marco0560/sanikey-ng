@@ -117,7 +117,7 @@ pub struct UsbConfig {
     pub require_exfat: bool,
     /// Margine minimo di spazio libero in megabyte.
     pub min_free_space_mb: i64,
-    /// Strategia di copia: `python` o `rsync-preferred`.
+    /// Strategia di copia: `portable` o `rsync-preferred`.
     pub copy_strategy: String,
 }
 

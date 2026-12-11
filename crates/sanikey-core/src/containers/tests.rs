@@ -314,7 +314,7 @@ fn zip_bytes_with_method(entries: &[(&str, &[u8])], method: zip::CompressionMeth
 }
 
 #[test]
-fn reads_python_zipfile_compression_methods() {
+fn reads_zip_compression_methods() {
     let directory = TestDirectory::new();
     let person = person(directory.path());
     fs::create_dir_all(&person.source_documents).expect("directory documenti");

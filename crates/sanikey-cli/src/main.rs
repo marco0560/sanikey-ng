@@ -1904,7 +1904,7 @@ mod tests {
         assert_eq!(
             result,
             CommandResult::success(
-                "progetto=sanikey\npackage=sanikey\ncli=sanikey\nversione=0.5.0\n".to_owned(),
+                "progetto=sanikey\npackage=sanikey\ncli=sanikey\nversione=0.6.0\n".to_owned(),
                 String::new(),
             )
         );
@@ -1916,7 +1916,7 @@ mod tests {
 
         assert_eq!(
             result,
-            CommandResult::success("sanikey 0.5.0\n".to_owned(), String::new())
+            CommandResult::success("sanikey 0.6.0\n".to_owned(), String::new())
         );
     }
 
@@ -4957,13 +4957,14 @@ mod tests {
     }
 
     #[test]
-    fn database_and_export_commands_reject_ambiguous_observation_layouts() {
+    fn database_and_export_commands_preserve_unrecognized_observation_state() {
         let temp = TestDirectory::new();
         let config_path = write_config(&temp.0, &[("patient-a", true)]);
         let metadata = temp.0.join("patients/patient-a/metadata/observations");
-        fs::create_dir_all(metadata.join("imported")).expect("directory layout Rust");
-        fs::write(metadata.join("import_state.toml"), "").expect("state Python sintetico");
-        fs::write(metadata.join("imported/import_state.toml"), "").expect("state Rust sintetico");
+        fs::create_dir_all(metadata.join("imported")).expect("directory importazioni");
+        fs::write(metadata.join("import_state.toml"), "stato sintetico")
+            .expect("stato non utilizzato");
+        fs::write(metadata.join("imported/import_state.toml"), "").expect("stato importazioni");
 
         for command in ["build-database", "generate-exports"] {
             let result = execute(&args(&[
@@ -4972,18 +4973,22 @@ mod tests {
                 "--patient",
                 "patient-a",
             ]));
-            assert_eq!(result.status, 1, "{}: {}", command, result.stdout);
-            assert!(
-                result
-                    .stdout
-                    .contains("layout Python e Rust coesistono senza manifest"),
-                "{}: {}",
-                command,
-                result.stdout
-            );
+            assert_eq!(result.status, 0, "{}: {}", command, result.stdout);
         }
-        assert!(!temp.0.join("generated/patient-a/database.sqlite").exists());
-        assert!(!temp.0.join("generated/patient-a/web/data").exists());
+        assert_eq!(
+            fs::read_to_string(metadata.join("import_state.toml")).unwrap(),
+            "stato sintetico"
+        );
+        assert_eq!(
+            fs::read_to_string(metadata.join("imported/import_state.toml")).unwrap(),
+            ""
+        );
+        assert!(
+            temp.0
+                .join("generated/patient-a/database/medical_archive.db")
+                .exists()
+        );
+        assert!(temp.0.join("generated/patient-a/web/data").exists());
     }
 
     #[test]
@@ -5202,19 +5207,19 @@ mod tests {
         let config_text = fs::read_to_string(&config_path).expect("config sintetica leggibile");
         fs::write(
             &config_path,
-            format!("{config_text}\n[global.usb]\ncopy_strategy = \"python\"\n"),
+            format!("{config_text}\n[global.usb]\ncopy_strategy = \"portable\"\n"),
         )
-        .expect("strategia di copia python");
+        .expect("strategia di copia portabile");
         let built = load_accounts(&config_path).expect("configurazione strategia valida");
         build_patient(&built.people[0], BuildOptions::default()).expect("build sintetica");
 
         for (strategy, target_name) in [
-            ("python", "usb-python"),
+            ("portable", "usb-portable"),
             ("rsync-preferred", "usb-rsync-preferred"),
         ] {
             let config_text = fs::read_to_string(&config_path).expect("config leggibile");
             let config_text = config_text.replace(
-                "copy_strategy = \"python\"",
+                "copy_strategy = \"portable\"",
                 &format!("copy_strategy = \"{strategy}\""),
             );
             fs::write(&config_path, config_text).expect("strategia aggiornata");

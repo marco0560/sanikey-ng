@@ -1572,7 +1572,7 @@ include_patterns = ["**/Help/keep.txt"]"#,
         r#"usb_uuid = "UUID-SYNTHETIC-1234"
 require_exfat = true
 min_free_space_mb = 512
-copy_strategy = "python""#,
+copy_strategy = "portable""#,
     )
     .expect("sezione USB TOML sintetica");
     let usb_result = session.scoped(|| super::sections::parse_usb(&usb_value, "[global.usb]"));
@@ -1582,7 +1582,7 @@ copy_strategy = "python""#,
             usb_uuid: Some("UUID-SYNTHETIC-1234".to_owned()),
             require_exfat: true,
             min_free_space_mb: 512,
-            copy_strategy: "python".to_owned(),
+            copy_strategy: "portable".to_owned(),
         }
     );
 
@@ -1704,7 +1704,7 @@ copy_strategy = "python""#,
                 usb_uuid: Some("UUID-SYNTHETIC-1234".to_owned()),
                 require_exfat: true,
                 min_free_space_mb: 512,
-                copy_strategy: "python".to_owned(),
+                copy_strategy: "portable".to_owned(),
             })
         ),
     );

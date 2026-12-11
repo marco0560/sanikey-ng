@@ -15,15 +15,11 @@ fn metadata_error_projection_keeps_explicit_secret_classification() {
 
 use super::common::TestDirectory;
 use crate::logging::{Component, Level, Session, trace_current};
-use crate::metadata::load::{
-    load_curated_metadata_with_import_layout, observation_import_layouts_match,
-};
 use crate::metadata::trace_metadata_result;
 use crate::metadata::{
     load_curated_metadata, load_curated_metadata_with_current_imports, prepare_people_metadata,
     validate_metadata_draft,
 };
-use crate::observation_imports::ObservationImportLayout;
 use crate::operation::{ErrorCode, OperationError};
 use std::fs;
 
@@ -434,7 +430,7 @@ fn metadata_draft_trace_omits_unclassifiable_syntax_and_semantic_values() {
 }
 
 #[test]
-fn coexisting_candidate_layout_validation_redacts_unclassifiable_toml() {
+fn imported_candidate_validation_redacts_unclassifiable_toml() {
     let directory = TestDirectory::new();
     let source_documents = directory.path().join("source-documents");
     fs::create_dir(&source_documents).expect("directory documenti sintetica");
@@ -449,30 +445,12 @@ fn coexisting_candidate_layout_validation_redacts_unclassifiable_toml() {
     );
     crate::observation_imports::import_observations(directory.path(), &source_documents)
         .expect("output Rust isolato sintetico");
-    let observations = directory.path().join("observations");
-    let imported = observations.join("imported");
-    fs::copy(
-        imported.join("series.toml"),
-        observations.join("series.toml"),
-    )
-    .expect("serie Python sintetica");
-    fs::copy(
-        imported.join("points.toml"),
-        observations.join("weight.toml"),
-    )
-    .expect("punti Python sintetici");
-    fs::copy(
-        imported.join("import_state.toml"),
-        observations.join("import_state.toml"),
-    )
-    .expect("stato Python sintetico");
-
-    let candidate_path = imported.join("series.toml");
+    let candidate_path = directory.path().join("observations/imported/series.toml");
     let before = fs::read(&candidate_path).expect("serie Rust attiva");
     let private_marker = "SYNTHETIC-COEXISTING-CANDIDATE-PRIVATE";
     let candidate = format!("api_key = \"{private_marker}\n");
     let (session, log_path) = Session::create_in_directory_with_level(
-        &directory.path().join("coexisting-draft-logs"),
+        &directory.path().join("draft-logs"),
         Component::Core,
         Level::Trace,
     )
@@ -525,155 +503,4 @@ fn trace_preserves_non_unicode_metadata_path_bytes() {
     let log = fs::read_to_string(log_path).expect("log Trace sintetico");
     assert!(log.contains("\"encoding\":\"unix_bytes\""));
     assert!(log.contains("255"));
-}
-
-#[test]
-fn trace_records_observation_layout_reconciliation_and_merge_outcomes() {
-    fn write_layout(directory: &TestDirectory) {
-        directory.write(
-            "observations/series.toml",
-            "[[series]]\nid='weight'\nname='PRIVATE-SYNTHETIC-WEIGHT'\nvalue_type='numeric'\nunit='kg'\n",
-        );
-        directory.write(
-            "observations/points.toml",
-            "[[point]]\nid='point-a'\nseries_id='weight'\nobservation_date='2026-01-01'\nsource_type='manual'\nsource_reference='api_key = SECRET-LAYOUT-SYNTHETIC'\nnumeric_value=70.0\n\n[[point]]\nid='point-b'\nseries_id='weight'\nobservation_date='2026-01-02'\nsource_type='manual'\nsource_reference='source-b'\nnumeric_value=80.0\n",
-        );
-        directory.write(
-            "observations/imported/series.toml",
-            "[[series]]\nid='weight'\nname='PRIVATE-SYNTHETIC-WEIGHT'\nvalue_type='numeric'\nunit='kg'\n\n[[series]]\nid='pulse'\nname='PRIVATE-SYNTHETIC-PULSE'\nvalue_type='numeric'\nunit='bpm'\n",
-        );
-        directory.write(
-            "observations/imported/points.toml",
-            "[[point]]\nid='point-a'\nseries_id='weight'\nobservation_date='2026-01-01'\nsource_type='manual'\nsource_reference='api_key = SECRET-LAYOUT-SYNTHETIC'\nnumeric_value=70.0\n\n[[point]]\nid='point-b'\nseries_id='weight'\nobservation_date='2026-01-02'\nsource_type='manual'\nsource_reference='source-b'\nnumeric_value=80.0\n",
-        );
-    }
-
-    let directory = TestDirectory::new();
-    write_layout(&directory);
-    let (session, log_path) = Session::create_in_directory_with_level(
-        &directory.path().join("logs"),
-        Component::Core,
-        Level::Trace,
-    )
-    .expect("sessione trace osservazioni sintetica");
-
-    let merged = session
-        .scoped(|| {
-            load_curated_metadata_with_import_layout(
-                directory.path(),
-                Some(ObservationImportLayout::RustIsolated),
-            )
-        })
-        .expect("merge layout osservazioni sintetici");
-    assert_eq!(merged.observation_series.len(), 2);
-    assert_eq!(merged.observation_points.len(), 2);
-
-    let source_references = vec![
-        "api_key = SECRET-LAYOUT-SYNTHETIC".to_owned(),
-        "source-b".to_owned(),
-    ];
-    let common_series = merged
-        .observation_series
-        .iter()
-        .filter(|series| series.id == "weight")
-        .cloned()
-        .collect::<Vec<_>>();
-    assert!(
-        session
-            .scoped(|| observation_import_layouts_match(
-                directory.path(),
-                &common_series,
-                &source_references,
-            ))
-            .expect("riconciliazione sintetica")
-    );
-    let mut mismatched_series = common_series;
-    mismatched_series[0].name.push_str("-divergente");
-    assert!(
-        !session
-            .scoped(|| observation_import_layouts_match(
-                directory.path(),
-                &mismatched_series,
-                &source_references,
-            ))
-            .expect("divergenza sintetica")
-    );
-
-    directory.write(
-        "observations/imported/series.toml",
-        "[[series]]\nid='weight'\nname='PRIVATE-SYNTHETIC-WEIGHT'\napi_key='SECRET-LAYOUT-PARSE-SYNTHETIC' trailing\n",
-    );
-    assert!(
-        session
-            .scoped(|| observation_import_layouts_match(
-                directory.path(),
-                &mismatched_series,
-                &source_references,
-            ))
-            .is_err()
-    );
-    directory.write(
-        "observations/imported/series.toml",
-        "[[series]]\nid='weight'\nname='PRIVATE-SYNTHETIC-WEIGHT'\nvalue_type='numeric'\nunit='kg'\n\n[[series]]\nid='pulse'\nname='PRIVATE-SYNTHETIC-PULSE'\nvalue_type='numeric'\nunit='bpm'\n",
-    );
-
-    directory.write(
-        "observations/imported/points.toml",
-        "[[point]]\nid='point-a'\nseries_id='weight'\nobservation_date='2026-01-01'\nsource_type='manual'\nsource_reference='api_key = SECRET-LAYOUT-SYNTHETIC'\nnumeric_value=71.0\n",
-    );
-    assert!(
-        session
-            .scoped(|| load_curated_metadata_with_import_layout(
-                directory.path(),
-                Some(ObservationImportLayout::RustIsolated),
-            ))
-            .is_err()
-    );
-    session.finish(Component::Core).expect("chiusura trace");
-
-    let log = fs::read_to_string(log_path).expect("log trace layout sintetico");
-    for function in [
-        "metadata::observation_import_layouts_match",
-        "metadata::merge_imported_series",
-        "metadata::merge_imported_points",
-    ] {
-        assert!(
-            log.contains(&format!("\"function\":\"{function}\"")),
-            "{function}"
-        );
-    }
-    assert!(log.contains("expected_series"));
-    assert!(log.contains("source_references"));
-    assert!(log.contains("merged_series"));
-    assert!(log.contains("merged_points"));
-    assert!(log.contains("PRIVATE-SYNTHETIC-PULSE"));
-    assert!(log.contains("false"));
-    assert!(log.contains("error"));
-    assert!(!log.contains("SECRET-LAYOUT-SYNTHETIC"));
-    assert!(!log.contains("SECRET-LAYOUT-PARSE-SYNTHETIC"));
-    assert!(log.contains("secret_omitted"));
-
-    let events_directory = TestDirectory::new();
-    write_layout(&events_directory);
-    let (events_session, events_path) = Session::create_in_directory_with_level(
-        &events_directory.path().join("logs"),
-        Component::Core,
-        Level::Events,
-    )
-    .expect("sessione Events osservazioni sintetica");
-    events_session
-        .scoped(|| {
-            load_curated_metadata_with_import_layout(
-                events_directory.path(),
-                Some(ObservationImportLayout::RustIsolated),
-            )
-        })
-        .expect("merge in sessione Events");
-    events_session
-        .finish(Component::Core)
-        .expect("chiusura Events");
-    let events_log = fs::read_to_string(events_path).expect("log Events sintetico");
-    assert!(!events_log.contains("PRIVATE-SYNTHETIC-WEIGHT"));
-    assert!(!events_log.contains("SECRET-LAYOUT-SYNTHETIC"));
-    assert!(!events_log.contains("metadata::merge_imported_points"));
 }

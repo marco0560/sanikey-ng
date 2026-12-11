@@ -112,7 +112,7 @@ fn accounts_config(person: &PersonConfig) -> AccountsConfig {
             usb_uuid: None,
             require_exfat: false,
             min_free_space_mb: 1,
-            copy_strategy: "python".to_owned(),
+            copy_strategy: "portable".to_owned(),
         },
     }
 }
@@ -1253,7 +1253,7 @@ fn rejects_source_target_overlap() {
 }
 
 #[test]
-fn python_strategy_rewrites_matching_files_instead_of_reusing_them() {
+fn portable_strategy_rewrites_matching_files_instead_of_reusing_them() {
     let temp = TestDirectory::new();
     let source = temp.0.join("source");
     let target = temp.0.join("target");
@@ -1267,11 +1267,11 @@ fn python_strategy_rewrites_matching_files_instead_of_reusing_them() {
         &source,
         &target,
         &CancellationToken::default(),
-        UsbCopyStrategy::Python,
+        UsbCopyStrategy::Portable,
     );
 
     let OperationOutcome::Succeeded(result) = run.outcome else {
-        panic!("la strategia Python deve copiare la fixture");
+        panic!("la strategia portabile deve copiare la fixture");
     };
     assert_eq!(result.copied_files, 1);
     assert_eq!(result.reused_files, 0);
@@ -1286,7 +1286,7 @@ fn python_strategy_rewrites_matching_files_instead_of_reusing_them() {
 
 #[cfg(unix)]
 #[test]
-fn python_strategy_rejects_symlink_source_without_clearing_existing_target() {
+fn portable_strategy_rejects_symlink_source_without_clearing_existing_target() {
     let temp = TestDirectory::new();
     let source = temp.0.join("source");
     let target = temp.0.join("target");
@@ -1300,7 +1300,7 @@ fn python_strategy_rejects_symlink_source_without_clearing_existing_target() {
         &source,
         &target,
         &CancellationToken::default(),
-        UsbCopyStrategy::Python,
+        UsbCopyStrategy::Portable,
     );
 
     assert!(matches!(run.outcome, OperationOutcome::Failed(_)));
@@ -1312,7 +1312,7 @@ fn python_strategy_rejects_symlink_source_without_clearing_existing_target() {
 }
 
 #[test]
-fn python_strategy_cancellation_preserves_the_existing_target_before_copying() {
+fn portable_strategy_cancellation_preserves_the_existing_target_before_copying() {
     let temp = TestDirectory::new();
     let source = temp.0.join("source");
     let target = temp.0.join("target");
@@ -1324,7 +1324,7 @@ fn python_strategy_cancellation_preserves_the_existing_target_before_copying() {
     cancellation.cancel();
 
     let run =
-        mirror_directory_with_strategy(&source, &target, &cancellation, UsbCopyStrategy::Python);
+        mirror_directory_with_strategy(&source, &target, &cancellation, UsbCopyStrategy::Portable);
 
     assert!(matches!(run.outcome, OperationOutcome::Cancelled));
     assert_eq!(
@@ -1597,7 +1597,7 @@ fn synthetic_rsync_boundary_trace_correlates_result_and_keeps_events_private() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn rsync_preferred_uses_python_fallback_when_executable_is_absent() {
+fn rsync_preferred_uses_portable_fallback_when_executable_is_absent() {
     let temp = TestDirectory::new();
     let source = temp.0.join("source");
     let target = temp.0.join("target");
@@ -1742,7 +1742,7 @@ fn synthetic_trace_records_rsync_discovery_and_private_target_checks() {
     .expect("sessione Trace sintetica");
     let (rsync, overlap, safe, protected) = session.scoped(|| {
         assert_eq!(
-            CopyMode::from(UsbCopyStrategy::Python),
+            CopyMode::from(UsbCopyStrategy::Portable),
             CopyMode::AlwaysCopy
         );
         assert_eq!(
@@ -1771,7 +1771,7 @@ fn synthetic_trace_records_rsync_discovery_and_private_target_checks() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     for (strategy, expected) in [
-        ("Python", "AlwaysCopy"),
+        ("Portable", "AlwaysCopy"),
         ("RsyncPreferred", "RsyncPreferred"),
     ] {
         let entry = records
@@ -1835,7 +1835,7 @@ fn linux_usb_api_rejects_metadata_target_before_mount_preflight_or_writes() {
         &image,
         &patient.metadata_directory,
         &CancellationToken::default(),
-        UsbCopyStrategy::Python,
+        UsbCopyStrategy::Portable,
     );
 
     let OperationOutcome::Failed(error) = run.outcome else {

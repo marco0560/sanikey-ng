@@ -80,6 +80,23 @@ Usare dati sintetici anche in screenshot, documenti dimostrativi e CI.
 
 ## Modificare configurazione e metadati dal desktop
 
+Nella scheda Help, la configurazione della GUI permette di scegliere colori,
+dimensioni dei caratteri e editor iniziale. Le preferenze sono personali e
+separate dai profili; su Linux sono salvate in `sanikey/settings.toml` sotto
+`XDG_CONFIG_HOME`, oppure sotto la directory di configurazione dell'utente.
+Le modifiche si applicano quando vengono salvate; la guida completa si apre
+dalla stessa scheda e non richiede una connessione.
+
+L'editor esterno riceve una bozza temporanea privata, non il file attivo.
+Dopo aver salvato nell'editor, usare «Importa modifiche dall'editor», quindi
+verificare la bozza e usare «Applica» per aggiornare il file attivo. Chiudere
+la sessione esterna elimina la bozza temporanea senza chiudere l'editor.
+
+La strategia USB `copy_strategy` accetta `portable` (copia portabile dei file)
+oppure `rsync-preferred` (usa rsync quando disponibile). Un profilo che usa
+un valore diverso deve essere aggiornato esplicitamente dall'utilizzatore;
+il programma non modifica automaticamente il profilo.
+
 Aprire un profilo, scegliere la persona e la scheda «Configurazione», poi
 selezionare il file. Il selettore distingue profilo, dizionari e alias,
 regole dei parametri, metadati della persona, punti delle osservazioni e file

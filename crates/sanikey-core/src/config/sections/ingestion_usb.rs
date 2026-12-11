@@ -58,7 +58,7 @@ pub(in crate::config) fn parse_usb(
             &table,
             "copy_strategy",
             context,
-            &["python", "rsync-preferred"],
+            &["portable", "rsync-preferred"],
             &defaults.copy_strategy,
         )?,
     })

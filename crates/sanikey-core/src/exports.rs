@@ -1759,7 +1759,7 @@ fn write_script_impl(path: &Path, name: &str, value: &Value) -> Result<PathBuf, 
         ],
         {
             let mut bytes = format!("window.{name} = ").into_bytes();
-            bytes.extend(serialize_python_json(value)?);
+            bytes.extend(serialize_script_json(value)?);
             bytes.extend_from_slice(b";\n");
             write_bytes(path, &bytes)?;
             Ok(path.to_owned())
@@ -1767,8 +1767,8 @@ fn write_script_impl(path: &Path, name: &str, value: &Value) -> Result<PathBuf, 
     )
 }
 
-fn serialize_python_json(value: &Value) -> Result<Vec<u8>, OperationError> {
-    let trace = trace_current(LogComponent::Core, "exports::serialize_python_json", || {
+fn serialize_script_json(value: &Value) -> Result<Vec<u8>, OperationError> {
+    let trace = trace_current(LogComponent::Core, "exports::serialize_script_json", || {
         vec![TraceField::new("value", trace_json_value(value))]
     });
     let result = run_exports_body(|| {
@@ -1791,7 +1791,7 @@ fn serialize_python_json(value: &Value) -> Result<Vec<u8>, OperationError> {
             };
             let trace = trace_current(
                 LogComponent::Core,
-                "exports::serialize_python_json::serialize",
+                "exports::serialize_script_json::serialize",
                 || vec![TraceField::new("value", input)],
             );
             let result: Result<Vec<u8>, OperationError> = run_exports_body(|| {
