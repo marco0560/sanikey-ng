@@ -512,12 +512,14 @@ enum DiscoverySettingsIssue {
     ProposalThreshold,
 }
 
+/// Formats the stable Italian diagnostic label for an invalid discovery setting.
 impl std::fmt::Debug for DiscoverySettingsIssue {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(self.message(), formatter)
     }
 }
 
+/// Resolves each discovery-setting failure to its localized diagnostic data.
 impl DiscoverySettingsIssue {
     fn message(self) -> &'static str {
         match self {

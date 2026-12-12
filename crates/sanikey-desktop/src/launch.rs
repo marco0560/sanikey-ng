@@ -48,6 +48,7 @@ pub(crate) struct LaunchOptions {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LaunchError(&'static str);
 
+/// Espone il testo breve dell'errore d'avvio ai chiamanti CLI e desktop.
 impl fmt::Display for LaunchError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         trace_launch_call!(
@@ -61,6 +62,7 @@ impl fmt::Display for LaunchError {
     }
 }
 
+/// Espone le operazioni richieste dalla riga di comando desktop.
 impl LaunchRequest {
     /// Returns the desktop command help text.
     #[must_use]
@@ -69,6 +71,7 @@ impl LaunchRequest {
     }
 }
 
+/// Interpreta le opzioni e applica i requisiti di consenso per i log sensibili.
 impl LaunchOptions {
     /// Parses desktop log options. Diagnostic levels require explicit consent.
     pub(crate) fn parse(arguments: &[String]) -> Result<LaunchRequest, LaunchError> {

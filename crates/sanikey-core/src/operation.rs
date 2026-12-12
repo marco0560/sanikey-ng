@@ -23,6 +23,7 @@ pub(crate) struct SecretOperationTraceGuard {
     _not_send: PhantomData<Rc<()>>,
 }
 
+/// Marks errors created in this scope as secret in their Trace projection.
 impl SecretOperationTraceGuard {
     pub(crate) fn enter() -> Self {
         let was_active = SECRET_ERROR_TRACE_ACTIVE.with(|active| active.replace(true));
@@ -33,6 +34,7 @@ impl SecretOperationTraceGuard {
     }
 }
 
+/// Restores the previous secret-classification state on scope exit.
 impl Drop for SecretOperationTraceGuard {
     fn drop(&mut self) {
         SECRET_ERROR_TRACE_ACTIVE.with(|active| active.set(self.was_active));
@@ -62,6 +64,7 @@ pub enum ErrorCode {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct OperationLocale(&'static str);
 
+/// Provides supported locale tags and exact-tag access for message rendering.
 impl OperationLocale {
     /// Italian language tag.
     pub const ITALIAN: Self = Self("it");
@@ -97,6 +100,7 @@ pub struct LocalizedMessage {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct OperationMessageId(&'static str);
 
+/// Creates and exposes a stable machine identifier for localized text.
 impl OperationMessageId {
     /// Creates a stable message identifier, conventionally a dotted machine key.
     #[must_use]
@@ -111,6 +115,7 @@ impl OperationMessageId {
     }
 }
 
+/// Builds localized templates and renders their named arguments.
 impl LocalizedMessage {
     /// Creates a message with a stable identifier and no locale templates.
     #[must_use]
@@ -194,6 +199,7 @@ impl LocalizedMessage {
     }
 }
 
+/// Exposes stable machine identifiers for operation error categories.
 impl ErrorCode {
     /// Returns the stable identifier used by machine-facing output.
     #[must_use]

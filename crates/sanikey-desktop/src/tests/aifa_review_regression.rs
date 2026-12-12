@@ -1,3 +1,5 @@
+//! Regressioni sintetiche per caricamento, ricerca e presentazione della revisione AIFA.
+
 use super::{
     AifaCandidate, AifaCandidateSearch, DesktopApp, TestDirectory, click_text, load_aifa_people,
     profile_with_document,

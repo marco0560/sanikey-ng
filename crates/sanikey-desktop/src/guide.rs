@@ -389,6 +389,7 @@ pub struct GuideState {
     selected_chapter: usize,
 }
 
+/// Gestisce la navigazione persistente tra capitoli della guida.
 impl GuideState {
     /// Disegna indice navigabile e contenuto nella lingua selezionata.
     pub fn ui_in_language(

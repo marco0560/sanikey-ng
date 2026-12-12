@@ -10,8 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCREEN: egui::Vec2 = egui::vec2(1280.0, 1800.0);
 
+/// Directory temporanea con file sintetici per i test multi-frame dell'editor.
 struct Fixture(PathBuf);
 
+/// Prepara percorsi e profili usati dalle interazioni UI simulate.
 impl Fixture {
     fn new() -> Self {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -44,6 +46,7 @@ impl Fixture {
     }
 }
 
+/// Elimina gli artefatti temporanei creati dal fixture.
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

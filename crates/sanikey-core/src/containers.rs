@@ -2176,6 +2176,7 @@ enum ContainerFilesystemError {
     WriteManifest,
 }
 
+/// Maps container filesystem failures to stable localized diagnostic templates.
 impl ContainerFilesystemError {
     fn templates(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {

@@ -54,6 +54,7 @@ enum EditorErrorKind {
     FileAppearedDuringCreate,
 }
 
+/// Associates editor failures with stable Italian and French messages.
 impl EditorErrorKind {
     const fn descriptor(self) -> (&'static str, &'static str, &'static str) {
         match self {
@@ -300,6 +301,7 @@ fn state_projection(state: &'static str) -> TraceValue {
 #[derive(Clone, Eq, PartialEq)]
 pub struct PatientIdentity(String);
 
+/// Constructs and traces patient identity without exposing its value.
 impl PatientIdentity {
     /// Creates a private patient identity for the editing context.
     #[must_use]
@@ -341,6 +343,7 @@ pub struct EditorSession {
     draft: String,
 }
 
+/// Opens, validates, saves, and applies drafts within one isolated edit session.
 impl EditorSession {
     /// Opens an existing TOML file as a separate draft for the given patient.
     pub fn open(

@@ -732,6 +732,7 @@ enum OfficeFilesystemError {
     SaveDerivedPdf,
 }
 
+/// Maps Office conversion filesystem failures to localized diagnostic templates.
 impl OfficeFilesystemError {
     fn templates(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {

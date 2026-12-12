@@ -48,14 +48,17 @@ thread_local! {
     static ACTIVE_LANGUAGE: std::cell::Cell<Language> = const { std::cell::Cell::new(Language::Italian) };
 }
 
+/// Applica la lingua GUI al catalogo mentre si costruisce una presentazione.
 pub(crate) struct LanguageScope(Language);
 
+/// Imposta la lingua attiva e conserva il valore da ripristinare alla fine.
 impl LanguageScope {
     pub(crate) fn set(language: Language) -> Self {
         Self(ACTIVE_LANGUAGE.with(|active| active.replace(language)))
     }
 }
 
+/// Ripristina la lingua precedente quando termina lo scope del catalogo.
 impl Drop for LanguageScope {
     fn drop(&mut self) {
         ACTIVE_LANGUAGE.with(|active| active.set(self.0));
@@ -172,6 +175,21 @@ pub(crate) fn aifa_labeled_value(label: &'static str, value: &str) -> String {
         text(label),
         separator = label_separator()
     )
+}
+
+/// Localizes only the controlled mismatch names returned by core.
+/// Unknown values are preserved verbatim as source data.
+pub(crate) fn aifa_mismatch_summary(mismatches: &[String]) -> String {
+    mismatches
+        .iter()
+        .map(|mismatch| match mismatch.as_str() {
+            "principio attivo" => text("principio attivo").into_owned(),
+            "forma" => text("forma").into_owned(),
+            "dosaggio" => text("dosaggio").into_owned(),
+            _ => mismatch.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Localizes an optional AIFA field, translating only the application fallback.
@@ -537,6 +555,9 @@ fn french(italian: &str) -> Option<&'static str> {
         "Candidati esatti" => "Candidats exacts",
         "Candidati da rivedere" => "Candidats à examiner",
         "Principi attivi" => "Principes actifs",
+        "principio attivo" => "principe actif",
+        "forma" => "forme",
+        "dosaggio" => "dosage",
         "Forma" => "Forme",
         "Dosaggio" => "Dosage",
         "Titolare" => "Titulaire",
@@ -836,9 +857,9 @@ fn french(italian: &str) -> Option<&'static str> {
 mod tests {
     use super::{
         Language, LanguageScope, ProgressLabel, aifa_candidate_label, aifa_category_label,
-        aifa_labeled_value, aifa_optional_value, aifa_person_heading, aifa_therapy, display,
-        french, log_action_error_text, logging_directory, logging_session_file, presented_value,
-        progress_status, text,
+        aifa_labeled_value, aifa_mismatch_summary, aifa_optional_value, aifa_person_heading,
+        aifa_therapy, display, french, log_action_error_text, logging_directory,
+        logging_session_file, presented_value, progress_status, text,
     };
 
     fn static_presented_texts(source: &str) -> Vec<String> {
@@ -1140,6 +1161,30 @@ mod tests {
         assert_eq!(
             aifa_labeled_value("Identificativo AIFA", "MEDICATION-ID/RAW"),
             "Identificativo AIFA: MEDICATION-ID/RAW"
+        );
+    }
+
+    #[test]
+    fn aifa_mismatch_rendering_localizes_only_controlled_values_in_both_languages() {
+        let mismatches = vec![
+            "principio attivo".to_owned(),
+            "forma".to_owned(),
+            "opaque {arbitrary} value".to_owned(),
+        ];
+
+        let _scope = LanguageScope::set(Language::French);
+        let french_summary = aifa_mismatch_summary(&mismatches);
+        assert_eq!(
+            aifa_labeled_value("Campi da verificare", &french_summary),
+            "Champs à vérifier : principe actif, forme, opaque {arbitrary} value"
+        );
+        drop(_scope);
+
+        let _scope = LanguageScope::set(Language::Italian);
+        let italian_summary = aifa_mismatch_summary(&mismatches);
+        assert_eq!(
+            aifa_labeled_value("Campi da verificare", &italian_summary),
+            "Campi da verificare: principio attivo, forma, opaque {arbitrary} value"
         );
     }
 

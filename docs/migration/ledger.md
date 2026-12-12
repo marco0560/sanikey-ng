@@ -19,6 +19,12 @@ desktop passati, oltre agli altri controlli del workspace, Clippy, doctest e
 documentazione. La qualifica del servizio AIFA reale e delle piattaforme non
 provate resta separata dalla correzione; la matrice di parità non cambia.
 
+L'audit Codira, ripetuto dopo le correzioni rustdoc, non segnala rilievi
+sui 322 file indicizzati. La copertura dell'intero repository non è attestata:
+12 file CSS, JavaScript, SVG, template e dizionario non hanno un analizzatore
+disponibile. Il riepilogo delle incompatibilità AIFA è tradotto anche in
+francese, mantenendo invariati gli eventuali valori non riconosciuti.
+
 ## Correzioni dopo prova desktop — 2026-12-11
 
 Il generatore usa esclusivamente il formato corrente delle importazioni delle

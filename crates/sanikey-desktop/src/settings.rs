@@ -227,6 +227,7 @@ pub fn validate_font_face(bytes: &[u8], index: u32) -> io::Result<()> {
 /// Elenca programmi eseguibili nelle directory di sistema convenzionali.
 /// I percorsi completi distinguono programmi omonimi installati in directory diverse.
 #[cfg(unix)]
+/// Restituisce gli eseguibili disponibili nei percorsi canonici Unix.
 pub fn installed_programs() -> &'static [PathBuf] {
     use std::os::unix::fs::PermissionsExt;
 
@@ -253,6 +254,7 @@ pub fn installed_programs() -> &'static [PathBuf] {
 }
 
 #[cfg(windows)]
+/// Restituisce gli eseguibili `.exe` individuati nella directory `System32`.
 pub fn installed_programs() -> &'static [PathBuf] {
     static PROGRAMS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
     PROGRAMS.get_or_init(|| {
@@ -281,6 +283,7 @@ pub fn installed_programs() -> &'static [PathBuf] {
 }
 
 #[cfg(not(any(unix, windows)))]
+/// Restituisce una lista vuota sulle piattaforme senza scansione supportata.
 pub fn installed_programs() -> &'static [PathBuf] {
     &[]
 }
@@ -335,6 +338,7 @@ impl Default for Settings {
     }
 }
 
+/// Fornisce caricamento, salvataggio e gestione delle impostazioni persistenti.
 impl Settings {
     /// Costruisce impostazioni con l'editor esterno selezionato.
     #[cfg(test)]
@@ -722,6 +726,7 @@ struct SettingsLock {
     _file: fs::File,
 }
 
+/// Acquisisce il lock esclusivo che impedisce scritture concorrenti alle impostazioni.
 impl SettingsLock {
     fn acquire(path: &Path) -> io::Result<Self> {
         traced("desktop::settings::SettingsLock::acquire", || {

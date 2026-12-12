@@ -19,10 +19,12 @@ macro_rules! trace_removal_call {
     }};
 }
 
+/// Riduce l'esito di una rimozione ai soli dati sicuri da registrare in Trace.
 trait TraceProjection {
     fn trace_projection(&self) -> TraceValue;
 }
 
+/// Registra soltanto se l'operazione è riuscita, senza serializzare il contenuto.
 impl<T, E> TraceProjection for Result<T, E> {
     fn trace_projection(&self) -> TraceValue {
         let trace = trace_current(
@@ -38,6 +40,7 @@ impl<T, E> TraceProjection for Result<T, E> {
     }
 }
 
+/// Registra il numero di elementi senza esporre i valori della lista.
 impl<T> TraceProjection for Vec<T> {
     fn trace_projection(&self) -> TraceValue {
         let projection = TraceValue::data(serde_json::json!({"count": self.len()}));
@@ -53,6 +56,7 @@ impl<T> TraceProjection for Vec<T> {
     }
 }
 
+/// Rappresenta in Trace il completamento di un'operazione senza valore.
 impl TraceProjection for () {
     fn trace_projection(&self) -> TraceValue {
         let trace = trace_current(

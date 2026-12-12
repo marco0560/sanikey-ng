@@ -600,6 +600,7 @@ mod tests {
 
     struct Fixture(PathBuf);
 
+    /// Builds isolated account and dictionary files for draft-validation tests.
     impl Fixture {
         fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -654,6 +655,7 @@ usb_uuid = "1A2B-3C4D"
         }
     }
 
+    /// Removes the temporary fixture tree after each test.
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);

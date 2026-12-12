@@ -30,6 +30,7 @@ pub(crate) fn observer_span_scope() -> ObserverSpanScope {
     ObserverSpanScope { depth }
 }
 
+/// Restores the observer span stack to its depth before this scope began.
 impl Drop for ObserverSpanScope {
     fn drop(&mut self) {
         OBSERVER_SPANS.with(|spans| spans.borrow_mut().truncate(self.depth));

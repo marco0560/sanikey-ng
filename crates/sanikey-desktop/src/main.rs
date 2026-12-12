@@ -963,6 +963,7 @@ struct ContextualOperationError {
     fallback: String,
 }
 
+/// Produce una diagnostica che non espone contesto o dettagli potenzialmente privati.
 impl std::fmt::Debug for ContextualOperationError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -980,6 +981,7 @@ struct LocalizedOperationErrors {
     errors: Vec<ContextualOperationError>,
 }
 
+/// Costruisce e rende raccolte di errori con contesto e proiezioni Trace separate.
 impl LocalizedOperationErrors {
     fn from_operation(context: String, error: OperationError) -> Self {
         Self {
@@ -1102,6 +1104,7 @@ fn operation_locale(language: settings::Language) -> OperationLocale {
     }
 }
 
+/// Conserva lo stato sorgente e ne produce una presentazione nella lingua attiva.
 impl LocalizedStatus {
     fn new(prefix: String, errors: LocalizedOperationErrors) -> Self {
         let source = format!("{prefix}{}", errors.render(OperationLocale::ITALIAN));
@@ -2603,6 +2606,7 @@ enum ProfilePathIssue {
     ProfileCannotBeAccessed,
 }
 
+/// Fornisce messaggi distinti per gli esiti di controllo dei percorsi del profilo.
 impl ProfilePathIssue {
     fn text(self, language: settings::Language) -> &'static str {
         match (language, self) {
@@ -3191,9 +3195,10 @@ fn show_aifa_candidate(
         ));
     }
     if !candidate.mismatches.is_empty() {
+        let mismatch_summary = main_i18n::aifa_mismatch_summary(&candidate.mismatches);
         let text = main_i18n::aifa_labeled_value(
             "Campi da verificare",
-            &candidate.mismatches.join(", "),
+            &mismatch_summary,
         );
         let text = PresentedText::new(&text, Classification::Private);
         ui.colored_label(

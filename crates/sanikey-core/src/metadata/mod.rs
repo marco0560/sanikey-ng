@@ -23,6 +23,7 @@ pub(super) struct MetadataDraftTraceGuard {
     _operation_trace: SecretOperationTraceGuard,
 }
 
+/// Enables private-draft redaction while metadata candidates are validated.
 impl MetadataDraftTraceGuard {
     pub(super) fn enter() -> Self {
         trace_metadata_call(
@@ -40,6 +41,7 @@ impl MetadataDraftTraceGuard {
     }
 }
 
+/// Restores the prior draft-tracing state when validation leaves its scope.
 impl Drop for MetadataDraftTraceGuard {
     fn drop(&mut self) {
         let trace = trace_current(

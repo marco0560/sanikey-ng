@@ -13,8 +13,10 @@ thread_local! {
     static ACTIVE_LANGUAGE: std::cell::Cell<Language> = const { std::cell::Cell::new(Language::Italian) };
 }
 
+/// Applica una lingua al catalogo dell'editor durante un singolo rendering.
 pub(crate) struct LanguageScope(Language);
 
+/// Gestisce la lingua attiva e ripristina automaticamente quella precedente.
 impl LanguageScope {
     pub(crate) fn set(language: Language) -> Self {
         let previous = ACTIVE_LANGUAGE.with(|active| active.replace(language));
@@ -22,6 +24,7 @@ impl LanguageScope {
     }
 }
 
+/// Ripristina la lingua precedente quando termina lo scope del catalogo.
 impl Drop for LanguageScope {
     fn drop(&mut self) {
         ACTIVE_LANGUAGE.with(|active| active.set(self.0));

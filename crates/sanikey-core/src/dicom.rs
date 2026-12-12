@@ -2025,6 +2025,7 @@ enum DicomFilesystemError {
     WriteManifest,
 }
 
+/// Maps DICOM filesystem failures to stable localized diagnostic templates.
 impl DicomFilesystemError {
     fn templates(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {

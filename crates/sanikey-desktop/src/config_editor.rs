@@ -180,6 +180,7 @@ fn render_operation_error(error: &OperationError, language: Language) -> String 
         .unwrap_or_else(|| error.message().to_owned())
 }
 
+/// Converte gli errori interni dell'editor in messaggi localizzati per la GUI.
 impl ConfigEditorError {
     fn render(&self, language: Language) -> String {
         let _language_scope = LanguageScope::set(language);
@@ -214,12 +215,14 @@ fn localized_editor_error<const N: usize>(
     ConfigEditorError::Localized { fallback, message }
 }
 
+/// Conserva come messaggio semplice un errore prodotto dalle operazioni UI.
 impl From<String> for ConfigEditorError {
     fn from(message: String) -> Self {
         Self::Plain(message)
     }
 }
 
+/// Mantiene struttura, codice e proiezione Trace dell'errore operativo.
 impl From<OperationError> for ConfigEditorError {
     fn from(error: OperationError) -> Self {
         Self::Operation(error)
@@ -2290,8 +2293,10 @@ mod tests {
     };
     use toml_edit::{Document, Item, Value};
 
+    /// Directory temporanea con percorsi sintetici usata dai test dell'editor.
     struct Fixture(PathBuf);
 
+    /// Crea e popola la struttura di directory minima per i test.
     impl Fixture {
         fn new() -> Self {
             static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -2320,6 +2325,7 @@ mod tests {
         }
     }
 
+    /// Rimuove la directory temporanea al termine del test.
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
