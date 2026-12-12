@@ -24,6 +24,10 @@ sui 322 file indicizzati. La copertura dell'intero repository non è attestata:
 12 file CSS, JavaScript, SVG, template e dizionario non hanno un analizzatore
 disponibile. Il riepilogo delle incompatibilità AIFA è tradotto anche in
 francese, mantenendo invariati gli eventuali valori non riconosciuti.
+Una revisione successiva ha corretto la posizione dei controlli di
+registrazione descritta nella guida italiana e francese, la misura della
+barra di navigazione sui testi tradotti e la localizzazione degli errori
+dei report dei parametri.
 
 ## Correzioni dopo prova desktop — 2026-12-11
 

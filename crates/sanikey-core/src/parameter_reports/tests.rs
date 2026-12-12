@@ -54,6 +54,41 @@ fn trace_helpers_preserve_classified_errors_and_correlate_spans() {
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
 
+#[test]
+fn report_filesystem_errors_localize_context_and_preserve_opaque_cause() {
+    use crate::operation::OperationLocale;
+
+    let directory = TestDirectory::new();
+    let existing_file = directory.0.join("synthetic-file");
+    fs::write(&existing_file, b"fixture").expect("fixture");
+    let errors = [
+        (
+            super::create_directory(&existing_file).unwrap_err(),
+            "échec de création du répertoire des rapports de paramètres",
+        ),
+        (
+            super::write_text(&directory.0, "fixture").unwrap_err(),
+            "échec d’écriture du rapport de paramètres",
+        ),
+        (
+            super::write_json(&directory.0, &json!({})).unwrap_err(),
+            "échec d’écriture du JSON des paramètres",
+        ),
+    ];
+    for (error, french_context) in errors {
+        let italian = error
+            .localized_message(OperationLocale::ITALIAN)
+            .expect("italiano");
+        let french = error
+            .localized_message(OperationLocale::FRENCH)
+            .expect("francese");
+        assert_eq!(italian, error.message());
+        assert!(french.starts_with(french_context));
+        let detail = italian.split_once(": ").expect("dettaglio").1;
+        assert!(french.ends_with(detail));
+    }
+}
+
 struct TestDirectory(PathBuf);
 
 /// Gestisce la directory temporanea dei report di test.

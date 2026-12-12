@@ -4,7 +4,9 @@ use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
     trace_json_value, trace_sensitive_text,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::parameter_rules::ParameterBuildResult;
 use crate::parameter_slices::{CandidateGroup, DiscoveryResult, ParameterCandidate};
 use chrono::{Local, SecondsFormat};
@@ -295,10 +297,7 @@ pub fn write_parameter_extraction_reports(
     let script = data.join("parameter-slices.js");
     let compact = serde_json::to_vec(&payload).map_err(json_error)?;
     let compact = String::from_utf8(compact).map_err(|error| {
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("serializzazione JavaScript parametri non valida: {error}"),
-        )
+        localized_report_error("parameters.report.javascript_encoding", "serializzazione JavaScript parametri non valida", "encodage JavaScript des paramètres invalide", error)
     })?;
     write_text(
         &script,
@@ -644,10 +643,7 @@ fn toml_strings(values: &BTreeSet<String>) -> String {
 fn create_directory(path: &Path) -> Result<(), OperationError> {
     trace_parameter_report_call!("parameter_reports::create_directory", [], fields ["path" => trace_path(path)], || {
     fs::create_dir_all(path).map_err(|error| {
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("creazione directory report parametri non riuscita: {error}"),
-        )
+        localized_report_error("parameters.report.directory_create", "creazione directory report parametri non riuscita", "échec de création du répertoire des rapports de paramètres", error)
     })
     })
 }
@@ -655,10 +651,7 @@ fn create_directory(path: &Path) -> Result<(), OperationError> {
 fn write_text(path: &Path, content: &str) -> Result<(), OperationError> {
     trace_parameter_report_call!("parameter_reports::write_text", [], fields ["path" => trace_path(path), "content" => trace_text(content)], || {
     fs::write(path, content).map_err(|error| {
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("scrittura report parametri non riuscita: {error}"),
-        )
+        localized_report_error("parameters.report.write", "scrittura report parametri non riuscita", "échec d’écriture du rapport de paramètres", error)
     })
     })
 }
@@ -668,20 +661,35 @@ fn write_json(path: &Path, payload: &Value) -> Result<(), OperationError> {
     let mut bytes = serde_json::to_vec_pretty(payload).map_err(json_error)?;
     bytes.push(b'\n');
     fs::write(path, bytes).map_err(|error| {
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("scrittura JSON parametri non riuscita: {error}"),
-        )
+        localized_report_error("parameters.report.json_write", "scrittura JSON parametri non riuscita", "échec d’écriture du JSON des paramètres", error)
     })
     })
 }
 
 fn json_error(error: serde_json::Error) -> OperationError {
     trace_parameter_report_call!("parameter_reports::json_error", [], fields ["error" => trace_text(&error.to_string())], || {
-    OperationError::new(
-        ErrorCode::Configuration,
-        format!("serializzazione JSON parametri non riuscita: {error}"),
-    )
+    localized_report_error("parameters.report.json_encode", "serializzazione JSON parametri non riuscita", "échec de sérialisation JSON des paramètres", error)
+    })
+}
+
+/// Conserva il messaggio storico e rende traducibile il contesto applicativo.
+fn localized_report_error(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    error: impl std::fmt::Display,
+) -> OperationError {
+    let detail = error.to_string();
+    trace_parameter_report_call!("parameter_reports::localized_report_error", [], fields ["detail" => trace_text(&detail)], || {
+        OperationError::new(ErrorCode::Configuration, format!("{italian}: {detail}"))
+            .with_localized_message(
+                LocalizedMessage::new(OperationMessageId::new(id))
+                    .with_template(OperationLocale::ITALIAN, "{context}: {detail}")
+                    .with_template(OperationLocale::FRENCH, "{context_fr} : {detail}")
+                    .with_argument("context", italian)
+                    .with_argument("context_fr", french)
+                    .with_argument("detail", detail),
+            )
     })
 }
 

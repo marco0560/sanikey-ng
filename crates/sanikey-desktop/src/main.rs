@@ -4314,8 +4314,8 @@ impl eframe::App for DesktopApp {
             let sidebar_font_size = f32::from(displayed_settings.ui_font_size) + 3.0;
             let sidebar_font = egui::FontId::proportional(sidebar_font_size);
             let sidebar_width = ui.fonts_mut(|fonts| {
-                let initial = fonts.layout_no_wrap("Nuova sessione".to_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x;
-                tabs.iter().map(|(_, label, _)| fonts.layout_no_wrap((*label).to_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x)
+                let initial = fonts.layout_no_wrap(main_i18n::presented_value("Nuova sessione", true).into_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x;
+                tabs.iter().map(|(_, label, _)| fonts.layout_no_wrap(main_i18n::presented_value(label, true).into_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x)
                     .fold(initial, f32::max)
             }) + 48.0;
             egui::Panel::left("sanikey_desktop_navigation")
@@ -10049,6 +10049,56 @@ enabled = false
             normal > 0.0 && large > normal + 20.0,
             "la colonna deve adattarsi al carattere: {normal} -> {large}"
         );
+    }
+
+    #[test]
+    fn french_navigation_fits_before_content_at_large_font_size() {
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp::default();
+        app.settings.language = super::settings::Language::French;
+        app.settings.ui_font_size = 26;
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let texts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some((
+                    text.galley.text().to_owned(),
+                    text.pos.x,
+                    text.galley.size().x,
+                )),
+                _ => None,
+            })
+            .collect();
+        let content_start = texts
+            .iter()
+            .filter(|(label, _, _)| label == "Profil")
+            .map(|(_, x, _)| *x)
+            .fold(0.0, f32::max);
+        for (label, x, width) in &texts {
+            if [
+                "Nouvelle session",
+                "Profil",
+                "Personnes",
+                "Configuration",
+                "Observations",
+                "AIFA",
+                "Build",
+                "USB",
+                "Aide",
+            ]
+            .contains(&label.as_str())
+                && *x < content_start
+            {
+                assert!(
+                    x + width < content_start,
+                    "le libellé {label} déborde sur le contenu"
+                );
+            }
+        }
+        assert!(content_start > 0.0);
+        output.drop_without_applying_deltas();
     }
 
     #[test]
