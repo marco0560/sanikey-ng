@@ -6,7 +6,9 @@ use super::trace::{
     trace_config_call, trace_operation_result, trace_path_result, trace_profile_result_paths,
 };
 use crate::logging::{Component, TraceField, TraceValue, trace_current};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -46,25 +48,44 @@ impl AccountsProfile {
         if !requested_path.is_absolute() {
             return Err(configuration_error(
                 "il percorso del profilo da importare deve essere assoluto".to_owned(),
+                profile_message(
+                    "config.profile.import.path_must_be_absolute",
+                    "il percorso del profilo da importare deve essere assoluto",
+                    "le chemin du profil à importer doit être absolu",
+                ),
             ));
         }
         let source_path = fs::canonicalize(requested_path).map_err(|cause| {
+            let path = requested_path.display().to_string();
+            let cause = cause.to_string();
             configuration_error(format!(
-                "impossibile individuare il profilo account {}: {cause}",
-                requested_path.display()
-            ))
+                "impossibile individuare il profilo account {path}: {cause}"
+            ), profile_message(
+                "config.profile.import.resolve_failed",
+                "impossibile individuare il profilo account {path}: {cause}",
+                "impossible de localiser le profil de comptes {path} : {cause}",
+            ).with_argument("path", path).with_argument("cause", cause))
         })?;
         if !source_path.is_file() {
+            let path = source_path.display().to_string();
             return Err(configuration_error(format!(
-                "il profilo account non è un file: {}",
-                source_path.display()
-            )));
+                "il profilo account non è un file: {path}"
+            ), profile_message(
+                "config.profile.import.not_a_file",
+                "il profilo account non è un file: {path}",
+                "le profil de comptes n’est pas un fichier : {path}",
+            ).with_argument("path", path)));
         }
         let source_contents = fs::read_to_string(&source_path).map_err(|cause| {
+            let path = source_path.display().to_string();
+            let cause = cause.to_string();
             configuration_error(format!(
-                "impossibile leggere il profilo account {}: {cause}",
-                source_path.display()
-            ))
+                "impossibile leggere il profilo account {path}: {cause}"
+            ), profile_message(
+                "config.profile.import.read_failed",
+                "impossibile leggere il profilo account {path}: {cause}",
+                "impossible de lire le profil de comptes {path} : {cause}",
+            ).with_argument("path", path).with_argument("cause", cause))
         })?;
         let accounts = load_accounts(&source_path)?;
         let base_directory = path_base(&source_path)?;
@@ -149,6 +170,11 @@ impl AccountsProfile {
         if !requested_destination.is_absolute() {
             return Err(configuration_error(
                 "il percorso di esportazione del profilo deve essere assoluto".to_owned(),
+                profile_message(
+                    "config.profile.export.path_must_be_absolute",
+                    "il percorso di esportazione del profilo deve essere assoluto",
+                    "le chemin d’exportation du profil doit être absolu",
+                ),
             ));
         }
 
@@ -156,14 +182,23 @@ impl AccountsProfile {
         if destination == self.source_path {
             return Err(configuration_error(
                 "il profilo esportato deve avere un percorso distinto dall'originale".to_owned(),
+                profile_message(
+                    "config.profile.export.path_must_differ",
+                    "il profilo esportato deve avere un percorso distinto dall'originale",
+                    "le profil exporté doit avoir un chemin distinct de l’original",
+                ),
             ));
         }
         let destination_base = path_base(&destination)?;
         if destination_base != self.base_directory {
+            let base_directory = self.base_directory.display().to_string();
             return Err(configuration_error(format!(
-                "la destinazione deve mantenere la base del profilo: {}",
-                self.base_directory.display()
-            )));
+                "la destinazione deve mantenere la base del profilo: {base_directory}"
+            ), profile_message(
+                "config.profile.export.base_mismatch",
+                "la destinazione deve mantenere la base del profilo: {base_directory}",
+                "la destination doit conserver le répertoire de base du profil : {base_directory}",
+            ).with_argument("base_directory", base_directory)));
         }
 
         let mut output = OpenOptions::new()
@@ -171,10 +206,15 @@ impl AccountsProfile {
             .create_new(true)
             .open(&destination)
             .map_err(|cause| {
+                let path = destination.display().to_string();
+                let cause = cause.to_string();
                 configuration_error(format!(
-                    "impossibile creare il profilo esportato {}: {cause}",
-                    destination.display()
-                ))
+                    "impossibile creare il profilo esportato {path}: {cause}"
+                ), profile_message(
+                    "config.profile.export.create_failed",
+                    "impossibile creare il profilo esportato {path}: {cause}",
+                    "impossible de créer le profil exporté {path} : {cause}",
+                ).with_argument("path", path).with_argument("cause", cause))
             })?;
         let write_result = output
             .write_all(self.source_contents.as_bytes())
@@ -183,10 +223,15 @@ impl AccountsProfile {
 
         let result = write_result
             .map_err(|cause| {
+                let path = destination.display().to_string();
+                let cause = cause.to_string();
                 configuration_error(format!(
-                    "impossibile scrivere il profilo esportato {}: {cause}",
-                    destination.display()
-                ))
+                    "impossibile scrivere il profilo esportato {path}: {cause}"
+                ), profile_message(
+                    "config.profile.export.write_failed",
+                    "impossibile scrivere il profilo esportato {path}: {cause}",
+                    "impossible d’écrire le profil exporté {path} : {cause}",
+                ).with_argument("path", path).with_argument("cause", cause))
             })
             .and_then(|()| verify_export(&self.accounts, &self.source_contents, &destination));
 
@@ -211,34 +256,57 @@ fn verify_export(
         result_trace trace_operation_result,
         || {
     let actual_contents = fs::read_to_string(destination).map_err(|cause| {
+        let path = destination.display().to_string();
+        let cause = cause.to_string();
         configuration_error(format!(
-            "impossibile verificare il profilo esportato {}: {cause}",
-            destination.display()
-        ))
+            "impossibile verificare il profilo esportato {path}: {cause}"
+        ), profile_message(
+            "config.profile.export.verify_read_failed",
+            "impossibile verificare il profilo esportato {path}: {cause}",
+            "impossible de relire le profil exporté {path} pour le vérifier : {cause}",
+        ).with_argument("path", path).with_argument("cause", cause))
     })?;
     if actual_contents != expected_contents {
+        let path = destination.display().to_string();
         return Err(configuration_error(format!(
-            "il contenuto del profilo esportato differisce dall'originale: {}",
-            destination.display()
-        )));
+            "il contenuto del profilo esportato differisce dall'originale: {path}"
+        ), profile_message(
+            "config.profile.export.contents_differ",
+            "il contenuto del profilo esportato differisce dall'originale: {path}",
+            "le contenu du profil exporté diffère de l’original : {path}",
+        ).with_argument("path", path)));
     }
     let mut actual = load_accounts(destination)?;
     actual.path.clone_from(&expected.path);
     if actual != *expected {
+        let path = destination.display().to_string();
         return Err(configuration_error(format!(
-            "il profilo esportato non corrisponde all'originale: {}",
-            destination.display()
-        )));
+            "il profilo esportato non corrisponde all'originale: {path}"
+        ), profile_message(
+            "config.profile.export.accounts_differ",
+            "il profilo esportato non corrisponde all'originale: {path}",
+            "le profil exporté ne correspond pas à l’original : {path}",
+        ).with_argument("path", path)));
     }
     Ok(())
         }
     )
 }
 
-fn configuration_error(message: String) -> OperationError {
+fn configuration_error(message: String, localized: LocalizedMessage) -> OperationError {
     trace_config_call!("config::configuration_error", ["message" => &message], || {
-        OperationError::new(ErrorCode::Configuration, message)
+        OperationError::new(ErrorCode::Configuration, message).with_localized_message(localized)
     })
+}
+
+fn profile_message(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+) -> LocalizedMessage {
+    LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french)
 }
 
 fn trace_profile(result: &Result<AccountsProfile, OperationError>) -> crate::logging::TraceValue {

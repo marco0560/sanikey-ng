@@ -11,7 +11,7 @@ mod value;
 use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, trace_current, trace_sensitive_text,
 };
-use crate::operation::OperationError;
+use crate::operation::{OperationError, SecretOperationTraceGuard};
 use std::cell::Cell;
 
 thread_local! {
@@ -20,6 +20,7 @@ thread_local! {
 
 pub(super) struct MetadataDraftTraceGuard {
     was_active: bool,
+    _operation_trace: SecretOperationTraceGuard,
 }
 
 impl MetadataDraftTraceGuard {
@@ -29,7 +30,10 @@ impl MetadataDraftTraceGuard {
             Vec::new,
             || {
                 let was_active = METADATA_DRAFT_TRACE_ACTIVE.with(|active| active.replace(true));
-                Self { was_active }
+                Self {
+                    was_active,
+                    _operation_trace: SecretOperationTraceGuard::enter(),
+                }
             },
             |_| TraceValue::data("active"),
         )
@@ -139,8 +143,8 @@ pub(super) fn trace_metadata_result<T: std::fmt::Debug>(
 mod tests;
 
 pub use load::{
-    load_curated_metadata, load_curated_metadata_with_current_imports, validate_metadata_draft,
-    validate_metadata_draft_live,
+    load_aifa_metadata, load_curated_metadata, load_curated_metadata_with_current_imports,
+    validate_metadata_draft, validate_metadata_draft_live,
 };
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,

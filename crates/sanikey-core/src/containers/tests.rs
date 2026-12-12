@@ -1,6 +1,62 @@
 //! Fixture sintetiche per estrazione e staging dei contenitori.
 
 #[test]
+fn container_filesystem_error_localizes_template_and_keeps_trace_projection() {
+    use super::{ContainerFilesystemError, filesystem_error};
+    use crate::logging::{Component, Level, Session, trace_sensitive_text};
+    use crate::operation::OperationLocale;
+
+    let path = PathBuf::from("synthetic/private-container-output");
+    let cause = "SYNTHETIC_CONTAINER_IO_CAUSE";
+    let error = filesystem_error(
+        ContainerFilesystemError::WriteManifest,
+        &path,
+        std::io::Error::other(cause),
+    );
+    let legacy = format!(
+        "impossibile scrivere il manifest contenitori {}: {cause}",
+        path.display()
+    );
+
+    assert_eq!(error.message(), legacy);
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("containers.filesystem.write_manifest")
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::ITALIAN).as_deref(),
+        Some(legacy.as_str())
+    );
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("message français");
+    assert!(french.starts_with("impossible d'écrire le manifeste des conteneurs "));
+    assert!(french.contains(&path.display().to_string()));
+    assert!(french.ends_with(cause));
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        trace_sensitive_text(&legacy).to_json()
+    );
+
+    let directory = TestDirectory::new();
+    let (session, log_path) =
+        Session::create_in_directory_with_level(directory.path(), Component::Core, Level::Trace)
+            .expect("sessione Trace sintetica");
+    let traced_error = session.scoped(|| {
+        filesystem_error(
+            ContainerFilesystemError::WriteManifest,
+            &path,
+            std::io::Error::other(cause),
+        )
+    });
+    drop(session);
+    let log = fs::read_to_string(log_path).expect("Trace filesystem sintetico");
+    assert!(log.contains("containers::filesystem_error"));
+    assert!(log.contains("impossibile scrivere il manifest contenitori"));
+    assert_eq!(traced_error.message(), legacy);
+}
+
+#[test]
 fn container_error_projection_keeps_explicit_secret_classification() {
     use super::ContainerTraceOutput;
     use crate::operation::{ErrorCode, OperationError};

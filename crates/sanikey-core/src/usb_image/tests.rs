@@ -7,7 +7,7 @@ use super::{
 use crate::build::{BuildOptions, build_patient};
 use crate::config::AccountsProfile;
 use crate::logging::{Component, Level, Session};
-use crate::operation::{CancellationToken, OperationOutcome};
+use crate::operation::{CancellationToken, OperationLocale, OperationMessageId, OperationOutcome};
 use crate::usb_copy::mirror_validated_usb_image;
 #[cfg(target_os = "linux")]
 use crate::usb_copy::mirror_validated_usb_image_on_linux_volume;
@@ -17,6 +17,97 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn usb_image_filesystem_error_localizes_context_and_keeps_raw_detail() {
+    let path = Path::new("/synthetic/image");
+    let error = super::filesystem_error(
+        "manifest USB non leggibile",
+        path,
+        std::io::Error::other("synthetic I/O failure"),
+    );
+
+    assert_eq!(
+        error.message(),
+        "manifest USB non leggibile /synthetic/image: synthetic I/O failure"
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some("manifest USB illisible /synthetic/image : synthetic I/O failure")
+    );
+    assert_eq!(
+        error.localized_message_id().map(OperationMessageId::as_str),
+        Some("usb.image.fs.manifest_unreadable")
+    );
+}
+
+#[test]
+fn usb_image_error_arguments_are_opaque_even_when_they_match_message_ids() {
+    let path_value = "usb.image.path_unsafe";
+    let error = super::configuration_error_localized(
+        format!("percorso USB non relativo: {path_value}"),
+        "usb.image.path_not_relative",
+        "percorso USB non relativo: {value}",
+        "chemin USB non relatif : {value}",
+        &[("value", path_value.to_owned())],
+    );
+
+    assert_eq!(
+        error.message(),
+        "percorso USB non relativo: usb.image.path_unsafe"
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some("chemin USB non relatif : usb.image.path_unsafe")
+    );
+}
+
+#[test]
+fn all_usb_image_filesystem_contexts_have_localized_descriptors() {
+    let contexts = [
+        "impossibile creare la directory padre",
+        "impossibile creare lo staging USB",
+        "impossibile finalizzare l'immagine USB",
+        "impossibile creare l'archivio USB della persona",
+        "impossibile scrivere il manifest USB",
+        "directory immagine USB non leggibile",
+        "manifest USB non leggibile",
+        "metadati file USB non leggibili",
+        "manifest viewer DICOM non leggibile",
+        "directory frontend non creabile",
+        "impossibile scrivere usb-info.js",
+        "directory asset USB non creabile",
+        "impossibile scrivere il logo USB",
+        "impossibile scrivere l'indice USB",
+        "frontend USB non leggibile",
+        "dati frontend non leggibili",
+        "directory persona USB non risolvibile",
+        "indice USB non leggibile",
+        "directory export non creabile",
+        "directory build non leggibile",
+        "elemento build non leggibile",
+        "tipo elemento build non leggibile",
+        "copia artefatto USB fallita",
+        "directory export non leggibile",
+        "elemento export non leggibile",
+        "tipo file export non leggibile",
+        "file USB non leggibile",
+        "lettura file USB fallita",
+    ];
+
+    for context in contexts {
+        let error = super::filesystem_error(
+            context,
+            Path::new("/synthetic/path"),
+            std::io::Error::other("synthetic failure"),
+        );
+        assert!(
+            error.localized_message_id().is_some(),
+            "filesystem context lacks descriptor: {context}"
+        );
+        assert!(error.localized_message(OperationLocale::FRENCH).is_some());
+    }
+}
 
 struct TestDirectory(PathBuf);
 

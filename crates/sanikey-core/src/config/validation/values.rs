@@ -1,7 +1,7 @@
 //! Primitive value validation.
 
 use super::super::trace::{trace_config_call, trace_operation_result, trace_toml_table};
-use super::error;
+use super::error_with_template;
 use crate::operation::OperationError;
 use toml::{Table, Value};
 
@@ -21,9 +21,13 @@ pub(in crate::config) fn optional_string(
         | Some(Value::Float(_))
         | Some(Value::Boolean(_))
         | Some(Value::Array(_))
-        | Some(Value::Table(_)) => Err(error(format!(
-            "{context} campo {field} deve essere una stringa non vuota"
-        ))),
+        | Some(Value::Table(_)) => Err(error_with_template(
+            format!("{context} campo {field} deve essere una stringa non vuota"),
+            "config.field.string_required",
+            "{context} campo {field} deve essere una stringa non vuota",
+            "{context} le champ {field} doit être une chaîne non vide",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        )),
     }
     })
 }
@@ -37,12 +41,20 @@ pub(in crate::config) fn optional_nullable_string(
     match table.get(field) {
         None => Ok(None),
         Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value.trim().to_owned())),
-        Some(Value::String(_)) => Err(error(format!(
-            "{context} campo {field} deve essere una stringa non vuota"
-        ))),
-        Some(_) => Err(error(format!(
-            "{context} campo {field} deve essere una stringa non vuota o nullo"
-        ))),
+        Some(Value::String(_)) => Err(error_with_template(
+            format!("{context} campo {field} deve essere una stringa non vuota"),
+            "config.field.string_required",
+            "{context} campo {field} deve essere una stringa non vuota",
+            "{context} le champ {field} doit être une chaîne non vide",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        )),
+        Some(_) => Err(error_with_template(
+            format!("{context} campo {field} deve essere una stringa non vuota o nullo"),
+            "config.field.string_or_null_required",
+            "{context} campo {field} deve essere una stringa non vuota o nullo",
+            "{context} le champ {field} doit être une chaîne non vide ou nul",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        )),
     }
     })
 }
@@ -57,9 +69,13 @@ pub(in crate::config) fn optional_bool(
     match table.get(field) {
         None => Ok(default),
         Some(Value::Boolean(value)) => Ok(*value),
-        Some(_) => Err(error(format!(
-            "{context} campo {field} deve essere booleano"
-        ))),
+        Some(_) => Err(error_with_template(
+            format!("{context} campo {field} deve essere booleano"),
+            "config.value.boolean",
+            "{context} campo {field} deve essere booleano",
+            "{context} le champ {field} doit être booléen",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        )),
     }
     })
 }
@@ -74,9 +90,13 @@ pub(in crate::config) fn optional_positive_integer(
     match table.get(field) {
         None => Ok(default),
         Some(Value::Integer(value)) if *value > 0 => Ok(*value),
-        Some(_) => Err(error(format!(
-            "{context} campo {field} deve essere un intero positivo"
-        ))),
+        Some(_) => Err(error_with_template(
+            format!("{context} campo {field} deve essere un intero positivo"),
+            "config.value.positive_integer",
+            "{context} campo {field} deve essere un intero positivo",
+            "{context} le champ {field} doit être un entier positif",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        )),
     }
     })
 }
@@ -93,20 +113,36 @@ pub(in crate::config) fn optional_choice(
         return Ok(default.to_owned());
     };
     let Some(choice) = value.as_str() else {
-        return Err(error(format!(
-            "{context} campo {field} deve essere uno tra: {}",
-            choices.join(", ")
-        )));
+        let allowed = choices.join(", ");
+        return Err(error_with_template(
+            format!("{context} campo {field} deve essere uno tra: {allowed}"),
+            "config.value.choice",
+            "{context} campo {field} deve essere uno tra: {choices}",
+            "{context} le champ {field} doit être l'une des valeurs suivantes : {choices}",
+            [
+                ("context", context.to_owned()),
+                ("field", field.to_owned()),
+                ("choices", allowed),
+            ],
+        ));
     };
     if choices.contains(&choice) {
         Ok(choice.to_owned())
     } else {
         let mut sorted = choices.to_vec();
         sorted.sort_unstable();
-        Err(error(format!(
-            "{context} campo {field} deve essere uno tra: {}",
-            sorted.join(", ")
-        )))
+        let allowed = sorted.join(", ");
+        Err(error_with_template(
+            format!("{context} campo {field} deve essere uno tra: {allowed}"),
+            "config.value.choice",
+            "{context} campo {field} deve essere uno tra: {choices}",
+            "{context} le champ {field} doit être l'une des valeurs suivantes : {choices}",
+            [
+                ("context", context.to_owned()),
+                ("field", field.to_owned()),
+                ("choices", allowed),
+            ],
+        ))
     }
     })
 }
@@ -122,17 +158,25 @@ pub(in crate::config) fn optional_color(
         return Ok(default.to_owned());
     };
     let Some(color) = value.as_str() else {
-        return Err(error(format!(
-            "{context} campo {field} deve essere un colore #rrggbb"
-        )));
+        return Err(error_with_template(
+            format!("{context} campo {field} deve essere un colore #rrggbb"),
+            "config.value.color",
+            "{context} campo {field} deve essere un colore #rrggbb",
+            "{context} le champ {field} doit être une couleur #rrggbb",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        ));
     };
     let bytes = color.as_bytes();
     if bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit) {
         Ok(color.to_ascii_lowercase())
     } else {
-        Err(error(format!(
-            "{context} campo {field} deve essere un colore #rrggbb"
-        )))
+        Err(error_with_template(
+            format!("{context} campo {field} deve essere un colore #rrggbb"),
+            "config.value.color",
+            "{context} campo {field} deve essere un colore #rrggbb",
+            "{context} le champ {field} doit être une couleur #rrggbb",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        ))
     }
     })
 }
@@ -148,15 +192,23 @@ pub(in crate::config) fn optional_short_string(
         return Ok(default.to_owned());
     };
     let Some(string) = value.as_str() else {
-        return Err(error(format!(
-            "{context} campo {field} deve essere una stringa"
-        )));
+        return Err(error_with_template(
+            format!("{context} campo {field} deve essere una stringa"),
+            "config.value.string",
+            "{context} campo {field} deve essere una stringa",
+            "{context} le champ {field} doit être une chaîne",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        ));
     };
     let rendered = string.trim();
     if rendered.chars().count() > 120 {
-        return Err(error(format!(
-            "{context} campo {field} deve essere al massimo 120 caratteri"
-        )));
+        return Err(error_with_template(
+            format!("{context} campo {field} deve essere al massimo 120 caratteri"),
+            "config.value.max_length",
+            "{context} campo {field} deve essere al massimo 120 caratteri",
+            "{context} le champ {field} doit contenir au plus 120 caractères",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        ));
     }
     Ok(rendered.to_owned())
     })
@@ -178,15 +230,28 @@ pub(in crate::config) fn optional_float(
         Value::Integer(integer) => *integer as f64,
         Value::Float(float) => *float,
         _ => {
-            return Err(error(format!(
-                "{context} campo {field} deve essere un numero"
-            )));
+            return Err(error_with_template(
+                format!("{context} campo {field} deve essere un numero"),
+                "config.value.number",
+                "{context} campo {field} deve essere un numero",
+                "{context} le champ {field} doit être un nombre",
+                [("context", context.to_owned()), ("field", field.to_owned())],
+            ));
         }
     };
     if !number.is_finite() || number < minimum || number > maximum {
-        return Err(error(format!(
-            "{context} campo {field} deve essere tra {minimum} e {maximum}"
-        )));
+        return Err(error_with_template(
+            format!("{context} campo {field} deve essere tra {minimum} e {maximum}"),
+            "config.value.number_range",
+            "{context} campo {field} deve essere tra {minimum} e {maximum}",
+            "{context} le champ {field} doit être compris entre {minimum} et {maximum}",
+            [
+                ("context", context.to_owned()),
+                ("field", field.to_owned()),
+                ("minimum", minimum.to_string()),
+                ("maximum", maximum.to_string()),
+            ],
+        ));
     }
     Ok(number)
     })
@@ -202,17 +267,25 @@ pub(in crate::config) fn optional_string_list(
         return Ok(Vec::new());
     };
     let Some(values) = value.as_array() else {
-        return Err(error(format!(
-            "{context} campo {field} deve essere una lista di stringhe"
-        )));
+        return Err(error_with_template(
+            format!("{context} campo {field} deve essere una lista di stringhe"),
+            "config.value.string_list",
+            "{context} campo {field} deve essere una lista di stringhe",
+            "{context} le champ {field} doit être une liste de chaînes",
+            [("context", context.to_owned()), ("field", field.to_owned())],
+        ));
     };
     values
         .iter()
         .map(|value| match value.as_str() {
             Some(string) if !string.trim().is_empty() => Ok(string.trim().to_owned()),
-            _ => Err(error(format!(
-                "{context} campo {field} deve contenere solo stringhe non vuote"
-            ))),
+            _ => Err(error_with_template(
+                format!("{context} campo {field} deve contenere solo stringhe non vuote"),
+                "config.value.nonempty_string_list",
+                "{context} campo {field} deve contenere solo stringhe non vuote",
+                "{context} le champ {field} ne doit contenir que des chaînes non vides",
+                [("context", context.to_owned()), ("field", field.to_owned())],
+            )),
         })
         .collect()
     })

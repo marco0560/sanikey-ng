@@ -1,5 +1,86 @@
 //! Fixture sintetiche per conversioni e consultazione Office.
 
+#[test]
+fn office_filesystem_and_workspace_errors_have_localized_descriptors() {
+    use super::{OfficeFilesystemError, TemporaryWorkspace, filesystem_error};
+    use crate::logging::{Component, Level, Session, trace_sensitive_text};
+    use crate::operation::OperationLocale;
+
+    let path = PathBuf::from("synthetic/private-derived-output.pdf");
+    let cause = "SYNTHETIC_OFFICE_IO_CAUSE";
+    let trace_directory = TestDirectory::new();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        trace_directory.path(),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let error = session.scoped(|| {
+        filesystem_error(
+            OfficeFilesystemError::SaveDerivedPdf,
+            &path,
+            std::io::Error::other(cause),
+        )
+    });
+    drop(session);
+    let legacy = format!(
+        "impossibile salvare il PDF derivato {}: {cause}",
+        path.display()
+    );
+
+    assert_eq!(error.message(), legacy);
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("office.filesystem.save_derived_pdf")
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::ITALIAN).as_deref(),
+        Some(legacy.as_str())
+    );
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("message français");
+    assert!(french.starts_with("impossible d'enregistrer le PDF dérivé "));
+    assert!(french.contains(&path.display().to_string()));
+    assert!(french.ends_with(cause));
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        trace_sensitive_text(&legacy).to_json()
+    );
+    let log = fs::read_to_string(log_path).expect("Trace filesystem Office sintetico");
+    assert!(log.contains("office::filesystem_error"));
+    assert!(log.contains("impossibile salvare il PDF derivato"));
+
+    let workspace_parent = trace_directory.path().join("exhausted-workspaces");
+    fs::create_dir_all(&workspace_parent).expect("parent workspace sintetico");
+    for attempt in 0..100 {
+        fs::create_dir(
+            workspace_parent.join(format!(".office-work-{}-{attempt}", std::process::id())),
+        )
+        .expect("collisione workspace sintetica");
+    }
+    let exhausted = match TemporaryWorkspace::create(&workspace_parent) {
+        Err(error) => error,
+        Ok(_) => panic!("i cento nomi sintetici devono essere già occupati"),
+    };
+    assert_eq!(
+        exhausted.localized_message_id().map(|id| id.as_str()),
+        Some("office.filesystem.exhausted_temporary_workspace_names")
+    );
+    assert_eq!(
+        exhausted
+            .localized_message(OperationLocale::ITALIAN)
+            .as_deref(),
+        Some("impossibile riservare un'area temporanea di conversione Office")
+    );
+    assert_eq!(
+        exhausted
+            .localized_message(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("impossible de réserver un espace temporaire de conversion Office")
+    );
+}
+
 use super::{
     OfficeConverter, OfficeRenderOutcome, converter_for_suffix, find_program, find_program_in_path,
     is_valid_pdf, path_to_file_url, render_office_document, supports_conversion,

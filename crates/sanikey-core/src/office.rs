@@ -4,7 +4,9 @@ use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, trace_current, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use serde_json::{Value, json};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -113,7 +115,7 @@ impl TemporaryWorkspace {
             || {
                 fs::create_dir_all(parent).map_err(|cause| {
                     filesystem_error(
-                        "impossibile creare la directory di conversione",
+                        OfficeFilesystemError::CreateConversionDirectory,
                         parent,
                         cause,
                     )
@@ -126,17 +128,14 @@ impl TemporaryWorkspace {
                         Err(cause) if cause.kind() == ErrorKind::AlreadyExists => continue,
                         Err(cause) => {
                             return Err(filesystem_error(
-                                "impossibile creare l'area temporanea di conversione",
+                                OfficeFilesystemError::CreateTemporaryWorkspace,
                                 &path,
                                 cause,
                             ));
                         }
                     }
                 }
-                Err(OperationError::new(
-                    ErrorCode::Configuration,
-                    "impossibile riservare un'area temporanea di conversione Office",
-                ))
+                Err(workspace_exhausted_error())
             },
             |result: &Result<Self, OperationError>| match result {
                 Ok(workspace) => TraceValue::Data(json!({
@@ -250,7 +249,7 @@ pub(crate) fn render_office_document(
 
             fs::create_dir_all(output_directory).map_err(|cause| {
                 filesystem_error(
-                    "impossibile creare la directory dei derivati Office",
+                    OfficeFilesystemError::CreateDerivedDirectory,
                     output_directory,
                     cause,
                 )
@@ -713,7 +712,7 @@ fn copy_pdf(source: &Path, target: &Path) -> Result<u64, OperationError> {
             ),
         ],
         || fs::copy(source, target).map_err(|cause| {
-            filesystem_error("impossibile salvare il PDF derivato", target, cause)
+            filesystem_error(OfficeFilesystemError::SaveDerivedPdf, target, cause)
         }),
         |result: &Result<u64, OperationError>| match result {
             Ok(bytes_copied) => TraceValue::Data(json!({
@@ -725,21 +724,86 @@ fn copy_pdf(source: &Path, target: &Path) -> Result<u64, OperationError> {
     )
 }
 
-fn filesystem_error(action: &str, path: &Path, cause: std::io::Error) -> OperationError {
+#[derive(Clone, Copy)]
+enum OfficeFilesystemError {
+    CreateConversionDirectory,
+    CreateTemporaryWorkspace,
+    CreateDerivedDirectory,
+    SaveDerivedPdf,
+}
+
+impl OfficeFilesystemError {
+    fn templates(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::CreateConversionDirectory => (
+                "office.filesystem.create_conversion_directory",
+                "impossibile creare la directory di conversione",
+                "impossibile creare la directory di conversione {path}: {cause}",
+                "impossible de créer le répertoire de conversion {path} : {cause}",
+            ),
+            Self::CreateTemporaryWorkspace => (
+                "office.filesystem.create_temporary_workspace",
+                "impossibile creare l'area temporanea di conversione",
+                "impossibile creare l'area temporanea di conversione {path}: {cause}",
+                "impossible de créer l'espace temporaire de conversion {path} : {cause}",
+            ),
+            Self::CreateDerivedDirectory => (
+                "office.filesystem.create_derived_directory",
+                "impossibile creare la directory dei derivati Office",
+                "impossibile creare la directory dei derivati Office {path}: {cause}",
+                "impossible de créer le répertoire des dérivés Office {path} : {cause}",
+            ),
+            Self::SaveDerivedPdf => (
+                "office.filesystem.save_derived_pdf",
+                "impossibile salvare il PDF derivato",
+                "impossibile salvare il PDF derivato {path}: {cause}",
+                "impossible d'enregistrer le PDF dérivé {path} : {cause}",
+            ),
+        }
+    }
+}
+
+fn filesystem_error(
+    action: OfficeFilesystemError,
+    path: &Path,
+    cause: std::io::Error,
+) -> OperationError {
+    let (id, italian_action, italian_template, french_template) = action.templates();
+    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian_template)
+        .with_template(OperationLocale::FRENCH, french_template)
+        .with_argument("path", path.display().to_string())
+        .with_argument("cause", cause.to_string());
+    let message = localized
+        .render_for(OperationLocale::ITALIAN)
+        .expect("le template italien est présent");
     trace_office_call!(
         "office::filesystem_error",
         [
-            TraceField::new("action", trace_sensitive_text(action)),
+            TraceField::new("action", trace_sensitive_text(italian_action)),
             TraceField::new("path", TraceValue::path(path)),
         ],
-        || {
-            OperationError::new(
-                ErrorCode::Configuration,
-                format!("{action} {}: {cause}", path.display()),
-            )
-        },
+        || OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized),
         |result: &OperationError| trace_office_error(result)
     )
+}
+
+fn workspace_exhausted_error() -> OperationError {
+    let localized = LocalizedMessage::new(OperationMessageId::new(
+        "office.filesystem.exhausted_temporary_workspace_names",
+    ))
+    .with_template(
+        OperationLocale::ITALIAN,
+        "impossibile riservare un'area temporanea di conversione Office",
+    )
+    .with_template(
+        OperationLocale::FRENCH,
+        "impossible de réserver un espace temporaire de conversion Office",
+    );
+    let message = localized
+        .render_for(OperationLocale::ITALIAN)
+        .expect("le template italien est présent");
+    OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized)
 }
 
 #[cfg(test)]

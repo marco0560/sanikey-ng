@@ -2,6 +2,7 @@
 
 use super::AccountsProfile;
 use crate::config::tests::{CURRENT_DIRECTORY_LOCK, TestDirectory, WorkingDirectory};
+use crate::operation::OperationLocale;
 use std::fs;
 
 #[test]
@@ -111,21 +112,75 @@ fn profile_export_rejects_overwrite_and_a_different_path_base() {
     .expect("config account sintetica");
     let profile = AccountsProfile::import(&source).expect("importazione profilo");
 
-    assert!(AccountsProfile::import("config/accounts.toml").is_err());
-    assert!(profile.export_copy(&source).is_err());
+    let relative_import = AccountsProfile::import("config/accounts.toml")
+        .expect_err("un chemin relatif n’est pas accepté");
+    assert_eq!(
+        relative_import.message(),
+        "il percorso del profilo da importare deve essere assoluto"
+    );
+    assert_eq!(
+        relative_import
+            .localized_message(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("le chemin du profil à importer doit être absolu")
+    );
+
+    let same_path = profile
+        .export_copy(&source)
+        .expect_err("la copia non deve sovrascrivere l’originale");
+    assert_eq!(
+        same_path.message(),
+        "il profilo esportato deve avere un percorso distinto dall'originale"
+    );
+    assert_eq!(
+        same_path
+            .localized_message(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("le profil exporté doit avoir un chemin distinct de l’original")
+    );
     let existing = config_directory.join("existing.toml");
     fs::write(&existing, "contenuto da conservare").expect("file destinazione");
-    assert!(profile.export_copy(&existing).is_err());
+    let create_error = profile
+        .export_copy(&existing)
+        .expect_err("la destinazione esistente non deve essere sovrascritta");
+    let raw_cause = create_error
+        .message()
+        .rsplit_once(": ")
+        .expect("dettaglio errore filesystem conservato")
+        .1;
+    let french_create_error = create_error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("modello francese per l’errore di creazione");
+    assert!(french_create_error.contains(&existing.display().to_string()));
+    assert!(french_create_error.ends_with(raw_cause));
+    assert!(
+        create_error
+            .message()
+            .contains("impossibile creare il profilo esportato")
+    );
     assert_eq!(
         fs::read_to_string(&existing).expect("file preservato"),
         "contenuto da conservare"
     );
     let different_base = directory.path().join("different-base");
     fs::create_dir_all(&different_base).expect("base alternativa");
-    assert!(
-        profile
-            .export_copy(different_base.join("profile.toml"))
-            .is_err()
+    let base_mismatch = profile
+        .export_copy(different_base.join("profile.toml"))
+        .expect_err("la copia deve conservare la base del profilo");
+    assert_eq!(
+        base_mismatch.localized_message(OperationLocale::FRENCH),
+        Some(format!(
+            "la destination doit conserver le répertoire de base du profil : {}",
+            profile.base_directory().display()
+        ))
     );
-    assert!(profile.export_copy("relative-profile.toml").is_err());
+    let relative_export = profile
+        .export_copy("relative-profile.toml")
+        .expect_err("un chemin d’export relatif n’est pas accepté");
+    assert_eq!(
+        relative_export
+            .localized_message(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("le chemin d’exportation du profil doit être absolu")
+    );
 }

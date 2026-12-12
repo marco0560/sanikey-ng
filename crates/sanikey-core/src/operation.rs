@@ -1,6 +1,9 @@
 //! Typed operation outcomes, progress events, and cooperative cancellation.
 
+use std::cell::Cell;
 use std::fmt;
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,6 +14,39 @@ use crate::logging::{
     TraceOmission, TraceValue, trace_current, trace_sensitive_text,
 };
 
+thread_local! {
+    static SECRET_ERROR_TRACE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) struct SecretOperationTraceGuard {
+    was_active: bool,
+    _not_send: PhantomData<Rc<()>>,
+}
+
+impl SecretOperationTraceGuard {
+    pub(crate) fn enter() -> Self {
+        let was_active = SECRET_ERROR_TRACE_ACTIVE.with(|active| active.replace(true));
+        Self {
+            was_active,
+            _not_send: PhantomData,
+        }
+    }
+}
+
+impl Drop for SecretOperationTraceGuard {
+    fn drop(&mut self) {
+        SECRET_ERROR_TRACE_ACTIVE.with(|active| active.set(self.was_active));
+    }
+}
+
+fn operation_error_trace_projection(message: &str) -> TraceValue {
+    if SECRET_ERROR_TRACE_ACTIVE.with(Cell::get) {
+        TraceValue::Secret
+    } else {
+        trace_sensitive_text(message)
+    }
+}
+
 /// Stable machine-readable categories for application failures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorCode {
@@ -20,6 +56,142 @@ pub enum ErrorCode {
     Privacy,
     /// A removable-volume operation failed validation.
     Usb,
+}
+
+/// Language tag used to render an optional operator-facing error message.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct OperationLocale(&'static str);
+
+impl OperationLocale {
+    /// Italian language tag.
+    pub const ITALIAN: Self = Self("it");
+    /// French language tag.
+    pub const FRENCH: Self = Self("fr");
+
+    /// Creates a locale from an exact, normalized language tag such as `fr` or `fr-CA`.
+    #[must_use]
+    pub const fn new(language_tag: &'static str) -> Self {
+        Self(language_tag)
+    }
+
+    /// Returns the exact language tag used for template lookup.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+/// A localized message identified independently from its rendered text.
+///
+/// Add one template per supported locale. Argument values are opaque and are
+/// not copied into Trace; the original error message and its caller-provided
+/// Trace projection remain the only diagnostic payload.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalizedMessage {
+    id: OperationMessageId,
+    templates: Vec<(OperationLocale, &'static str)>,
+    arguments: Vec<(&'static str, String)>,
+}
+
+/// Stable identifier for a message shared by localized templates.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct OperationMessageId(&'static str);
+
+impl OperationMessageId {
+    /// Creates a stable message identifier, conventionally a dotted machine key.
+    #[must_use]
+    pub const fn new(id: &'static str) -> Self {
+        Self(id)
+    }
+
+    /// Returns the stable machine identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl LocalizedMessage {
+    /// Creates a message with a stable identifier and no locale templates.
+    #[must_use]
+    pub fn new(id: OperationMessageId) -> Self {
+        Self {
+            id,
+            templates: Vec::new(),
+            arguments: Vec::new(),
+        }
+    }
+
+    /// Adds or replaces the template for one exact locale tag.
+    #[must_use]
+    pub fn with_template(mut self, locale: OperationLocale, template: &'static str) -> Self {
+        if let Some((_, current)) = self
+            .templates
+            .iter_mut()
+            .find(|(current_locale, _)| *current_locale == locale)
+        {
+            *current = template;
+        } else {
+            self.templates.push((locale, template));
+        }
+        self
+    }
+
+    /// Adds an opaque value for a named `{placeholder}` in both templates.
+    #[must_use]
+    pub fn with_argument(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.arguments.push((name, value.into()));
+        self
+    }
+
+    fn render(
+        &self,
+        locale: OperationLocale,
+        nested_errors: &[(&'static str, Box<OperationError>)],
+    ) -> Option<String> {
+        let template = self
+            .templates
+            .iter()
+            .find_map(|(candidate, template)| (*candidate == locale).then_some(*template))?;
+        let mut output = String::with_capacity(template.len());
+        let mut remaining = template;
+        while let Some(open) = remaining.find('{') {
+            output.push_str(&remaining[..open]);
+            let placeholder = &remaining[open..];
+            let Some(close_offset) = placeholder.find('}') else {
+                output.push_str(placeholder);
+                return Some(output);
+            };
+            let token = &placeholder[..=close_offset];
+            let name = &placeholder[1..close_offset];
+            if let Some((_, value)) = self.arguments.iter().find(|(key, _)| *key == name) {
+                output.push_str(value);
+            } else if let Some((_, error)) = nested_errors.iter().find(|(key, _)| *key == name) {
+                output.push_str(
+                    &error
+                        .localized_message(locale)
+                        .unwrap_or_else(|| error.message().to_owned()),
+                );
+            } else {
+                output.push_str(token);
+            }
+            remaining = &placeholder[close_offset + 1..];
+        }
+        output.push_str(remaining);
+        Some(output)
+    }
+
+    /// Renders this message without nested error placeholders.
+    #[must_use]
+    pub fn render_for(&self, locale: OperationLocale) -> Option<String> {
+        self.render(locale, &[])
+    }
+
+    /// Returns the stable message identifier.
+    #[must_use]
+    pub const fn id(&self) -> OperationMessageId {
+        self.id
+    }
 }
 
 impl ErrorCode {
@@ -40,6 +212,8 @@ pub struct OperationError {
     code: ErrorCode,
     message: String,
     trace_message: TraceValue,
+    localized_message: Option<Box<LocalizedMessage>>,
+    nested_errors: Vec<(&'static str, Box<OperationError>)>,
 }
 
 /// Espone le operazioni per costruire e interrogare errori applicativi.
@@ -48,7 +222,7 @@ impl OperationError {
     #[must_use]
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         let message = message.into();
-        let trace_message = trace_sensitive_text(&message);
+        let trace_message = operation_error_trace_projection(&message);
         let trace = trace_current(Component::Core, "operation::OperationError::new", || {
             vec![
                 TraceField::new("code", TraceValue::data(code.as_str())),
@@ -75,6 +249,11 @@ impl OperationError {
         trace_message: TraceValue,
     ) -> Self {
         let message = message.into();
+        let trace_message = if SECRET_ERROR_TRACE_ACTIVE.with(Cell::get) {
+            TraceValue::Secret
+        } else {
+            trace_message
+        };
         let trace = trace_current(
             Component::Core,
             "operation::OperationError::new_with_trace_projection",
@@ -89,6 +268,8 @@ impl OperationError {
             code,
             message,
             trace_message,
+            localized_message: None,
+            nested_errors: Vec::new(),
         };
         if let Some(trace) = trace {
             let _ = trace.finish(TraceValue::Data(
@@ -96,6 +277,50 @@ impl OperationError {
             ));
         }
         error
+    }
+
+    /// Adds an optional bilingual presentation while preserving the original
+    /// Italian message and its automatic Trace classification.
+    #[must_use]
+    pub fn new_with_localized_message(
+        code: ErrorCode,
+        message: impl Into<String>,
+        localized_message: LocalizedMessage,
+    ) -> Self {
+        let message = message.into();
+        Self::new(code, message).with_localized_message(localized_message)
+    }
+
+    /// Creates an error with an explicit Trace projection and optional
+    /// localized templates.
+    #[must_use]
+    pub fn new_with_localized_trace_projection(
+        code: ErrorCode,
+        message: impl Into<String>,
+        trace_message: TraceValue,
+        localized_message: LocalizedMessage,
+    ) -> Self {
+        Self::new_with_trace_projection(code, message, trace_message)
+            .with_localized_message(localized_message)
+    }
+
+    /// Attaches localized presentation templates without changing the existing
+    /// message, equality semantics, or Trace projection.
+    #[must_use]
+    pub fn with_localized_message(mut self, localized_message: LocalizedMessage) -> Self {
+        self.localized_message = Some(Box::new(localized_message));
+        self
+    }
+
+    /// Adds a structured nested error used for a localized template placeholder.
+    ///
+    /// The nested error is rendered with the same locale as its parent. It does
+    /// not change [`Self::message`], `Display`, or the Trace projection.
+    #[must_use]
+    pub fn with_nested_error(mut self, placeholder: &'static str, error: OperationError) -> Self {
+        self.nested_errors.retain(|(name, _)| *name != placeholder);
+        self.nested_errors.push((placeholder, Box::new(error)));
+        self
     }
 
     /// Creates an error whose complete message is a known secret in Trace.
@@ -145,6 +370,31 @@ impl OperationError {
             let _ = trace.finish(self.trace_message.clone());
         }
         &self.message
+    }
+
+    /// Renders the optional operator-facing message for the requested locale.
+    ///
+    /// Returns `None` when the error has no localized presentation. In that
+    /// case callers can retain the original detail from [`Self::message`].
+    #[must_use]
+    pub fn localized_message(&self, locale: OperationLocale) -> Option<String> {
+        self.localized_message
+            .as_ref()
+            .and_then(|message| message.render(locale, &self.nested_errors))
+    }
+
+    /// Returns the stable identifier for an optional localized presentation.
+    #[must_use]
+    pub fn localized_message_id(&self) -> Option<OperationMessageId> {
+        self.localized_message.as_deref().map(LocalizedMessage::id)
+    }
+
+    /// Returns a structured nested error attached to a localized placeholder.
+    #[must_use]
+    pub fn nested_error(&self, placeholder: &str) -> Option<&OperationError> {
+        self.nested_errors
+            .iter()
+            .find_map(|(name, error)| (*name == placeholder).then_some(error.as_ref()))
     }
 
     /// Returns the already classified Trace-only projection of the message.
@@ -655,8 +905,10 @@ pub fn run_operation_with_trace_result<T>(
 #[cfg(test)]
 mod tests {
     use super::{
-        CancellationToken, ErrorCode, OperationError, OperationEvent, OperationOutcome,
-        OperationPhase, TraceField, TraceValue, run_operation, run_operation_with_trace_result,
+        CancellationToken, ErrorCode, LocalizedMessage, OperationError, OperationEvent,
+        OperationLocale, OperationMessageId, OperationOutcome, OperationPhase,
+        SecretOperationTraceGuard, TraceField, TraceValue, run_operation,
+        run_operation_with_trace_result,
     };
     use serde_json::{Value, json};
     use std::fs;
@@ -694,6 +946,149 @@ mod tests {
         assert_eq!(
             secret.trace_message_projection().to_json()["kind"],
             "secret_omitted"
+        );
+    }
+
+    #[test]
+    fn localized_operation_message_preserves_raw_message_and_requires_exact_locale() {
+        let raw_message = "diagnostica italiana con dettaglio privato";
+        let localized = LocalizedMessage::new(OperationMessageId::new("test.private_detail"))
+            .with_template(OperationLocale::ITALIAN, "Errore: {detail}")
+            .with_template(OperationLocale::FRENCH, "Erreur : {detail}")
+            .with_template(OperationLocale::new("fr-CA"), "Erreur (Canada) : {detail}")
+            .with_argument("detail", "détail conservé");
+        let error = OperationError::new_with_localized_trace_projection(
+            ErrorCode::Configuration,
+            raw_message,
+            TraceValue::Secret,
+            localized.clone(),
+        );
+        let legacy = OperationError::new(ErrorCode::Configuration, raw_message);
+
+        assert_eq!(error, legacy);
+        assert_eq!(error.message(), raw_message);
+        assert_eq!(error.to_string(), raw_message);
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some("Erreur : détail conservé")
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some("Errore: détail conservé")
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::new("fr-CA")),
+            Some("Erreur (Canada) : détail conservé".to_owned())
+        );
+        assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+        assert_eq!(
+            localized.render_for(OperationLocale::FRENCH).as_deref(),
+            Some("Erreur : détail conservé")
+        );
+        assert_eq!(
+            error.localized_message_id().map(OperationMessageId::as_str),
+            Some("test.private_detail")
+        );
+        assert_eq!(
+            error.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
+        assert!(format!("{error:?}").contains(raw_message));
+        assert!(!format!("{error:?}").contains("détail conservé"));
+    }
+
+    #[test]
+    fn secret_error_trace_guard_classifies_before_construction_and_keeps_descriptor_private() {
+        use crate::logging::{Component, Level, Session};
+
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-operation-secret-error-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, path) =
+            Session::create_in_directory_with_level(&directory, Component::Core, Level::Trace)
+                .expect("sessione Trace sintetica");
+        let private_value = "SYNTHETIC-OPERATION-SECRET-GUARD";
+        let localized = LocalizedMessage::new(OperationMessageId::new("test.private_detail"))
+            .with_template(OperationLocale::ITALIAN, "Errore: {detail}")
+            .with_template(OperationLocale::FRENCH, "Erreur : {detail}")
+            .with_argument("detail", private_value);
+        let error = session.scoped(|| {
+            let _guard = SecretOperationTraceGuard::enter();
+            OperationError::new_with_localized_message(
+                ErrorCode::Configuration,
+                private_value,
+                localized,
+            )
+        });
+        session.finish(Component::Core).expect("chiusura Trace");
+
+        assert_eq!(error.message(), private_value);
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH),
+            Some(format!("Erreur : {private_value}"))
+        );
+        assert_eq!(
+            error.localized_message_id().map(OperationMessageId::as_str),
+            Some("test.private_detail")
+        );
+        assert_eq!(
+            error.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
+        let log = std::fs::read_to_string(path).expect("log Trace sintetico");
+        assert!(!log.contains(private_value));
+    }
+
+    #[test]
+    fn nested_localized_error_renders_with_parent_locale_without_changing_parent_diagnostics() {
+        let child = OperationError::new_with_localized_message(
+            ErrorCode::Usb,
+            "validazione USB non riuscita: dettaglio",
+            LocalizedMessage::new(OperationMessageId::new("usb.validation.failed"))
+                .with_template(
+                    OperationLocale::ITALIAN,
+                    "validazione USB non riuscita: dettaglio",
+                )
+                .with_template(OperationLocale::FRENCH, "échec de validation USB : détail"),
+        );
+        let raw_parent = "copia USB non valida: validazione USB non riuscita: dettaglio";
+        let expected_trace = OperationError::new(ErrorCode::Usb, raw_parent)
+            .trace_message_projection()
+            .to_json();
+        let parent = OperationError::new_with_localized_message(
+            ErrorCode::Usb,
+            raw_parent,
+            LocalizedMessage::new(OperationMessageId::new("usb.copy.validation_failed"))
+                .with_template(OperationLocale::ITALIAN, "copia USB non valida: {cause}")
+                .with_template(OperationLocale::FRENCH, "copie USB invalide : {cause}"),
+        )
+        .with_nested_error("cause", child);
+
+        assert_eq!(parent.message(), raw_parent);
+        assert_eq!(parent.to_string(), raw_parent);
+        assert_eq!(parent, OperationError::new(ErrorCode::Usb, raw_parent));
+        assert_eq!(
+            parent.nested_error("cause").map(OperationError::message),
+            Some("validazione USB non riuscita: dettaglio")
+        );
+        assert_eq!(
+            parent.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some("copie USB invalide : échec de validation USB : détail")
+        );
+        assert_eq!(
+            parent
+                .localized_message(OperationLocale::ITALIAN)
+                .as_deref(),
+            Some(raw_parent)
+        );
+        assert_eq!(parent.trace_message_projection().to_json(), expected_trace);
+        assert_eq!(
+            parent
+                .localized_message_id()
+                .map(OperationMessageId::as_str),
+            Some("usb.copy.validation_failed")
         );
     }
 

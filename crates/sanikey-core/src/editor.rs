@@ -1,7 +1,9 @@
 //! Editing sessions for TOML files without exposing drafts to active files.
 
 use crate::logging::{Component, TraceOmission, TraceValue, trace_current};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -9,6 +11,241 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_TEMP_FILE: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+enum EditorErrorKind {
+    InvalidPathParent,
+    InvalidDraftParent,
+    InvalidFileName,
+    ResolveParent,
+    InvalidUtf8,
+    SavedDraftRegular,
+    InspectSavedDraft,
+    InvalidSavedDraft,
+    SavedDraftInvalidUtf8,
+    RemoveSavedDraft,
+    InvalidToml,
+    ChangedSinceOpen,
+    ReadActiveFile,
+    TargetNotRegular,
+    CheckReadActiveFile,
+    OpenSavedDraft,
+    PrivateDraftPermissions,
+    ReadSavedDraft,
+    CreatePrivateDraft,
+    WritePrivateDraft,
+    SyncPrivateDraft,
+    SavePrivateDraft,
+    LockNotRegular,
+    InspectLock,
+    ProtectFile,
+    AcquireLock,
+    CheckFilePermissions,
+    ChangedDuringEdit,
+    CreateTempFile,
+    WriteTempFile,
+    SyncTempFile,
+    ReadTempPermissions,
+    RestoreFilePermissions,
+    #[cfg(not(unix))]
+    PreserveFilePermissions,
+    SyncPermissions,
+    ReplaceAtomically,
+    FileAppearedDuringCreate,
+}
+
+impl EditorErrorKind {
+    const fn descriptor(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::InvalidPathParent => (
+                "editor.path.parent_missing",
+                "Il percorso del file non ha una cartella.",
+                "Le chemin du fichier ne contient pas de dossier parent.",
+            ),
+            Self::InvalidDraftParent => (
+                "editor.draft_path.parent_missing",
+                "Il percorso della bozza non ha una cartella.",
+                "Le chemin du brouillon ne contient pas de dossier parent.",
+            ),
+            Self::InvalidFileName => (
+                "editor.path.invalid_name",
+                "Nome file non valido.",
+                "Le nom du fichier est invalide.",
+            ),
+            Self::ResolveParent => (
+                "editor.path.parent_unavailable",
+                "Impossibile risolvere la cartella del file.",
+                "Impossible de résoudre le dossier du fichier.",
+            ),
+            Self::InvalidUtf8 => (
+                "editor.file.invalid_utf8",
+                "Il file non contiene testo UTF-8 valido.",
+                "Le fichier ne contient pas de texte UTF-8 valide.",
+            ),
+            Self::SavedDraftRegular => (
+                "editor.saved_draft.not_regular",
+                "La bozza salvata deve essere un file regolare.",
+                "Le brouillon enregistré doit être un fichier ordinaire.",
+            ),
+            Self::InspectSavedDraft => (
+                "editor.saved_draft.inspect_failed",
+                "Impossibile controllare la bozza salvata.",
+                "Impossible de vérifier le brouillon enregistré.",
+            ),
+            Self::InvalidSavedDraft => (
+                "editor.saved_draft.invalid",
+                "La bozza salvata non è valida.",
+                "Le brouillon enregistré est invalide.",
+            ),
+            Self::SavedDraftInvalidUtf8 => (
+                "editor.saved_draft.invalid_utf8",
+                "La bozza salvata non è testo UTF-8 valido.",
+                "Le brouillon enregistré n’est pas un texte UTF-8 valide.",
+            ),
+            Self::RemoveSavedDraft => (
+                "editor.saved_draft.remove_failed",
+                "Impossibile rimuovere la bozza salvata.",
+                "Impossible de supprimer le brouillon enregistré.",
+            ),
+            Self::InvalidToml => (
+                "editor.draft.invalid_toml",
+                "La bozza contiene errori di sintassi TOML.",
+                "Le brouillon contient des erreurs de syntaxe TOML.",
+            ),
+            Self::ChangedSinceOpen => (
+                "editor.file.changed_since_open",
+                "Il file è cambiato dopo l'apertura; ricaricarlo prima di applicare.",
+                "Le fichier a changé depuis son ouverture ; rechargez-le avant de l’appliquer.",
+            ),
+            Self::ReadActiveFile => (
+                "editor.file.read_failed",
+                "Impossibile leggere il file attivo.",
+                "Impossible de lire le fichier actif.",
+            ),
+            Self::TargetNotRegular => (
+                "editor.file.target_not_regular",
+                "Il target deve essere un file regolare.",
+                "La cible doit être un fichier ordinaire.",
+            ),
+            Self::CheckReadActiveFile => (
+                "editor.file.inspect_read_failed",
+                "Impossibile controllare o leggere il file attivo.",
+                "Impossible de vérifier ou de lire le fichier actif.",
+            ),
+            Self::OpenSavedDraft => (
+                "editor.saved_draft.open_failed",
+                "Impossibile aprire la bozza salvata.",
+                "Impossible d’ouvrir le brouillon enregistré.",
+            ),
+            Self::PrivateDraftPermissions => (
+                "editor.saved_draft.permissions_not_private",
+                "La bozza salvata non ha permessi privati.",
+                "Les permissions du brouillon enregistré ne sont pas privées.",
+            ),
+            Self::ReadSavedDraft => (
+                "editor.saved_draft.read_failed",
+                "Impossibile leggere la bozza salvata.",
+                "Impossible de lire le brouillon enregistré.",
+            ),
+            Self::CreatePrivateDraft => (
+                "editor.private_draft.create_failed",
+                "Impossibile creare la bozza privata.",
+                "Impossible de créer le brouillon privé.",
+            ),
+            Self::WritePrivateDraft => (
+                "editor.private_draft.write_failed",
+                "Impossibile scrivere la bozza privata.",
+                "Impossible d’écrire le brouillon privé.",
+            ),
+            Self::SyncPrivateDraft => (
+                "editor.private_draft.sync_failed",
+                "Impossibile sincronizzare la bozza privata.",
+                "Impossible de synchroniser le brouillon privé.",
+            ),
+            Self::SavePrivateDraft => (
+                "editor.private_draft.save_failed",
+                "Impossibile salvare la bozza privata.",
+                "Impossible d’enregistrer le brouillon privé.",
+            ),
+            Self::LockNotRegular => (
+                "editor.lock.not_regular",
+                "Il lock deve essere un file regolare.",
+                "Le verrou doit être un fichier ordinaire.",
+            ),
+            Self::InspectLock => (
+                "editor.lock.inspect_failed",
+                "Impossibile controllare il lock.",
+                "Impossible de vérifier le verrou.",
+            ),
+            Self::ProtectFile => (
+                "editor.lock.protect_failed",
+                "Impossibile proteggere il file durante la modifica.",
+                "Impossible de protéger le fichier pendant sa modification.",
+            ),
+            Self::AcquireLock => (
+                "editor.lock.acquire_failed",
+                "Impossibile acquisire il lock del file.",
+                "Impossible d’acquérir le verrou du fichier.",
+            ),
+            Self::CheckFilePermissions => (
+                "editor.file.permissions_check_failed",
+                "Impossibile controllare i permessi del file.",
+                "Impossible de vérifier les permissions du fichier.",
+            ),
+            Self::ChangedDuringEdit => (
+                "editor.file.changed_during_edit",
+                "Il file è cambiato durante la modifica.",
+                "Le fichier a changé pendant sa modification.",
+            ),
+            Self::CreateTempFile => (
+                "editor.temp_file.create_failed",
+                "Impossibile creare il file temporaneo privato.",
+                "Impossible de créer le fichier temporaire privé.",
+            ),
+            Self::WriteTempFile => (
+                "editor.temp_file.write_failed",
+                "Impossibile scrivere il file temporaneo.",
+                "Impossible d’écrire le fichier temporaire.",
+            ),
+            Self::SyncTempFile => (
+                "editor.temp_file.sync_failed",
+                "Impossibile sincronizzare il file temporaneo.",
+                "Impossible de synchroniser le fichier temporaire.",
+            ),
+            Self::ReadTempPermissions => (
+                "editor.temp_file.permissions_read_failed",
+                "Impossibile leggere i permessi temporanei.",
+                "Impossible de lire les permissions du fichier temporaire.",
+            ),
+            Self::RestoreFilePermissions => (
+                "editor.file.permissions_restore_failed",
+                "Impossibile ripristinare i permessi del file.",
+                "Impossible de rétablir les permissions du fichier.",
+            ),
+            #[cfg(not(unix))]
+            Self::PreserveFilePermissions => (
+                "editor.file.permissions_preserve_failed",
+                "Impossibile preservare i permessi del file.",
+                "Impossible de préserver les permissions du fichier.",
+            ),
+            Self::SyncPermissions => (
+                "editor.file.permissions_sync_failed",
+                "Impossibile sincronizzare i permessi.",
+                "Impossible de synchroniser les permissions.",
+            ),
+            Self::ReplaceAtomically => (
+                "editor.file.atomic_replace_failed",
+                "Impossibile sostituire atomicamente il file.",
+                "Impossible de remplacer le fichier de manière atomique.",
+            ),
+            Self::FileAppearedDuringCreate => (
+                "editor.file.appeared_during_create",
+                "Il file è comparso durante la creazione.",
+                "Le fichier est apparu pendant sa création.",
+            ),
+        }
+    }
+}
 
 fn run_editor_body<T>(body: impl FnOnce() -> T) -> T {
     let trace = trace_current(Component::Core, "editor::run_editor_body", || {
@@ -117,17 +354,17 @@ impl EditorSession {
                 let requested_path = path.into();
                 let parent = requested_path
                     .parent()
-                    .ok_or_else(|| editor_error("Il percorso del file non ha una cartella."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidPathParent))?;
                 let file_name = requested_path
                     .file_name()
-                    .ok_or_else(|| editor_error("Nome file non valido."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidFileName))?;
                 let canonical_parent = fs::canonicalize(parent)
-                    .map_err(|_| editor_error("Impossibile risolvere la cartella del file."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::ResolveParent))?;
                 let path = canonical_parent.join(file_name);
                 let existing = read_optional_regular_file(&path)?;
                 let baseline_digest = existing.as_ref().map(|bytes| digest(bytes));
                 let draft = String::from_utf8(existing.unwrap_or_default())
-                    .map_err(|_| editor_error("Il file non contiene testo UTF-8 valido."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::InvalidUtf8))?;
                 Ok(Self {
                     patient,
                     path,
@@ -277,7 +514,7 @@ impl EditorSession {
                 let parent = self
                     .path
                     .parent()
-                    .ok_or_else(|| editor_error("Il percorso del file non ha una cartella."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidPathParent))?;
                 let _lock = acquire_lock(parent, &self.path)?;
                 write_saved_draft(
                     &self.saved_draft_path()?,
@@ -306,11 +543,9 @@ impl EditorSession {
             {
                 match fs::symlink_metadata(self.saved_draft_path()?) {
                     Ok(metadata) if metadata.file_type().is_file() => Ok(true),
-                    Ok(_) => Err(editor_error(
-                        "La bozza salvata deve essere un file regolare.",
-                    )),
+                    Ok(_) => Err(editor_error(EditorErrorKind::SavedDraftRegular)),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                    Err(_) => Err(editor_error("Impossibile controllare la bozza salvata.")),
+                    Err(_) => Err(editor_error(EditorErrorKind::InspectSavedDraft)),
                 }
             },
             |result: &Result<bool, OperationError>| match result {
@@ -335,19 +570,19 @@ impl EditorSession {
                 };
                 const HEADER: &[u8] = b"SKDRAFT1";
                 if bytes.len() < HEADER.len() + 1 + 32 || &bytes[..HEADER.len()] != HEADER {
-                    return Err(editor_error("La bozza salvata non è valida."));
+                    return Err(editor_error(EditorErrorKind::InvalidSavedDraft));
                 }
                 let has_baseline = bytes[HEADER.len()] == 1;
                 let digest_start = HEADER.len() + 1;
                 let saved_digest: [u8; 32] = bytes[digest_start..digest_start + 32]
                     .try_into()
-                    .map_err(|_| editor_error("La bozza salvata non è valida."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::InvalidSavedDraft))?;
                 if bytes[HEADER.len()] > 1 {
-                    return Err(editor_error("La bozza salvata non è valida."));
+                    return Err(editor_error(EditorErrorKind::InvalidSavedDraft));
                 }
                 let saved_baseline = has_baseline.then_some(saved_digest);
                 let draft = String::from_utf8(bytes[digest_start + 32..].to_vec())
-                    .map_err(|_| editor_error("La bozza salvata non è testo UTF-8 valido."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::SavedDraftInvalidUtf8))?;
                 self.baseline_digest = saved_baseline;
                 self.draft = draft;
                 Ok(true)
@@ -368,12 +603,12 @@ impl EditorSession {
                 let parent = self
                     .path
                     .parent()
-                    .ok_or_else(|| editor_error("Il percorso del file non ha una cartella."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidPathParent))?;
                 let _lock = acquire_lock(parent, &self.path)?;
                 match fs::remove_file(self.saved_draft_path()?) {
                     Ok(()) => Ok(true),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                    Err(_) => Err(editor_error("Impossibile rimuovere la bozza salvata.")),
+                    Err(_) => Err(editor_error(EditorErrorKind::RemoveSavedDraft)),
                 }
             },
             |result: &Result<bool, OperationError>| match result {
@@ -402,7 +637,7 @@ impl EditorSession {
                 let parent = self
                     .path
                     .parent()
-                    .ok_or_else(|| editor_error("Il percorso del file non ha una cartella."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidPathParent))?;
                 Ok(parent.join(format!(".sanikey-draft-{short_key}")))
             },
             |result: &Result<PathBuf, OperationError>| state_projection(if result.is_ok() {
@@ -424,6 +659,16 @@ impl EditorSession {
         &mut self,
         semantic_validator: impl FnOnce(&toml::Value) -> Result<(), String>,
     ) -> Result<(), OperationError> {
+        self.apply_with_operation_error(|parsed| {
+            semantic_validator(parsed).map_err(|message| editor_validation_error(&message))
+        })
+    }
+
+    /// Validates and applies a draft while preserving structured validation errors.
+    pub fn apply_with_operation_error(
+        &mut self,
+        semantic_validator: impl FnOnce(&toml::Value) -> Result<(), OperationError>,
+    ) -> Result<(), OperationError> {
         trace_editor_call!(
             "editor::EditorSession::apply",
             vec![
@@ -435,25 +680,17 @@ impl EditorSession {
             ],
             {
                 let parsed = toml::from_str::<toml::Value>(&self.draft)
-                    .map_err(|_| editor_error("La bozza contiene errori di sintassi TOML."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::InvalidToml))?;
                 let parent = self
                     .path
                     .parent()
-                    .ok_or_else(|| editor_error("Il percorso del file non ha una cartella."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidPathParent))?;
                 let _lock = acquire_lock(parent, &self.path)?;
                 let current = read_optional_regular_file(&self.path)?;
                 if current.as_ref().map(|bytes| digest(bytes)) != self.baseline_digest {
-                    return Err(editor_error(
-                        "Il file è cambiato dopo l'apertura; ricaricarlo prima di applicare.",
-                    ));
+                    return Err(editor_error(EditorErrorKind::ChangedSinceOpen));
                 }
-                semantic_validator(&parsed).map_err(|message| {
-                    OperationError::new_with_trace_projection(
-                        ErrorCode::Configuration,
-                        message,
-                        TraceValue::Secret,
-                    )
-                })?;
+                semantic_validator(&parsed)?;
                 write_atomically(
                     parent,
                     &self.path,
@@ -481,20 +718,41 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
     )
 }
 
-fn editor_error(message: &str) -> OperationError {
+fn editor_error(kind: EditorErrorKind) -> OperationError {
     trace_editor_call!(
         "editor::editor_error",
         vec![crate::logging::TraceField::new(
-            "message",
-            TraceValue::Secret
+            "descriptor",
+            TraceValue::data(kind.descriptor().0)
         ),],
         {
+            let (id, italian, french) = kind.descriptor();
+            let localized = LocalizedMessage::new(OperationMessageId::new(id))
+                .with_template(OperationLocale::ITALIAN, italian)
+                .with_template(OperationLocale::FRENCH, french);
             OperationError::new_with_trace_projection(
                 ErrorCode::Configuration,
-                message,
+                italian,
                 TraceValue::Secret,
             )
+            .with_localized_message(localized)
         },
+        |_| state_projection("error")
+    )
+}
+
+fn editor_validation_error(message: &str) -> OperationError {
+    trace_editor_call!(
+        "editor::editor_validation_error",
+        vec![crate::logging::TraceField::new(
+            "message",
+            TraceValue::Secret
+        )],
+        OperationError::new_with_trace_projection(
+            ErrorCode::Configuration,
+            message,
+            TraceValue::Secret,
+        ),
         |_| state_projection("error")
     )
 }
@@ -516,13 +774,11 @@ fn read_optional_regular_file(path: &Path) -> Result<Option<Vec<u8>>, OperationE
                     let mut bytes = Vec::new();
                     std::io::Read::read_to_end(&mut file, &mut bytes)
                         .map(|_| Some(bytes))
-                        .map_err(|_| editor_error("Impossibile leggere il file attivo."))
+                        .map_err(|_| editor_error(EditorErrorKind::ReadActiveFile))
                 }
-                Ok(_) => Err(editor_error("Il target deve essere un file regolare.")),
+                Ok(_) => Err(editor_error(EditorErrorKind::TargetNotRegular)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(_) => Err(editor_error(
-                    "Impossibile controllare o leggere il file attivo.",
-                )),
+                Err(_) => Err(editor_error(EditorErrorKind::CheckReadActiveFile)),
             }
         },
         |result: &Result<Option<Vec<u8>>, OperationError>| state_projection(match result {
@@ -548,27 +804,25 @@ fn read_private_draft(path: &Path) -> Result<Option<Vec<u8>>, OperationError> {
             let mut file = match options.open(path) {
                 Ok(file) => file,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(_) => return Err(editor_error("Impossibile aprire la bozza salvata.")),
+                Err(_) => return Err(editor_error(EditorErrorKind::OpenSavedDraft)),
             };
             let metadata = file
                 .metadata()
-                .map_err(|_| editor_error("Impossibile controllare la bozza salvata."))?;
+                .map_err(|_| editor_error(EditorErrorKind::InspectSavedDraft))?;
             if !metadata.is_file() {
-                return Err(editor_error(
-                    "La bozza salvata deve essere un file regolare.",
-                ));
+                return Err(editor_error(EditorErrorKind::SavedDraftRegular));
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
                 if metadata.permissions().mode() & 0o077 != 0 {
-                    return Err(editor_error("La bozza salvata non ha permessi privati."));
+                    return Err(editor_error(EditorErrorKind::PrivateDraftPermissions));
                 }
             }
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut bytes)
                 .map(|_| Some(bytes))
-                .map_err(|_| editor_error("Impossibile leggere la bozza salvata."))
+                .map_err(|_| editor_error(EditorErrorKind::ReadSavedDraft))
         },
         |result: &Result<Option<Vec<u8>>, OperationError>| state_projection(match result {
             Ok(Some(_)) => "loaded",
@@ -593,7 +847,7 @@ fn write_saved_draft(
         {
             let parent = path
                 .parent()
-                .ok_or_else(|| editor_error("Il percorso della bozza non ha una cartella."))?;
+                .ok_or_else(|| editor_error(EditorErrorKind::InvalidDraftParent))?;
             let sequence = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
             let temporary = parent.join(format!(
                 ".sanikey-draft-{}-{sequence}.tmp",
@@ -608,21 +862,21 @@ fn write_saved_draft(
             }
             let mut file = options
                 .open(&temporary)
-                .map_err(|_| editor_error("Impossibile creare la bozza privata."))?;
+                .map_err(|_| editor_error(EditorErrorKind::CreatePrivateDraft))?;
             let result = (|| {
                 file.write_all(b"SKDRAFT1")
-                    .map_err(|_| editor_error("Impossibile scrivere la bozza privata."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::WritePrivateDraft))?;
                 file.write_all(&[u8::from(baseline_digest.is_some())])
-                    .map_err(|_| editor_error("Impossibile scrivere la bozza privata."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::WritePrivateDraft))?;
                 file.write_all(&baseline_digest.unwrap_or([0; 32]))
-                    .map_err(|_| editor_error("Impossibile scrivere la bozza privata."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::WritePrivateDraft))?;
                 file.write_all(draft)
-                    .map_err(|_| editor_error("Impossibile scrivere la bozza privata."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::WritePrivateDraft))?;
                 file.sync_all()
-                    .map_err(|_| editor_error("Impossibile sincronizzare la bozza privata."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::SyncPrivateDraft))?;
                 drop(file);
                 fs::rename(&temporary, path)
-                    .map_err(|_| editor_error("Impossibile salvare la bozza privata."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::SavePrivateDraft))?;
                 #[cfg(unix)]
                 if let Ok(directory) = File::open(parent) {
                     let _ = directory.sync_all();
@@ -655,15 +909,15 @@ fn acquire_lock(directory: &Path, target: &Path) -> Result<File, OperationError>
                 let file_name = target
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .ok_or_else(|| editor_error("Nome file non valido."))?;
+                    .ok_or_else(|| editor_error(EditorErrorKind::InvalidFileName))?;
                 format!(".{file_name}.sanikey-editor.lock")
             };
             let lock_path = directory.join(name);
             match fs::symlink_metadata(&lock_path) {
                 Ok(metadata) if metadata.file_type().is_file() => {}
-                Ok(_) => return Err(editor_error("Il lock deve essere un file regolare.")),
+                Ok(_) => return Err(editor_error(EditorErrorKind::LockNotRegular)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(editor_error("Impossibile controllare il lock.")),
+                Err(_) => return Err(editor_error(EditorErrorKind::InspectLock)),
             }
             let mut options = OpenOptions::new();
             options.read(true).write(true).create(true).truncate(false);
@@ -675,9 +929,9 @@ fn acquire_lock(directory: &Path, target: &Path) -> Result<File, OperationError>
             }
             let lock = options
                 .open(&lock_path)
-                .map_err(|_| editor_error("Impossibile proteggere il file durante la modifica."))?;
+                .map_err(|_| editor_error(EditorErrorKind::ProtectFile))?;
             lock.lock()
-                .map_err(|_| editor_error("Impossibile acquisire il lock del file."))?;
+                .map_err(|_| editor_error(EditorErrorKind::AcquireLock))?;
             Ok(lock)
         },
         |result: &Result<File, OperationError>| state_projection(if result.is_ok() {
@@ -703,12 +957,12 @@ fn write_atomically(
         {
             let previous_metadata = match fs::symlink_metadata(target) {
                 Ok(metadata) if metadata.file_type().is_file() => Some(metadata),
-                Ok(_) => return Err(editor_error("Il target deve essere un file regolare.")),
+                Ok(_) => return Err(editor_error(EditorErrorKind::TargetNotRegular)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(_) => return Err(editor_error("Impossibile controllare i permessi del file.")),
+                Err(_) => return Err(editor_error(EditorErrorKind::CheckFilePermissions)),
             };
             if previous_metadata.is_some() != previous_contents.is_some() {
-                return Err(editor_error("Il file è cambiato durante la modifica."));
+                return Err(editor_error(EditorErrorKind::ChangedDuringEdit));
             }
             let previous_permissions = previous_metadata
                 .as_ref()
@@ -734,43 +988,41 @@ fn write_atomically(
             }
             let mut temp = options
                 .open(&temp_path)
-                .map_err(|_| editor_error("Impossibile creare il file temporaneo privato."))?;
+                .map_err(|_| editor_error(EditorErrorKind::CreateTempFile))?;
             let result = (|| {
                 temp.write_all(contents)
-                    .map_err(|_| editor_error("Impossibile scrivere il file temporaneo."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::WriteTempFile))?;
                 temp.sync_all()
-                    .map_err(|_| editor_error("Impossibile sincronizzare il file temporaneo."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::SyncTempFile))?;
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     let mut permissions = temp
                         .metadata()
-                        .map_err(|_| editor_error("Impossibile leggere i permessi temporanei."))?
+                        .map_err(|_| editor_error(EditorErrorKind::ReadTempPermissions))?
                         .permissions();
                     permissions.set_mode(previous_mode);
-                    temp.set_permissions(permissions).map_err(|_| {
-                        editor_error("Impossibile ripristinare i permessi del file.")
-                    })?;
+                    temp.set_permissions(permissions)
+                        .map_err(|_| editor_error(EditorErrorKind::RestoreFilePermissions))?;
                 }
                 #[cfg(not(unix))]
                 if let Some(permissions) = previous_permissions {
                     temp.set_permissions(permissions)
-                        .map_err(|_| editor_error("Impossibile preservare i permessi del file."))?;
+                        .map_err(|_| editor_error(EditorErrorKind::PreserveFilePermissions))?;
                 }
                 temp.sync_all()
-                    .map_err(|_| editor_error("Impossibile sincronizzare i permessi."))?;
+                    .map_err(|_| editor_error(EditorErrorKind::SyncPermissions))?;
                 drop(temp);
                 let latest = read_optional_regular_file(target)?;
                 if latest.as_deref() != previous_contents {
-                    return Err(editor_error("Il file è cambiato durante la modifica."));
+                    return Err(editor_error(EditorErrorKind::ChangedDuringEdit));
                 }
                 if previous_contents.is_some() {
-                    fs::rename(&temp_path, target).map_err(|_| {
-                        editor_error("Impossibile sostituire atomicamente il file.")
-                    })?;
+                    fs::rename(&temp_path, target)
+                        .map_err(|_| editor_error(EditorErrorKind::ReplaceAtomically))?;
                 } else {
                     fs::hard_link(&temp_path, target)
-                        .map_err(|_| editor_error("Il file è comparso durante la creazione."))?;
+                        .map_err(|_| editor_error(EditorErrorKind::FileAppearedDuringCreate))?;
                     let _ = fs::remove_file(&temp_path);
                 }
                 #[cfg(unix)]
@@ -795,10 +1047,41 @@ fn write_atomically(
 #[cfg(test)]
 mod tests {
     use super::{EditorSession, PatientIdentity};
+    use crate::operation::{OperationLocale, OperationMessageId};
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn open_error_keeps_legacy_message_and_localized_descriptor() {
+        let (directory, path) = temp_file("");
+        fs::write(&path, [0xff]).unwrap();
+
+        let error = match EditorSession::open(&path, None) {
+            Ok(_) => panic!("expected invalid UTF-8 to fail"),
+            Err(error) => error,
+        };
+        assert_eq!(error.message(), "Il file non contiene testo UTF-8 valido.");
+        assert_eq!(
+            error.localized_message_id().map(OperationMessageId::as_str),
+            Some("editor.file.invalid_utf8")
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some("Il file non contiene testo UTF-8 valido.")
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some("Le fichier ne contient pas de texte UTF-8 valide.")
+        );
+        assert_eq!(
+            error.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn corrupt_saved_draft_keeps_the_open_session_unchanged() {

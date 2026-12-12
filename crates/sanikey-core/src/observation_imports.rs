@@ -5,7 +5,9 @@ use crate::logging::{
     trace_sensitive_text, trace_toml_table, trace_toml_value,
 };
 use crate::metadata::{ObservationPoint, ObservationSeries};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use calamine::{Data, Reader, open_workbook_auto};
 use chrono::NaiveDate;
 use regex::Regex;
@@ -150,6 +152,7 @@ fn trace_import_summary(
                                 "warnings",
                                 trace_import_warnings(
                                     &value.warnings,
+                                    &value.warning_trace_projections,
                                     value.points.as_slice(),
                                     points,
                                 ),
@@ -183,7 +186,12 @@ fn trace_import_summary(
                 ),
                 TraceField::new(
                     "warnings",
-                    trace_import_warnings(&value.warnings, value.points.as_slice(), points),
+                    trace_import_warnings(
+                        &value.warnings,
+                        &value.warning_trace_projections,
+                        value.points.as_slice(),
+                        points,
+                    ),
                 ),
             ]),
             Err(error) => trace_error(error),
@@ -311,6 +319,7 @@ fn trace_error_message_from_cell(
 
 fn config_error_from_cell(
     message: impl Into<String>,
+    localized: LocalizedMessage,
     source_column: Option<&str>,
     source_cell: &Cell,
 ) -> OperationError {
@@ -318,6 +327,7 @@ fn config_error_from_cell(
     let trace_message = trace_error_message_from_cell(&message, source_column, source_cell);
     let error =
         OperationError::new_with_trace_projection(ErrorCode::Configuration, message, trace_message);
+    let error = error.with_localized_message(localized);
     let trace = trace_current(
         Component::Core,
         "observation_imports::config_error_from_cell",
@@ -996,6 +1006,10 @@ pub struct ObservationImportResult {
     pub points: Vec<ObservationPoint>,
     /// Avvisi non bloccanti, inclusi i duplicati giornalieri.
     pub warnings: Vec<String>,
+    /// Template localizzati paralleli agli avvisi, nello stesso ordine.
+    pub localized_warnings: Vec<LocalizedMessage>,
+    /// Proiezioni Trace sicure parallele agli avvisi, nello stesso ordine.
+    pub warning_trace_projections: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -1088,9 +1102,7 @@ pub fn import_observations(
             }
             let manifest_text = read_text(&manifest_path)?;
             let manifest = parse_manifest(&manifest_text, &manifest_path)?;
-            let root = manifest
-                .as_table()
-                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let root = manifest.as_table().ok_or_else(manifest_table_error)?;
             let series = parse_series(root, &manifest_path)?;
             let source_documents_dir = source_documents_dir.as_ref();
             let sources = parse_sources(root, &manifest_path, source_documents_dir)?;
@@ -1101,12 +1113,24 @@ pub fn import_observations(
             for source in &sources {
                 for extract in &source.extracts {
                     if !series_by_id.contains_key(extract.series_id.as_str()) {
-                        return Err(config_error(format!(
-                            "{}: source {} referenzia series_id sconosciuto {}",
-                            manifest_path.display(),
-                            source.raw_path,
-                            extract.series_id
-                        )));
+                        let path = manifest_path.display().to_string();
+                        let message = format!(
+                            "{path}: source {} referenzia series_id sconosciuto {}",
+                            source.raw_path, extract.series_id
+                        );
+                        return Err(config_error_localized(
+                            message,
+                            observation_message(
+                                "observations.manifest.unknown_series_reference",
+                                "{path}: source {source} referenzia series_id sconosciuto {series_id}",
+                                "{path} : la source {source} référence le series_id inconnu {series_id}",
+                                &[
+                                    ("path", path),
+                                    ("source", source.raw_path.clone()),
+                                    ("series_id", extract.series_id.clone()),
+                                ],
+                            ),
+                        ));
                     }
                 }
             }
@@ -1137,11 +1161,11 @@ pub fn import_observations(
             });
             for item in &series {
                 if item.series.warn_duplicate_same_day {
-                    result.warnings.extend(duplicate_warnings(
-                        &item.series,
-                        &result.points,
-                        &trace_points.borrow(),
-                    ));
+                    let (warnings, localized, projections) =
+                        duplicate_warnings(&item.series, &result.points, &trace_points.borrow());
+                    result.warnings.extend(warnings);
+                    result.localized_warnings.extend(localized);
+                    result.warning_trace_projections.extend(projections);
                 }
             }
             write_outputs(metadata_dir, &result, &manifest_text, &source_hashes)?;
@@ -1264,11 +1288,17 @@ fn validate_import_draft_mode(
             }
 
             let active_manifest = read_text(&manifest_path).map_err(|_| {
-                config_error(format!(
-                    "impossibile validare {} senza un manifest attivo; ripristinare o creare prima {}",
-                    target.display(),
-                    manifest_path.display()
-                ))
+                let target_text = target.display().to_string();
+                let manifest_text = manifest_path.display().to_string();
+                config_error_localized(
+                    format!("impossibile validare {target_text} senza un manifest attivo; ripristinare o creare prima {manifest_text}"),
+                    observation_message(
+                        "observations.output.active_manifest_required",
+                        "impossibile validare {target} senza un manifest attivo; ripristinare o creare prima {manifest}",
+                        "impossible de valider {target} sans manifeste actif ; restaurez ou créez d’abord {manifest}",
+                        &[("target", target_text), ("manifest", manifest_text)],
+                    ),
+                )
             })?;
             let context = active_import_context(
                 &active_manifest,
@@ -1293,10 +1323,16 @@ fn validate_import_draft_mode(
             let supported_output =
                 target == rust_dir.join("series.toml") || target == rust_dir.join("points.toml");
             if !supported_output {
-                return Err(config_error(format!(
-                    "percorso output osservazioni non riconosciuto: {}",
-                    target.display()
-                )));
+                let path = target.display().to_string();
+                return Err(config_error_localized(
+                    format!("percorso output osservazioni non riconosciuto: {path}"),
+                    observation_message(
+                        "observations.output.path_unrecognized",
+                        "percorso output osservazioni non riconosciuto: {path}",
+                        "chemin de sortie des observations non reconnu : {path}",
+                        &[("path", path)],
+                    ),
+                ));
             }
             validate_generated_output_candidate(
                 draft,
@@ -1329,9 +1365,7 @@ fn validate_manifest_candidate(
         },
         || {
             let manifest = parse_manifest(draft, manifest_path)?;
-            let root = manifest
-                .as_table()
-                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let root = manifest.as_table().ok_or_else(manifest_table_error)?;
             let series = parse_series(root, manifest_path)?;
             let sources = parse_sources(root, manifest_path, source_documents_dir)?;
             validate_extract_series_references(&sources, &series, manifest_path)?;
@@ -1370,9 +1404,7 @@ fn active_import_context(
         },
         || {
             let manifest = parse_manifest(manifest_text, manifest_path)?;
-            let root = manifest
-                .as_table()
-                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let root = manifest.as_table().ok_or_else(manifest_table_error)?;
             let series = parse_series(root, manifest_path)?;
             let sources = parse_sources(root, manifest_path, source_documents_dir)?;
             validate_extract_series_references(&sources, &series, manifest_path)?;
@@ -1426,12 +1458,24 @@ fn validate_extract_series_references(
             for source in sources {
                 for extract in &source.extracts {
                     if !ids.contains(extract.series_id.as_str()) {
-                        return Err(config_error(format!(
-                            "{}: source {} referenzia series_id sconosciuto {}",
-                            manifest_path.display(),
-                            source.raw_path,
-                            extract.series_id
-                        )));
+                        let path = manifest_path.display().to_string();
+                        let message = format!(
+                            "{path}: source {} referenzia series_id sconosciuto {}",
+                            source.raw_path, extract.series_id
+                        );
+                        return Err(config_error_localized(
+                            message,
+                            observation_message(
+                                "observations.manifest.unknown_series_reference",
+                                "{path}: source {source} referenzia series_id sconosciuto {series_id}",
+                                "{path} : la source {source} référence le series_id inconnu {series_id}",
+                                &[
+                                    ("path", path),
+                                    ("source", source.raw_path.clone()),
+                                    ("series_id", extract.series_id.clone()),
+                                ],
+                            ),
+                        ));
                     }
                 }
             }
@@ -1467,10 +1511,7 @@ fn validate_manifest_series_compatibility(
             let text = read_text(&curated_path)?;
             let value = parse_manifest(&text, &curated_path)?;
             let Some(root) = value.as_table() else {
-                return Err(config_error(format!(
-                    "{}: il documento deve essere una tabella",
-                    curated_path.display()
-                )));
+                return Err(document_table_error(&curated_path));
             };
             let curated = if root.contains_key("series") {
                 parse_series(root, &curated_path)?
@@ -1486,11 +1527,19 @@ fn validate_manifest_series_compatibility(
                     .find(|series| series.id == candidate.series.id)
                     && !import_series_compatible(existing, &candidate.series)
                 {
-                    return Err(config_error(format!(
-                        "{}: serie curata {} incompatibile con l'importazione",
-                        curated_path.display(),
-                        candidate.series.id
-                    )));
+                    let path = curated_path.display().to_string();
+                    let series_id = candidate.series.id.clone();
+                    return Err(config_error_localized(
+                        format!(
+                            "{path}: serie curata {series_id} incompatibile con l'importazione"
+                        ),
+                        observation_message(
+                            "observations.series.incompatible",
+                            "{path}: serie curata {series_id} incompatibile con l'importazione",
+                            "{path} : la série gérée {series_id} est incompatible avec l’importation",
+                            &[("path", path), ("series_id", series_id)],
+                        ),
+                    ));
                 }
             }
             Ok(())
@@ -1556,10 +1605,16 @@ fn validate_state_candidate(
         || {
             let value = parse_manifest(draft, target)?;
             let state = value.as_table().ok_or_else(|| {
-                config_error(format!(
-                    "{}: lo stato deve essere una tabella",
-                    target.display()
-                ))
+                let path = target.display().to_string();
+                config_error_localized(
+                    format!("{path}: lo stato deve essere una tabella"),
+                    observation_message(
+                        "observations.state.not_table",
+                        "{path}: lo stato deve essere una tabella",
+                        "{path} : l’état doit être une table",
+                        &[("path", path)],
+                    ),
+                )
             })?;
             if state.get("manifest_hash").and_then(Value::as_str) != Some(manifest_hash) {
                 return Err(stale_import_error(target));
@@ -1568,19 +1623,31 @@ fn validate_state_candidate(
                 .get("source_hashes")
                 .and_then(Value::as_table)
                 .ok_or_else(|| {
-                    config_error(format!(
-                        "{}: source_hashes deve essere una tabella",
-                        target.display()
-                    ))
+                    let path = target.display().to_string();
+                    config_error_localized(
+                        format!("{path}: source_hashes deve essere una tabella"),
+                        observation_message(
+                            "observations.state.sources_not_table",
+                            "{path}: source_hashes deve essere una tabella",
+                            "{path} : source_hashes doit être une table",
+                            &[("path", path)],
+                        ),
+                    )
                 })?
                 .iter()
                 .map(|(key, value)| value.as_str().map(|hash| (key.clone(), hash.to_owned())))
                 .collect::<Option<BTreeMap<_, _>>>()
                 .ok_or_else(|| {
-                    config_error(format!(
-                        "{}: ogni hash sorgente deve essere una stringa",
-                        target.display()
-                    ))
+                    let path = target.display().to_string();
+                    config_error_localized(
+                        format!("{path}: ogni hash sorgente deve essere una stringa"),
+                        observation_message(
+                            "observations.state.source_hash_not_string",
+                            "{path}: ogni hash sorgente deve essere una stringa",
+                            "{path} : chaque empreinte source doit être une chaîne",
+                            &[("path", path)],
+                        ),
+                    )
                 })?;
             if full_validation && &actual_sources != source_hashes {
                 return Err(stale_import_error(target));
@@ -1623,14 +1690,32 @@ fn validate_generated_output_candidate(
             let imported = metadata_dir.join(OUTPUT_DIR);
             let rust_target = target.starts_with(&imported);
             if !rust_target {
-                return Err(config_error(
-                    "gli output di importazione devono restare nella directory dedicata observations/imported",
+                let message = "gli output di importazione devono restare nella directory dedicata observations/imported";
+                return Err(config_error_localized(
+                    message,
+                    observation_message(
+                        "observations.output.must_be_isolated",
+                        "gli output di importazione devono restare nella directory dedicata observations/imported",
+                        "les sorties d’importation doivent rester dans le dossier dédié observations/imported",
+                        &[],
+                    ),
                 ));
             }
             let expected_layout = ObservationImportLayout::RustIsolated;
             let state_path = target
                 .parent()
-                .ok_or_else(|| config_error("percorso output osservazioni non valido"))?
+                .ok_or_else(|| {
+                    let message = "percorso output osservazioni non valido";
+                    config_error_localized(
+                        message,
+                        observation_message(
+                            "observations.output.path_invalid",
+                            "percorso output osservazioni non valido",
+                            "chemin de sortie des observations invalide",
+                            &[],
+                        ),
+                    )
+                })?
                 .join("import_state.toml");
             let current = if full_validation {
                 observation_output_is_current(
@@ -1672,29 +1757,30 @@ fn validate_candidate_output_toml(draft: &str, target: &Path) -> Result<(), Oper
                 target.file_name().and_then(|name| name.to_str()) == Some("series.toml");
             if is_series_file {
                 let value = parse_manifest(draft, target)?;
-                let root = value.as_table().ok_or_else(|| {
-                    config_error(format!(
-                        "{}: il documento deve essere una tabella",
-                        target.display()
-                    ))
-                })?;
+                let root = value
+                    .as_table()
+                    .ok_or_else(|| document_table_error(target))?;
                 let _ = parse_series(root, target)?;
                 return Ok(());
             }
 
             if target.file_name().and_then(|name| name.to_str()) == Some("import_state.toml") {
-                return Err(config_error(
-                    "il file import_state.toml richiede la validazione dedicata",
+                let message = "il file import_state.toml richiede la validazione dedicata";
+                return Err(config_error_localized(
+                    message,
+                    observation_message(
+                        "observations.state.validation_required",
+                        "il file import_state.toml richiede la validazione dedicata",
+                        "le fichier import_state.toml nécessite une validation dédiée",
+                        &[],
+                    ),
                 ));
             }
 
             let value = parse_manifest(draft, target)?;
-            let root = value.as_table().ok_or_else(|| {
-                config_error(format!(
-                    "{}: il documento deve essere una tabella",
-                    target.display()
-                ))
-            })?;
+            let root = value
+                .as_table()
+                .ok_or_else(|| document_table_error(target))?;
             let _ = parse_candidate_points(root, target)?;
             Ok(())
         },
@@ -1789,10 +1875,18 @@ fn candidate_optional_float(
             None => Ok(None),
             Some(Value::Integer(number)) => Ok(Some(*number as f64)),
             Some(Value::Float(number)) => Ok(Some(*number)),
-            Some(_) => Err(config_error(format!(
-                "{}: campo {key} deve essere numerico",
-                path.display()
-            ))),
+            Some(_) => {
+                let path_text = path.display().to_string();
+                Err(config_error_localized(
+                    format!("{path_text}: campo {key} deve essere numerico"),
+                    observation_message(
+                        "observations.field.numeric",
+                        "{path}: campo {field} deve essere numerico",
+                        "{path} : le champ {field} doit être numérique",
+                        &[("path", path_text), ("field", key.to_owned())],
+                    ),
+                ))
+            }
         },
         trace_operation_result,
     )
@@ -1834,21 +1928,26 @@ fn validate_observation_output_references(
                     read_text(&path)?
                 };
                 let value = parse_manifest(&text, &path)?;
-                let root = value.as_table().ok_or_else(|| {
-                    config_error(format!(
-                        "{}: il documento deve essere una tabella",
-                        path.display()
-                    ))
-                })?;
+                let root = value
+                    .as_table()
+                    .ok_or_else(|| document_table_error(&path))?;
                 if root.contains_key("series") {
                     for item in parse_series(root, &path)? {
                         if let Some(curated) = series_by_id.get(&item.series.id) {
                             if !import_series_compatible(curated, &item.series) {
-                                return Err(config_error(format!(
-                                    "{}: serie curata {} incompatibile con l'importazione",
-                                    path.display(),
-                                    item.series.id
-                                )));
+                                let path_text = path.display().to_string();
+                                let series_id = item.series.id.clone();
+                                return Err(config_error_localized(
+                                    format!(
+                                        "{path_text}: serie curata {series_id} incompatibile con l'importazione"
+                                    ),
+                                    observation_message(
+                                        "observations.series.incompatible",
+                                        "{path}: serie curata {series_id} incompatibile con l'importazione",
+                                        "{path} : la série gérée {series_id} est incompatible avec l’importation",
+                                        &[("path", path_text), ("series_id", series_id)],
+                                    ),
+                                ));
                             }
                         } else {
                             series_by_id.insert(item.series.id.clone(), item.series);
@@ -1859,11 +1958,29 @@ fn validate_observation_output_references(
             let mut curated_paths = Vec::new();
             if observations.is_dir() {
                 for entry in fs::read_dir(&observations).map_err(|error| {
-                    config_error(format!("directory osservazioni non leggibile: {error}"))
+                    let reason = error.to_string();
+                    config_error_localized(
+                        format!("directory osservazioni non leggibile: {reason}"),
+                        observation_message(
+                            "observations.directory.read_failed",
+                            "directory osservazioni non leggibile: {reason}",
+                            "impossible de lire le dossier des observations : {reason}",
+                            &[("reason", reason)],
+                        ),
+                    )
                 })? {
                     let path = entry
                         .map_err(|error| {
-                            config_error(format!("directory osservazioni non leggibile: {error}"))
+                            let reason = error.to_string();
+                            config_error_localized(
+                                format!("directory osservazioni non leggibile: {reason}"),
+                                observation_message(
+                                    "observations.directory.read_failed",
+                                    "directory osservazioni non leggibile: {reason}",
+                                    "impossible de lire le dossier des observations : {reason}",
+                                    &[("reason", reason)],
+                                ),
+                            )
                         })?
                         .path();
                     if path.extension().is_some_and(|ext| ext == "toml")
@@ -1897,22 +2014,24 @@ fn validate_observation_output_references(
                     read_text(&path)?
                 };
                 let value = parse_manifest(&text, &path)?;
-                let root = value.as_table().ok_or_else(|| {
-                    config_error(format!(
-                        "{}: il documento deve essere una tabella",
-                        path.display()
-                    ))
-                })?;
+                let root = value
+                    .as_table()
+                    .ok_or_else(|| document_table_error(&path))?;
                 for point in parse_candidate_points(root, &path)? {
                     if points_by_id
                         .insert(point.id.clone(), point.clone())
                         .is_some()
                     {
-                        return Err(config_error(format!(
-                            "{}: id observation_point duplicato {}",
-                            path.display(),
-                            point.id
-                        )));
+                        let path_text = path.display().to_string();
+                        return Err(config_error_localized(
+                            format!("{path_text}: id observation_point duplicato {}", point.id),
+                            observation_message(
+                                "observations.point.duplicate_id",
+                                "{path}: id observation_point duplicato {point_id}",
+                                "{path} : identifiant observation_point en double {point_id}",
+                                &[("path", path_text), ("point_id", point.id.clone())],
+                            ),
+                        ));
                     }
                 }
             }
@@ -1926,20 +2045,33 @@ fn validate_observation_output_references(
                         read_text(&imported_points)?
                     };
                     let value = parse_manifest(&text, &imported_points)?;
-                    let root = value.as_table().ok_or_else(|| {
-                        config_error(format!(
-                            "{}: il documento deve essere una tabella",
-                            imported_points.display()
-                        ))
-                    })?;
+                    let root = value
+                        .as_table()
+                        .ok_or_else(|| document_table_error(&imported_points))?;
                     for point in parse_candidate_points(root, &imported_points)? {
                         if let Some(curated) = points_by_id.get(&point.id) {
                             if curated != &point {
-                                return Err(config_error(format!(
-                                    "{}: punto curato {} in conflitto con l'importazione",
-                                    observations.display(),
-                                    point.id
-                                )));
+                                let observations_path = observations.display().to_string();
+                                let point_id = point.id.clone();
+                                let message = format!(
+                                    "{observations_path}: punto curato {point_id} in conflitto con l'importazione"
+                                );
+                                let localized = LocalizedMessage::new(OperationMessageId::new(
+                                    "observations.curated_point_import_conflict",
+                                ))
+                                .with_template(
+                                    OperationLocale::ITALIAN,
+                                    "{observations_path}: punto curato {point_id} in conflitto con l'importazione",
+                                )
+                                .with_template(
+                                    OperationLocale::FRENCH,
+                                    "{observations_path} : le point géré {point_id} est en conflit avec l’importation",
+                                )
+                                .with_argument("observations_path", observations_path)
+                                .with_argument("point_id", point_id);
+                                return Err(config_error_with_localized_message(
+                                    message, localized,
+                                ));
                             }
                         } else {
                             points_by_id.insert(point.id.clone(), point);
@@ -1950,12 +2082,23 @@ fn validate_observation_output_references(
 
             for point in points_by_id.values() {
                 if !series_by_id.contains_key(&point.series_id) {
-                    return Err(config_error(format!(
-                        "{}: observation point {} referenzia series_id sconosciuto {}",
-                        observations.display(),
-                        point.id,
-                        point.series_id
-                    )));
+                    let path = observations.display().to_string();
+                    return Err(config_error_localized(
+                        format!(
+                            "{path}: observation point {} referenzia series_id sconosciuto {}",
+                            point.id, point.series_id
+                        ),
+                        observation_message(
+                            "observations.reference.unknown_series",
+                            "{path}: observation point {point_id} referenzia series_id sconosciuto {series_id}",
+                            "{path} : le point d’observation {point_id} référence le series_id inconnu {series_id}",
+                            &[
+                                ("path", path),
+                                ("point_id", point.id.clone()),
+                                ("series_id", point.series_id.clone()),
+                            ],
+                        ),
+                    ));
                 }
             }
             Ok(())
@@ -1981,9 +2124,17 @@ fn ensure_layout_outputs_exist(
             ]
         },
         || {
-            let directory = state_path
-                .parent()
-                .ok_or_else(|| config_error("percorso import_state non valido"))?;
+            let directory = state_path.parent().ok_or_else(|| {
+                config_error_localized(
+                    "percorso import_state non valido",
+                    observation_message(
+                        "observations.state.path_invalid",
+                        "percorso import_state non valido",
+                        "chemin import_state invalide",
+                        &[],
+                    ),
+                )
+            })?;
             let rust_layout = directory == metadata_dir.join(OUTPUT_DIR);
             let required = if rust_layout {
                 vec![directory.join("series.toml"), directory.join("points.toml")]
@@ -2004,10 +2155,18 @@ fn stale_import_error(path: &Path) -> OperationError {
         "observation_imports::stale_import_error",
         || vec![TraceField::new("path", TraceValue::path(path))],
         || {
-            config_error(format!(
-                "artefatti osservazioni obsoleti o non coerenti in {}; rieseguire l'importazione prima di modificare gli output",
-                path.display()
-            ))
+            let path_text = path.display().to_string();
+            config_error_localized(
+                format!(
+                    "artefatti osservazioni obsoleti o non coerenti in {path_text}; rieseguire l'importazione prima di modificare gli output"
+                ),
+                observation_message(
+                    "observations.output.stale",
+                    "artefatti osservazioni obsoleti o non coerenti in {path}; rieseguire l'importazione prima di modificare gli output",
+                    "artefacts d’observations obsolètes ou incohérents dans {path} ; relancez l’importation avant de modifier les sorties",
+                    &[("path", path_text)],
+                ),
+            )
         },
         trace_error,
     )
@@ -2113,25 +2272,39 @@ fn current_observation_import_layout_inner(
                     .join("import_state.toml")
                     .is_file()
                 {
-                    return Err(config_error(format!(
-                        "artefatti di importazione osservazioni presenti ma manifest assente: {}; ripristinare il manifest o riconciliare gli output prima della build",
-                        manifest_path.display()
-                    )));
+                    let path = manifest_path.display().to_string();
+                    return Err(config_error_localized(
+                        format!(
+                            "artefatti di importazione osservazioni presenti ma manifest assente: {path}; ripristinare il manifest o riconciliare gli output prima della build"
+                        ),
+                        observation_message(
+                            "observations.import.manifest_missing",
+                            "artefatti di importazione osservazioni presenti ma manifest assente: {path}; ripristinare il manifest o riconciliare gli output prima della build",
+                            "des artefacts d’importation sont présents mais le manifeste manque : {path} ; restaurez le manifeste ou réconciliez les sorties avant la génération",
+                            &[("path", path)],
+                        ),
+                    ));
                 }
                 return Ok(None);
             }
             let manifest_text = read_text(&manifest_path)?;
             let manifest = parse_manifest(&manifest_text, &manifest_path)?;
-            let root = manifest
-                .as_table()
-                .ok_or_else(|| config_error("il manifest osservazioni deve essere una tabella"))?;
+            let root = manifest.as_table().ok_or_else(manifest_table_error)?;
             let sources = parse_sources(root, &manifest_path, source_documents_dir)?;
             let expected_sources = hash_sources(&sources)?;
             let stale = || {
-                config_error(format!(
-                    "osservazioni importate non aggiornate: eseguire nuovamente l'importazione (`{}`)",
-                    manifest_path.display()
-                ))
+                let path = manifest_path.display().to_string();
+                config_error_localized(
+                    format!(
+                        "osservazioni importate non aggiornate: eseguire nuovamente l'importazione (`{path}`)"
+                    ),
+                    observation_message(
+                        "observations.import.stale",
+                        "osservazioni importate non aggiornate: eseguire nuovamente l'importazione (`{path}`)",
+                        "les observations importées ne sont pas à jour : relancez l’importation (`{path}`)",
+                        &[("path", path)],
+                    ),
+                )
             };
             let manifest_hash = sha256(manifest_text.as_bytes());
             let rust_output = metadata_dir.join(OUTPUT_DIR);
@@ -2213,10 +2386,16 @@ fn parse_series(root: &Table, path: &Path) -> Result<Vec<SeriesSpec>, OperationE
                 let item = table(value, path, "series", index)?;
                 let id = required_string(item, "id", path, index)?;
                 if !seen.insert(id.clone()) {
-                    return Err(config_error(format!(
-                        "{}: id serie osservazioni duplicato: {id}",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(config_error_localized(
+                        format!("{path_text}: id serie osservazioni duplicato: {id}"),
+                        observation_message(
+                            "observations.series.duplicate_id",
+                            "{path}: id serie osservazioni duplicato: {series_id}",
+                            "{path} : identifiant de série d’observations en double : {series_id}",
+                            &[("path", path_text), ("series_id", id)],
+                        ),
+                    ));
                 }
                 series.push(SeriesSpec {
                     series: ObservationSeries {
@@ -2262,11 +2441,22 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Value, OperationError> {
         },
         || {
             toml::from_str(text).map_err(|error| {
-                OperationError::new_with_trace_projection(
+                let message = format!("TOML non valido in {}: {error}", path.display());
+                let error = OperationError::new_with_trace_projection(
                     ErrorCode::Configuration,
-                    format!("TOML non valido in {}: {error}", path.display()),
+                    message.clone(),
                     TraceValue::Secret,
-                )
+                );
+                let localized = observation_message(
+                    "observations.manifest.toml_invalid",
+                    "TOML non valido in {path}: {reason}",
+                    "TOML invalide dans {path} : {reason}",
+                    &[
+                        ("path", path.display().to_string()),
+                        ("reason", error.to_string()),
+                    ],
+                );
+                error.with_localized_message(localized)
             })
         },
         |result| match result {
@@ -2303,11 +2493,17 @@ fn parse_sources(
                     documents.join(relative)
                 };
                 if !source_path.is_file() {
-                    return Err(config_error(format!(
-                        "{}: sorgente osservazioni non trovata: {}",
-                        manifest_path.display(),
-                        source_path.display()
-                    )));
+                    let path = manifest_path.display().to_string();
+                    let source_path_text = source_path.display().to_string();
+                    return Err(config_error_localized(
+                        format!("{path}: sorgente osservazioni non trovata: {source_path_text}"),
+                        observation_message(
+                            "observations.source.not_found",
+                            "{path}: sorgente osservazioni non trovata: {source_path}",
+                            "{path} : source d’observations introuvable : {source_path}",
+                            &[("path", path), ("source_path", source_path_text)],
+                        ),
+                    ));
                 }
                 let extracts = parse_extracts(item, manifest_path, index)?;
                 let header_rows = match item.get("header_rows") {
@@ -2316,10 +2512,16 @@ fn parse_sources(
                         .map(|value| positive_usize(value, manifest_path, "header_rows", index))
                         .collect::<Result<Vec<_>, _>>()?,
                     Some(_) => {
-                        return Err(config_error(format!(
-                            "{}: source {index} campo header_rows non valido",
-                            manifest_path.display()
-                        )));
+                        let path = manifest_path.display().to_string();
+                        return Err(config_error_localized(
+                            format!("{path}: source {index} campo header_rows non valido"),
+                            observation_message(
+                                "observations.source.invalid_header_rows",
+                                "{path}: source {index} campo header_rows non valido",
+                                "{path} : champ header_rows invalide pour la source {index}",
+                                &[("path", path), ("index", index.to_string())],
+                            ),
+                        ));
                     }
                     None => vec![optional_usize(item, "header_row", 1, manifest_path, index)?],
                 };
@@ -2331,10 +2533,16 @@ fn parse_sources(
                     None => Table::new(),
                     Some(Value::Table(value)) => value.clone(),
                     Some(_) => {
-                        return Err(config_error(format!(
-                            "{}: source {index} campo matrix deve essere una tabella",
-                            manifest_path.display()
-                        )));
+                        let path = manifest_path.display().to_string();
+                        return Err(config_error_localized(
+                            format!("{path}: source {index} campo matrix deve essere una tabella"),
+                            observation_message(
+                                "observations.source.matrix_not_table",
+                                "{path}: source {index} campo matrix deve essere una tabella",
+                                "{path} : le champ matrix de la source {index} doit être une table",
+                                &[("path", path), ("index", index.to_string())],
+                            ),
+                        ));
                     }
                 };
                 sources.push(SourceSpec {
@@ -2385,10 +2593,18 @@ fn parse_extracts(
                     parse_extract(extract, item, path, index)
                 })
                 .collect(),
-            Some(_) => Err(config_error(format!(
-                "{}: source {index} campo extract deve essere un array",
-                path.display()
-            ))),
+            Some(_) => {
+                let path_text = path.display().to_string();
+                Err(config_error_localized(
+                    format!("{path_text}: source {index} campo extract deve essere un array"),
+                    observation_message(
+                        "observations.source.extract_not_array",
+                        "{path}: source {index} campo extract deve essere un array",
+                        "{path} : le champ extract de la source {index} doit être un tableau",
+                        &[("path", path_text), ("index", index.to_string())],
+                    ),
+                ))
+            }
         },
         trace_operation_result,
     )
@@ -2415,10 +2631,16 @@ fn parse_extract(
                 .get("columns")
                 .and_then(Value::as_table)
                 .ok_or_else(|| {
-                    config_error(format!(
-                        "{}: source {index} deve contenere [source.columns]",
-                        path.display()
-                    ))
+                    let path_text = path.display().to_string();
+                    config_error_localized(
+                        format!("{path_text}: source {index} deve contenere [source.columns]"),
+                        observation_message(
+                            "observations.source.columns_required",
+                            "{path}: source {index} deve contenere [source.columns]",
+                            "{path} : la source {index} doit contenir [source.columns]",
+                            &[("path", path_text), ("index", index.to_string())],
+                        ),
+                    )
                 })?;
             let columns = columns
                 .iter()
@@ -2427,10 +2649,16 @@ fn parse_extract(
                         .as_str()
                         .map(|name| (key.clone(), name.to_owned()))
                         .ok_or_else(|| {
-                            config_error(format!(
-                                "{}: mappatura colonna {key} deve essere una stringa",
-                                path.display()
-                            ))
+                            let path_text = path.display().to_string();
+                            config_error_localized(
+                                format!("{path_text}: mappatura colonna {key} deve essere una stringa"),
+                                observation_message(
+                                    "observations.source.column_mapping_not_string",
+                                    "{path}: mappatura colonna {column} deve essere una stringa",
+                                    "{path} : le mappage de la colonne {column} doit être une chaîne",
+                                    &[("path", path_text), ("column", key.clone())],
+                                ),
+                            )
                         })
                 })
                 .collect::<Result<HashMap<_, _>, _>>()?;
@@ -2441,10 +2669,18 @@ fn parse_extract(
                 None => None,
                 Some(Value::Table(table)) => Some(table),
                 Some(_) => {
-                    return Err(config_error(format!(
-                        "{}: source {index} campo compound_value deve essere una tabella",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(config_error_localized(
+                        format!(
+                            "{path_text}: source {index} campo compound_value deve essere una tabella"
+                        ),
+                        observation_message(
+                            "observations.source.compound_value_not_table",
+                            "{path}: source {index} campo compound_value deve essere una tabella",
+                            "{path} : le champ compound_value de la source {index} doit être une table",
+                            &[("path", path_text), ("index", index.to_string())],
+                        ),
+                    ));
                 }
             };
             let compound_column = compound
@@ -2471,10 +2707,17 @@ fn parse_extract(
                 .transpose()?
                 .map(|pattern| {
                     Regex::new(&pattern).map_err(|error| {
-                        config_error(format!(
-                            "{}: regex composto non valido: {error}",
-                            path.display()
-                        ))
+                        let path_text = path.display().to_string();
+                        let reason = error.to_string();
+                        config_error_localized(
+                            format!("{path_text}: regex composto non valido: {reason}"),
+                            observation_message(
+                                "observations.source.invalid_compound_regex",
+                                "{path}: regex composto non valido: {reason}",
+                                "{path} : expression régulière composée invalide : {reason}",
+                                &[("path", path_text), ("reason", reason)],
+                            ),
+                        )
                     })
                 })
                 .transpose()?;
@@ -2530,27 +2773,47 @@ fn read_source(source: &SourceSpec) -> Result<Vec<Row>, OperationError> {
                     "defaulted"
                 });
                 let mut workbook = open_workbook_auto(&source.path).map_err(|error| {
-                    config_error(format!(
-                        "lettura osservazioni non riuscita per {}: {error}",
-                        source.path.display()
-                    ))
+                    let path = source.path.display().to_string();
+                    let reason = error.to_string();
+                    config_error_localized(
+                        format!("lettura osservazioni non riuscita per {path}: {reason}"),
+                        observation_message(
+                            "observations.source.workbook_open_failed",
+                            "lettura osservazioni non riuscita per {path}: {reason}",
+                            "échec de lecture des observations dans {path} : {reason}",
+                            &[("path", path), ("reason", reason)],
+                        ),
+                    )
                 })?;
                 let sheet_name = source
                     .sheet
                     .clone()
                     .or_else(|| workbook.sheet_names().first().cloned())
                     .ok_or_else(|| {
-                        config_error(format!(
-                            "{}: il foglio di calcolo non contiene worksheet",
-                            source.path.display()
-                        ))
+                        let path = source.path.display().to_string();
+                        config_error_localized(
+                            format!("{path}: il foglio di calcolo non contiene worksheet"),
+                            observation_message(
+                                "observations.source.workbook_empty",
+                                "{path}: il foglio di calcolo non contiene worksheet",
+                                "{path} : le classeur ne contient aucune feuille de calcul",
+                                &[("path", path)],
+                            ),
+                        )
                     })?;
                 *selected_sheet.borrow_mut() = Some(sheet_name.clone());
                 let range = workbook.worksheet_range(&sheet_name).map_err(|error| {
-                    config_error(format!(
-                        "lettura osservazioni non riuscita per {}: {error}",
-                        source.path.display()
-                    ))
+                    let path = source.path.display().to_string();
+                    let reason = error.to_string();
+                    config_error_localized(
+                        format!("lettura osservazioni non riuscita per {path}: {reason}"),
+                        observation_message(
+                            "observations.source.worksheet_read_failed",
+                            "lettura osservazioni non riuscita per {path}: {reason}",
+                            "échec de lecture des observations dans {path} : {reason}",
+                            &[("path", path), ("reason", reason)],
+                        ),
+                    )
                 })?;
                 let start = range.start();
                 let end = range.end();
@@ -2560,19 +2823,31 @@ fn read_source(source: &SourceSpec) -> Result<Vec<Row>, OperationError> {
                     .collect();
                 worksheet_rows_with_absolute_coordinates(start, end, rows)?
             } else {
-                return Err(config_error(format!(
-                    "formato osservazioni non supportato: {}",
-                    source.path.display()
-                )));
+                let path = source.path.display().to_string();
+                return Err(config_error_localized(
+                    format!("formato osservazioni non supportato: {path}"),
+                    observation_message(
+                        "observations.source.format_unsupported",
+                        "formato osservazioni non supportato: {path}",
+                        "format d’observations non pris en charge : {path}",
+                        &[("path", path)],
+                    ),
+                ));
             };
             if source.layout == "repeating_matrix" {
                 return read_repeating_matrix(source, &raw_rows);
             }
             if source.layout != "table" {
-                return Err(config_error(format!(
-                    "layout osservazioni non supportato: {}",
-                    source.layout
-                )));
+                let layout = source.layout.clone();
+                return Err(config_error_localized(
+                    format!("layout osservazioni non supportato: {layout}"),
+                    observation_message(
+                        "observations.source.layout_unsupported",
+                        "layout osservazioni non supportato: {layout}",
+                        "disposition des observations non prise en charge : {layout}",
+                        &[("layout", layout)],
+                    ),
+                ));
             }
             let headers = headers_from_rows(&raw_rows, &source.header_rows);
             let start = source
@@ -2660,58 +2935,128 @@ fn worksheet_rows_with_absolute_coordinates(
                 if start.is_none() && end.is_none() && rows.is_empty() {
                     return Ok(rows);
                 }
-                return Err(config_error("coordinate worksheet incoerenti"));
+                return Err(worksheet_error(
+                    "observations.workbook.coordinates_inconsistent",
+                    "coordinate worksheet incoerenti",
+                    "coordonnées de feuille de calcul incohérentes",
+                ));
             };
             if start_row > end_row || start_column > end_column {
-                return Err(config_error("coordinate worksheet incoerenti"));
+                return Err(worksheet_error(
+                    "observations.workbook.coordinates_inconsistent",
+                    "coordinate worksheet incoerenti",
+                    "coordonnées de feuille de calcul incohérentes",
+                ));
             }
 
             let row_extent = end_row
                 .checked_sub(start_row)
                 .and_then(|extent| extent.checked_add(1))
-                .ok_or_else(|| config_error("altezza worksheet non rappresentabile"))?;
+                .ok_or_else(|| {
+                    worksheet_error(
+                        "observations.workbook.height_unrepresentable",
+                        "altezza worksheet non rappresentabile",
+                        "hauteur de feuille de calcul non représentable",
+                    )
+                })?;
             let column_extent = end_column
                 .checked_sub(start_column)
                 .and_then(|extent| extent.checked_add(1))
-                .ok_or_else(|| config_error("larghezza worksheet non rappresentabile"))?;
-            let row_count = usize::try_from(row_extent)
-                .map_err(|_| config_error("altezza worksheet non rappresentabile"))?;
-            let column_count = usize::try_from(column_extent)
-                .map_err(|_| config_error("larghezza worksheet non rappresentabile"))?;
-            let total_rows = usize::try_from(
-                end_row
-                    .checked_add(1)
-                    .ok_or_else(|| config_error("indice riga worksheet non rappresentabile"))?,
-            )
-            .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
-            let total_columns = usize::try_from(
-                end_column
-                    .checked_add(1)
-                    .ok_or_else(|| config_error("indice colonna worksheet non rappresentabile"))?,
-            )
-            .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
-            total_rows
-                .checked_mul(total_columns)
-                .ok_or_else(|| config_error("dimensione worksheet non rappresentabile"))?;
+                .ok_or_else(|| {
+                    worksheet_error(
+                        "observations.workbook.width_unrepresentable",
+                        "larghezza worksheet non rappresentabile",
+                        "largeur de feuille de calcul non représentable",
+                    )
+                })?;
+            let row_count = usize::try_from(row_extent).map_err(|_| {
+                worksheet_error(
+                    "observations.workbook.height_unrepresentable",
+                    "altezza worksheet non rappresentabile",
+                    "hauteur de feuille de calcul non représentable",
+                )
+            })?;
+            let column_count = usize::try_from(column_extent).map_err(|_| {
+                worksheet_error(
+                    "observations.workbook.width_unrepresentable",
+                    "larghezza worksheet non rappresentabile",
+                    "largeur de feuille de calcul non représentable",
+                )
+            })?;
+            let total_rows = usize::try_from(end_row.checked_add(1).ok_or_else(|| {
+                worksheet_error(
+                    "observations.workbook.row_index_unrepresentable",
+                    "indice riga worksheet non rappresentabile",
+                    "indice de ligne de feuille de calcul non représentable",
+                )
+            })?)
+            .map_err(|_| {
+                worksheet_error(
+                    "observations.workbook.row_index_unrepresentable",
+                    "indice riga worksheet non rappresentabile",
+                    "indice de ligne de feuille de calcul non représentable",
+                )
+            })?;
+            let total_columns = usize::try_from(end_column.checked_add(1).ok_or_else(|| {
+                worksheet_error(
+                    "observations.workbook.column_index_unrepresentable",
+                    "indice colonna worksheet non rappresentabile",
+                    "indice de colonne de feuille de calcul non représentable",
+                )
+            })?)
+            .map_err(|_| {
+                worksheet_error(
+                    "observations.workbook.column_index_unrepresentable",
+                    "indice colonna worksheet non rappresentabile",
+                    "indice de colonne de feuille de calcul non représentable",
+                )
+            })?;
+            total_rows.checked_mul(total_columns).ok_or_else(|| {
+                worksheet_error(
+                    "observations.workbook.size_unrepresentable",
+                    "dimensione worksheet non rappresentabile",
+                    "taille de feuille de calcul non représentable",
+                )
+            })?;
             if rows.len() != row_count || rows.iter().any(|row| row.len() != column_count) {
-                return Err(config_error(
+                return Err(worksheet_error(
+                    "observations.workbook.dimensions_inconsistent",
                     "dimensioni worksheet incoerenti con le coordinate",
+                    "dimensions de feuille de calcul incompatibles avec les coordonnées",
                 ));
             }
 
-            let start_row = usize::try_from(start_row)
-                .map_err(|_| config_error("indice riga worksheet non rappresentabile"))?;
-            let start_column = usize::try_from(start_column)
-                .map_err(|_| config_error("indice colonna worksheet non rappresentabile"))?;
+            let start_row = usize::try_from(start_row).map_err(|_| {
+                worksheet_error(
+                    "observations.workbook.row_index_unrepresentable",
+                    "indice riga worksheet non rappresentabile",
+                    "indice de ligne de feuille de calcul non représentable",
+                )
+            })?;
+            let start_column = usize::try_from(start_column).map_err(|_| {
+                worksheet_error(
+                    "observations.workbook.column_index_unrepresentable",
+                    "indice colonna worksheet non rappresentabile",
+                    "indice de colonne de feuille de calcul non représentable",
+                )
+            })?;
             let mut expanded = Vec::new();
             expanded.try_reserve_exact(total_rows).map_err(|_| {
-                config_error("memoria insufficiente per ricostruire le righe worksheet")
+                worksheet_error(
+                    "observations.workbook.allocation_rows_failed",
+                    "memoria insufficiente per ricostruire le righe worksheet",
+                    "mémoire insuffisante pour reconstruire les lignes de la feuille de calcul",
+                )
             })?;
             expanded.extend(std::iter::repeat_with(Vec::new).take(start_row));
             for mut row in rows {
                 let mut absolute_row = Vec::new();
                 absolute_row.try_reserve_exact(start_column).map_err(|_| {
-                    config_error("memoria insufficiente per ricostruire le colonne worksheet")
+                    worksheet_error(
+                        "observations.workbook.allocation_columns_failed",
+                        "memoria insufficiente per ricostruire le colonne worksheet",
+                        "mémoire insuffisante pour reconstruire les colonnes de la feuille de calcul",
+                    )
                 })?;
                 absolute_row.resize(start_column, Cell::Empty);
                 absolute_row.append(&mut row);
@@ -2952,17 +3297,10 @@ fn read_repeating_matrix(
         },
         || {
             let Some(year) = table_int(&source.matrix, "year") else {
-                return Err(config_error(format!(
-                    "{}: matrix.year mancante o non valido",
-                    source.raw_path
-                )));
+                return Err(matrix_field_error(&source.raw_path, "year"));
             };
-            let mut month = table_int(&source.matrix, "start_month").ok_or_else(|| {
-                config_error(format!(
-                    "{}: matrix.start_month mancante o non valido",
-                    source.raw_path
-                ))
-            })?;
+            let mut month = table_int(&source.matrix, "start_month")
+                .ok_or_else(|| matrix_field_error(&source.raw_path, "start_month"))?;
             let value_rows = string_array(
                 source.matrix.get("value_rows"),
                 Path::new(&source.raw_path),
@@ -2970,19 +3308,24 @@ fn read_repeating_matrix(
                 0,
             )?;
             if value_rows.is_empty() {
-                return Err(config_error(format!(
+                let message = format!(
                     "{}: matrix.value_rows deve contenere almeno una riga",
                     source.raw_path
-                )));
+                );
+                return Err(config_error_localized(
+                    message,
+                    observation_message(
+                        "observations.matrix.value_rows_required",
+                        "{source}: matrix.value_rows deve contenere almeno una riga",
+                        "{source} : matrix.value_rows doit contenir au moins une ligne",
+                        &[("source", source.raw_path.clone())],
+                    ),
+                ));
             }
             let block_height =
                 table_int(&source.matrix, "block_height").unwrap_or(value_rows.len() + 1);
-            let date_start = table_int(&source.matrix, "date_column_start").ok_or_else(|| {
-                config_error(format!(
-                    "{}: matrix.date_column_start mancante o non valido",
-                    source.raw_path
-                ))
-            })?;
+            let date_start = table_int(&source.matrix, "date_column_start")
+                .ok_or_else(|| matrix_field_error(&source.raw_path, "date_column_start"))?;
             let value_column = table_str(&source.matrix, "value_column").unwrap_or("value");
             let date_column = table_str(&source.matrix, "date_column").unwrap_or("Data");
             let label_column = table_str(&source.matrix, "label_column").unwrap_or("label");
@@ -3012,10 +3355,18 @@ fn read_repeating_matrix(
                     previous_day = Some(day);
                     let date = NaiveDate::from_ymd_opt(year as i32, month as u32, day).ok_or_else(
                         || {
-                            config_error(format!(
-                                "{}: data matrice non valida: {year}-{month}-{day}",
-                                source.raw_path
-                            ))
+                            let date = format!("{year}-{month}-{day}");
+                            let message =
+                                format!("{}: data matrice non valida: {date}", source.raw_path);
+                            config_error_localized(
+                                message,
+                                observation_message(
+                                    "observations.matrix.invalid_date",
+                                    "{source}: data matrice non valida: {date}",
+                                    "{source} : date de matrice invalide : {date}",
+                                    &[("source", source.raw_path.clone()), ("date", date)],
+                                ),
+                            )
                         },
                     )?;
                     dates.push((column, date));
@@ -3342,11 +3693,23 @@ fn compound_values(
                 return Ok(HashMap::new());
             };
             let Some(captures) = pattern.captures(&raw) else {
+                let message = format!(
+                    "{}: valore composto non valido per {column}: {raw}",
+                    source.raw_path
+                );
+                let localized = observation_message(
+                    "observations.compound.value_invalid",
+                    "{source}: valore composto non valido per {column}: {value}",
+                    "{source} : valeur composée invalide pour {column} : {value}",
+                    &[
+                        ("source", source.raw_path.clone()),
+                        ("column", column.clone()),
+                        ("value", raw.clone()),
+                    ],
+                );
                 return Err(config_error_from_cell(
-                    format!(
-                        "{}: valore composto non valido per {column}: {raw}",
-                        source.raw_path
-                    ),
+                    message,
+                    localized,
                     Some(column),
                     &Cell::Text(raw),
                 ));
@@ -3430,11 +3793,16 @@ fn normalize_date_inner(
                 return date_value(value, source_column)
                     .map(|date| (Some(date), None))
                     .ok_or_else(|| {
+                        let raw = cell_text(value, source_column).unwrap_or_default();
+                        let localized = observation_message(
+                            "observations.date.invalid",
+                            "data osservazione non valida: {value}",
+                            "date d’observation invalide : {value}",
+                            &[("value", raw.clone())],
+                        );
                         config_error_from_cell(
-                            format!(
-                                "data osservazione non valida: {}",
-                                cell_text(value, source_column).unwrap_or_default()
-                            ),
+                            format!("data osservazione non valida: {raw}"),
+                            localized,
                             source_column,
                             value,
                         )
@@ -3454,6 +3822,12 @@ fn normalize_date_inner(
                 .ok_or_else(|| {
                     config_error_from_cell(
                         format!("anno osservazione non valido: {text}"),
+                        observation_message(
+                            "observations.date.year_invalid",
+                            "anno osservazione non valido: {value}",
+                            "année d’observation invalide : {value}",
+                            &[("value", text.clone())],
+                        ),
                         source_column,
                         value.expect("testo derivato da cella sorgente"),
                     )
@@ -3462,9 +3836,15 @@ fn normalize_date_inner(
                 "year_start" => format!("data approssimata: solo anno nel foglio ({text})"),
                 "period_start" => format!("data approssimata: inizio periodo nel foglio ({text})"),
                 _ => {
-                    return Err(config_error(format!(
-                        "politica data osservazione non supportata: {policy}"
-                    )));
+                    return Err(config_error_localized(
+                        format!("politica data osservazione non supportata: {policy}"),
+                        observation_message(
+                            "observations.date.policy_unsupported",
+                            "politica data osservazione non supportata: {policy}",
+                            "politique de date d’observation non prise en charge : {policy}",
+                            &[("policy", policy.to_owned())],
+                        ),
+                    ));
                 }
             };
             Ok((Some(format!("{year:04}-01-01")), Some(note)))
@@ -3564,6 +3944,12 @@ fn number_value_inner(
                 Cell::Number(value) if value.is_finite() => Ok(Some(*value)),
                 Cell::Number(value) => Err(config_error_from_cell(
                     format!("valore numerico osservazione non finito: {value}"),
+                    observation_message(
+                        "observations.number.not_finite",
+                        "valore numerico osservazione non finito: {value}",
+                        "valeur numérique d’observation non finie : {value}",
+                        &[("value", value.to_string())],
+                    ),
                     source_column,
                     &Cell::Number(*value),
                 )),
@@ -3575,6 +3961,12 @@ fn number_value_inner(
                     normalized.parse::<f64>().map(Some).map_err(|_| {
                         config_error_from_cell(
                             format!("valore numerico osservazione non valido: {value}"),
+                            observation_message(
+                                "observations.number.invalid",
+                                "valore numerico osservazione non valido: {value}",
+                                "valeur numérique d’observation invalide : {value}",
+                                &[("value", value.clone())],
+                            ),
                             source_column,
                             &Cell::Text(value.clone()),
                         )
@@ -3583,6 +3975,12 @@ fn number_value_inner(
                 Cell::Date(value) => value.parse::<f64>().map(Some).map_err(|_| {
                     config_error_from_cell(
                         format!("valore numerico osservazione non valido: {value}"),
+                        observation_message(
+                            "observations.number.invalid",
+                            "valore numerico osservazione non valido: {value}",
+                            "valeur numérique d’observation invalide : {value}",
+                            &[("value", value.clone())],
+                        ),
                         source_column,
                         &Cell::Date(value.clone()),
                     )
@@ -3597,7 +3995,7 @@ fn duplicate_warnings(
     series: &ObservationSeries,
     points: &[ObservationPoint],
     trace_points: &[TracePointProjection],
-) -> Vec<String> {
+) -> (Vec<String>, Vec<LocalizedMessage>, Vec<serde_json::Value>) {
     trace_observation_call(
         "observation_imports::duplicate_warnings",
         || {
@@ -3621,8 +4019,22 @@ fn duplicate_warnings(
                 TraceField::new("point_content", trace_unmapped_cells_omission()),
             ]
         },
-        || duplicate_warnings_inner(series, points, trace_points),
-        |warnings: &Vec<String>| {
+        || {
+            let localized = duplicate_warnings_inner(series, points, trace_points);
+            let warnings = localized
+                .iter()
+                .filter_map(|warning| warning.render_for(OperationLocale::ITALIAN))
+                .collect::<Vec<_>>();
+            let projections = warnings
+                .iter()
+                .map(|warning| {
+                    duplicate_warning_trace_projection(warning, series, points, trace_points)
+                        .to_json()
+                })
+                .collect();
+            (warnings, localized, projections)
+        },
+        |(warnings, _, _): &(Vec<String>, Vec<LocalizedMessage>, Vec<serde_json::Value>)| {
             trace_duplicate_warnings(warnings.as_slice(), series, points, trace_points)
         },
     )
@@ -3632,7 +4044,7 @@ fn duplicate_warnings_inner(
     series: &ObservationSeries,
     points: &[ObservationPoint],
     trace_points: &[TracePointProjection],
-) -> Vec<String> {
+) -> Vec<LocalizedMessage> {
     trace_observation_call(
         "observation_imports::duplicate_warnings_inner",
         || {
@@ -3651,17 +4063,47 @@ fn duplicate_warnings_inner(
                 .into_iter()
                 .filter(|(_, count)| *count > 1)
                 .map(|(day, count)| {
-                    format!(
-                        "serie {}: {count} misurazioni nella stessa data {day}",
-                        series.id
+                    observation_message(
+                        "observations.duplicate_measurements_same_day",
+                        "serie {series}: {count} misurazioni nella stessa data {date}",
+                        "série {series} : {count} mesures à la même date {date}",
+                        &[
+                            ("series", series.id.clone()),
+                            ("count", count.to_string()),
+                            ("date", day.to_owned()),
+                        ],
                     )
                 })
                 .collect()
         },
-        |warnings: &Vec<String>| {
-            trace_duplicate_warnings(warnings.as_slice(), series, points, trace_points)
+        |warnings: &Vec<LocalizedMessage>| {
+            let messages = warnings
+                .iter()
+                .filter_map(|warning| warning.render_for(OperationLocale::ITALIAN))
+                .collect::<Vec<_>>();
+            trace_duplicate_warnings(&messages, series, points, trace_points)
         },
     )
+}
+
+fn duplicate_warning_trace_projection(
+    warning: &str,
+    series: &ObservationSeries,
+    points: &[ObservationPoint],
+    trace_points: &[TracePointProjection],
+) -> TraceValue {
+    let contains_secret_date = points.iter().any(|point| {
+        point.series_id == series.id
+            && warning.ends_with(&point.observation_date)
+            && trace_points
+                .iter()
+                .any(|projection| projection.id == point.id && projection.date_is_secret)
+    });
+    if contains_secret_date {
+        TraceValue::Secret
+    } else {
+        trace_sensitive_text(warning)
+    }
 }
 
 fn trace_duplicate_warnings(
@@ -3765,18 +4207,13 @@ fn trace_duplicate_warnings(
                         warnings
                             .iter()
                             .map(|warning| {
-                                let contains_secret_date = points.iter().any(|point| {
-                                    point.series_id == series.id
-                                        && warning.ends_with(&point.observation_date)
-                                        && trace_points.iter().any(|projection| {
-                                            projection.id == point.id && projection.date_is_secret
-                                        })
-                                });
-                                if contains_secret_date {
-                                    TraceValue::Secret.to_json()
-                                } else {
-                                    trace_sensitive_text(warning).to_json()
-                                }
+                                duplicate_warning_trace_projection(
+                                    warning,
+                                    series,
+                                    points,
+                                    trace_points,
+                                )
+                                .to_json()
                             })
                             .collect(),
                     )),
@@ -3788,18 +4225,8 @@ fn trace_duplicate_warnings(
                 warnings
                     .iter()
                     .map(|warning| {
-                        let contains_secret_date = points.iter().any(|point| {
-                            point.series_id == series.id
-                                && warning.ends_with(&point.observation_date)
-                                && trace_points.iter().any(|projection| {
-                                    projection.id == point.id && projection.date_is_secret
-                                })
-                        });
-                        if contains_secret_date {
-                            TraceValue::Secret.to_json()
-                        } else {
-                            trace_sensitive_text(warning).to_json()
-                        }
+                        duplicate_warning_trace_projection(warning, series, points, trace_points)
+                            .to_json()
                     })
                     .collect(),
             ))
@@ -3810,14 +4237,34 @@ fn trace_duplicate_warnings(
 
 fn trace_import_warnings(
     warnings: &[String],
+    warning_trace_projections: &[serde_json::Value],
     points: &[ObservationPoint],
     trace_points: &[TracePointProjection],
 ) -> TraceValue {
+    let projections_for_warnings = || {
+        warnings
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                warning_trace_projections
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        TraceValue::Omitted(crate::logging::TraceOmission::UnsupportedType)
+                            .to_json()
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
     trace_observation_call(
         "observation_imports::trace_import_warnings",
         || {
             vec![
                 TraceField::new("warning_count", TraceValue::data(warnings.len())),
+                TraceField::new(
+                    "warning_projection_count",
+                    TraceValue::data(warning_trace_projections.len()),
+                ),
                 TraceField::new("point_count", TraceValue::data(points.len())),
                 TraceField::new("trace_point_count", TraceValue::data(trace_points.len())),
                 TraceField::new(
@@ -3903,47 +4350,11 @@ fn trace_import_warnings(
                 ),
                 TraceField::new(
                     "warning_text",
-                    TraceValue::Data(serde_json::Value::Array(
-                        warnings
-                            .iter()
-                            .map(|warning| {
-                                let contains_secret_date = points.iter().any(|point| {
-                                    warning.ends_with(&point.observation_date)
-                                        && trace_points.iter().any(|projection| {
-                                            projection.id == point.id && projection.date_is_secret
-                                        })
-                                });
-                                if contains_secret_date {
-                                    TraceValue::Secret.to_json()
-                                } else {
-                                    trace_sensitive_text(warning).to_json()
-                                }
-                            })
-                            .collect(),
-                    )),
+                    TraceValue::Data(serde_json::Value::Array(projections_for_warnings())),
                 ),
             ]
         },
-        || {
-            TraceValue::Data(serde_json::Value::Array(
-                warnings
-                    .iter()
-                    .map(|warning| {
-                        let contains_secret_date = points.iter().any(|point| {
-                            warning.ends_with(&point.observation_date)
-                                && trace_points.iter().any(|projection| {
-                                    projection.id == point.id && projection.date_is_secret
-                                })
-                        });
-                        if contains_secret_date {
-                            TraceValue::Secret.to_json()
-                        } else {
-                            trace_sensitive_text(warning).to_json()
-                        }
-                    })
-                    .collect(),
-            ))
-        },
+        || TraceValue::Data(serde_json::Value::Array(projections_for_warnings())),
         TraceValue::clone,
     )
 }
@@ -4015,41 +4426,84 @@ fn write_outputs_inner(
             if fs::symlink_metadata(&observations_dir)
                 .is_ok_and(|entry| entry.file_type().is_symlink())
             {
-                return Err(config_error(format!(
-                    "la directory osservazioni non può essere un collegamento simbolico: {}",
-                    observations_dir.display()
-                )));
+                let path = observations_dir.display().to_string();
+                return Err(config_error_localized(
+                    format!(
+                        "la directory osservazioni non può essere un collegamento simbolico: {path}"
+                    ),
+                    observation_message(
+                        "observations.storage.symlink_observations",
+                        "la directory osservazioni non può essere un collegamento simbolico: {path}",
+                        "le dossier des observations ne peut pas être un lien symbolique : {path}",
+                        &[("path", path)],
+                    ),
+                ));
             }
             let directory = metadata.join(OUTPUT_DIR);
             if fs::symlink_metadata(&directory).is_ok_and(|entry| entry.file_type().is_symlink()) {
-                return Err(config_error(format!(
-                    "la directory di output importato non può essere un collegamento simbolico: {}",
-                    directory.display()
-                )));
+                let path = directory.display().to_string();
+                return Err(config_error_localized(
+                    format!(
+                        "la directory di output importato non può essere un collegamento simbolico: {path}"
+                    ),
+                    observation_message(
+                        "observations.storage.symlink_output",
+                        "la directory di output importato non può essere un collegamento simbolico: {path}",
+                        "le dossier de sortie importé ne peut pas être un lien symbolique : {path}",
+                        &[("path", path)],
+                    ),
+                ));
             }
             if directory.exists() && !directory.is_dir() {
-                return Err(config_error(format!(
-                    "output import osservazioni non è una directory: {}",
-                    directory.display()
-                )));
+                let path = directory.display().to_string();
+                return Err(config_error_localized(
+                    format!("output import osservazioni non è una directory: {path}"),
+                    observation_message(
+                        "observations.storage.output_not_directory",
+                        "output import osservazioni non è una directory: {path}",
+                        "la sortie d’importation des observations n’est pas un dossier : {path}",
+                        &[("path", path)],
+                    ),
+                ));
             }
             fs::create_dir_all(&directory).map_err(|error| {
-                config_error(format!(
-                    "impossibile creare {}: {error}",
-                    directory.display()
-                ))
+                let path = directory.display().to_string();
+                let reason = error.to_string();
+                config_error_localized(
+                    format!("impossibile creare {path}: {reason}"),
+                    observation_message(
+                        "observations.storage.create_failed",
+                        "impossibile creare {path}: {reason}",
+                        "impossible de créer {path} : {reason}",
+                        &[("path", path), ("reason", reason)],
+                    ),
+                )
             })?;
             let series = series_value(&result.series);
             let points = points_value(&result.points);
             let series_text = toml::to_string(&series).map_err(|error| {
-                config_error(format!(
-                    "serializzazione serie osservazioni non riuscita: {error}"
-                ))
+                let reason = error.to_string();
+                config_error_localized(
+                    format!("serializzazione serie osservazioni non riuscita: {reason}"),
+                    observation_message(
+                        "observations.storage.serialize_series_failed",
+                        "serializzazione serie osservazioni non riuscita: {reason}",
+                        "échec de la sérialisation des séries d’observations : {reason}",
+                        &[("reason", reason)],
+                    ),
+                )
             })?;
             let points_text = toml::to_string(&points).map_err(|error| {
-                config_error(format!(
-                    "serializzazione punti osservazioni non riuscita: {error}"
-                ))
+                let reason = error.to_string();
+                config_error_localized(
+                    format!("serializzazione punti osservazioni non riuscita: {reason}"),
+                    observation_message(
+                        "observations.storage.serialize_points_failed",
+                        "serializzazione punti osservazioni non riuscita: {reason}",
+                        "échec de la sérialisation des points d’observation : {reason}",
+                        &[("reason", reason)],
+                    ),
+                )
             })?;
             atomic_write(&directory.join("series.toml"), &series_text)?;
             atomic_write(&directory.join("points.toml"), &points_text)?;
@@ -4231,16 +4685,30 @@ fn atomic_write_inner(path: &Path, content: &str) -> Result<(), OperationError> 
         || {
             let temp = path.with_extension(format!("tmp-{}", std::process::id()));
             fs::write(&temp, content).map_err(|error| {
-                config_error(format!(
-                    "scrittura {} non riuscita: {error}",
-                    temp.display()
-                ))
+                let path = temp.display().to_string();
+                let reason = error.to_string();
+                config_error_localized(
+                    format!("scrittura {path} non riuscita: {reason}"),
+                    observation_message(
+                        "observations.storage.write_failed",
+                        "scrittura {path} non riuscita: {reason}",
+                        "échec de l’écriture de {path} : {reason}",
+                        &[("path", path), ("reason", reason)],
+                    ),
+                )
             })?;
             fs::rename(&temp, path).map_err(|error| {
-                config_error(format!(
-                    "aggiornamento {} non riuscito: {error}",
-                    path.display()
-                ))
+                let path_text = path.display().to_string();
+                let reason = error.to_string();
+                config_error_localized(
+                    format!("aggiornamento {path_text} non riuscito: {reason}"),
+                    observation_message(
+                        "observations.storage.update_failed",
+                        "aggiornamento {path} non riuscito: {reason}",
+                        "échec de la mise à jour de {path} : {reason}",
+                        &[("path", path_text), ("reason", reason)],
+                    ),
+                )
             })
         },
         trace_operation_result,
@@ -4280,10 +4748,17 @@ fn hash_sources_inner(sources: &[SourceSpec]) -> Result<BTreeMap<String, String>
                     fs::read(&source.path)
                         .map(|bytes| (source.raw_path.clone(), sha256(&bytes)))
                         .map_err(|error| {
-                            config_error(format!(
-                                "lettura sorgente {} non riuscita: {error}",
-                                source.path.display()
-                            ))
+                            let path = source.path.display().to_string();
+                            let reason = error.to_string();
+                            config_error_localized(
+                                format!("lettura sorgente {path} non riuscita: {reason}"),
+                                observation_message(
+                                    "observations.source.read_file_failed",
+                                    "lettura sorgente {path} non riuscita: {reason}",
+                                    "échec de lecture de la source {path} : {reason}",
+                                    &[("path", path), ("reason", reason)],
+                                ),
+                            )
                         })
                 })
                 .collect()
@@ -4323,7 +4798,17 @@ fn read_text(path: &Path) -> Result<String, OperationError> {
         },
         || {
             fs::read_to_string(path).map_err(|error| {
-                config_error(format!("lettura {} non riuscita: {error}", path.display()))
+                let path_text = path.display().to_string();
+                let reason = error.to_string();
+                config_error_localized(
+                    format!("lettura {path_text} non riuscita: {reason}"),
+                    observation_message(
+                        "observations.file.read_failed",
+                        "lettura {path} non riuscita: {reason}",
+                        "échec de lecture de {path} : {reason}",
+                        &[("path", path_text), ("reason", reason)],
+                    ),
+                )
             })
         },
         |result| match result {
@@ -4511,10 +4996,18 @@ fn array<'a>(table: &'a Table, key: &str, path: &Path) -> Result<&'a [Value], Op
         || match table.get(key) {
             None => Ok(&[] as &[Value]),
             Some(Value::Array(values)) => Ok(values.as_slice()),
-            Some(_) => Err(config_error(format!(
-                "{}: campo {key} deve essere un array di tabelle",
-                path.display()
-            ))),
+            Some(_) => {
+                let path_text = path.display().to_string();
+                Err(config_error_localized(
+                    format!("{path_text}: campo {key} deve essere un array di tabelle"),
+                    observation_message(
+                        "observations.field.table_array",
+                        "{path}: campo {field} deve essere un array di tabelle",
+                        "{path} : le champ {field} doit être un tableau de tables",
+                        &[("path", path_text), ("field", key.to_owned())],
+                    ),
+                ))
+            }
         },
         |result| match result {
             Ok(values) => trace_toml_value(&Value::Array(values.to_vec())),
@@ -4540,10 +5033,20 @@ fn table<'a>(
         },
         || {
             value.as_table().ok_or_else(|| {
-                config_error(format!(
-                    "{}: elemento {index} di {key} deve essere una tabella",
-                    path.display()
-                ))
+                let path_text = path.display().to_string();
+                config_error_localized(
+                    format!("{path_text}: elemento {index} di {key} deve essere una tabella"),
+                    observation_message(
+                        "observations.item.must_be_table",
+                        "{path}: elemento {index} di {key} deve essere una tabella",
+                        "{path} : l’élément {index} de {key} doit être une table",
+                        &[
+                            ("path", path_text),
+                            ("index", index.to_string()),
+                            ("key", key.to_owned()),
+                        ],
+                    ),
+                )
             })
         },
         |result| match result {
@@ -4576,10 +5079,20 @@ fn required_string(
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .ok_or_else(|| {
-                    config_error(format!(
-                        "{}: elemento {index} campo {field} deve essere una stringa non vuota",
-                        path.display()
-                    ))
+                    let path_text = path.display().to_string();
+                    config_error_localized(
+                        format!("{path_text}: elemento {index} campo {field} deve essere una stringa non vuota"),
+                        observation_message(
+                            "observations.field.string_required",
+                            "{path}: elemento {index} campo {field} deve essere una stringa non vuota",
+                            "{path} : le champ {field} de l’élément {index} doit être une chaîne non vide",
+                            &[
+                                ("path", path_text),
+                                ("index", index.to_string()),
+                                ("field", field.to_owned()),
+                            ],
+                        ),
+                    )
                 })
         },
         |result| match result {
@@ -4605,10 +5118,18 @@ fn optional_string(
         || match table.get(field) {
             None => Ok(None),
             Some(Value::String(value)) => Ok(Some(value.trim().to_owned())),
-            Some(_) => Err(config_error(format!(
-                "{}: campo {field} deve essere una stringa",
-                path.display()
-            ))),
+            Some(_) => {
+                let path_text = path.display().to_string();
+                Err(config_error_localized(
+                    format!("{path_text}: campo {field} deve essere una stringa"),
+                    observation_message(
+                        "observations.field.string",
+                        "{path}: campo {field} deve essere una stringa",
+                        "{path} : le champ {field} doit être une chaîne",
+                        &[("path", path_text), ("field", field.to_owned())],
+                    ),
+                ))
+            }
         },
         |result| match result {
             Ok(value) => trace_sensitive_text(&format!("{value:#?}")),
@@ -4637,10 +5158,22 @@ fn optional_bool(
         || match table.get(field) {
             None => Ok(default),
             Some(Value::Boolean(value)) => Ok(*value),
-            Some(_) => Err(config_error(format!(
-                "{}: elemento {index} campo {field} deve essere booleano",
-                path.display()
-            ))),
+            Some(_) => {
+                let path_text = path.display().to_string();
+                Err(config_error_localized(
+                    format!("{path_text}: elemento {index} campo {field} deve essere booleano"),
+                    observation_message(
+                        "observations.field.boolean",
+                        "{path}: elemento {index} campo {field} deve essere booleano",
+                        "{path} : le champ {field} de l’élément {index} doit être booléen",
+                        &[
+                            ("path", path_text),
+                            ("index", index.to_string()),
+                            ("field", field.to_owned()),
+                        ],
+                    ),
+                ))
+            }
         },
         trace_operation_result,
     )
@@ -4717,10 +5250,20 @@ fn positive_usize(
                 .and_then(|value| usize::try_from(value).ok())
                 .filter(|value| *value > 0)
                 .ok_or_else(|| {
-                    config_error(format!(
-                        "{}: elemento {index} campo {field} deve essere un intero positivo",
-                        path.display()
-                    ))
+                    let path_text = path.display().to_string();
+                    config_error_localized(
+                        format!("{path_text}: elemento {index} campo {field} deve essere un intero positivo"),
+                        observation_message(
+                            "observations.field.positive_integer",
+                            "{path}: elemento {index} campo {field} deve essere un intero positivo",
+                            "{path} : le champ {field} de l’élément {index} doit être un entier positif",
+                            &[
+                                ("path", path_text),
+                                ("index", index.to_string()),
+                                ("field", field.to_owned()),
+                            ],
+                        ),
+                    )
                 })
         },
         trace_operation_result,
@@ -4779,19 +5322,39 @@ fn string_array(
                 return Ok(Vec::new());
             };
             let values = value.as_array().ok_or_else(|| {
-                config_error(format!(
-                    "{}: elemento {index} campo {field} deve essere un array di stringhe",
-                    path.display()
-                ))
+                let path_text = path.display().to_string();
+                config_error_localized(
+                    format!("{path_text}: elemento {index} campo {field} deve essere un array di stringhe"),
+                    observation_message(
+                        "observations.field.string_array",
+                        "{path}: elemento {index} campo {field} deve essere un array di stringhe",
+                        "{path} : le champ {field} de l’élément {index} doit être un tableau de chaînes",
+                        &[
+                            ("path", path_text),
+                            ("index", index.to_string()),
+                            ("field", field.to_owned()),
+                        ],
+                    ),
+                )
             })?;
             values
                 .iter()
                 .map(|value| {
                     value.as_str().map(str::to_owned).ok_or_else(|| {
-                        config_error(format!(
-                            "{}: elemento {index} campo {field} deve contenere solo stringhe",
-                            path.display()
-                        ))
+                        let path_text = path.display().to_string();
+                        config_error_localized(
+                            format!("{path_text}: elemento {index} campo {field} deve contenere solo stringhe"),
+                            observation_message(
+                                "observations.field.string_array_items",
+                                "{path}: elemento {index} campo {field} deve contenere solo stringhe",
+                                "{path} : le champ {field} de l’élément {index} ne doit contenir que des chaînes",
+                                &[
+                                    ("path", path_text),
+                                    ("index", index.to_string()),
+                                    ("field", field.to_owned()),
+                                ],
+                            ),
+                        )
                     })
                 })
                 .collect()
@@ -4802,16 +5365,94 @@ fn string_array(
         },
     )
 }
-fn config_error(message: impl Into<String>) -> OperationError {
-    let message = message.into();
+fn config_error_with_localized_message(
+    message: impl Into<String>,
+    localized_message: LocalizedMessage,
+) -> OperationError {
+    config_error_inner(message.into(), localized_message)
+}
+
+fn config_error_inner(message: String, localized_message: LocalizedMessage) -> OperationError {
     let trace = trace_current(Component::Core, "observation_imports::config_error", || {
         vec![TraceField::new("message", trace_sensitive_text(&message))]
     });
-    let error = OperationError::new(ErrorCode::Configuration, message);
+    let error = OperationError::new_with_localized_message(
+        ErrorCode::Configuration,
+        message,
+        localized_message,
+    );
     if let Some(trace) = trace {
         let _ = trace.finish(trace_error(&error));
     }
     error
+}
+
+fn observation_message(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> LocalizedMessage {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    localized
+}
+
+fn config_error_localized(
+    message: impl Into<String>,
+    localized: LocalizedMessage,
+) -> OperationError {
+    config_error_inner(message.into(), localized)
+}
+
+fn manifest_table_error() -> OperationError {
+    config_error_localized(
+        "il manifest osservazioni deve essere una tabella",
+        observation_message(
+            "observations.manifest.not_table",
+            "il manifest osservazioni deve essere una tabella",
+            "le manifeste des observations doit être une table",
+            &[],
+        ),
+    )
+}
+
+fn document_table_error(path: &Path) -> OperationError {
+    let path = path.display().to_string();
+    config_error_localized(
+        format!("{path}: il documento deve essere una tabella"),
+        observation_message(
+            "observations.manifest.document_not_table",
+            "{path}: il documento deve essere una tabella",
+            "{path} : le document doit être une table",
+            &[("path", path)],
+        ),
+    )
+}
+
+fn worksheet_error(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+) -> OperationError {
+    config_error_localized(italian, observation_message(id, italian, french, &[]))
+}
+
+fn matrix_field_error(source: &str, field: &'static str) -> OperationError {
+    let message = format!("{source}: matrix.{field} mancante o non valido");
+    config_error_localized(
+        message,
+        observation_message(
+            "observations.matrix.invalid_value",
+            "{source}: matrix.{field} mancante o non valido",
+            "{source} : matrix.{field} manquant ou invalide",
+            &[("source", source.to_owned()), ("field", field.to_owned())],
+        ),
+    )
 }
 
 #[cfg(test)]

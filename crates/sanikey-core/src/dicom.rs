@@ -9,7 +9,9 @@ use crate::logging::{
     trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use dcmnorm::dicom_io::{DicomdirEntry, DicomdirOptions, build_dicomdir};
 use dicom_core::Tag;
 use dicom_object::{DicomAttribute, DicomObject, file::OpenFileOptions};
@@ -556,7 +558,7 @@ pub fn prepare_dicom_media(
                 let media_id = short_digest(relative.to_string_lossy().as_bytes());
                 let destination = target_root.join(&media_id);
                 fs::create_dir_all(&destination).map_err(|error| {
-                    filesystem_error("impossibile creare il media DICOM", &destination, error)
+                    filesystem_error(DicomFilesystemError::CreateMedia, &destination, error)
                 })?;
                 let mut files = Vec::new();
                 collect_files(&source, &mut files);
@@ -1177,7 +1179,7 @@ pub fn generate_dicom_previews(
                 paths.dedup();
                 let target = root.join(&study.study_id);
                 fs::create_dir_all(&target).map_err(|error| {
-                    filesystem_error("impossibile creare le anteprime DICOM", &target, error)
+                    filesystem_error(DicomFilesystemError::CreatePreviews, &target, error)
                 })?;
                 let mut images = Vec::new();
                 let mut warnings = Vec::new();
@@ -1268,7 +1270,7 @@ pub fn generate_dicom_previews(
                 if !images.is_empty() {
                     let html = preview_html(&images);
                     fs::write(target.join("index.html"), html).map_err(|error| {
-                        filesystem_error("impossibile scrivere la pagina anteprime", &target, error)
+                        filesystem_error(DicomFilesystemError::WritePreviewPage, &target, error)
                     })?;
                 }
                 previews.push(DicomPreview {
@@ -1956,31 +1958,28 @@ fn reset_directory(path: &Path) -> Result<(), OperationError> {
             match fs::symlink_metadata(path) {
                 Ok(metadata) if metadata.file_type().is_symlink() || metadata.is_file() => {
                     fs::remove_file(path).map_err(|error| {
-                        filesystem_error("impossibile rimuovere l'output precedente", path, error)
+                        filesystem_error(DicomFilesystemError::RemovePreviousOutput, path, error)
                     })?;
                 }
                 Ok(metadata) if metadata.is_dir() => {
                     fs::remove_dir_all(path).map_err(|error| {
-                        filesystem_error("impossibile sostituire l'output precedente", path, error)
+                        filesystem_error(DicomFilesystemError::ReplacePreviousOutput, path, error)
                     })?;
                 }
                 Ok(_) => {
-                    return Err(OperationError::new(
-                        ErrorCode::Configuration,
-                        format!("tipo di output non supportato: {}", path.display()),
-                    ));
+                    return Err(unsupported_output_type_error(path));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
                     return Err(filesystem_error(
-                        "impossibile esaminare il percorso di output",
+                        DicomFilesystemError::InspectOutputPath,
                         path,
                         error,
                     ));
                 }
             }
             fs::create_dir_all(path).map_err(|error| {
-                filesystem_error("impossibile creare la directory di output", path, error)
+                filesystem_error(DicomFilesystemError::CreateOutputDirectory, path, error)
             })
         },
         |result: &Result<(), OperationError>| TraceValue::Data(json!(
@@ -1996,7 +1995,111 @@ fn reset_directory(path: &Path) -> Result<(), OperationError> {
     )
 }
 
-fn filesystem_error(message: &str, path: &Path, cause: std::io::Error) -> OperationError {
+fn unsupported_output_type_error(path: &Path) -> OperationError {
+    let localized = LocalizedMessage::new(OperationMessageId::new("dicom.output.unsupported_kind"))
+        .with_template(
+            OperationLocale::ITALIAN,
+            "tipo di output non supportato: {path}",
+        )
+        .with_template(
+            OperationLocale::FRENCH,
+            "type de sortie non pris en charge : {path}",
+        )
+        .with_argument("path", path.display().to_string());
+    let message = localized
+        .render_for(OperationLocale::ITALIAN)
+        .expect("le template italien est présent");
+    OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized)
+}
+
+#[derive(Clone, Copy)]
+enum DicomFilesystemError {
+    CreateMedia,
+    CreatePreviews,
+    WritePreviewPage,
+    RemovePreviousOutput,
+    ReplacePreviousOutput,
+    InspectOutputPath,
+    CreateOutputDirectory,
+    CreateManifestDirectory,
+    WriteManifest,
+}
+
+impl DicomFilesystemError {
+    fn templates(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::CreateMedia => (
+                "dicom.filesystem.create_media",
+                "impossibile creare il media DICOM",
+                "impossibile creare il media DICOM: {path}: {cause}",
+                "impossible de créer le média DICOM : {path} : {cause}",
+            ),
+            Self::CreatePreviews => (
+                "dicom.filesystem.create_previews",
+                "impossibile creare le anteprime DICOM",
+                "impossibile creare le anteprime DICOM: {path}: {cause}",
+                "impossible de créer les aperçus DICOM : {path} : {cause}",
+            ),
+            Self::WritePreviewPage => (
+                "dicom.filesystem.write_preview_page",
+                "impossibile scrivere la pagina anteprime",
+                "impossibile scrivere la pagina anteprime: {path}: {cause}",
+                "impossible d'écrire la page des aperçus : {path} : {cause}",
+            ),
+            Self::RemovePreviousOutput => (
+                "dicom.filesystem.remove_previous_output",
+                "impossibile rimuovere l'output precedente",
+                "impossibile rimuovere l'output precedente: {path}: {cause}",
+                "impossible de supprimer la sortie précédente : {path} : {cause}",
+            ),
+            Self::ReplacePreviousOutput => (
+                "dicom.filesystem.replace_previous_output",
+                "impossibile sostituire l'output precedente",
+                "impossibile sostituire l'output precedente: {path}: {cause}",
+                "impossible de remplacer la sortie précédente : {path} : {cause}",
+            ),
+            Self::InspectOutputPath => (
+                "dicom.filesystem.inspect_output_path",
+                "impossibile esaminare il percorso di output",
+                "impossibile esaminare il percorso di output: {path}: {cause}",
+                "impossible d'examiner le chemin de sortie : {path} : {cause}",
+            ),
+            Self::CreateOutputDirectory => (
+                "dicom.filesystem.create_output_directory",
+                "impossibile creare la directory di output",
+                "impossibile creare la directory di output: {path}: {cause}",
+                "impossible de créer le répertoire de sortie : {path} : {cause}",
+            ),
+            Self::CreateManifestDirectory => (
+                "dicom.filesystem.create_manifest_directory",
+                "impossibile creare la directory dei manifest",
+                "impossibile creare la directory dei manifest: {path}: {cause}",
+                "impossible de créer le répertoire des manifestes : {path} : {cause}",
+            ),
+            Self::WriteManifest => (
+                "dicom.filesystem.write_manifest",
+                "impossibile scrivere il manifest",
+                "impossibile scrivere il manifest: {path}: {cause}",
+                "impossible d'écrire le manifeste : {path} : {cause}",
+            ),
+        }
+    }
+}
+
+fn filesystem_error(
+    context: DicomFilesystemError,
+    path: &Path,
+    cause: std::io::Error,
+) -> OperationError {
+    let (id, italian_prefix, italian_template, french_template) = context.templates();
+    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian_template)
+        .with_template(OperationLocale::FRENCH, french_template)
+        .with_argument("path", path.display().to_string())
+        .with_argument("cause", cause.to_string());
+    let message = localized
+        .render_for(OperationLocale::ITALIAN)
+        .expect("le template italien est présent");
     let io_error = json!({
         "kind": format!("{:?}", cause.kind()),
         "raw_os_error": cause.raw_os_error(),
@@ -2005,14 +2108,11 @@ fn filesystem_error(message: &str, path: &Path, cause: std::io::Error) -> Operat
     trace_dicom_call!(
         "dicom::filesystem_error",
         [
-            TraceField::new("message", trace_sensitive_text(message)),
+            TraceField::new("message", trace_sensitive_text(italian_prefix)),
             TraceField::new("path", TraceValue::path(path)),
             TraceField::new("io_error", TraceValue::Data(io_error)),
         ],
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("{message}: {}: {cause}", path.display()),
-        ),
+        OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized,),
         |result: &OperationError| result.trace_message_projection()
     )
 }
@@ -2027,24 +2127,35 @@ fn write_json_manifest(path: &Path, value: serde_json::Value) -> Result<(), Oper
         ],
         {
             let mut bytes = serde_json::to_vec_pretty(&value).map_err(|error| {
-                OperationError::new(
+                let localized =
+                    LocalizedMessage::new(OperationMessageId::new("dicom.manifest.serialize"))
+                        .with_template(
+                            OperationLocale::ITALIAN,
+                            "manifest DICOM non serializzabile: {cause}",
+                        )
+                        .with_template(
+                            OperationLocale::FRENCH,
+                            "manifeste DICOM non sérialisable : {cause}",
+                        )
+                        .with_argument("cause", error.to_string());
+                let message = localized
+                    .render_for(OperationLocale::ITALIAN)
+                    .expect("le template italien est présent");
+                OperationError::new_with_localized_message(
                     ErrorCode::Configuration,
-                    format!("manifest DICOM non serializzabile: {error}"),
+                    message,
+                    localized,
                 )
             })?;
             bytes.push(b'\n');
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|error| {
-                    filesystem_error(
-                        "impossibile creare la directory dei manifest",
-                        parent,
-                        error,
-                    )
+                    filesystem_error(DicomFilesystemError::CreateManifestDirectory, parent, error)
                 })?;
             }
             serialized_length = Some(bytes.len());
             fs::write(path, bytes)
-                .map_err(|error| filesystem_error("impossibile scrivere il manifest", path, error))
+                .map_err(|error| filesystem_error(DicomFilesystemError::WriteManifest, path, error))
         },
         |result: &Result<(), OperationError>| TraceValue::Data(json!({
             "result": result.as_ref().map(|_| json!("ok")).unwrap_or_else(|error| json!({

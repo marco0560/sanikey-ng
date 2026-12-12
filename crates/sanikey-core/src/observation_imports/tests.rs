@@ -2,8 +2,8 @@
 
 use super::{
     Cell, ObservationImportLayout, current_observation_import_layout,
-    ensure_observation_imports_current, import_observations, sha256, slug, validate_import_draft,
-    validate_import_draft_for_apply,
+    ensure_observation_imports_current, import_observations, parse_manifest, required_string,
+    sha256, slug, validate_import_draft, validate_import_draft_for_apply,
 };
 use crate::logging::{Component, Level, Session};
 use crate::metadata::load_curated_metadata_with_current_imports;
@@ -51,6 +51,69 @@ fn setup(csv: &str, manifest: &str) -> (TestDirectory, PathBuf, PathBuf) {
     fs::write(documents.join("input.csv"), csv).expect("CSV sintetico");
     fs::write(metadata.join("observation_imports.toml"), manifest).expect("manifest sintetico");
     (directory, metadata, documents)
+}
+
+#[test]
+fn observation_manifest_schema_errors_localize_without_changing_trace_or_diagnostic() {
+    use crate::operation::OperationLocale;
+
+    let path = Path::new("metadata/observation_imports.toml");
+    let error = required_string(&Table::new(), "series_id", path, 2)
+        .expect_err("campo series_id sintetico mancante");
+    let italian = format!(
+        "{}: elemento 2 campo series_id deve essere una stringa non vuota",
+        path.display()
+    );
+    let french = format!(
+        "{} : le champ series_id de l’élément 2 doit être une chaîne non vide",
+        path.display()
+    );
+
+    assert_eq!(error.message(), italian);
+    assert_eq!(
+        error.localized_message(OperationLocale::ITALIAN).as_deref(),
+        Some(italian.as_str())
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some(french.as_str())
+    );
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("observations.field.string_required")
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::trace_sensitive_text(&italian).to_json()
+    );
+}
+
+#[test]
+fn invalid_observation_manifest_keeps_secret_trace_with_localized_template() {
+    use crate::operation::OperationLocale;
+
+    let path = Path::new("metadata/observation_imports.toml");
+    let error = parse_manifest("series = [", path).expect_err("TOML sintetico non valido");
+
+    assert!(
+        error
+            .message()
+            .starts_with("TOML non valido in metadata/observation_imports.toml:")
+    );
+    assert!(
+        error
+            .localized_message(OperationLocale::FRENCH)
+            .is_some_and(|message| message
+                .starts_with("TOML invalide dans metadata/observation_imports.toml : "))
+    );
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("observations.manifest.toml_invalid")
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::TraceValue::Secret.to_json()
+    );
 }
 
 #[test]
@@ -359,15 +422,47 @@ fn imported_candidates_allow_compatible_curated_series_and_identical_curated_poi
     import_observations(&metadata, &documents).expect("output Rust sintetico");
     let imported_points = metadata.join("observations/imported/points.toml");
     let point_text = fs::read_to_string(&imported_points).expect("punti importati");
+    let point_id = point_text
+        .lines()
+        .find_map(|line| line.strip_prefix("id = \""))
+        .and_then(|line| line.strip_suffix('"'))
+        .expect("ID punto importato")
+        .to_owned();
     fs::write(metadata.join("observations/peso.toml"), &point_text)
         .expect("punto curato identico all'importazione");
 
     validate_import_draft_for_apply(&metadata, &documents, &imported_points, &point_text)
         .expect("serie compatibili e punto importato identico accettati");
     let conflict = point_text.replace("numeric_value = 70.5", "numeric_value = 71.5");
-    assert!(
-        validate_import_draft_for_apply(&metadata, &documents, &imported_points, &conflict)
-            .is_err()
+    let error = validate_import_draft_for_apply(&metadata, &documents, &imported_points, &conflict)
+        .expect_err("conflitto tra punto curato e importazione");
+    let observations_path = metadata.join("observations").display().to_string();
+    let expected_italian =
+        format!("{observations_path}: punto curato {point_id} in conflitto con l'importazione");
+    let expected_french =
+        format!("{observations_path} : le point géré {point_id} est en conflit avec l’importation");
+    assert_eq!(error.message(), expected_italian);
+    assert_eq!(
+        error
+            .localized_message(crate::operation::OperationLocale::ITALIAN)
+            .as_deref(),
+        Some(expected_italian.as_str())
+    );
+    assert_eq!(
+        error
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .as_deref(),
+        Some(expected_french.as_str())
+    );
+    assert_eq!(
+        error
+            .localized_message_id()
+            .map(|message_id| message_id.as_str()),
+        Some("observations.curated_point_import_conflict")
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::trace_sensitive_text(error.message()).to_json()
     );
     drop(directory);
 }
@@ -505,6 +600,8 @@ fn rust_imports_merge_with_curated_observations_without_overwriting_or_duplicate
 
 #[test]
 fn duplicate_warning_can_be_disabled() {
+    use crate::operation::OperationLocale;
+
     let (directory, metadata, documents) = setup(
         "Data,Sistolica,Diastolica\n2026-01-02,120,80\n2026-01-02,125,82\n",
         "[[series]]\nid='pressione'\nname='Pressione'\nvalue_type='blood_pressure'\n\n[[source]]\npath='input.csv'\nseries_id='pressione'\n[source.columns]\ndate='Data'\nsystolic='Sistolica'\ndiastolic='Diastolica'\n",
@@ -513,6 +610,27 @@ fn duplicate_warning_can_be_disabled() {
     assert_eq!(
         result.warnings,
         ["serie pressione: 2 misurazioni nella stessa data 2026-01-02"]
+    );
+    assert_eq!(result.localized_warnings.len(), 1);
+    assert_eq!(result.warning_trace_projections.len(), 1);
+    assert_eq!(
+        result.localized_warnings[0].render_for(OperationLocale::ITALIAN),
+        Some(result.warnings[0].clone())
+    );
+    let french_warning = result.localized_warnings[0]
+        .render_for(OperationLocale::FRENCH)
+        .expect("template francese duplicati");
+    assert_eq!(
+        french_warning.as_bytes(),
+        "série pressione : 2 mesures à la même date 2026-01-02".as_bytes()
+    );
+    assert_eq!(
+        result.localized_warnings[0].id().as_str(),
+        "observations.duplicate_measurements_same_day"
+    );
+    assert_eq!(
+        result.warning_trace_projections[0],
+        crate::logging::trace_sensitive_text(&result.warnings[0]).to_json()
     );
     let manifest = fs::read_to_string(metadata.join("observation_imports.toml"))
         .unwrap()
@@ -523,6 +641,58 @@ fn duplicate_warning_can_be_disabled() {
     fs::write(metadata.join("observation_imports.toml"), manifest).unwrap();
     let result = import_observations(&metadata, &documents).expect("reimportazione riuscita");
     assert!(result.warnings.is_empty());
+    drop(directory);
+}
+
+#[test]
+fn duplicate_warning_trace_projections_follow_series_order_and_privacy() {
+    let manifest = "[[series]]\nid='public_series'\nname='Public series'\nvalue_type='numeric'\n\n[[series]]\nid='secret_series'\nname='Secret series'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\n[[source.extract]]\nseries_id='public_series'\n[source.extract.columns]\ndate='Data'\nnumeric_value='Public'\n\n[[source.extract]]\nseries_id='secret_series'\n[source.extract.columns]\ndate='password'\nnumeric_value='Secret'\n";
+    let (directory, metadata, documents) = setup(
+        "Data,password,Public,Secret\n2026-03-04,2026-03-04,10,20\n2026-03-04,2026-03-04,11,21\n",
+        manifest,
+    );
+
+    let (result, _, records) = traced(|| import_observations(&metadata, &documents));
+    let result = result.expect("importazione sintetica di due serie duplicate");
+    assert_eq!(
+        result.warnings,
+        [
+            "serie public_series: 2 misurazioni nella stessa data 2026-03-04",
+            "serie secret_series: 2 misurazioni nella stessa data 2026-03-04",
+        ]
+    );
+    assert_eq!(result.localized_warnings.len(), 2);
+    assert_eq!(result.warning_trace_projections.len(), 2);
+    assert_eq!(
+        result.warning_trace_projections[0],
+        crate::logging::trace_sensitive_text(&result.warnings[0]).to_json(),
+        "la warning della serie con data pubblica resta diagnosticabile"
+    );
+    assert_eq!(
+        result.warning_trace_projections[1],
+        crate::logging::TraceValue::Secret.to_json(),
+        "la warning della serie con data segreta è omessa"
+    );
+
+    let (_, exit) = function_span(&records, "observation_imports::import_observations");
+    let result_fields = exit["result"]["value"]
+        .as_array()
+        .expect("risultato Trace importazione");
+    let warning_trace = result_fields
+        .iter()
+        .find(|field| field["name"] == "warnings")
+        .expect("campo warnings del riepilogo Trace")["content"]["value"]
+        .as_array()
+        .expect("array proiezioni warning Trace");
+    assert_eq!(warning_trace, &result.warning_trace_projections);
+    assert_eq!(
+        warning_trace[0],
+        crate::logging::trace_sensitive_text(&result.warnings[0]).to_json()
+    );
+    assert_eq!(
+        warning_trace[1],
+        crate::logging::TraceValue::Secret.to_json()
+    );
     drop(directory);
 }
 
@@ -1083,6 +1253,11 @@ fn trace_redacts_secret_date_numeric_values_and_derived_identifier() {
     let result = result.expect("importazione con colonne segrete sintetiche");
     assert_eq!(result.points.len(), 2);
     assert_eq!(result.warnings.len(), 1);
+    assert_eq!(
+        result.warning_trace_projections[0],
+        crate::logging::TraceValue::Secret.to_json(),
+        "la proiezione GUI della data segreta deve restare omessa"
+    );
     let (_, exit) = function_span(&records, "observation_imports::import_observations");
     let point_trace = exit["result"]["value"]
         .as_array()

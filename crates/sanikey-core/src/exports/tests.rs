@@ -145,11 +145,38 @@ use crate::metadata::{
     MedicationLeafletExclusion, Observation, ObservationPoint, ObservationSeries, Procedure,
     TherapyEpisode,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[test]
+fn export_filesystem_error_localizes_template_and_preserves_dynamic_values() {
+    let directory = TestDirectory::new();
+    let blocker = directory.path().join("synthetic-blocker");
+    fs::write(&blocker, b"not a directory").expect("ostacolo sintetico");
+    let private_path = blocker.join("synthetic-private-export.json");
+    let error = write_bytes(&private_path, b"fixture").expect_err("scrittura impossibile");
+
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("exports.filesystem.create_parent")
+    );
+    assert!(error.message().starts_with("creazione directory export "));
+    assert!(error.message().contains(&blocker.display().to_string()));
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("message français");
+    assert!(french.starts_with("création du répertoire d'exportation "));
+    assert!(french.contains(&blocker.display().to_string()));
+    let cause = error
+        .message()
+        .rsplit_once(": ")
+        .expect("cause OS legacy")
+        .1;
+    assert!(french.ends_with(cause), "la cause doit rester identique");
+}
 
 struct TestDirectory(PathBuf);
 
@@ -431,11 +458,9 @@ fn exports_trace_captures_private_payloads_and_native_paths_only_at_trace_level(
             let unsafe_url =
                 super::unsafe_markdown_url("javascript:api_key = synthetic-url-secret", false);
             assert!(unsafe_url);
-            let error = super::export_error(
-                "password = synthetic-export-error-secret; private error detail".to_owned(),
-            );
-            assert_eq!(error.code(), ErrorCode::Configuration);
-            assert!(error.message().contains("private error detail"));
+            let non_directory = directory.path().join(format!("not-directory-{suffix}"));
+            fs::write(&non_directory, b"synthetic").expect("fixture non-directory");
+            assert!(super::write_bytes(&non_directory.join("export.json"), b"{}").is_err());
             generate_exports(
                 &config,
                 std::slice::from_ref(&document),
@@ -487,11 +512,9 @@ fn exports_trace_captures_private_payloads_and_native_paths_only_at_trace_level(
             assert!(log.contains("Synthetic private clinical summary"));
             assert!(log.contains("Synthetic private extracted source text"));
             assert!(log.contains("private Markdown detail"));
-            assert!(log.contains("private error detail"));
             assert!(log.contains("secret_omitted"));
             assert!(!log.contains("synthetic-markdown-source-secret"));
             assert!(!log.contains("synthetic-url-secret"));
-            assert!(!log.contains("synthetic-export-error-secret"));
             #[cfg(unix)]
             assert!(log.contains("unix_bytes"));
         } else {
@@ -499,10 +522,8 @@ fn exports_trace_captures_private_payloads_and_native_paths_only_at_trace_level(
             assert!(!log.contains("Synthetic private clinical summary"));
             assert!(!log.contains("Synthetic private extracted source text"));
             assert!(!log.contains("private Markdown detail"));
-            assert!(!log.contains("private error detail"));
             assert!(!log.contains("synthetic-markdown-source-secret"));
             assert!(!log.contains("synthetic-url-secret"));
-            assert!(!log.contains("synthetic-export-error-secret"));
             assert!(!log.contains("unix_bytes"));
         }
     }

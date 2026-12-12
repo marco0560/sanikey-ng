@@ -5,6 +5,9 @@
 
 use super::presentation::{Classification, PresentedText};
 use super::settings::{EditorMode, Settings};
+#[path = "editor_i18n.rs"]
+pub(crate) mod editor_i18n;
+use editor_i18n::{Language, LanguageScope};
 use eframe::egui;
 use sanikey_core::config::{
     AccountsConfig, validate_accounts_draft, validate_parameter_rules_draft,
@@ -13,6 +16,9 @@ use sanikey_core::config::{
 use sanikey_core::editor::{EditorSession, PatientIdentity, SyntaxValidation};
 use sanikey_core::logging::{
     Component, DisplayControl, Session, TraceField, TraceValue, trace_current,
+};
+use sanikey_core::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -65,14 +71,15 @@ fn show_presented(
     capture_failed: &mut bool,
     control: &'static str,
 ) {
+    let localized_text = editor_i18n::display(text);
     trace_config_editor_call!("desktop::config_editor::show_presented", fields [
         "classification" => TraceValue::data(format!("{classification:?}")),
         "text" => TraceValue::Secret,
         "control" => TraceValue::data(control),
     ], output |_result: &()| TraceValue::data("shown"), {
         let presented = projection.map_or_else(
-            || PresentedText::new(text, classification),
-            |projection| PresentedText::with_trace_projection(text, projection),
+            || PresentedText::new(&localized_text, classification),
+            |projection| PresentedText::with_trace_projection(&localized_text, projection),
         );
         let displayed = presented.capture(session, capture_failed, DisplayControl::new(control));
         ui.label(displayed);
@@ -146,12 +153,77 @@ struct ConfigDocument {
     patient_identity: Option<String>,
     initial_draft: Option<String>,
     persisted_draft: Option<String>,
-    open_error: Option<String>,
-    action_error: Option<String>,
-    semantic_error: Option<String>,
+    open_error: Option<OperationError>,
+    action_error: Option<ConfigEditorError>,
+    semantic_error: Option<OperationError>,
     syntax: SyntaxValidation,
     pending_form_inputs: Vec<PendingFormInput>,
     external_edit: Option<ExternalEdit>,
+}
+
+#[derive(Clone, Debug)]
+enum ConfigEditorError {
+    Operation(OperationError),
+    Localized {
+        fallback: String,
+        message: LocalizedMessage,
+    },
+    Plain(String),
+}
+
+fn render_operation_error(error: &OperationError, language: Language) -> String {
+    error
+        .localized_message(match language {
+            Language::Italian => OperationLocale::ITALIAN,
+            Language::French => OperationLocale::FRENCH,
+        })
+        .unwrap_or_else(|| error.message().to_owned())
+}
+
+impl ConfigEditorError {
+    fn render(&self, language: Language) -> String {
+        let _language_scope = LanguageScope::set(language);
+        match self {
+            Self::Operation(error) => render_operation_error(error, language),
+            Self::Localized { fallback, message } => message
+                .render_for(match language {
+                    Language::Italian => OperationLocale::ITALIAN,
+                    Language::French => OperationLocale::FRENCH,
+                })
+                .unwrap_or_else(|| fallback.clone()),
+            Self::Plain(message) => editor_i18n::display_catalog_message(message).into_owned(),
+        }
+    }
+}
+
+fn localized_editor_error<const N: usize>(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: [(&'static str, String); N],
+) -> ConfigEditorError {
+    let message = arguments.into_iter().fold(
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+        |message, (name, value)| message.with_argument(name, value),
+    );
+    let fallback = message
+        .render_for(OperationLocale::ITALIAN)
+        .unwrap_or_else(|| italian.to_owned());
+    ConfigEditorError::Localized { fallback, message }
+}
+
+impl From<String> for ConfigEditorError {
+    fn from(message: String) -> Self {
+        Self::Plain(message)
+    }
+}
+
+impl From<OperationError> for ConfigEditorError {
+    fn from(error: OperationError) -> Self {
+        Self::Operation(error)
+    }
 }
 
 struct ExternalEdit {
@@ -187,6 +259,7 @@ pub struct ConfigEditorState {
     context_stale: bool,
     initial_editor_mode_applied: bool,
     external_editor_default: bool,
+    language: Language,
 }
 
 /// Esito della presentazione del pannello.
@@ -200,6 +273,11 @@ pub enum ConfigEditorOutcome {
 }
 
 impl ConfigEditorState {
+    /// Selects the display language for this editor instance.
+    pub(crate) fn set_language(&mut self, language: Language) {
+        self.language = language;
+    }
+
     /// Imposta la modalità iniziale dell'editor; la scelta manuale resta valida per la sessione.
     pub fn set_initial_editor_mode(&mut self, mode: EditorMode) {
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::set_initial_editor_mode", fields [
@@ -245,7 +323,7 @@ impl ConfigEditorState {
                             patient_identity,
                             initial_draft: None,
                             persisted_draft: None,
-                            open_error: Some(error.to_string()),
+                            open_error: Some(error),
                             action_error: None,
                             semantic_error: None,
                             syntax: SyntaxValidation { valid: false, line: None, column: None, message: None },
@@ -268,6 +346,7 @@ impl ConfigEditorState {
                 context_stale: false,
                 initial_editor_mode_applied: false,
                 external_editor_default: false,
+                language: Language::Italian,
             })
         })
     }
@@ -326,6 +405,7 @@ impl ConfigEditorState {
                 context_stale: false,
                 initial_editor_mode_applied: false,
                 external_editor_default: false,
+                language: Language::Italian,
             })
         })
     }
@@ -452,25 +532,26 @@ impl ConfigEditorState {
             ConfigEditorOutcome::ReloadRequired => "reload_required",
             ConfigEditorOutcome::Unchanged => "unchanged",
         }), {
+            let _language_scope = LanguageScope::set(self.language);
             if !self.initial_editor_mode_applied {
                 self.set_initial_editor_mode(settings.editor_mode);
             }
             if self.reload_required {
-                ui.colored_label(egui::Color32::DARK_GREEN, "Configurazione applicata. Ricaricare il profilo prima di continuare.");
+                ui.colored_label(egui::Color32::DARK_GREEN, editor_i18n::text("Configurazione applicata. Ricaricare il profilo prima di continuare."));
             }
             if self.accounts.is_some() && self.no_dictionary {
-                ui.label("Il profilo non configura un dizionario di ricerca: la ricerca usa le espansioni predefinite.");
+                ui.label(editor_i18n::text("Il profilo non configura un dizionario di ricerca: la ricerca usa le espansioni predefinite."));
             }
             if self.documents.is_empty() {
-                ui.label("Nessun documento di configurazione modificabile è stato trovato.");
+                ui.label(editor_i18n::text("Nessun documento di configurazione modificabile è stato trovato."));
                 return self.outcome();
             }
             let external_editor_active = self.documents.iter().any(|item| item.external_edit.is_some());
-            if ui.add_enabled(!external_editor_active, egui::Button::new("Salva tutte le bozze modificate")).clicked() {
+            if ui.add_enabled(!external_editor_active, egui::Button::new(editor_i18n::text("Salva tutte le bozze modificate"))).clicked() {
                 self.save_all_error = self.save_all_drafts().err();
             }
             if let Some(error) = &self.save_all_error {
-                ui.colored_label(egui::Color32::RED, error);
+                ui.colored_label(egui::Color32::RED, editor_i18n::display(error));
             }
             let current_pending_form_input = self.documents.get(self.selected_document).is_some_and(|document| {
                 !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
@@ -479,29 +560,29 @@ impl ConfigEditorState {
                 }
             });
             ui.separator();
-            ui.heading("Scelta del file");
-            let selected_label = self.documents.get(self.selected_document).map_or("Seleziona un file", |document| document.info.label.as_str());
+            ui.heading(editor_i18n::text("Scelta del file"));
+            let selected_label = self.documents.get(self.selected_document).map_or_else(|| editor_i18n::text("Seleziona un file").into_owned(), |document| editor_i18n::display_label(&document.info.label).into_owned());
             ui.add_enabled_ui(!current_pending_form_input && !external_editor_active, |ui| {
-                egui::ComboBox::from_label("File da modificare")
+                egui::ComboBox::from_label(editor_i18n::text("File da modificare"))
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
                         for (scope, heading) in [
-                            (ConfigDocumentScope::Global, "File globali"),
-                            (ConfigDocumentScope::Person, "File della persona"),
-                            (ConfigDocumentScope::Shared, "File condivisi o misti"),
+                            (ConfigDocumentScope::Global, editor_i18n::text("File globali")),
+                            (ConfigDocumentScope::Person, editor_i18n::text("File della persona")),
+                            (ConfigDocumentScope::Shared, editor_i18n::text("File condivisi o misti")),
                         ] {
                             let mut group = self.documents.iter().enumerate().filter(|(_, document)| document.info.scope == scope).peekable();
                             if group.peek().is_some() {
-                                ui.label(egui::RichText::new(heading).strong());
+                                ui.label(egui::RichText::new(heading.as_ref()).strong());
                                 for (index, document) in group {
-                                    ui.selectable_value(&mut self.selected_document, index, &document.info.label);
+                                    ui.selectable_value(&mut self.selected_document, index, editor_i18n::display_label(&document.info.label));
                                 }
                             }
                         }
                     });
             });
             if current_pending_form_input {
-                ui.label("Salva la bozza o scarta le modifiche prima di scegliere un altro file.");
+                ui.label(editor_i18n::text("Salva la bozza o scarta le modifiche prima di scegliere un altro file."));
             }
             let index = self.selected_document.min(self.documents.len() - 1);
             let other_unsaved_drafts = self.documents.iter().enumerate().any(|(other_index, item)| {
@@ -518,29 +599,34 @@ impl ConfigEditorState {
             let document = &mut self.documents[index];
             if document.external_edit.is_some() {
                 if let Err(error) = poll_external_editor(document) {
-                    document.action_error = Some(format!("Impossibile controllare l'editor esterno: {error}"));
+                    document.action_error = Some(localized_editor_error(
+                        "config_editor.external_editor.poll_failed",
+                        "Impossibile controllare l'editor esterno: {detail}",
+                        "Impossible de vérifier l’éditeur externe : {detail}",
+                        [("detail", error.to_string())],
+                    ));
                 }
                 ui.separator();
-                ui.heading("Editor esterno");
-                ui.label("Modifica la bozza privata nell'editor esterno, salvala e poi importa esplicitamente le modifiche.");
+                ui.heading(editor_i18n::text("Editor esterno"));
+                ui.label(editor_i18n::text("Modifica la bozza privata nell'editor esterno, salvala e poi importa esplicitamente le modifiche."));
                 let running = document.external_edit.as_ref().is_some_and(|edit| edit.child.is_some());
-                ui.label(if running { "Processo editor attivo." } else { "Processo editor terminato; la bozza temporanea è ancora disponibile." });
+                ui.label(editor_i18n::text(if running { "Processo editor attivo." } else { "Processo editor terminato; la bozza temporanea è ancora disponibile." }));
                 if let Some(code) = document.external_edit.as_ref()
                     .and_then(|edit| edit.exit_status.as_ref())
                     .and_then(ExitStatus::code)
                 {
-                    ui.label(format!("Codice di uscita dell'editor: {code}."));
+                    ui.label(editor_i18n::text("Codice di uscita dell'editor: {code}.").replace("{code}", &code.to_string()));
                 }
                 let mut import_clicked = false;
                 let mut close_clicked = false;
                 ui.horizontal_wrapped(|ui| {
-                    import_clicked = ui.button("Importa modifiche dall'editor").clicked();
-                    close_clicked = ui.button("Chiudi sessione editor").clicked();
+                    import_clicked = ui.button(editor_i18n::text("Importa modifiche dall'editor")).clicked();
+                    close_clicked = ui.button(editor_i18n::text("Chiudi sessione editor")).clicked();
                 });
                 if import_clicked {
                     match import_external_editor_draft(document, self.persisted_accounts.as_ref(), self.accounts.as_ref(), self.selected_person_id.as_deref()) {
                         Ok(()) => document.action_error = None,
-                        Err(error) => document.action_error = Some(error),
+                        Err(error) => document.action_error = Some(error.into()),
                     }
                 }
                 if close_clicked {
@@ -548,24 +634,30 @@ impl ConfigEditorState {
                     document.action_error = None;
                 }
                 if let Some(error) = &document.action_error {
-                    show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_external_error");
+                    let rendered = error.render(self.language);
+                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_external_error");
                 }
-                ui.label("Chiudere la sessione rimuove il file temporaneo e non termina il processo.");
+                ui.label(editor_i18n::text("Chiudere la sessione rimuove il file temporaneo e non termina il processo."));
                 return self.outcome();
             }
             if matches!(document.info.kind, ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
-                ui.label("File generato: una successiva importazione può sovrascrivere le modifiche.");
+                ui.label(editor_i18n::text("File generato: una successiva importazione può sovrascrivere le modifiche."));
             }
             let pending_form_input = !document.pending_form_inputs.is_empty();
             ui.separator();
-            ui.heading("Modifica del file");
-            show_presented(ui, &format!("Percorso: {}", document.info.path.display()), Classification::Secret, None, log_session, capture_failed, "config_editor_path");
+            ui.heading(editor_i18n::text("Modifica del file"));
+            let path_text = editor_i18n::interpolate(
+                "Percorso: {path}",
+                &[("path", &document.info.path.display().to_string())],
+            );
+            show_presented(ui, &path_text, Classification::Secret, None, log_session, capture_failed, "config_editor_path");
             if let Some(error) = &document.open_error {
-                show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
+                let localized = render_operation_error(error, self.language);
+                show_presented(ui, &localized, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
                 if matches!(document.info.kind, ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters | ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations)
                     && let Some(parent) = document.info.path.parent()
                     && !parent.exists()
-                    && ui.add_enabled(!operation_active, egui::Button::new("Crea cartella metadata privata")).clicked()
+                    && ui.add_enabled(!operation_active, egui::Button::new(editor_i18n::text("Crea cartella metadata privata"))).clicked()
                 {
                     match create_private_directory(parent) {
                         Ok(()) => match EditorSession::open(&document.info.path, document.patient_identity.clone().map(PatientIdentity::new)) {
@@ -575,13 +667,14 @@ impl ConfigEditorState {
                                 document.open_error = None;
                                 document.action_error = None;
                             }
-                            Err(error) => document.action_error = Some(error.to_string()),
+                            Err(error) => document.action_error = Some(error.into()),
                         },
-                        Err(error) => document.action_error = Some(error),
+                        Err(error) => document.action_error = Some(error.into()),
                     }
                 }
                 if let Some(action_error) = &document.action_error {
-                    show_presented(ui, action_error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
+                    let rendered = action_error.render(self.language);
+                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
                 }
                 return self.outcome();
             }
@@ -598,67 +691,84 @@ impl ConfigEditorState {
                 validate_live(&document.info, session.draft(), self.persisted_accounts.as_ref(), self.accounts.as_ref(), self.selected_person_id.as_deref(), false).err()
             } else { None };
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!pending_form_input, egui::Button::new("Editor guidato")).clicked() { self.advanced_mode = false; }
-                if ui.add_enabled(!pending_form_input, egui::Button::new("TOML avanzato")).clicked() { self.advanced_mode = true; }
-                if ui.button("Salva bozza privata").clicked() { action = UiAction::Save; }
-                let external_label = if self.external_editor_default { "Apri editor esterno (predefinito)" } else { "Apri editor esterno" };
+                if ui.add_enabled(!pending_form_input, egui::Button::new(editor_i18n::text("Editor guidato"))).clicked() { self.advanced_mode = false; }
+                if ui.add_enabled(!pending_form_input, egui::Button::new(editor_i18n::text("TOML avanzato"))).clicked() { self.advanced_mode = true; }
+                if ui.button(editor_i18n::text("Salva bozza privata")).clicked() { action = UiAction::Save; }
+                let external_label = if self.external_editor_default { editor_i18n::text("Apri editor esterno (predefinito)") } else { editor_i18n::text("Apri editor esterno") };
                 if ui.add_enabled(settings.external_editor.is_some() && !external_editor_active && !pending_form_input && !operation_active, egui::Button::new(external_label)).clicked() { action = UiAction::ExternalLaunch; }
-                if ui.add_enabled(saved_draft_available && !current_unsaved && !pending_form_input, egui::Button::new("Ripristina bozza")).clicked() { action = UiAction::Restore; }
-                if ui.add_enabled(document.initial_draft.as_deref() != Some(session.draft()) || pending_form_input, egui::Button::new("Scarta modifiche in memoria")).clicked() { action = UiAction::ResetDraft; }
-                if ui.add_enabled(!pending_form_input && !operation_active && !context_stale && !self.context_stale && !any_external_change && !other_unsaved_drafts && document.syntax.valid && document.semantic_error.is_none(), egui::Button::new("Applica")).clicked() { action = UiAction::Apply; }
-                if ui.add_enabled(saved_draft_available, egui::Button::new("Scarta bozza salvata")).clicked() { action = UiAction::Discard; }
-                if external_change && ui.add_enabled(!pending_form_input, egui::Button::new("Ricarica base mantenendo la bozza")).clicked() { action = UiAction::Rebase; }
+                if ui.add_enabled(saved_draft_available && !current_unsaved && !pending_form_input, egui::Button::new(editor_i18n::text("Ripristina bozza"))).clicked() { action = UiAction::Restore; }
+                if ui.add_enabled(document.initial_draft.as_deref() != Some(session.draft()) || pending_form_input, egui::Button::new(editor_i18n::text("Scarta modifiche in memoria"))).clicked() { action = UiAction::ResetDraft; }
+                if ui.add_enabled(!pending_form_input && !operation_active && !context_stale && !self.context_stale && !any_external_change && !other_unsaved_drafts && document.syntax.valid && document.semantic_error.is_none(), egui::Button::new(editor_i18n::text("Applica"))).clicked() { action = UiAction::Apply; }
+                if ui.add_enabled(saved_draft_available, egui::Button::new(editor_i18n::text("Scarta bozza salvata"))).clicked() { action = UiAction::Discard; }
+                if external_change && ui.add_enabled(!pending_form_input, egui::Button::new(editor_i18n::text("Ricarica base mantenendo la bozza"))).clicked() { action = UiAction::Rebase; }
             });
             if operation_active {
-                ui.colored_label(egui::Color32::DARK_RED, "Le modifiche ai file attivi sono disabilitate mentre un'operazione è in corso.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Le modifiche ai file attivi sono disabilitate mentre un'operazione è in corso."));
             }
             if external_change {
-                ui.colored_label(egui::Color32::DARK_RED, "Il file attivo è cambiato dall'apertura. La bozza resta invariata. Ricaricare la base mantiene la bozza senza unione automatica; applicandola, sostituirà le modifiche esterne.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Il file attivo è cambiato dall'apertura. La bozza resta invariata. Ricaricare la base mantiene la bozza senza unione automatica; applicandola, sostituirà le modifiche esterne."));
             }
             if stale_other_context {
-                ui.colored_label(egui::Color32::DARK_RED, "Un altro file da cui dipendono queste regole è cambiato. Aprilo e ricarica la base mantenendo la bozza prima di applicare.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Un altro file da cui dipendono queste regole è cambiato. Aprilo e ricarica la base mantenendo la bozza prima di applicare."));
             }
             if any_external_change && !external_change && !stale_other_context {
-                ui.colored_label(egui::Color32::DARK_RED, "Un file di contesto non è più verificabile. Riaprire il profilo prima di applicare.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Un file di contesto non è più verificabile. Riaprire il profilo prima di applicare."));
             }
             if context_stale || self.context_stale {
-                ui.colored_label(egui::Color32::DARK_RED, "La base account o il dizionario è stata ricaricata. Ricarica il profilo e il contesto prima di applicare file dipendenti.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("La base account o il dizionario è stata ricaricata. Ricarica il profilo e il contesto prima di applicare file dipendenti."));
             }
             if other_unsaved_drafts {
-                ui.colored_label(egui::Color32::DARK_RED, "Salva o scarta le bozze degli altri documenti prima di applicare e ricaricare il profilo.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Salva o scarta le bozze degli altri documenti prima di applicare e ricaricare il profilo."));
             }
             if pending_form_input {
-                ui.colored_label(egui::Color32::DARK_RED, "Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli.");
+                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli."));
                 for input in &document.pending_form_inputs {
-                    ui.colored_label(egui::Color32::RED, &input.message);
+                    ui.colored_label(egui::Color32::RED, editor_i18n::display(&input.message));
                 }
             }
             if current_unsaved {
-                ui.label("Salva la bozza corrente oppure scarta le modifiche in memoria prima di ripristinare quella salvata.");
+                ui.label(editor_i18n::text("Salva la bozza corrente oppure scarta le modifiche in memoria prima di ripristinare quella salvata."));
             }
             match saved_draft {
-                Ok(false) => { ui.label("Nessuna bozza salvata da ripristinare o scartare."); }
+                Ok(false) => { ui.label(editor_i18n::text("Nessuna bozza salvata da ripristinare o scartare.")); }
                 Err(error) => { show_presented(ui, &error.to_string(), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_saved_draft_error"); }
                 Ok(true) => {}
             }
             if let Some(error) = &document.action_error {
-                show_presented(ui, error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_action_error");
+                let rendered = error.render(self.language);
+                show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_action_error");
             }
             if !document.syntax.valid {
                 let location = match (document.syntax.line, document.syntax.column) {
-                    (Some(line), Some(column)) => format!(" alla riga {line}, colonna {column}"),
-                    (Some(line), None) => format!(" alla riga {line}"),
+                    (Some(line), Some(column)) => editor_i18n::interpolate(
+                        " alla riga {line}, colonna {column}",
+                        &[("line", &line.to_string()), ("column", &column.to_string())],
+                    ),
+                    (Some(line), None) => editor_i18n::interpolate(
+                        " alla riga {line}",
+                        &[("line", &line.to_string())],
+                    ),
                     _ => String::new(),
                 };
-                ui.colored_label(egui::Color32::RED, format!("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta."));
+                ui.colored_label(egui::Color32::RED, editor_i18n::text("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta.").replace("{location}", &location));
                 if let Some(message) = &document.syntax.message { show_presented(ui, message, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_syntax_error"); }
             } else if let Some(message) = &document.semantic_error {
-                show_presented(ui, &format!("Validazione semantica: {message}"), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_semantic_error");
+                let rendered = message
+                    .localized_message(match self.language {
+                        Language::Italian => OperationLocale::ITALIAN,
+                        Language::French => OperationLocale::FRENCH,
+                    })
+                    .unwrap_or_else(|| message.message().to_owned());
+                let semantic_error = editor_i18n::interpolate(
+                    "Validazione semantica: {message}",
+                    &[("message", &rendered)],
+                );
+                show_presented(ui, &semantic_error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_semantic_error");
             } else {
                 let message = if matches!(document.info.kind, ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
-                    "Controllo preliminare valido; la verifica completa viene eseguita all'applicazione."
-                } else { "Sintassi e validazione semantica valide." };
-                ui.colored_label(egui::Color32::DARK_GREEN, message);
+                    editor_i18n::text("Controllo preliminare valido; la verifica completa viene eseguita all'applicazione.")
+                } else { editor_i18n::text("Sintassi e validazione semantica valide.") };
+                ui.colored_label(egui::Color32::DARK_GREEN, editor_i18n::display(message.as_ref()));
             }
             if self.advanced_mode {
                 let mut draft = session.draft().to_owned();
@@ -669,19 +779,19 @@ impl ConfigEditorState {
                         .desired_width(f32::INFINITY)
                         .lock_focus(true),
                 );
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Contenuto TOML avanzato"));
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, editor_i18n::text("Contenuto TOML avanzato")));
                 if response.changed() { session.set_draft(draft); }
             } else if document.syntax.valid {
                 ui.separator();
-                ui.label("Modifica i valori e le voci mantenendo invariati i byte delle altre sezioni.");
+                ui.label(editor_i18n::text("Modifica i valori e le voci mantenendo invariati i byte delle altre sezioni."));
                 let form_scope = format!("{}::{:?}", document.info.path.display(), document.patient_identity);
                 match show_document_form(ui, session.draft(), &form_scope, &mut document.pending_form_inputs) {
                     Ok(Some(updated)) => { session.set_draft(updated); document.action_error = None; },
                     Ok(None) => {},
-                    Err(error) => { document.action_error = Some(error); }
+                    Err(error) => { document.action_error = Some(error.into()); }
                 }
             } else {
-                ui.add_enabled(false, egui::Label::new("Editor guidato non disponibile con sintassi non valida."));
+                ui.add_enabled(false, egui::Label::new(editor_i18n::text("Editor guidato non disponibile con sintassi non valida.")));
                 if self.advanced_mode { /* invalid text remains editable above */ }
             }
             let mut rebased_session = None;
@@ -695,27 +805,37 @@ impl ConfigEditorState {
                                 clear_pending_form_inputs(&mut document.pending_form_inputs);
                                 if !session.validate_syntax().valid { self.advanced_mode = true; }
                             }
-                            Err(error) => document.action_error = Some(error),
+                            Err(error) => document.action_error = Some(error.into()),
                         }
                     }
                     if document.pending_form_inputs.is_empty() && document.action_error.is_none() {
                         match session.save_draft() {
                             Ok(()) => { document.persisted_draft = Some(session.draft().to_owned()); document.action_error = None; },
-                            Err(error) => document.action_error = Some(error.to_string()),
+                            Err(error) => document.action_error = Some(error.into()),
                         }
                     }
                 }
                 UiAction::ExternalLaunch => match begin_external_editor(document, settings) {
                     Ok(()) => document.action_error = None,
-                    Err(error) => document.action_error = Some(error),
+                    Err(error) => document.action_error = Some(error.into()),
                 },
                 UiAction::Restore if document.initial_draft.as_deref() != Some(session.draft()) && document.persisted_draft.as_deref() != Some(session.draft()) => {
-                    document.action_error = Some("La bozza corrente è stata modificata. Salvala o scartala prima del ripristino.".to_owned());
+                    document.action_error = Some(localized_editor_error(
+                        "config_editor.draft.restore_unsaved_changes",
+                        "La bozza corrente è stata modificata. Salvala o scartala prima del ripristino.",
+                        "Le brouillon actuel a été modifié. Enregistrez-le ou annulez-le avant la restauration.",
+                        [],
+                    ));
                 }
                 UiAction::Restore => match session.restore_saved_draft() {
                     Ok(true) => { document.persisted_draft = Some(session.draft().to_owned()); document.action_error = None; },
-                    Ok(false) => document.action_error = Some("Non esiste una bozza salvata per questo documento.".to_owned()),
-                    Err(error) => document.action_error = Some(error.to_string()),
+                    Ok(false) => document.action_error = Some(localized_editor_error(
+                        "config_editor.draft.no_saved_draft",
+                        "Non esiste una bozza salvata per questo documento.",
+                        "Aucun brouillon enregistré n’existe pour ce document.",
+                        [],
+                    )),
+                    Err(error) => document.action_error = Some(error.into()),
                 },
                 UiAction::ResetDraft => match document.initial_draft.clone() {
                     Some(active) => {
@@ -724,11 +844,21 @@ impl ConfigEditorState {
                         document.action_error = None;
                         document.semantic_error = None;
                     }
-                    None => document.action_error = Some("Non è disponibile una versione attiva da ripristinare.".to_owned()),
+                    None => document.action_error = Some(localized_editor_error(
+                        "config_editor.draft.no_active_version",
+                        "Non è disponibile una versione attiva da ripristinare.",
+                        "Aucune version active n’est disponible pour la restauration.",
+                        [],
+                    )),
                 },
                 UiAction::Discard => match session.discard_saved_draft() {
-                    Ok(false) => document.action_error = Some("Non esiste una bozza salvata per questo documento.".to_owned()),
-                    Err(error) => document.action_error = Some(error.to_string()),
+                    Ok(false) => document.action_error = Some(localized_editor_error(
+                        "config_editor.draft.no_saved_draft",
+                        "Non esiste una bozza salvata per questo documento.",
+                        "Aucun brouillon enregistré n’existe pour ce document.",
+                        [],
+                    )),
+                    Err(error) => document.action_error = Some(error.into()),
                     Ok(true) => { document.persisted_draft = None; document.action_error = None; },
                 },
                 UiAction::Rebase => {
@@ -746,30 +876,45 @@ impl ConfigEditorState {
                             }
                             rebased_session = Some(rebased);
                         }
-                        Err(error) => document.action_error = Some(error.to_string()),
+                        Err(error) => document.action_error = Some(error.into()),
                     }
                 }
                 UiAction::Apply => {
                     if !document.pending_form_inputs.is_empty() {
-                        document.action_error = Some("Correggere o scartare i campi numerici o data/ora incompleti prima di applicare.".to_owned());
+                        document.action_error = Some(localized_editor_error(
+                            "config_editor.apply.incomplete_form_inputs",
+                            "Correggere o scartare i campi numerici o data/ora incompleti prima di applicare.",
+                            "Corrigez ou annulez les champs numériques ou date/heure incomplets avant l’application.",
+                            [],
+                        ));
                     } else if !session.validate_syntax().valid {
-                        document.action_error = Some("Correggere la sintassi TOML prima di applicare.".to_owned());
+                        document.action_error = Some(localized_editor_error(
+                            "config_editor.apply.invalid_toml_syntax",
+                            "Correggere la sintassi TOML prima di applicare.",
+                            "Corrigez la syntaxe TOML avant l’application.",
+                            [],
+                        ));
                     } else if operation_active || self.context_stale || any_external_change || other_unsaved_drafts {
-                        document.action_error = Some("Prima di applicare, ferma l'operazione attiva e risolvi i file di contesto.".to_owned());
+                        document.action_error = Some(localized_editor_error(
+                            "config_editor.apply.context_not_ready",
+                            "Prima di applicare, ferma l'operazione attiva e risolvi i file di contesto.",
+                            "Avant l’application, arrêtez l’opération active et résolvez les fichiers de contexte.",
+                            [],
+                        ));
                     } else {
                         let draft = session.draft().to_owned();
                         let info = document.info.clone();
                         let persisted_accounts = self.persisted_accounts.as_ref();
                         let accounts = self.accounts.as_ref();
                         let person_id = self.selected_person_id.as_deref();
-                        match session.apply(|_| validate_live(&info, &draft, persisted_accounts, accounts, person_id, true)) {
+                        match session.apply_with_operation_error(|_| validate_live(&info, &draft, persisted_accounts, accounts, person_id, true)) {
                             Ok(()) => {
                                 document.initial_draft = Some(draft);
                                 document.persisted_draft = None;
                                 document.action_error = None;
                                 self.reload_required = true;
                             }
-                            Err(error) => document.action_error = Some(error.to_string()),
+                            Err(error) => document.action_error = Some(error.into()),
                         }
                     }
                 }
@@ -956,7 +1101,7 @@ fn discover_documents(
             ("observations/series.toml", "Serie osservazioni"), ("timeline_events.toml", "Eventi cronologia"),
             ("document_tags.toml", "Etichette documenti"), ("clinical_summary.toml", "Riepilogo clinico"),
         ] {
-            documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, path: metadata_directory.join(relative), label: format!("Metadati · {label}") });
+            documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, path: metadata_directory.join(relative), label: editor_i18n::interpolate("Metadati · {label}", &[("label", label)]) });
         }
         let observations = metadata_directory.join("observations");
         match fs::read_dir(&observations) {
@@ -973,7 +1118,7 @@ fn discover_documents(
                 paths.sort();
                 for path in paths {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, label: format!("Punti osservazioni · {name}"), path: path.clone() });
+                    documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, label: editor_i18n::interpolate("Punti osservazioni · {name}", &[("name", name.as_ref())]), path: path.clone() });
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1036,14 +1181,14 @@ fn validate_live(
     accounts: Option<&AccountsConfig>,
     person_id: Option<&str>,
     for_apply: bool,
-) -> Result<(), String> {
+) -> Result<(), OperationError> {
     trace_config_editor_call!("desktop::config_editor::validate_live", fields [
         "kind" => TraceValue::data(format!("{:?}", info.kind)),
         "path" => TraceValue::path(&info.path),
         "draft" => TraceValue::Secret,
         "person_id" => person_id.map_or(TraceValue::Data(serde_json::Value::Null), |_| TraceValue::Secret),
         "for_apply" => TraceValue::data(for_apply),
-    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
+    ], output |result: &Result<(), OperationError>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
         let mut candidate_accounts = None;
         let validation = match info.kind {
             ConfigDocumentKind::Accounts => {
@@ -1054,8 +1199,8 @@ fn validate_live(
                     person_id,
                     persisted,
                     effective,
-                ).map_err(|error| error.to_string()),
-                _ => validate_accounts_draft(draft, &info.path, person_id).map_err(|error| error.to_string()),
+                ),
+                _ => validate_accounts_draft(draft, &info.path, person_id),
                 };
                 match parsed {
                     Ok(parsed) => {
@@ -1066,27 +1211,27 @@ fn validate_live(
                 }
             }
             ConfigDocumentKind::SearchDictionary => match accounts {
-                Some(accounts) => validate_search_dictionary_draft(draft, &info.path, accounts).map(|_| ()).map_err(|error| error.to_string()),
-                None => Err("Ricaricare un profilo valido prima di validare il dizionario.".to_owned()),
+                Some(accounts) => validate_search_dictionary_draft(draft, &info.path, accounts).map(|_| ()),
+                None => Err(plain_validation_error("Ricaricare un profilo valido prima di validare il dizionario.")),
             },
             ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters => {
-                let Some(accounts) = accounts else { return Err("Ricaricare un profilo valido prima di validare le regole.".to_owned()); };
-                let Some(person_id) = person_id else { return Err("Selezionare una persona prima di validare le regole.".to_owned()); };
+                let Some(accounts) = accounts else { return Err(plain_validation_error("Ricaricare un profilo valido prima di validare le regole.")); };
+                let Some(person_id) = person_id else { return Err(plain_validation_error("Selezionare una persona prima di validare le regole.")); };
                 let target = if info.kind == ConfigDocumentKind::CommonParameters {
                     sanikey_core::config::ParameterRulesDraftTarget::Common
                 } else { sanikey_core::config::ParameterRulesDraftTarget::Patient };
-                validate_parameter_rules_draft(draft, target, accounts, person_id).map(|_| ()).map_err(|error| error.to_string())
+                validate_parameter_rules_draft(draft, target, accounts, person_id).map(|_| ())
             }
             ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations => {
-                let accounts = accounts.ok_or_else(|| "Ricaricare un profilo valido prima di modificare i metadati.".to_owned())?;
+                let accounts = accounts.ok_or_else(|| plain_validation_error("Ricaricare un profilo valido prima di modificare i metadati."))?;
                 let selected = accounts.people.iter().find(|person| Some(person.id.as_str()) == person_id)
-                    .ok_or_else(|| "Selezionare una persona valida prima di modificare i metadati.".to_owned())?;
+                    .ok_or_else(|| plain_validation_error("Selezionare una persona valida prima di modificare i metadati."))?;
                 let candidate_path = canonical_file_path(&info.path)
-                    .ok_or_else(|| "Impossibile risolvere il percorso candidato metadata.".to_owned())?;
+                    .ok_or_else(|| plain_validation_error("Impossibile risolvere il percorso candidato metadata."))?;
                 let selected_root = fs::canonicalize(&selected.metadata_directory)
-                    .map_err(|_| "Impossibile risolvere la directory metadata selezionata.".to_owned())?;
+                    .map_err(|_| plain_validation_error("Impossibile risolvere la directory metadata selezionata."))?;
                 let relative = candidate_path.strip_prefix(selected_root)
-                    .map_err(|_| "Il file non appartiene alla directory metadata selezionata.".to_owned())?;
+                    .map_err(|_| plain_validation_error("Il file non appartiene alla directory metadata selezionata."))?;
                 let roles = metadata_candidate_roles(relative);
                 let expected_role = match info.kind {
                     ConfigDocumentKind::PatientMetadata => roles.contains(&MetadataCandidateRole::Curated),
@@ -1095,14 +1240,14 @@ fn validate_live(
                     _ => false,
                 };
                 if expected_role { Ok(()) } else {
-                    Err("Il percorso metadata selezionato non corrisponde al ruolo del documento.".to_owned())
+                    Err(plain_validation_error("Il percorso metadata selezionato non corrisponde al ruolo del documento."))
                 }
             }
         };
         validation?;
         if let Some(accounts) = accounts {
             let candidate_path = canonical_file_path(&info.path)
-                .ok_or_else(|| "Impossibile risolvere il percorso candidato.".to_owned())?;
+                .ok_or_else(|| plain_validation_error("Impossibile risolvere il percorso candidato."))?;
             validate_metadata_alias_roles(&candidate_path, draft, accounts, for_apply)?;
             validate_configuration_alias_roles(
                 &candidate_path,
@@ -1115,7 +1260,7 @@ fn validate_live(
         }
         if let Some(accounts) = candidate_accounts {
             let candidate_path = canonical_file_path(&info.path)
-                .ok_or_else(|| "Impossibile risolvere il percorso candidato.".to_owned())?;
+                .ok_or_else(|| plain_validation_error("Impossibile risolvere il percorso candidato."))?;
             validate_metadata_alias_roles(&candidate_path, draft, &accounts, for_apply)?;
             validate_configuration_alias_roles(
                 &candidate_path,
@@ -1136,18 +1281,22 @@ enum MetadataCandidateRole {
     Import,
 }
 
+fn plain_validation_error(message: impl Into<String>) -> OperationError {
+    OperationError::new_secret(ErrorCode::Configuration, message)
+}
+
 fn validate_metadata_alias_roles(
     candidate_path: &Path,
     draft: &str,
     accounts: &AccountsConfig,
     for_apply: bool,
-) -> Result<(), String> {
+) -> Result<(), OperationError> {
     trace_config_editor_call!("desktop::config_editor::validate_metadata_alias_roles", fields [
         "target" => TraceValue::path(candidate_path),
         "draft" => TraceValue::Secret,
         "person_count" => TraceValue::data(accounts.people.len()),
         "for_apply" => TraceValue::data(for_apply),
-    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
+    ], output |result: &Result<(), OperationError>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
         let validate_import = if for_apply {
             sanikey_core::observation_imports::validate_import_draft_for_apply
         } else {
@@ -1178,11 +1327,10 @@ fn validate_metadata_alias_roles(
                             draft,
                         )
                     };
-                    validation.map_err(|error| error.to_string())?;
+                    validation?;
                 }
                 if role == MetadataCandidateRole::Import {
-                    validate_import(&metadata_root, &person.source_documents, &target, draft)
-                        .map_err(|error| error.to_string())?;
+                    validate_import(&metadata_root, &person.source_documents, &target, draft)?;
                 }
             }
         }
@@ -1197,12 +1345,12 @@ fn validate_configuration_alias_roles(
     accounts: &AccountsConfig,
     person_id: Option<&str>,
     skip_accounts_role: bool,
-) -> Result<(), String> {
+) -> Result<(), OperationError> {
     trace_config_editor_call!("desktop::config_editor::validate_configuration_alias_roles", fields [
         "target" => TraceValue::path(candidate_path),
         "draft" => TraceValue::Secret,
         "person_count" => TraceValue::data(accounts.people.len()),
-    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
+    ], output |result: &Result<(), OperationError>| trace_status(if result.is_ok() { "valid" } else { "invalid" }), {
         if !skip_accounts_role && canonical_file_path(&accounts.path).as_deref() == Some(candidate_path) {
             if let Some(persisted) = persisted_accounts {
                 sanikey_core::config::validate_accounts_draft_with_session(
@@ -1211,10 +1359,9 @@ fn validate_configuration_alias_roles(
                     person_id,
                     persisted,
                     accounts,
-                ).map_err(|error| error.to_string())?;
+                )?;
             } else {
-                validate_accounts_draft(draft, &accounts.path, person_id)
-                    .map_err(|error| error.to_string())?;
+                validate_accounts_draft(draft, &accounts.path, person_id)?;
             }
         }
 
@@ -1251,12 +1398,10 @@ fn validate_configuration_alias_roles(
             }
         }
         for path in dictionary_targets {
-            validate_search_dictionary_draft(draft, &path, accounts)
-                .map_err(|error| error.to_string())?;
+            validate_search_dictionary_draft(draft, &path, accounts)?;
         }
         for (_, target, consumer_id) in parameter_targets {
-            validate_parameter_rules_draft(draft, target, accounts, &consumer_id)
-                .map_err(|error| error.to_string())?;
+            validate_parameter_rules_draft(draft, target, accounts, &consumer_id)?;
         }
         Ok(())
     })
@@ -1347,24 +1492,24 @@ fn show_table_form<'a>(
             let full_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
             ui.push_id((scope, &full_path), |ui| {
                 ui.horizontal(|ui| {
-                        ui.label(&key);
+                        ui.label(egui::RichText::new(&key).strong());
                         let help = config_field_help(&full_path, item);
                         let help_foreground = egui::Color32::from_rgb(0x00, 0x2F, 0x6C);
                         let help_background = egui::Color32::from_rgb(0xE8, 0xF0, 0xFA);
                         let help_button = ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new("ⓘ").color(help_foreground).strong(),
+                                    egui::RichText::new("i").color(help_foreground).strong(),
                                 )
                                 .fill(help_background)
                                 .stroke(egui::Stroke::new(1.0, help_foreground)),
                             )
-                            .on_hover_text("Apri l'aiuto per questo campo");
+                            .on_hover_text(editor_i18n::text("Apri l'aiuto per questo campo"));
                         help_button.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::Button,
                                 help_button.enabled(),
-                                format!("Aiuto per {full_path}"),
+                                editor_i18n::text("Aiuto per {full_path}").replace("{full_path}", &full_path),
                             )
                         });
                         egui::Popup::from_toggle_button_response(&help_button).show(|ui| {
@@ -1372,7 +1517,7 @@ fn show_table_form<'a>(
                             ui.label(help);
                         });
                     if item.is_table() {
-                        if ui.small_button("Rimuovi sezione").clicked()
+                        if ui.small_button(editor_i18n::text("Rimuovi sezione")).clicked()
                             && let Some(child) = item.as_table()
                         {
                             match crate::guided_removal::table_section_removal(source, child) {
@@ -1380,7 +1525,7 @@ fn show_table_form<'a>(
                                 Err(error) => render_error = Some(error),
                             }
                         }
-                    } else if !item.is_array_of_tables() && ui.small_button("Rimuovi voce").clicked() {
+                    } else if !item.is_array_of_tables() && ui.small_button(editor_i18n::text("Rimuovi voce")).clicked() {
                         match crate::guided_removal::table_entry_removal(source, table, &key) {
                             Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
                             Err(error) => render_error = Some(error),
@@ -1407,10 +1552,10 @@ fn show_table_form<'a>(
         let mut new_value = persistent_form_text(ui, scope, ("table-value", path), "");
         let mut addition_error = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label("Nuova chiave");
-            ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(140.0).hint_text("nome"));
+            ui.label(editor_i18n::text("Nuova chiave"));
+            ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(responsive_field_width(ui, 12.0)).hint_text(editor_i18n::text("nome")));
             let value_kind = show_new_value_input(ui, scope, ("table-kind", path), &mut new_value);
-            if ui.button("Aggiungi voce").clicked() {
+            if ui.button(editor_i18n::text("Aggiungi voce")).clicked() {
                 match typed_form_value(value_kind, &new_value) {
                     Ok(value) => match if table.is_dotted() || table.is_implicit() {
                         crate::guided_dotted::insert_implicit_table_value(source, &crate::guided_dotted::ImplicitTableScope {
@@ -1468,7 +1613,7 @@ fn show_item_form<'scope, 'document>(
                 } else {
                     PhysicalScope { table, header_span: Some(table.span().ok_or_else(|| "Posizione della sezione TOML non disponibile.".to_owned())?), implicit_segments: Vec::new() }
                 };
-                let result = egui::CollapsingHeader::new(format!("Sezione {path}"))
+                let result = egui::CollapsingHeader::new(editor_i18n::text("Sezione {path}").replace("{path}", path))
                     .id_salt(path)
                     .default_open(false)
                     .show(ui, |ui| show_table_form(ui, source, table, (path, scope, &child_physical), edits, pending));
@@ -1481,7 +1626,7 @@ fn show_item_form<'scope, 'document>(
                     let child_physical = PhysicalScope { table, header_span: Some(table.span().ok_or_else(|| "Posizione del record TOML non disponibile.".to_owned())?), implicit_segments: Vec::new() };
                     let mut child_error = None;
                     ui.horizontal(|ui| {
-                        if ui.small_button("Rimuovi record").clicked() {
+                        if ui.small_button(editor_i18n::text("Rimuovi record")).clicked() {
                             match crate::guided_removal::table_row_removal(source, table) {
                                 Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
                                 Err(error) => { child_error = Some(error); }
@@ -1492,10 +1637,10 @@ fn show_item_form<'scope, 'document>(
                     });
                     if let Some(error) = child_error { return Err(error); }
                 }
-                if ui.button("Aggiungi record vuoto").clicked() {
+                if ui.button(editor_i18n::text("Aggiungi record vuoto")).clicked() {
                     match array_of_tables_append_edit(source, tables, path) {
                         Ok(edit) => edits.push(edit),
-                        Err(error) => { ui.colored_label(egui::Color32::RED, error); }
+                        Err(error) => { ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&error)); }
                     }
                 }
                 Ok(())
@@ -1575,7 +1720,10 @@ fn materialize_pending_form_inputs(
         let mut edits = Vec::with_capacity(pending.len());
         for input in pending {
             if source.get(input.span.clone()) != Some(input.original.as_str()) {
-                return Err(format!("Il campo {} è cambiato mentre era incompleto. Apri di nuovo la sezione e salva la bozza.", input.path));
+                return Err(editor_i18n::interpolate(
+                    "Il campo {path} è cambiato mentre era incompleto. Apri di nuovo la sezione e salva la bozza.",
+                    &[("path", &input.path)],
+                ));
             }
             edits.push(SourceEdit::Replace(input.span.clone(), input.raw.clone()));
         }
@@ -1622,41 +1770,50 @@ fn show_value_form(
         "path" => TraceValue::Secret,
         "value_kind" => TraceValue::data(value_kind(value)),
     ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
-        let span = value.span().ok_or_else(|| format!("Posizione TOML non disponibile per {path}."))?;
+        let span = value.span().ok_or_else(|| editor_i18n::interpolate(
+            "Posizione TOML non disponibile per {path}.",
+            &[("path", path)],
+        ))?;
         match value {
             Value::String(value) => {
                 let mut text = value.value().to_owned();
-                if ui.add(egui::TextEdit::singleline(&mut text).desired_width(300.0).hint_text(path)).changed() {
+                if ui.add(egui::TextEdit::singleline(&mut text).desired_width(responsive_field_width(ui, 22.0)).hint_text(path)).changed() {
                     push_value_edit(source, span.clone(), Value::from(text), edits)?;
                 }
             }
             Value::Integer(value) => {
                 let mut text = pending_form_text(pending, "integer", path, &value.value().to_string());
-                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(140.0)).changed();
+                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(responsive_field_width(ui, 11.0))).changed();
                 match text.trim().parse::<i64>() {
                     Ok(number) => {
                         record_pending_form_input(pending, "integer", path, &span, source, &text, None);
                         if changed { push_value_edit(source, span.clone(), Value::from(number), edits)?; }
                     }
                     Err(_) => {
-                        let message = format!("Inserire un numero intero valido per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.");
+                        let message = editor_i18n::interpolate(
+                            "Inserire un numero intero valido per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.",
+                            &[("path", path)],
+                        );
                         record_pending_form_input(pending, "integer", path, &span, source, &text, Some(&message));
-                        ui.colored_label(egui::Color32::RED, message);
+                        ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&message));
                     }
                 }
             }
             Value::Float(value) => {
                 let mut text = pending_form_text(pending, "float", path, &value.value().to_string());
-                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(140.0)).changed();
+                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(responsive_field_width(ui, 11.0))).changed();
                 match text.trim().parse::<f64>().ok().filter(|number| number.is_finite()) {
                     Some(number) => {
                         record_pending_form_input(pending, "float", path, &span, source, &text, None);
                         if changed { push_value_edit(source, span.clone(), Value::from(number), edits)?; }
                     }
                     None => {
-                        let message = format!("Inserire un numero decimale valido per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.");
+                        let message = editor_i18n::interpolate(
+                            "Inserire un numero decimale valido per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.",
+                            &[("path", path)],
+                        );
                         record_pending_form_input(pending, "float", path, &span, source, &text, Some(&message));
-                        ui.colored_label(egui::Color32::RED, message);
+                        ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&message));
                     }
                 }
             }
@@ -1666,16 +1823,19 @@ fn show_value_form(
             }
             Value::Datetime(value) => {
                 let mut text = pending_form_text(pending, "datetime", path, &value.to_string());
-                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(260.0)).changed();
+                let changed = ui.add(egui::TextEdit::singleline(&mut text).desired_width(responsive_field_width(ui, 19.0))).changed();
                 match toml_edit::Datetime::from_str(&text) {
                     Ok(parsed) => {
                         record_pending_form_input(pending, "datetime", path, &span, source, &text, None);
                         if changed { push_value_edit(source, span.clone(), Value::from(parsed), edits)?; }
                     }
                     Err(_) => {
-                        let message = format!("Inserire una data/ora TOML valida per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.");
+                        let message = editor_i18n::interpolate(
+                            "Inserire una data/ora TOML valida per {path}, oppure salvare la bozza privata per continuare la correzione in TOML avanzato.",
+                            &[("path", path)],
+                        );
                         record_pending_form_input(pending, "datetime", path, &span, source, &text, Some(&message));
-                        ui.colored_label(egui::Color32::RED, message);
+                        ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&message));
                     }
                 }
             }
@@ -1684,6 +1844,12 @@ fn show_value_form(
         }
         Ok(())
     })
+}
+
+fn responsive_field_width(ui: &egui::Ui, em: f32) -> f32 {
+    let available = ui.available_width().max(0.0);
+    let em_width = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
+    (em * em_width).min(available)
 }
 
 fn show_array_form(
@@ -1699,15 +1865,18 @@ fn show_array_form(
         "path" => TraceValue::Secret,
         "length" => TraceValue::data(array.len()),
     ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "shown" } else { "error" }), {
-        let span = array.span().ok_or_else(|| format!("Posizione TOML non disponibile per {path}."))?;
+        let span = array.span().ok_or_else(|| editor_i18n::interpolate(
+            "Posizione TOML non disponibile per {path}.",
+            &[("path", path)],
+        ))?;
         let values = array.iter().enumerate().collect::<Vec<_>>();
         for (index, value) in values {
             ui.horizontal(|ui| {
                 ui.label(format!("{}[{}]", path, index + 1));
-                if ui.small_button("Rimuovi elemento").clicked() {
+                if ui.small_button(editor_i18n::text("Rimuovi elemento")).clicked() {
                     match crate::guided_removal::array_element_removal(source, array, index) {
                         Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
-                        Err(error) => { ui.colored_label(egui::Color32::RED, error); },
+                        Err(error) => { ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&error)); },
                     }
                 }
             });
@@ -1716,10 +1885,10 @@ fn show_array_form(
         let mut value_text = persistent_form_text(ui, scope, ("array-value", path), "");
         ui.horizontal(|ui| {
             let value_kind = show_new_value_input(ui, scope, ("array-kind", path), &mut value_text);
-            if ui.button("Aggiungi elemento").clicked() {
+            if ui.button(editor_i18n::text("Aggiungi elemento")).clicked() {
                 match typed_form_value(value_kind, &value_text).and_then(|value| array_append_edit(source, array, &span, &value)) {
                     Ok(edit) => { edits.push(edit); value_text.clear(); },
-                    Err(error) => { ui.colored_label(egui::Color32::RED, error); }
+                    Err(error) => { ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&error)); }
                 }
             }
         });
@@ -1770,35 +1939,35 @@ fn show_new_value_input(
         let id = ui.make_persistent_id((scope, key.0, key.1, "kind"));
         let mut kind = ui.ctx().data(|data| data.get_temp::<NewValueKind>(id)).unwrap_or_default();
         egui::ComboBox::from_id_salt(id).selected_text(match kind {
-            NewValueKind::String => "Testo",
-            NewValueKind::Integer => "Intero",
-            NewValueKind::Float => "Numero decimale",
-            NewValueKind::Boolean => "Sì/No",
-            NewValueKind::Array => "Elenco",
-            NewValueKind::Table => "Tabella",
-            NewValueKind::Datetime => "Data/ora",
+            NewValueKind::String => editor_i18n::text("Testo"),
+            NewValueKind::Integer => editor_i18n::text("Intero"),
+            NewValueKind::Float => editor_i18n::text("Numero decimale"),
+            NewValueKind::Boolean => editor_i18n::text("Sì/No"),
+            NewValueKind::Array => editor_i18n::text("Elenco"),
+            NewValueKind::Table => editor_i18n::text("Tabella"),
+            NewValueKind::Datetime => editor_i18n::text("Data/ora"),
         }).show_ui(ui, |ui| {
-            ui.selectable_value(&mut kind, NewValueKind::String, "Testo");
-            ui.selectable_value(&mut kind, NewValueKind::Integer, "Intero");
-            ui.selectable_value(&mut kind, NewValueKind::Float, "Numero decimale");
-            ui.selectable_value(&mut kind, NewValueKind::Boolean, "Sì/No");
-            ui.selectable_value(&mut kind, NewValueKind::Array, "Elenco");
-            ui.selectable_value(&mut kind, NewValueKind::Table, "Tabella");
-            ui.selectable_value(&mut kind, NewValueKind::Datetime, "Data/ora");
+            ui.selectable_value(&mut kind, NewValueKind::String, editor_i18n::text("Testo"));
+            ui.selectable_value(&mut kind, NewValueKind::Integer, editor_i18n::text("Intero"));
+            ui.selectable_value(&mut kind, NewValueKind::Float, editor_i18n::text("Numero decimale"));
+            ui.selectable_value(&mut kind, NewValueKind::Boolean, editor_i18n::text("Sì/No"));
+            ui.selectable_value(&mut kind, NewValueKind::Array, editor_i18n::text("Elenco"));
+            ui.selectable_value(&mut kind, NewValueKind::Table, editor_i18n::text("Tabella"));
+            ui.selectable_value(&mut kind, NewValueKind::Datetime, editor_i18n::text("Data/ora"));
         });
         match kind {
             NewValueKind::Boolean => {
                 let mut value = text == "true";
-                ui.checkbox(&mut value, "Valore");
+                ui.checkbox(&mut value, editor_i18n::text("Valore"));
                 *text = value.to_string();
             }
             NewValueKind::Array | NewValueKind::Table => {
-                ui.label("Verrà creata una struttura vuota da compilare qui sotto.");
+                ui.label(editor_i18n::text("Verrà creata una struttura vuota da compilare qui sotto."));
             }
-            NewValueKind::String => { ui.add(egui::TextEdit::singleline(text).desired_width(170.0).hint_text("Testo")); }
-            NewValueKind::Integer => { ui.add(egui::TextEdit::singleline(text).desired_width(100.0).hint_text("Intero")); }
-            NewValueKind::Float => { ui.add(egui::TextEdit::singleline(text).desired_width(100.0).hint_text("Numero")); }
-            NewValueKind::Datetime => { ui.add(egui::TextEdit::singleline(text).desired_width(170.0).hint_text("Data e ora")); }
+            NewValueKind::String => { ui.add(egui::TextEdit::singleline(text).desired_width(responsive_field_width(ui, 13.0)).hint_text(editor_i18n::text("Testo"))); }
+            NewValueKind::Integer => { ui.add(egui::TextEdit::singleline(text).desired_width(responsive_field_width(ui, 9.0)).hint_text(editor_i18n::text("Intero"))); }
+            NewValueKind::Float => { ui.add(egui::TextEdit::singleline(text).desired_width(responsive_field_width(ui, 11.0)).hint_text(editor_i18n::text("Numero"))); }
+            NewValueKind::Datetime => { ui.add(egui::TextEdit::singleline(text).desired_width(responsive_field_width(ui, 16.0)).hint_text(editor_i18n::text("Data e ora"))); }
         }
         ui.ctx().data_mut(|data| data.insert_temp(id, kind));
         kind
@@ -1841,7 +2010,7 @@ fn show_inline_table_form(
         for (key, value) in entries {
             ui.horizontal(|ui| {
                 ui.label(&key);
-                if ui.small_button("Rimuovi campo").clicked() {
+                if ui.small_button(editor_i18n::text("Rimuovi campo")).clicked() {
                     match crate::guided_inline::inline_table_remove_edits(source, table, &key) {
                         Ok(edits) => inline_edit = Some(inline_edits_to_source(edits)),
                         Err(error) => inline_error = Some(error),
@@ -1853,10 +2022,10 @@ fn show_inline_table_form(
         let mut new_key = persistent_form_text(ui, scope, ("inline-key", path), "");
         let mut new_value = persistent_form_text(ui, scope, ("inline-value", path), "");
         ui.horizontal_wrapped(|ui| {
-            ui.label("Nuovo campo");
-            ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(120.0));
+            ui.label(editor_i18n::text("Nuovo campo"));
+            ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(responsive_field_width(ui, 10.0)));
             let kind = show_new_value_input(ui, scope, ("inline-kind", path), &mut new_value);
-            if ui.button("Aggiungi").clicked() {
+            if ui.button(editor_i18n::text("Aggiungi")).clicked() {
                 match typed_form_value(kind, &new_value) {
                     Ok(value) if !new_key.trim().is_empty() && !table.contains_key(&new_key) => {
                         match crate::guided_inline::inline_table_add_edit(source, table, &new_key, &value) {
@@ -2077,7 +2246,13 @@ fn config_field_help(path: &str, item: &Item) -> String {
                 "Ogni record può essere modificato separatamente.",
             ),
         };
-        format!("Percorso TOML: {path}\nTipo: {kind}. {guidance}")
+        format!(
+            "{}: {path}\n{}: {}. {}",
+            editor_i18n::text("Percorso TOML"),
+            editor_i18n::text("Tipo"),
+            editor_i18n::text(kind),
+            editor_i18n::text(guidance),
+        )
     })
 }
 
@@ -2093,15 +2268,19 @@ fn value_kind(value: &Value) -> &'static str {
 mod tests {
     use super::{
         ConfigDocument, ConfigDocumentInfo, ConfigDocumentKind, ConfigDocumentScope,
-        ConfigEditorState, DictionaryScopes, EditorSession, Settings, SyntaxValidation,
-        apply_source_edits, array_append_edit, begin_external_editor, config_field_help,
-        dictionary_scope, discover_documents, import_external_editor_draft, inline_edits_to_source,
-        poll_external_editor, table_insert_edit, validate_live,
+        ConfigEditorError, ConfigEditorState, DictionaryScopes, EditorSession, Language, Settings,
+        SyntaxValidation, apply_source_edits, array_append_edit, begin_external_editor,
+        config_field_help, dictionary_scope, discover_documents, import_external_editor_draft,
+        inline_edits_to_source, localized_editor_error, poll_external_editor, table_insert_edit,
+        validate_live,
     };
     use eframe::egui::{self, accesskit};
     use sanikey_core::config::{
         AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, SearchDictionary, UiConfig,
         UsbConfig,
+    };
+    use sanikey_core::operation::{
+        ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
     };
     use std::path::PathBuf;
     use std::{
@@ -2145,6 +2324,81 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn structured_editor_errors_follow_language_changes_without_weakening_trace_privacy() {
+        let marker = "SYNTHETIC-CONFIG-DETAIL";
+        let operation_error = OperationError::new_secret(
+            ErrorCode::Configuration,
+            format!("TOML non valido: {marker}"),
+        )
+        .with_localized_message(
+            LocalizedMessage::new(OperationMessageId::new("test.config_error"))
+                .with_template(OperationLocale::ITALIAN, "TOML non valido: {detail}")
+                .with_template(OperationLocale::FRENCH, "TOML invalide : {detail}")
+                .with_argument("detail", marker),
+        );
+        let editor_error = ConfigEditorError::Operation(operation_error.clone());
+
+        assert_eq!(
+            editor_error.render(Language::French),
+            format!("TOML invalide : {marker}")
+        );
+        assert_eq!(
+            super::render_operation_error(&operation_error, Language::French),
+            format!("TOML invalide : {marker}")
+        );
+        assert_eq!(
+            editor_error.render(Language::Italian),
+            format!("TOML non valido: {marker}")
+        );
+        assert_eq!(
+            operation_error.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
+        assert_eq!(
+            operation_error.localized_message_id().map(|id| id.as_str()),
+            Some("test.config_error")
+        );
+    }
+
+    #[test]
+    fn plain_editor_errors_keep_template_and_do_not_translate_arbitrary_text() {
+        let detail = "synthetic {user_value}";
+        let localized = localized_editor_error(
+            "config_editor.external_editor.poll_failed",
+            "Impossibile controllare l'editor esterno: {detail}",
+            "Impossible de vérifier l’éditeur externe : {detail}",
+            [("detail", detail.to_owned())],
+        );
+        assert_eq!(
+            localized.render(Language::French),
+            "Impossible de vérifier l’éditeur externe : synthetic {user_value}"
+        );
+        assert_eq!(
+            localized.render(Language::Italian),
+            "Impossibile controllare l'editor esterno: synthetic {user_value}"
+        );
+        let ConfigEditorError::Localized { message, .. } = localized else {
+            panic!("errore localizzato strutturato atteso");
+        };
+        assert_eq!(
+            message.id().as_str(),
+            "config_editor.external_editor.poll_failed"
+        );
+
+        let typed = ConfigEditorError::Plain("Inserire un numero intero valido.".to_owned());
+        assert_eq!(
+            typed.render(Language::French),
+            "Saisissez un nombre entier valide."
+        );
+        assert_eq!(
+            typed.render(Language::Italian),
+            "Inserire un numero intero valido."
+        );
+        let arbitrary = ConfigEditorError::Plain("User value {unchanged}".to_owned());
+        assert_eq!(arbitrary.render(Language::French), "User value {unchanged}");
     }
 
     #[test]
@@ -2719,12 +2973,15 @@ mod tests {
             result.is_err(),
             "la stessa destinazione è anche problems.toml per la radice annidata"
         );
+        let error = result.expect_err("schema del secondo contesto rifiutato");
         assert!(
-            result
-                .expect_err("schema del secondo contesto rifiutato")
-                .contains("title"),
+            error.message().contains("title"),
             "diagnostica schema seconda persona"
         );
+        let french = error
+            .localized_message(OperationLocale::FRENCH)
+            .expect("descriptor metadata propagato dall'alias");
+        assert!(french.contains("title"));
     }
 
     #[test]
@@ -2761,13 +3018,52 @@ mod tests {
         assert!(recovery.validate_syntax().valid);
         assert!(validate_live(&info, &corrected, None, None, None, false).is_ok());
         recovery
-            .apply(|_| validate_live(&info, &corrected, None, None, None, true))
+            .apply_with_operation_error(|_| {
+                validate_live(&info, &corrected, None, None, None, true)
+            })
             .expect("validazione e applicazione esplicite");
         assert_eq!(
             fs::read_to_string(&path).expect("account aggiornato"),
             corrected
         );
         assert_eq!(recovery.path(), Path::new(&path));
+    }
+
+    #[test]
+    fn apply_preserves_structured_validation_error_and_leaves_active_file_unchanged() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        let active = fixture.account_text("Synthetic patient");
+        fs::write(&path, &active).expect("profilo sintetico");
+        let mut session = EditorSession::open(&path, None).expect("editor session");
+        session.set_draft(fixture.account_text("Candidate patient"));
+        let expected =
+            OperationError::new_secret(ErrorCode::Configuration, "errore di validazione sintetico")
+                .with_localized_message(
+                    LocalizedMessage::new(OperationMessageId::new("test.validation.rejected"))
+                        .with_template(OperationLocale::ITALIAN, "Errore: {detail}")
+                        .with_template(OperationLocale::FRENCH, "Erreur : {detail}")
+                        .with_argument("detail", "détail synthétique"),
+                );
+
+        let error = session
+            .apply_with_operation_error(|_| Err(expected.clone()))
+            .expect_err("validazione semantica rifiuta l'applicazione");
+
+        assert_eq!(error.message(), "errore di validazione sintetico");
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some("Erreur : détail synthétique")
+        );
+        assert_eq!(
+            error.localized_message_id().map(|id| id.as_str()),
+            Some("test.validation.rejected")
+        );
+        assert_eq!(
+            error.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
+        assert_eq!(fs::read_to_string(path).expect("profilo attivo"), active);
     }
 
     #[test]
@@ -2842,7 +3138,7 @@ mod tests {
         let script = fixture.0.join("external-editor.sh");
         fs::write(
             &script,
-            "#!/bin/sh\nprintf '%s' '# EXTERNAL-PRIVATE-SYNTHETIC' > \"$1.new\"\nchmod 0666 \"$1.new\"\nmv \"$1.new\" \"$1\"\n",
+            "#!/bin/sh\nfor attempt in $(seq 1 500); do [ -e \"$1.release\" ] && break; sleep 0.01; done\n[ -e \"$1.release\" ] || exit 1\nprintf '%s' '# EXTERNAL-PRIVATE-SYNTHETIC' > \"$1.new\"\nchmod 0666 \"$1.new\"\nmv \"$1.new\" \"$1\"\n",
         )
         .expect("synthetic editor executable");
         fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
@@ -2883,6 +3179,9 @@ mod tests {
                     & 0o777,
                 0o700
             );
+            let mut release_path = private_path.as_os_str().to_os_string();
+            release_path.push(".release");
+            fs::write(PathBuf::from(release_path), "").expect("release synthetic editor");
             for _ in 0..100 {
                 poll_external_editor(&mut document).expect("poll synthetic editor");
                 if document

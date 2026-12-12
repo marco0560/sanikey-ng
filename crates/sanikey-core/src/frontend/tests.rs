@@ -606,9 +606,31 @@ fn synthetic_trace_records_complete_frontend_file_operation_calls() {
     let cause = std::io::Error::new(std::io::ErrorKind::NotFound, "fixture I/O error");
     let cause_message = trace_sensitive_text(&cause.to_string()).to_json();
     let (error, error_log, error_entries) = traced(&directory, || {
-        filesystem_error("fixture frontend operation", &error_path, cause)
+        filesystem_error(
+            "impossibile creare la directory frontend",
+            &error_path,
+            cause,
+        )
     });
     assert_eq!(error.code().as_str(), "configuration");
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("frontend.filesystem_error")
+    );
+    assert_eq!(
+        error.localized_message(crate::operation::OperationLocale::ITALIAN),
+        Some(error.message().to_owned())
+    );
+    let french = error
+        .localized_message(crate::operation::OperationLocale::FRENCH)
+        .expect("diagnostica frontend in francese");
+    assert!(french.starts_with("impossible de créer le dossier frontend "));
+    assert!(french.contains(&error_path.display().to_string()));
+    assert!(french.ends_with(" : fixture I/O error"));
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        trace_sensitive_text(error.message()).to_json()
+    );
     assert!(!error_log.contains("filesystem-error-secret"));
     let (enter, exit) = function_span(&error_entries, "frontend::filesystem_error");
     let arguments = enter["arguments"]
@@ -618,7 +640,7 @@ fn synthetic_trace_records_complete_frontend_file_operation_calls() {
     assert_eq!(arguments[0]["name"], "context");
     assert_eq!(
         arguments[0]["content"]["value"],
-        "fixture frontend operation"
+        "impossibile creare la directory frontend"
     );
     assert_eq!(arguments[1]["name"], "path");
     assert_eq!(arguments[1]["content"]["kind"], "secret_omitted");

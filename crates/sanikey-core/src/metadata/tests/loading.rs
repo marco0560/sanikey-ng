@@ -2,8 +2,10 @@
 
 use super::common::{TestDirectory, metadata};
 use crate::metadata::{
-    load_curated_metadata, validate_metadata_draft, validate_metadata_draft_live,
+    load_aifa_metadata, load_curated_metadata, load_curated_metadata_with_current_imports,
+    validate_metadata_draft, validate_metadata_draft_live,
 };
+use crate::operation::OperationLocale;
 
 #[test]
 fn load_curated_metadata_reads_supported_files() {
@@ -140,6 +142,24 @@ links = ["procedure-a"]
 }
 
 #[test]
+fn load_aifa_metadata_ignores_invalid_observation_metadata() {
+    let directory = TestDirectory::new();
+    directory.write(
+        "medications.toml",
+        "[[medication]]\nid = 'drug-a'\nname = 'Farmaco sintetico'\n",
+    );
+    directory.write("observations.toml", "questo non è TOML valido = [\n");
+    directory.write("observations/series.toml", "serie = 'non valida'\n");
+
+    let metadata = load_aifa_metadata(directory.path())
+        .expect("revisione AIFA indipendente dai metadati osservazioni");
+
+    assert_eq!(metadata.medications.len(), 1);
+    assert!(metadata.observations.is_empty());
+    assert!(metadata.observation_series.is_empty());
+}
+
+#[test]
 fn load_curated_metadata_allows_missing_directory() {
     let directory = TestDirectory::new();
     let loaded = load_curated_metadata(directory.path().join("missing"))
@@ -169,6 +189,62 @@ fn load_curated_metadata_keeps_people_isolated() {
     let metadata_b = load_curated_metadata(second).expect("metadati B validi");
     assert_eq!(metadata_a.problems[0].id, "a");
     assert_eq!(metadata_b.problems[0].id, "b");
+}
+
+#[test]
+fn imported_point_conflict_has_localized_message_and_keeps_raw_detail() {
+    let directory = TestDirectory::new();
+    let source_documents = directory.path().join("documents");
+    std::fs::create_dir_all(&source_documents).expect("directory sorgenti sintetica");
+    std::fs::write(
+        source_documents.join("input.csv"),
+        "Data,Peso\n2026-01-02,70.5\n",
+    )
+    .expect("CSV sintetico");
+    directory.write(
+        "observation_imports.toml",
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n",
+    );
+    crate::observation_imports::import_observations(directory.path(), &source_documents)
+        .expect("importazione sintetica");
+
+    let imported_points =
+        std::fs::read_to_string(directory.path().join("observations/imported/points.toml"))
+            .expect("punti importati sintetici");
+    let point_id = imported_points
+        .lines()
+        .find_map(|line| line.strip_prefix("id = \""))
+        .and_then(|line| line.strip_suffix('"'))
+        .expect("ID punto importato")
+        .to_owned();
+    let curated_points = imported_points.replace("numeric_value = 70.5", "numeric_value = 71.5");
+    assert_ne!(curated_points, imported_points, "valore curato divergente");
+    directory.write("observations/curated_points.toml", &curated_points);
+
+    let error = load_curated_metadata_with_current_imports(directory.path(), &source_documents)
+        .expect_err("conflitto tra punto curato e punto importato");
+    let observations_path = directory.path().join("observations").display().to_string();
+    let expected_italian =
+        format!("{observations_path}: punto curato {point_id} in conflitto con l'importazione");
+    let expected_french =
+        format!("{observations_path} : le point géré {point_id} est en conflit avec l’importation");
+    assert_eq!(error.message(), expected_italian);
+    assert_eq!(
+        error
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .as_deref(),
+        Some(expected_french.as_str())
+    );
+    assert_eq!(
+        error
+            .localized_message_id()
+            .map(|message_id| message_id.as_str()),
+        Some("observations.curated_point_import_conflict")
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::trace_sensitive_text(error.message()).to_json()
+    );
 }
 
 #[test]
@@ -240,6 +316,56 @@ fn metadata_candidate_in_dynamic_observation_file_checks_series_references() {
     assert!(
         !candidate_path.exists(),
         "il candidato non viene persistito"
+    );
+}
+
+#[test]
+fn metadata_candidate_path_errors_have_french_templates() {
+    let directory = TestDirectory::new();
+    let source_documents = directory.path().join("documents");
+    std::fs::create_dir_all(&source_documents).expect("directory documenti sintetica");
+
+    let forbidden = validate_metadata_draft(
+        directory.path(),
+        &source_documents,
+        directory.path().join("private.txt"),
+        "",
+    )
+    .expect_err("estensione non consentita");
+    assert_eq!(
+        forbidden.localized_message_id().map(|id| id.as_str()),
+        Some("metadata.candidate.file_type_not_editable")
+    );
+    assert_eq!(
+        forbidden
+            .localized_message(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("ce type de fichier ne peut pas être modifié dans l’éditeur des métadonnées gérées")
+    );
+    assert_eq!(
+        forbidden.message(),
+        "tipo di file metadata non modificabile dall'editor curato"
+    );
+
+    std::fs::create_dir_all(directory.path().join("observations/imported"))
+        .expect("directory importazioni sintetica");
+    let imported_without_layout = validate_metadata_draft_live(
+        directory.path(),
+        directory.path().join("observations/imported/series.toml"),
+        "",
+    )
+    .expect_err("candidate importato senza layout isolato attivo");
+    assert_eq!(
+        imported_without_layout
+            .localized_message_id()
+            .map(|id| id.as_str()),
+        Some("metadata.candidate.imported_requires_isolated_layout")
+    );
+    assert!(
+        imported_without_layout
+            .localized_message(OperationLocale::FRENCH)
+            .expect("traduzione francese")
+            .contains("disposition Rust isolée active")
     );
 }
 

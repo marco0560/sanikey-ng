@@ -1,5 +1,24 @@
 # Registro di avanzamento
 
+## Correzioni dopo prova desktop — 2026-12-12
+
+La sessione ha evidenziato che un conflitto nelle osservazioni impediva il
+caricamento dei farmaci per la revisione AIFA. Il caricamento AIFA è ora
+circoscritto ai metadati dei farmaci; una prova sintetica verifica anche la
+selezione di un candidato nella GUI. Non è una prova del servizio reale.
+
+La versione corrente è 0.7.0. Le modifiche comprendono contrasto e disposizione dell'interfaccia,
+preferenze personali, finestra indipendente della guida e localizzazione
+italiana/francese. I messaggi applicativi usano template e parametri
+separati; gli eventuali dettagli tecnici prodotti dal sistema o da librerie
+esterne conservano il testo originale. Le prove GUI usano dati sintetici e
+non qualificano la resa nativa o il servizio AIFA reale.
+
+`cargo xtask check` è superato: 612 test core passati e 3 ignorati, 201 test
+desktop passati, oltre agli altri controlli del workspace, Clippy, doctest e
+documentazione. La qualifica del servizio AIFA reale e delle piattaforme non
+provate resta separata dalla correzione; la matrice di parità non cambia.
+
 ## Correzioni dopo prova desktop — 2026-12-11
 
 Il generatore usa esclusivamente il formato corrente delle importazioni delle

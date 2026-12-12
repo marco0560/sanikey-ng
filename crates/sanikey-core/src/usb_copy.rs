@@ -8,7 +8,8 @@ use crate::logging::{
     trace_sensitive_text,
 };
 use crate::operation::{
-    CancellationToken, ErrorCode, OperationContext, OperationError, OperationPhase, OperationRun,
+    CancellationToken, ErrorCode, LocalizedMessage, OperationContext, OperationError,
+    OperationLocale, OperationMessageId, OperationPhase, OperationRun,
     run_operation_with_trace_result,
 };
 use crate::simulated_export::validate_txt_simulation;
@@ -694,20 +695,14 @@ pub fn mirror_validated_txt_image_on_linux_volume(
                     filesystem_error("immagine sorgente non leggibile", source_input, cause)
                 })?;
                 validate_txt_simulation(&source).map_err(|cause| {
-                    usb_error(format!(
-                        "immagine USB sorgente non valida: {}",
-                        cause.message()
-                    ))
+                    wrapped_validation_error("immagine USB sorgente non valida: ", cause)
                 })?;
                 let image_bytes = source_directory_bytes(&source)?;
                 let target = target.as_ref();
                 ensure_target_disjoint_from_config(config, &source, target)?;
                 let before =
                     validate_linux_volume(config, target, image_bytes).map_err(|error| {
-                        usb_error(format!(
-                            "preflight volume Linux fallito: {}",
-                            error.message()
-                        ))
+                        wrapped_validation_error("preflight volume Linux fallito: ", error)
                     })?;
                 let result = mirror_directory_inner(
                     &source,
@@ -720,21 +715,21 @@ pub fn mirror_validated_txt_image_on_linux_volume(
                     return Ok(result);
                 }
                 context.set_phase(OperationPhase::Finalizing);
-                validate_txt_simulation(&result.root).map_err(|cause| {
-                    usb_error(format!("copia USB non valida: {}", cause.message()))
-                })?;
+                validate_txt_simulation(&result.root)
+                    .map_err(|cause| wrapped_validation_error("copia USB non valida: ", cause))?;
                 let after = validate_linux_volume(config, target, 0).map_err(|error| {
-                    usb_error(format!(
-                        "verifica finale volume Linux fallita: {}",
-                        error.message()
-                    ))
+                    wrapped_validation_error("verifica finale volume Linux fallita: ", error)
                 })?;
                 if before.mount_target != after.mount_target
                     || before.filesystem != after.filesystem
                     || before.uuid != after.uuid
                 {
-                    return Err(usb_error(
+                    return Err(localized_usb_error(
                         "mount o identità del volume Linux cambiati durante la copia USB",
+                        "usb.copy.linux_volume_identity_changed",
+                        "mount o identità del volume Linux cambiati durante la copia USB",
+                        "le point de montage ou l’identité du volume Linux a changé pendant la copie USB",
+                        &[],
                     ));
                 }
                 context.report_progress(1, Some(1));
@@ -783,20 +778,14 @@ pub fn mirror_validated_usb_image_on_linux_volume(
                     filesystem_error("immagine sorgente non leggibile", source_input, cause)
                 })?;
                 validate_usb_image(&source).map_err(|cause| {
-                    usb_error(format!(
-                        "immagine USB sorgente non valida: {}",
-                        cause.message()
-                    ))
+                    wrapped_validation_error("immagine USB sorgente non valida: ", cause)
                 })?;
                 let image_bytes = source_directory_bytes(&source)?;
                 let volume_root = target.as_ref();
                 ensure_target_disjoint_from_config(config, &source, volume_root)?;
                 let before =
                     validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
-                        usb_error(format!(
-                            "preflight volume Linux fallito: {}",
-                            error.message()
-                        ))
+                        wrapped_validation_error("preflight volume Linux fallito: ", error)
                     })?;
                 let image_target = volume_root.join("SaniKey");
                 let result = mirror_directory_inner(
@@ -810,21 +799,21 @@ pub fn mirror_validated_usb_image_on_linux_volume(
                     return Ok(result);
                 }
                 context.set_phase(OperationPhase::Finalizing);
-                validate_usb_image(&result.root).map_err(|cause| {
-                    usb_error(format!("copia USB non valida: {}", cause.message()))
-                })?;
+                validate_usb_image(&result.root)
+                    .map_err(|cause| wrapped_validation_error("copia USB non valida: ", cause))?;
                 let after = validate_linux_volume(config, volume_root, 0).map_err(|error| {
-                    usb_error(format!(
-                        "verifica finale volume Linux fallita: {}",
-                        error.message()
-                    ))
+                    wrapped_validation_error("verifica finale volume Linux fallita: ", error)
                 })?;
                 if before.mount_target != after.mount_target
                     || before.filesystem != after.filesystem
                     || before.uuid != after.uuid
                 {
-                    return Err(usb_error(
+                    return Err(localized_usb_error(
                         "mount o identità del volume Linux cambiati durante la copia USB",
+                        "usb.copy.linux_volume_identity_changed",
+                        "mount o identità del volume Linux cambiati durante la copia USB",
+                        "le point de montage ou l’identité du volume Linux a changé pendant la copie USB",
+                        &[],
                     ));
                 }
                 context.report_progress(1, Some(1));
@@ -876,20 +865,14 @@ pub fn mirror_validated_usb_image_on_linux_volume_with_strategy(
                     filesystem_error("immagine sorgente non leggibile", source_input, cause)
                 })?;
                 validate_usb_image(&source).map_err(|cause| {
-                    usb_error(format!(
-                        "immagine USB sorgente non valida: {}",
-                        cause.message()
-                    ))
+                    wrapped_validation_error("immagine USB sorgente non valida: ", cause)
                 })?;
                 let image_bytes = source_directory_bytes(&source)?;
                 let volume_root = target.as_ref();
                 ensure_target_disjoint_from_config(config, &source, volume_root)?;
                 let before =
                     validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
-                        usb_error(format!(
-                            "preflight volume Linux fallito: {}",
-                            error.message()
-                        ))
+                        wrapped_validation_error("preflight volume Linux fallito: ", error)
                     })?;
                 let image_target = volume_root.join("SaniKey");
                 let result = mirror_directory_inner(
@@ -903,21 +886,21 @@ pub fn mirror_validated_usb_image_on_linux_volume_with_strategy(
                     return Ok(result);
                 }
                 context.set_phase(OperationPhase::Finalizing);
-                validate_usb_image(&result.root).map_err(|cause| {
-                    usb_error(format!("copia USB non valida: {}", cause.message()))
-                })?;
+                validate_usb_image(&result.root)
+                    .map_err(|cause| wrapped_validation_error("copia USB non valida: ", cause))?;
                 let after = validate_linux_volume(config, volume_root, 0).map_err(|error| {
-                    usb_error(format!(
-                        "verifica finale volume Linux fallita: {}",
-                        error.message()
-                    ))
+                    wrapped_validation_error("verifica finale volume Linux fallita: ", error)
                 })?;
                 if before.mount_target != after.mount_target
                     || before.filesystem != after.filesystem
                     || before.uuid != after.uuid
                 {
-                    return Err(usb_error(
+                    return Err(localized_usb_error(
                         "mount o identità del volume Linux cambiati durante la copia USB",
+                        "usb.copy.linux_volume_identity_changed",
+                        "mount o identità del volume Linux cambiati durante la copia USB",
+                        "le point de montage ou l’identité du volume Linux a changé pendant la copie USB",
+                        &[],
                     ));
                 }
                 context.report_progress(1, Some(1));
@@ -949,10 +932,7 @@ fn mirror_validated_txt_image_inner(
                 filesystem_error("immagine sorgente non leggibile", source, cause)
             })?;
             validate_txt_simulation(&source).map_err(|cause| {
-                usb_error(format!(
-                    "immagine USB sorgente non valida: {}",
-                    cause.message()
-                ))
+                wrapped_validation_error("immagine USB sorgente non valida: ", cause)
             })?;
             let result =
                 mirror_directory_inner(&source, target, context, CopyMode::ReuseUnchanged, None)?;
@@ -961,7 +941,7 @@ fn mirror_validated_txt_image_inner(
             }
             context.set_phase(OperationPhase::Finalizing);
             validate_txt_simulation(&result.root)
-                .map_err(|cause| usb_error(format!("copia USB non valida: {}", cause.message())))?;
+                .map_err(|cause| wrapped_validation_error("copia USB non valida: ", cause))?;
             context.report_progress(1, Some(1));
             Ok(result)
         },
@@ -992,10 +972,7 @@ fn mirror_validated_usb_image_inner(
                 filesystem_error("immagine sorgente non leggibile", source, cause)
             })?;
             validate_usb_image(&source).map_err(|cause| {
-                usb_error(format!(
-                    "immagine USB sorgente non valida: {}",
-                    cause.message()
-                ))
+                wrapped_validation_error("immagine USB sorgente non valida: ", cause)
             })?;
             let result = mirror_directory_inner(&source, target, context, copy_mode, rsync)?;
             if context.is_cancelled() {
@@ -1003,7 +980,7 @@ fn mirror_validated_usb_image_inner(
             }
             context.set_phase(OperationPhase::Finalizing);
             validate_usb_image(&result.root)
-                .map_err(|cause| usb_error(format!("copia USB non valida: {}", cause.message())))?;
+                .map_err(|cause| wrapped_validation_error("copia USB non valida: ", cause))?;
             context.report_progress(1, Some(1));
             Ok(result)
         },
@@ -1020,8 +997,12 @@ fn reject_symlink_image_root(source: &Path) -> Result<(), OperationError> {
                 filesystem_error("immagine sorgente non leggibile", source, cause)
             })?;
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                return Err(usb_error(
+                return Err(localized_usb_error(
                     "la radice dell'immagine sorgente deve essere una directory reale",
+                    "usb.copy.source_root_must_be_real_directory",
+                    "la radice dell'immagine sorgente deve essere una directory reale",
+                    "la racine de l’image source doit être un vrai répertoire",
+                    &[],
                 ));
             }
             Ok(())
@@ -1043,9 +1024,15 @@ fn source_directory_bytes(source: &Path) -> Result<u64, OperationError> {
                 let length = fs::metadata(&path)
                     .map_err(|cause| filesystem_error("file immagine non leggibile", &path, cause))?
                     .len();
-                total
-                    .checked_add(length)
-                    .ok_or_else(|| usb_error("dimensione immagine USB fuori intervallo"))
+                total.checked_add(length).ok_or_else(|| {
+                    localized_usb_error(
+                        "dimensione immagine USB fuori intervallo",
+                        "usb.copy.image_size_out_of_range",
+                        "dimensione immagine USB fuori intervallo",
+                        "taille de l’image USB hors limites",
+                        &[],
+                    )
+                })
             })
         },
         trace_result_debug
@@ -1075,35 +1062,53 @@ fn mirror_directory_inner(
                 filesystem_error("immagine sorgente non leggibile", source, cause)
             })?;
             if !source.is_dir() {
-                return Err(usb_error(format!(
-                    "l'immagine sorgente non è una directory: {}",
-                    source.display()
-                )));
+                let path = source.display().to_string();
+                return Err(localized_usb_error(
+                    format!("l'immagine sorgente non è una directory: {path}"),
+                    "usb.copy.source_image_not_directory",
+                    "l'immagine sorgente non è una directory: {path}",
+                    "l’image source n’est pas un répertoire : {path}",
+                    &[("path", path)],
+                ));
             }
             let target_input = absolute_path(target)?;
             if let Ok(metadata) = fs::symlink_metadata(&target_input)
                 && metadata.file_type().is_symlink()
             {
-                return Err(usb_error(format!(
-                    "la destinazione è un link simbolico: {}",
-                    target_input.display()
-                )));
+                let path = target_input.display().to_string();
+                return Err(localized_usb_error(
+                    format!("la destinazione è un link simbolico: {path}"),
+                    "usb.copy.destination_is_symlink",
+                    "la destinazione è un link simbolico: {path}",
+                    "la destination est un lien symbolique : {path}",
+                    &[("path", path)],
+                ));
             }
             let target = resolve_path(&target_input)?;
             if source == target || source.starts_with(&target) || target.starts_with(&source) {
-                return Err(usb_error(format!(
-                    "sorgente e destinazione si sovrappongono: {} e {}",
-                    source.display(),
-                    target.display()
-                )));
+                let source_path = source.display().to_string();
+                let target_path = target.display().to_string();
+                return Err(localized_usb_error(
+                    format!(
+                        "sorgente e destinazione si sovrappongono: {source_path} e {target_path}"
+                    ),
+                    "usb.copy.source_destination_overlap",
+                    "sorgente e destinazione si sovrappongono: {source_path} e {target_path}",
+                    "la source et la destination se chevauchent : {source_path} et {target_path}",
+                    &[("source", source_path), ("target", target_path)],
+                ));
             }
             if let Ok(metadata) = fs::symlink_metadata(&target)
                 && (metadata.file_type().is_symlink() || !metadata.is_dir())
             {
-                return Err(usb_error(format!(
-                    "la destinazione esiste e non è una directory sicura: {}",
-                    target.display()
-                )));
+                let path = target.display().to_string();
+                return Err(localized_usb_error(
+                    format!("la destinazione esiste e non è una directory sicura: {path}"),
+                    "usb.copy.destination_not_safe_directory",
+                    "la destinazione esiste e non è una directory sicura: {path}",
+                    "la destination existe et n’est pas un répertoire sûr : {path}",
+                    &[("path", path)],
+                ));
             }
 
             let mut source_tree = SourceTree::default();
@@ -1432,12 +1437,16 @@ fn run_rsync_mirror(
                 })));
             }
             if !status.success() {
-                return Err(usb_error(format!(
-                    "rsync non è riuscito (codice {})",
-                    status
-                        .code()
-                        .map_or_else(|| "segnale".to_owned(), |code| code.to_string())
-                )));
+                let code = status
+                    .code()
+                    .map_or_else(|| "segnale".to_owned(), |code| code.to_string());
+                return Err(localized_usb_error(
+                    format!("rsync non è riuscito (codice {code})"),
+                    "usb.copy.rsync_failed",
+                    "rsync non è riuscito (codice {code})",
+                    "échec de rsync (code {code})",
+                    &[("code", code)],
+                ));
             }
 
             let mut actual_target = TargetTree::default();
@@ -1448,8 +1457,12 @@ fn run_rsync_mirror(
             let expected_directories: HashSet<_> = source_tree.directories.iter().collect();
             let actual_directories: HashSet<_> = actual_target.directories.iter().collect();
             if expected_files != actual_files || expected_directories != actual_directories {
-                return Err(usb_error(
+                return Err(localized_usb_error(
                     "rsync ha completato la copia ma l'albero USB non corrisponde alla sorgente",
+                    "usb.copy.rsync_tree_mismatch",
+                    "rsync ha completato la copia ma l'albero USB non corrisponde alla sorgente",
+                    "rsync a terminé la copie, mais l’arborescence USB ne correspond pas à la source",
+                    &[],
                 ));
             }
 
@@ -1461,10 +1474,14 @@ fn run_rsync_mirror(
                 if sha256_file(&source_path)? != *expected
                     || sha256_file(&target_path)? != *expected
                 {
-                    return Err(usb_error(format!(
-                        "verifica SHA-256 post-copia non riuscita: {}",
-                        relative.display()
-                    )));
+                    let path = relative.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("verifica SHA-256 post-copia non riuscita: {path}"),
+                        "usb.copy.post_copy_checksum_failed",
+                        "verifica SHA-256 post-copia non riuscita: {path}",
+                        "échec de la vérification SHA-256 après copie : {path}",
+                        &[("path", path)],
+                    ));
                 }
                 if target_digests.get(relative) == Some(expected) {
                     result.reused_files += 1;
@@ -1596,10 +1613,14 @@ fn collect_source_tree(
                     filesystem_error("tipo elemento sorgente non leggibile", &path, cause)
                 })?;
                 if kind.is_symlink() {
-                    return Err(usb_error(format!(
-                        "link simbolico non ammesso nell'immagine: {}",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("link simbolico non ammesso nell'immagine: {path_text}"),
+                        "usb.copy.image_symlink_rejected",
+                        "link simbolico non ammesso nell'immagine: {path_text}",
+                        "lien symbolique interdit dans l’image : {path_text}",
+                        &[("path", path_text)],
+                    ));
                 }
                 if kind.is_dir() {
                     tree.directories.push(relative);
@@ -1617,10 +1638,14 @@ fn collect_source_tree(
                         "path": TraceValue::path(&tree.files[index]).to_json(),
                     }));
                 } else {
-                    return Err(usb_error(format!(
-                        "tipo file non supportato nell'immagine: {}",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("tipo file non supportato nell'immagine: {path_text}"),
+                        "usb.copy.image_file_type_unsupported",
+                        "tipo file non supportato nell'immagine: {path_text}",
+                        "type de fichier non pris en charge dans l’image : {path_text}",
+                        &[("path", path_text)],
+                    ));
                 }
             }
             Ok(())
@@ -1681,10 +1706,14 @@ fn collect_target_tree(
                     filesystem_error("tipo elemento destinazione non leggibile", &path, cause)
                 })?;
                 if kind.is_symlink() {
-                    return Err(usb_error(format!(
-                        "link simbolico non ammesso nella destinazione: {}",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("link simbolico non ammesso nella destinazione: {path_text}"),
+                        "usb.copy.destination_symlink_rejected",
+                        "link simbolico non ammesso nella destinazione: {path_text}",
+                        "lien symbolique interdit dans la destination : {path_text}",
+                        &[("path", path_text)],
+                    ));
                 }
                 if kind.is_dir() {
                     tree.directories.push(relative);
@@ -1702,10 +1731,14 @@ fn collect_target_tree(
                         "path": TraceValue::path(&tree.files[index]).to_json(),
                     }));
                 } else {
-                    return Err(usb_error(format!(
-                        "tipo file non supportato nella destinazione: {}",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("tipo file non supportato nella destinazione: {path_text}"),
+                        "usb.copy.destination_file_type_unsupported",
+                        "tipo file non supportato nella destinazione: {path_text}",
+                        "type de fichier non pris en charge dans la destination : {path_text}",
+                        &[("path", path_text)],
+                    ));
                 }
             }
             Ok(())
@@ -1735,18 +1768,26 @@ fn validate_type_collisions(
             let source_directories: HashSet<_> = source.directories.iter().collect();
             for relative in &target.files {
                 if source_directories.contains(relative) {
-                    return Err(usb_error(format!(
-                        "file in conflitto con directory sorgente: {}",
-                        relative.display()
-                    )));
+                    let path = relative.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("file in conflitto con directory sorgente: {path}"),
+                        "usb.copy.file_directory_collision",
+                        "file in conflitto con directory sorgente: {path}",
+                        "un fichier entre en conflit avec un répertoire source : {path}",
+                        &[("path", path)],
+                    ));
                 }
             }
             for relative in &target.directories {
                 if source_files.contains(relative) {
-                    return Err(usb_error(format!(
-                        "directory in conflitto con file sorgente: {}",
-                        relative.display()
-                    )));
+                    let path = relative.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("directory in conflitto con file sorgente: {path}"),
+                        "usb.copy.directory_file_collision",
+                        "directory in conflitto con file sorgente: {path}",
+                        "un répertoire entre en conflit avec un fichier source : {path}",
+                        &[("path", path)],
+                    ));
                 }
             }
             Ok(())
@@ -1841,10 +1882,14 @@ fn copy_file_atomically(
             verified_digest = Some(copied_digest.clone());
             if copied_digest != expected_digest {
                 let _ = fs::remove_file(&temporary);
-                return Err(usb_error(format!(
-                    "checksum diverso dopo la copia di {}",
-                    source.display()
-                )));
+                let path = source.display().to_string();
+                return Err(localized_usb_error(
+                    format!("checksum diverso dopo la copia di {path}"),
+                    "usb.copy.checksum_differs_after_copy",
+                    "checksum diverso dopo la copia di {path}",
+                    "la somme de contrôle diffère après la copie de {path}",
+                    &[("path", path)],
+                ));
             }
             #[cfg(windows)]
             if target.exists() {
@@ -1981,15 +2026,23 @@ fn ensure_target_disjoint_from_config(
             for path in protected {
                 let resolved = resolve_path(&path)?;
                 if paths_overlap(&target, &resolved) {
-                    return Err(usb_error(format!(
-                        "destinazione USB sovrapposta a un percorso protetto: {}",
-                        path.display()
-                    )));
+                    let path_text = path.display().to_string();
+                    return Err(localized_usb_error(
+                        format!("destinazione USB sovrapposta a un percorso protetto: {path_text}"),
+                        "usb.copy.destination_overlaps_protected_path",
+                        "destinazione USB sovrapposta a un percorso protetto: {path_text}",
+                        "la destination USB chevauche un chemin protégé : {path_text}",
+                        &[("path", path_text)],
+                    ));
                 }
             }
             if paths_overlap(&target, &source) {
-                return Err(usb_error(
+                return Err(localized_usb_error(
                     "destinazione USB sovrapposta all'immagine sorgente",
+                    "usb.copy.destination_overlaps_source_image",
+                    "destinazione USB sovrapposta all'immagine sorgente",
+                    "la destination USB chevauche l’image source",
+                    &[],
                 ));
             }
             Ok(())
@@ -2085,7 +2138,56 @@ fn usb_error(message: impl Into<String>) -> OperationError {
     )
 }
 
-fn filesystem_error(context: &str, path: &Path, cause: io::Error) -> OperationError {
+fn localized_usb_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    usb_error(message).with_localized_message(localized)
+}
+
+fn wrapped_validation_error(prefix: &'static str, cause: OperationError) -> OperationError {
+    let (id, italian, french) = match prefix {
+        "immagine USB sorgente non valida: " => (
+            "usb.copy.source_image_invalid",
+            "immagine USB sorgente non valida: {cause}",
+            "image USB source invalide : {cause}",
+        ),
+        "copia USB non valida: " => (
+            "usb.copy.result_invalid",
+            "copia USB non valida: {cause}",
+            "copie USB invalide : {cause}",
+        ),
+        "preflight volume Linux fallito: " => (
+            "usb.copy.linux_preflight_failed",
+            "preflight volume Linux fallito: {cause}",
+            "échec du contrôle préalable du volume Linux : {cause}",
+        ),
+        "verifica finale volume Linux fallita: " => (
+            "usb.copy.linux_final_check_failed",
+            "verifica finale volume Linux fallita: {cause}",
+            "échec de la vérification finale du volume Linux : {cause}",
+        ),
+        _ => return usb_error(format!("{prefix}{}", cause.message())),
+    };
+    let raw = format!("{prefix}{}", cause.message());
+    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    usb_error(raw)
+        .with_localized_message(localized)
+        .with_nested_error("cause", cause)
+}
+
+fn filesystem_error(context: &'static str, path: &Path, cause: io::Error) -> OperationError {
     let error_data = json!({
         "kind": format!("{:?}", cause.kind()),
         "raw_os_error": cause.raw_os_error(),
@@ -2098,7 +2200,99 @@ fn filesystem_error(context: &str, path: &Path, cause: io::Error) -> OperationEr
             TraceField::new("path", TraceValue::path(path)),
             TraceField::new("io_error", TraceValue::Data(error_data)),
         ],
-        usb_error(format!("{context} {}: {cause}", path.display())),
+        localized_filesystem_error(context, path, cause),
         trace_error
     )
+}
+
+fn localized_filesystem_error(
+    context: &'static str,
+    path: &Path,
+    cause: io::Error,
+) -> OperationError {
+    let french_context = match context {
+        "immagine sorgente non leggibile" => "image source illisible",
+        "file immagine non leggibile" => "fichier image illisible",
+        "impossibile creare la destinazione" => "impossible de créer la destination",
+        "impossibile creare una directory immagine" => {
+            "impossible de créer un répertoire de l’image"
+        }
+        "impossibile creare una directory destinazione" => {
+            "impossible de créer un répertoire de destination"
+        }
+        "impossibile creare il file temporaneo di copia" => {
+            "impossible de créer le fichier temporaire de copie"
+        }
+        "impossibile sostituire il file destinazione" => {
+            "impossible de remplacer le fichier de destination"
+        }
+        "impossibile finalizzare il file copiato" => "impossible de finaliser le fichier copié",
+        "impossibile rimuovere un file obsoleto" => "impossible de supprimer un ancien fichier",
+        "impossibile rimuovere una directory obsoleta" => {
+            "impossible de supprimer un ancien répertoire"
+        }
+        "avvio di rsync non riuscito" => "échec du démarrage de rsync",
+        "attesa di rsync non riuscita" => "échec de l’attente de rsync",
+        "elemento sorgente non leggibile" => "élément source illisible",
+        "tipo elemento sorgente non leggibile" => "type de l’élément source illisible",
+        "destinazione non leggibile" => "destination illisible",
+        "elemento destinazione non leggibile" => "élément de destination illisible",
+        "tipo elemento destinazione non leggibile" => "type de l’élément de destination illisible",
+        "file sorgente non leggibile" => "fichier source illisible",
+        "copia file non riuscita" => "échec de la copie du fichier",
+        "scrittura file temporaneo non riuscita" => "échec de l’écriture du fichier temporaire",
+        "file non leggibile per il checksum" => "fichier illisible pour le calcul de l’empreinte",
+        "lettura checksum non riuscita" => "échec de la lecture de l’empreinte",
+        "destinazione non risolvibile" => "destination impossible à résoudre",
+        "directory corrente non leggibile" => "répertoire courant illisible",
+        _ => return usb_error(format!("{context} {}: {cause}", path.display())),
+    };
+    let id = match context {
+        "immagine sorgente non leggibile" => "usb.copy.fs.source_image_unreadable",
+        "file immagine non leggibile" => "usb.copy.fs.image_file_unreadable",
+        "impossibile creare la destinazione" => "usb.copy.fs.destination_create_failed",
+        "impossibile creare una directory immagine" => "usb.copy.fs.image_directory_create_failed",
+        "impossibile creare una directory destinazione" => {
+            "usb.copy.fs.destination_directory_create_failed"
+        }
+        "impossibile creare il file temporaneo di copia" => {
+            "usb.copy.fs.temporary_copy_file_create_failed"
+        }
+        "impossibile sostituire il file destinazione" => {
+            "usb.copy.fs.destination_file_replace_failed"
+        }
+        "impossibile finalizzare il file copiato" => "usb.copy.fs.copied_file_finalize_failed",
+        "impossibile rimuovere un file obsoleto" => "usb.copy.fs.stale_file_remove_failed",
+        "impossibile rimuovere una directory obsoleta" => {
+            "usb.copy.fs.stale_directory_remove_failed"
+        }
+        "avvio di rsync non riuscito" => "usb.copy.fs.rsync_start_failed",
+        "attesa di rsync non riuscita" => "usb.copy.fs.rsync_wait_failed",
+        "elemento sorgente non leggibile" => "usb.copy.fs.source_entry_unreadable",
+        "tipo elemento sorgente non leggibile" => "usb.copy.fs.source_entry_type_unreadable",
+        "destinazione non leggibile" => "usb.copy.fs.destination_unreadable",
+        "elemento destinazione non leggibile" => "usb.copy.fs.destination_entry_unreadable",
+        "tipo elemento destinazione non leggibile" => {
+            "usb.copy.fs.destination_entry_type_unreadable"
+        }
+        "file sorgente non leggibile" => "usb.copy.fs.source_file_unreadable",
+        "copia file non riuscita" => "usb.copy.fs.file_copy_failed",
+        "scrittura file temporaneo non riuscita" => "usb.copy.fs.temporary_file_write_failed",
+        "file non leggibile per il checksum" => "usb.copy.fs.checksum_file_unreadable",
+        "lettura checksum non riuscita" => "usb.copy.fs.checksum_read_failed",
+        "destinazione non risolvibile" => "usb.copy.fs.destination_resolve_failed",
+        "directory corrente non leggibile" => "usb.copy.fs.current_directory_unreadable",
+        _ => unreachable!("contesto già classificato"),
+    };
+    let path = path.display().to_string();
+    let detail = cause.to_string();
+    let raw = format!("{context} {path}: {detail}");
+    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, "{context} {path}: {cause}")
+        .with_template(OperationLocale::FRENCH, "{french_context} {path} : {cause}")
+        .with_argument("context", context)
+        .with_argument("french_context", french_context)
+        .with_argument("path", path)
+        .with_argument("cause", detail);
+    usb_error(raw).with_localized_message(localized)
 }

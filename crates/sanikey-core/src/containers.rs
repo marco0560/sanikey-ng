@@ -10,7 +10,9 @@ use crate::logging::{
     trace_current, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -558,7 +560,7 @@ fn stage_container_documents_impl(
         {
             fs::create_dir_all(&person.local_build).map_err(|cause| {
                 filesystem_error(
-                    "impossibile creare la directory di build",
+                    ContainerFilesystemError::CreateBuildDirectory,
                     &person.local_build,
                     cause,
                 )
@@ -570,10 +572,10 @@ fn stage_container_documents_impl(
                 .write(true)
                 .open(&lock_path)
                 .map_err(|cause| {
-                    filesystem_error("impossibile aprire il lock", &lock_path, cause)
+                    filesystem_error(ContainerFilesystemError::OpenLock, &lock_path, cause)
                 })?;
             lock.lock().map_err(|cause| {
-                filesystem_error("impossibile acquisire il lock", &lock_path, cause)
+                filesystem_error(ContainerFilesystemError::AcquireLock, &lock_path, cause)
             })?;
 
             let staging_root = person.local_build.join("staging").join("containers");
@@ -582,7 +584,7 @@ fn stage_container_documents_impl(
                 Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
                 Err(cause) => {
                     return Err(filesystem_error(
-                        "impossibile sostituire lo staging dei contenitori",
+                        ContainerFilesystemError::ReplaceStaging,
                         &staging_root,
                         cause,
                     ));
@@ -590,7 +592,7 @@ fn stage_container_documents_impl(
             }
             fs::create_dir_all(&staging_root).map_err(|cause| {
                 filesystem_error(
-                    "impossibile creare lo staging dei contenitori",
+                    ContainerFilesystemError::CreateStaging,
                     &staging_root,
                     cause,
                 )
@@ -622,7 +624,7 @@ fn stage_container_documents_impl(
                 let target = staging_root.join(&container.document_id);
                 fs::create_dir_all(&target).map_err(|cause| {
                     filesystem_error(
-                        "impossibile creare lo staging del contenitore",
+                        ContainerFilesystemError::CreateContainerStaging,
                         &target,
                         cause,
                     )
@@ -637,7 +639,7 @@ fn stage_container_documents_impl(
                 }
                 let mut paths = regular_files(&target).map_err(|cause| {
                     filesystem_error(
-                        "impossibile leggere lo staging del contenitore",
+                        ContainerFilesystemError::ReadContainerStaging,
                         &target,
                         cause,
                     )
@@ -1980,7 +1982,7 @@ fn member_record(
         {
             let metadata = document.path.metadata().map_err(|cause| {
                 filesystem_error(
-                    "impossibile leggere i metadati del membro",
+                    ContainerFilesystemError::ReadMemberMetadata,
                     &document.path,
                     cause,
                 )
@@ -2056,18 +2058,33 @@ fn write_manifest(
                 .parent()
                 .expect("manifest sotto local_build");
             fs::create_dir_all(parent).map_err(|cause| {
-                filesystem_error("impossibile creare i manifest", parent, cause)
+                filesystem_error(ContainerFilesystemError::CreateManifests, parent, cause)
             })?;
             let mut bytes = serde_json::to_vec_pretty(&payload).map_err(|cause| {
-                OperationError::new(
+                let localized =
+                    LocalizedMessage::new(OperationMessageId::new("containers.manifest.serialize"))
+                        .with_template(
+                            OperationLocale::ITALIAN,
+                            "manifest contenitori non valido: {cause}",
+                        )
+                        .with_template(
+                            OperationLocale::FRENCH,
+                            "manifeste des conteneurs invalide : {cause}",
+                        )
+                        .with_argument("cause", cause.to_string());
+                let message = localized
+                    .render_for(OperationLocale::ITALIAN)
+                    .expect("le template italien est présent");
+                OperationError::new_with_localized_message(
                     ErrorCode::Configuration,
-                    format!("manifest contenitori non valido: {cause}"),
+                    message,
+                    localized,
                 )
             })?;
             bytes.push(b'\n');
             fs::write(&result.manifest, bytes).map_err(|cause| {
                 filesystem_error(
-                    "impossibile scrivere il manifest contenitori",
+                    ContainerFilesystemError::WriteManifest,
                     &result.manifest,
                     cause,
                 )
@@ -2145,17 +2162,108 @@ fn sevenz_error(message: impl Into<String>) -> sevenz_rust2::Error {
     )
 }
 
-fn filesystem_error(action: &str, path: &Path, cause: io::Error) -> OperationError {
+#[derive(Clone, Copy)]
+enum ContainerFilesystemError {
+    CreateBuildDirectory,
+    OpenLock,
+    AcquireLock,
+    ReplaceStaging,
+    CreateStaging,
+    CreateContainerStaging,
+    ReadContainerStaging,
+    ReadMemberMetadata,
+    CreateManifests,
+    WriteManifest,
+}
+
+impl ContainerFilesystemError {
+    fn templates(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Self::CreateBuildDirectory => (
+                "containers.filesystem.create_build_directory",
+                "impossibile creare la directory di build",
+                "impossibile creare la directory di build {path}: {cause}",
+                "impossible de créer le répertoire de compilation : {path} : {cause}",
+            ),
+            Self::OpenLock => (
+                "containers.filesystem.open_lock",
+                "impossibile aprire il lock",
+                "impossibile aprire il lock {path}: {cause}",
+                "impossible d'ouvrir le verrou {path} : {cause}",
+            ),
+            Self::AcquireLock => (
+                "containers.filesystem.acquire_lock",
+                "impossibile acquisire il lock",
+                "impossibile acquisire il lock {path}: {cause}",
+                "impossible d'acquérir le verrou {path} : {cause}",
+            ),
+            Self::ReplaceStaging => (
+                "containers.filesystem.replace_staging",
+                "impossibile sostituire lo staging dei contenitori",
+                "impossibile sostituire lo staging dei contenitori {path}: {cause}",
+                "impossible de remplacer la zone de préparation des conteneurs : {path} : {cause}",
+            ),
+            Self::CreateStaging => (
+                "containers.filesystem.create_staging",
+                "impossibile creare lo staging dei contenitori",
+                "impossibile creare lo staging dei contenitori {path}: {cause}",
+                "impossible de créer la zone de préparation des conteneurs : {path} : {cause}",
+            ),
+            Self::CreateContainerStaging => (
+                "containers.filesystem.create_container_staging",
+                "impossibile creare lo staging del contenitore",
+                "impossibile creare lo staging del contenitore {path}: {cause}",
+                "impossible de créer la zone de préparation du conteneur : {path} : {cause}",
+            ),
+            Self::ReadContainerStaging => (
+                "containers.filesystem.read_container_staging",
+                "impossibile leggere lo staging del contenitore",
+                "impossibile leggere lo staging del contenitore {path}: {cause}",
+                "impossible de lire la zone de préparation du conteneur : {path} : {cause}",
+            ),
+            Self::ReadMemberMetadata => (
+                "containers.filesystem.read_member_metadata",
+                "impossibile leggere i metadati del membro",
+                "impossibile leggere i metadati del membro {path}: {cause}",
+                "impossible de lire les métadonnées du membre {path} : {cause}",
+            ),
+            Self::CreateManifests => (
+                "containers.filesystem.create_manifests",
+                "impossibile creare i manifest",
+                "impossibile creare i manifest {path}: {cause}",
+                "impossible de créer les manifestes {path} : {cause}",
+            ),
+            Self::WriteManifest => (
+                "containers.filesystem.write_manifest",
+                "impossibile scrivere il manifest contenitori",
+                "impossibile scrivere il manifest contenitori {path}: {cause}",
+                "impossible d'écrire le manifeste des conteneurs {path} : {cause}",
+            ),
+        }
+    }
+}
+
+fn filesystem_error(
+    action: ContainerFilesystemError,
+    path: &Path,
+    cause: io::Error,
+) -> OperationError {
+    let (id, italian_action, italian_template, french_template) = action.templates();
+    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian_template)
+        .with_template(OperationLocale::FRENCH, french_template)
+        .with_argument("path", path.display().to_string())
+        .with_argument("cause", cause.to_string());
+    let message = localized
+        .render_for(OperationLocale::ITALIAN)
+        .expect("le template italien est présent");
     trace_container_call!(
         "containers::filesystem_error",
         [
-            TraceField::new("action", trace_sensitive_text(action)),
+            TraceField::new("action", trace_sensitive_text(italian_action)),
             TraceField::new("path", TraceValue::path(path)),
             TraceField::new("cause", trace_sensitive_text(&cause.to_string()))
         ],
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("{action} {}: {cause}", path.display())
-        )
+        OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized)
     )
 }

@@ -1904,7 +1904,7 @@ mod tests {
         assert_eq!(
             result,
             CommandResult::success(
-                "progetto=sanikey\npackage=sanikey\ncli=sanikey\nversione=0.6.0\n".to_owned(),
+                "progetto=sanikey\npackage=sanikey\ncli=sanikey\nversione=0.7.0\n".to_owned(),
                 String::new(),
             )
         );
@@ -1916,7 +1916,7 @@ mod tests {
 
         assert_eq!(
             result,
-            CommandResult::success("sanikey 0.6.0\n".to_owned(), String::new())
+            CommandResult::success("sanikey 0.7.0\n".to_owned(), String::new())
         );
     }
 

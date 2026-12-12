@@ -3,7 +3,10 @@
 #[cfg(test)]
 mod tests;
 
-use crate::aifa::{LeafletDownloadResult, download_confirmed_leaflets};
+use crate::aifa::{
+    LocalizedLeafletDownloadFailure, LocalizedLeafletDownloadResult,
+    download_confirmed_leaflets_localized,
+};
 use crate::config::{AccountsConfig, PersonConfig};
 use crate::containers::{ContainerStagingResult, stage_container_documents};
 use crate::database::build_database;
@@ -18,12 +21,16 @@ use crate::metadata::{
 };
 use crate::observation_imports::ensure_observation_imports_current;
 use crate::office::{OfficeRenderOutcome, render_office_document, supports_conversion};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::parameter_reports::{write_parameter_extraction_reports, write_parameter_rejections};
 use crate::parameter_rules::{
     ParameterBuildResult, ParameterRules, build_parameter_slices, load_patient_parameter_rules,
 };
-use crate::parameter_slices::{discover_configured_candidates, normalize_label};
+use crate::parameter_slices::{
+    discover_configured_candidates, normalize_label, validate_discovery_settings_for_build,
+};
 use crate::pdf::{
     ExtractedText, PdfExtractionOptions, TextPageSpan, extract_pdf_text_with_options,
 };
@@ -593,7 +600,15 @@ pub fn build_all(
                 let metadata = metadata_by_person
                     .get(&person.id)
                     .cloned()
-                    .ok_or_else(|| build_error(format!("metadati preflight mancanti: {}", person.id)))?;
+                    .ok_or_else(|| {
+                        structured_build_error(
+                            format!("metadati preflight mancanti: {}", person.id),
+                            "build.preflight_metadata_missing",
+                            "metadati preflight mancanti: {person_id}",
+                            "métadonnées de préflight manquantes : {person_id}",
+                            &[("person_id", person.id.clone())],
+                        )
+                    })?;
                 let parameter_rules = load_person_parameter_rules(person)?;
                 patients.push(PreparedPatient {
                     person: person.clone(),
@@ -648,7 +663,7 @@ fn build_prepared_patient(
         )
     })?;
 
-    let downloads = download_confirmed_leaflets(build_root, &metadata.medication_leaflets)?;
+    let downloads = download_confirmed_leaflets_localized(build_root, &metadata.medication_leaflets)?;
     ensure_leaflet_downloads_succeeded(&downloads)?;
     ensure_therapy_leaflets_complete(&person, &metadata)?;
     ensure_observation_imports_current(&person.metadata_directory, &person.source_documents)?;
@@ -678,6 +693,9 @@ fn build_prepared_patient(
     let mut parameter_discovery = None;
     let mut parameter_result = None;
     if let Some(rules) = &parameter_rules {
+        // Validate first through the structured API. The legacy discovery API
+        // retains its `String` error contract for its other callers.
+        validate_discovery_settings_for_build(&rules.discovery)?;
         let discovery = discover_configured_candidates(
             &catalog_documents,
             &extraction.items,
@@ -929,7 +947,16 @@ where
     let result = (|| {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|error| build_error(format!("orologio di sistema non valido: {error}")))?
+            .map_err(|error| {
+                let cause = error.to_string();
+                structured_build_error(
+                    format!("orologio di sistema non valido: {cause}"),
+                    "build.system_clock_invalid",
+                    "orologio di sistema non valido: {cause}",
+                    "l’horloge système est invalide : {cause}",
+                    &[("cause", cause)],
+                )
+            })?
             .as_nanos();
         let sequence = NEXT_CLI_TEMP_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
@@ -1042,8 +1069,12 @@ pub fn load_cached_extracted_text(
             let cache =
                 read_extraction_cache(&person.local_build.join("cache/extracted_text.json"));
             if cache.is_empty() {
-                return Err(build_error(
-                    "testo estratto non disponibile: eseguire prima build-patient".to_owned(),
+                return Err(structured_build_error(
+                    "testo estratto non disponibile: eseguire prima build-patient",
+                    "build.extracted_text_unavailable",
+                    "testo estratto non disponibile: eseguire prima build-patient",
+                    "le texte extrait n’est pas disponible : exécutez d’abord build-patient",
+                    &[],
                 ));
             }
             documents
@@ -1053,8 +1084,12 @@ pub fn load_cached_extracted_text(
                         .get(&document.document_id)
                         .and_then(|entry| cached_extracted_text(entry, document))
                         .ok_or_else(|| {
-                            build_error(
-                                "testo estratto stale: eseguire prima build-patient".to_owned(),
+                            structured_build_error(
+                                "testo estratto stale: eseguire prima build-patient",
+                                "build.extracted_text_stale",
+                                "testo estratto stale: eseguire prima build-patient",
+                                "le texte extrait est périmé : exécutez d’abord build-patient",
+                                &[],
                             )
                         })
                 })
@@ -1404,7 +1439,16 @@ fn write_extraction_cache(
         "schema_version": CACHE_SCHEMA_VERSION,
         "documents": documents,
     }))
-    .map_err(|cause| build_error(format!("cache di estrazione non serializzabile: {cause}")))?;
+    .map_err(|cause| {
+        let cause = cause.to_string();
+        structured_build_error(
+            format!("cache di estrazione non serializzabile: {cause}"),
+            "build.extraction_cache_serialization_failed",
+            "cache di estrazione non serializzabile: {cause}",
+            "impossible de sérialiser le cache d’extraction : {cause}",
+            &[("cause", cause)],
+        )
+    })?;
     let mut output = bytes;
     output.push(b'\n');
     write_bytes(path, &output, "impossibile scrivere la cache di estrazione")
@@ -1506,10 +1550,14 @@ fn merge_parameter_observations(
     for derived in &result.series {
         if let Some(old) = existing.get(derived.id.as_str()) {
             if !compatible_series(old, derived) {
-                return Err(build_error(format!(
-                    "serie osservazioni incompatibile per parametro: {}",
-                    derived.id
-                )));
+                let series_id = derived.id.clone();
+                return Err(structured_build_error(
+                    format!("serie osservazioni incompatibile per parametro: {series_id}"),
+                    "build.parameter_series_incompatible",
+                    "serie osservazioni incompatibile per parametro: {series_id}",
+                    "la série d’observations du paramètre est incompatible : {series_id}",
+                    &[("series_id", series_id)],
+                ));
             }
             continue;
         }
@@ -1525,10 +1573,14 @@ fn merge_parameter_observations(
             }
             [] => additions.push(derived.clone()),
             _ => {
-                return Err(build_error(format!(
-                    "serie osservazioni ambigua per parametro: {}",
-                    derived.name
-                )));
+                let series_name = derived.name.clone();
+                return Err(structured_build_error(
+                    format!("serie osservazioni ambigua per parametro: {series_name}"),
+                    "build.parameter_series_ambiguous",
+                    "serie osservazioni ambigua per parametro: {series_name}",
+                    "plusieurs séries d’observations correspondent au paramètre : {series_name}",
+                    &[("series_name", series_name)],
+                ));
             }
         }
     }
@@ -1688,19 +1740,20 @@ fn extraction_warning_messages(
 }
 
 fn ensure_leaflet_downloads_succeeded(
-    downloads: &LeafletDownloadResult,
+    downloads: &LocalizedLeafletDownloadResult,
 ) -> Result<(), OperationError> {
     trace_build_operation_call!(
         "build::ensure_leaflet_downloads_succeeded",
-        ["downloads" => downloads],
+        ["downloads" => &downloads.result],
         || {
     if downloads.failures.is_empty() {
         return Ok(());
     }
-    let details = downloads
+    let italian_details = downloads
         .failures
         .iter()
-        .map(|failure| {
+        .map(|localized_failure| {
+            let failure = &localized_failure.failure;
             format!(
                 "farmaco={} documento={} {} {}",
                 failure.medication_id, failure.kind, failure.reason, failure.url
@@ -1708,11 +1761,75 @@ fn ensure_leaflet_downloads_succeeded(
         })
         .collect::<Vec<_>>()
         .join("; ");
-    Err(build_error(format!(
-        "download documenti AIFA non riuscito: {details}"
-    )))
+    let details = downloads
+        .failures
+        .iter()
+        .rev()
+        .fold(None, |next, failure| {
+            Some(localized_leaflet_failure_error(failure, next))
+        })
+        .expect("almeno un fallimento AIFA");
+    let localized = LocalizedMessage::new(OperationMessageId::new(
+        "build.aifa_leaflet_download_failed",
+    ))
+    .with_template(
+        OperationLocale::ITALIAN,
+        "download documenti AIFA non riuscito: {details}",
+    )
+    .with_template(
+        OperationLocale::FRENCH,
+        "échec du téléchargement des documents AIFA : {details}",
+    );
+    let error = build_error(format!("download documenti AIFA non riuscito: {italian_details}"))
+        .with_localized_message(localized)
+        .with_nested_error("details", details);
+    Err(error)
         }
     )
+}
+
+fn localized_leaflet_failure_error(
+    localized_failure: &LocalizedLeafletDownloadFailure,
+    next: Option<OperationError>,
+) -> OperationError {
+    let failure = &localized_failure.failure;
+    let raw_reason = failure.reason.clone();
+    let reason = OperationError::new_with_localized_message(
+        ErrorCode::Configuration,
+        raw_reason,
+        localized_failure.reason.clone(),
+    );
+    let is_last = next.is_none();
+    let (id, italian, french) = if is_last {
+        (
+            "build.aifa_leaflet_failure_detail",
+            "farmaco={medication_id} documento={kind} {reason} {url}",
+            "médicament={medication_id} document={kind} {reason} {url}",
+        )
+    } else {
+        (
+            "build.aifa_leaflet_failure_detail_with_next",
+            "farmaco={medication_id} documento={kind} {reason} {url}; {next}",
+            "médicament={medication_id} document={kind} {reason} {url} ; {next}",
+        )
+    };
+    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french)
+        .with_argument("medication_id", failure.medication_id.clone())
+        .with_argument("kind", failure.kind.clone())
+        .with_argument("url", failure.url.clone());
+    let raw_detail = format!(
+        "farmaco={} documento={} {} {}",
+        failure.medication_id, failure.kind, failure.reason, failure.url
+    );
+    let mut error =
+        OperationError::new_with_localized_message(ErrorCode::Configuration, raw_detail, localized)
+            .with_nested_error("reason", reason);
+    if let Some(next) = next {
+        error = error.with_nested_error("next", next);
+    }
+    error
 }
 
 fn ensure_therapy_leaflets_complete(
@@ -1747,14 +1864,19 @@ fn ensure_therapy_leaflets_complete(
         .collect();
     unresolved.sort_unstable();
     if !unresolved.is_empty() {
-        return Err(build_error(format!(
-            "{}: farmaci in terapia senza riferimento AIFA o stato non_aifa: {}",
-            person
-                .metadata_directory
-                .join("medication_leaflets.toml")
-                .display(),
-            unresolved.join(", ")
-        )));
+        let path = person
+            .metadata_directory
+            .join("medication_leaflets.toml")
+            .display()
+            .to_string();
+        let medication_ids = unresolved.join(", ");
+        return Err(structured_build_error(
+            format!("{path}: farmaci in terapia senza riferimento AIFA o stato non_aifa: {medication_ids}"),
+            "build.therapy_aifa_reference_missing",
+            "{path}: farmaci in terapia senza riferimento AIFA o stato non_aifa: {medication_ids}",
+            "{path} : des médicaments utilisés dans une thérapie n’ont ni référence AIFA ni statut non_aifa : {medication_ids}",
+            &[("path", path), ("medication_ids", medication_ids)],
+        ));
     }
     let mut incomplete = Vec::new();
     for medication_id in medication_ids.intersection(&references) {
@@ -1774,10 +1896,14 @@ fn ensure_therapy_leaflets_complete(
         return Ok(());
     }
     incomplete.sort();
-    Err(build_error(format!(
-        "documenti AIFA locali mancanti dopo il download: {}",
-        incomplete.join(", ")
-    )))
+    let details = incomplete.join(", ");
+    Err(structured_build_error(
+        format!("documenti AIFA locali mancanti dopo il download: {details}"),
+        "build.aifa_documents_missing_after_download",
+        "documenti AIFA locali mancanti dopo il download: {details}",
+        "des documents AIFA locaux manquent après le téléchargement : {details}",
+        &[("details", details)],
+    ))
         }
     )
 }
@@ -1984,7 +2110,14 @@ fn write_json(path: &Path, value: &Value, context: &str) -> Result<(), Operation
         paths ["path" => path],
         || {
     let mut contents = serde_json::to_vec_pretty(value).map_err(|cause| {
-        build_error(format!("serializzazione JSON build non riuscita: {cause}"))
+        let cause = cause.to_string();
+        structured_build_error(
+            format!("serializzazione JSON build non riuscita: {cause}"),
+            "build.json_serialization_failed",
+            "serializzazione JSON build non riuscita: {cause}",
+            "échec de la sérialisation JSON de la build : {cause}",
+            &[("cause", cause)],
+        )
     })?;
     contents.push(b'\n');
     write_bytes(path, &contents, context)
@@ -2034,10 +2167,64 @@ fn build_error(message: impl Into<String>) -> OperationError {
     })
 }
 
+fn structured_build_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    build_error(message).with_localized_message(localized)
+}
+
 fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> OperationError {
     trace_build_call!(
         "build::filesystem_error",
         ["context" => &context, "path" => path, "cause" => &cause],
-        || { build_error(format!("{context} {}: {cause}", path.display())) }
+        || {
+            let path = path.display().to_string();
+            let cause = cause.to_string();
+            let french_context = match context {
+                "impossibile creare la directory di build" => "impossible de créer le dossier de build",
+                "impossibile creare la directory temporanea di estrazione" => "impossible de créer le dossier temporaire d’extraction",
+                "impossibile rimuovere la directory temporanea di estrazione" => "impossible de supprimer le dossier temporaire d’extraction",
+                "impossibile leggere il documento testuale" => "impossible de lire le document texte",
+                "impossibile creare la cache" => "impossible de créer le cache",
+                "impossibile aggiornare i derivati" => "impossible de mettre à jour les documents dérivés",
+                "impossibile creare i derivati consultabili" => "impossible de créer les documents dérivés consultables",
+                "impossibile creare la directory del documento derivato" => "impossible de créer le dossier du document dérivé",
+                "impossibile copiare il documento derivato" => "impossible de copier le document dérivé",
+                "impossibile leggere la directory build" => "impossible de lire le dossier de build",
+                "impossibile leggere un artefatto build" => "impossible de lire un artefact de build",
+                "impossibile determinare l'artefatto build" => "impossible de déterminer l’artefact de build",
+                "impossibile calcolare il checksum" => "impossible de calculer la somme de contrôle",
+                "impossibile creare la directory build" => "impossible de créer le dossier de build",
+                "impossibile scrivere la cache di estrazione" => "impossible d’écrire le cache d’extraction",
+                "impossibile scrivere il manifest build" => "impossible d’écrire le manifeste de build",
+                "impossibile scrivere il report build" => "impossible d’écrire le rapport de build",
+                "impossibile scrivere i checksum" => "impossible d’écrire les sommes de contrôle",
+                _ => "échec de l’opération sur le système de fichiers",
+            };
+            let raw = format!("{context} {path}: {cause}");
+            let localized = LocalizedMessage::new(OperationMessageId::new(
+                "build.filesystem_operation_failed",
+            ))
+            .with_template(OperationLocale::ITALIAN, "{context} {path}: {cause}")
+            .with_template(
+                OperationLocale::FRENCH,
+                "{french_context} {path} : {cause}",
+            )
+            .with_argument("context", context)
+            .with_argument("french_context", french_context)
+            .with_argument("path", path)
+            .with_argument("cause", cause);
+            build_error(raw).with_localized_message(localized)
+        }
     )
 }

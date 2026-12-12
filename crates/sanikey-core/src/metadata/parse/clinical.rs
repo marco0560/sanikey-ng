@@ -4,8 +4,8 @@ use super::super::models::{
     ClinicalProblem, Medication, MedicationLeaflet, MedicationLeafletExclusion, Observation,
     Procedure, TherapyEpisode,
 };
-use super::super::value::{optional_string, required_string, value_error};
-use super::trace_parse_call;
+use super::super::value::{optional_string, required_string};
+use super::{parse_error, trace_parse_call};
 use crate::operation::OperationError;
 use std::path::Path;
 use toml::Table;
@@ -65,10 +65,18 @@ pub(in crate::metadata) fn parse_exclusion(
     trace_parse_call("metadata::parse_exclusion", item, path, index, || {
         let reason = optional_string(item, "reason")?.unwrap_or_else(|| "non_aifa".to_owned());
         if reason != "non_aifa" {
-            return Err(value_error(format!(
-                "{}: elemento {index} reason non supportato: {reason}",
-                path.display()
-            )));
+            let path_text = path.display().to_string();
+            return Err(parse_error(
+                format!("{path_text}: elemento {index} reason non supportato: {reason}"),
+                "metadata.parse.exclusion_reason_unsupported",
+                "{path}: elemento {index} reason non supportato: {reason}",
+                "{path} : l’élément {index}, le motif {reason}, n’est pas pris en charge",
+                &[
+                    ("path", path_text),
+                    ("index", index.to_string()),
+                    ("reason", reason),
+                ],
+            ));
         }
         Ok(MedicationLeafletExclusion {
             medication_id: required_string(item, "medication_id", path, index)?,

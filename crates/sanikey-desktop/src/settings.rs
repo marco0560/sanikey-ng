@@ -11,6 +11,280 @@ use toml_edit::{DocumentMut, Item, Table, value};
 const APP_DIRECTORY: &str = "sanikey";
 const SETTINGS_FILE: &str = "settings.toml";
 
+/// Faccia di un font installato; una raccolta può avere più indici nello stesso file.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct InstalledFontFace {
+    pub family: String,
+    pub path: PathBuf,
+    pub index: u32,
+}
+
+/// Font installati indicizzati da fontconfig o nelle directory di sistema.
+pub fn installed_fonts() -> &'static [InstalledFontFace] {
+    static FONTS: std::sync::OnceLock<Vec<InstalledFontFace>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let output = Command::new("fc-list")
+            .args(["--format", "%{family[0]}\t%{file}\t%{index}\n"])
+            .output();
+        let mut fonts = output
+            .ok()
+            .filter(|output| output.status.success())
+            .map_or_else(Vec::new, |output| parse_font_list(&output.stdout));
+        if fonts.is_empty() {
+            fonts = fallback_font_faces(&system_font_directories());
+        }
+        fonts.sort();
+        fonts.dedup();
+        fonts
+    })
+}
+
+fn parse_font_list(bytes: &[u8]) -> Vec<InstalledFontFace> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.splitn(3, '\t');
+            let family = columns.next()?;
+            let path = PathBuf::from(columns.next()?);
+            let index = columns.next()?.parse::<u32>().ok()?;
+            (!family.is_empty() && supported_font_path(&path)).then(|| InstalledFontFace {
+                family: family.to_owned(),
+                path,
+                index,
+            })
+        })
+        .collect()
+}
+
+fn system_font_directories() -> Vec<PathBuf> {
+    let mut directories = vec![
+        PathBuf::from("/usr/share/fonts"),
+        PathBuf::from("/usr/local/share/fonts"),
+        PathBuf::from("/Library/Fonts"),
+        PathBuf::from("/System/Library/Fonts"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        directories.push(PathBuf::from(&home).join(".local/share/fonts"));
+        directories.push(PathBuf::from(home).join("Library/Fonts"));
+    }
+    if let Some(windows) = std::env::var_os("WINDIR") {
+        directories.push(PathBuf::from(windows).join("Fonts"));
+    }
+    directories
+}
+
+fn fallback_font_faces(directories: &[PathBuf]) -> Vec<InstalledFontFace> {
+    fn visit(directory: &Path, depth: usize, fonts: &mut Vec<InstalledFontFace>) {
+        if depth == 0 {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                visit(&path, depth - 1, fonts);
+            } else if kind.is_file()
+                && supported_font_path(&path)
+                && let Some(name) = path.file_stem().and_then(|name| name.to_str())
+            {
+                fonts.push(InstalledFontFace {
+                    family: name.to_owned(),
+                    path,
+                    index: 0,
+                });
+            }
+        }
+    }
+
+    let mut fonts = Vec::new();
+    for directory in directories {
+        visit(directory, 8, &mut fonts);
+    }
+    fonts.sort();
+    fonts.dedup();
+    fonts
+}
+
+fn supported_font_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["ttf", "otf", "ttc", "otc"]
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
+}
+
+/// Verifica header SFNT e indice raccolta prima di consegnare i byte a egui.
+pub fn validate_font_face(bytes: &[u8], index: u32) -> io::Result<()> {
+    fn valid_sfnt_signature(bytes: &[u8]) -> bool {
+        bytes == b"\x00\x01\x00\x00" || bytes == b"OTTO" || bytes == b"true" || bytes == b"typ1"
+    }
+    fn validate_sfnt_tables(bytes: &[u8], offset: usize) -> io::Result<()> {
+        let invalid =
+            || io::Error::new(io::ErrorKind::InvalidData, "dati font o indice non validi");
+        let signature_end = offset.checked_add(4).ok_or_else(invalid)?;
+        if !valid_sfnt_signature(bytes.get(offset..signature_end).ok_or_else(invalid)?) {
+            return Err(invalid());
+        }
+        let count_range = offset.checked_add(4).ok_or_else(invalid)?
+            ..offset.checked_add(6).ok_or_else(invalid)?;
+        let table_count = usize::from(u16::from_be_bytes(
+            bytes
+                .get(count_range)
+                .ok_or_else(invalid)?
+                .try_into()
+                .map_err(|_| invalid())?,
+        ));
+        if table_count == 0 {
+            return Err(invalid());
+        }
+        let directory_start = offset.checked_add(12).ok_or_else(invalid)?;
+        let directory_end = directory_start
+            .checked_add(table_count.checked_mul(16).ok_or_else(invalid)?)
+            .ok_or_else(invalid)?;
+        if directory_end > bytes.len() {
+            return Err(invalid());
+        }
+        for record in bytes[directory_start..directory_end].as_chunks::<16>().0 {
+            let table_offset = usize::try_from(u32::from_be_bytes(
+                record[8..12].try_into().map_err(|_| invalid())?,
+            ))
+            .map_err(|_| invalid())?;
+            let table_length = usize::try_from(u32::from_be_bytes(
+                record[12..16].try_into().map_err(|_| invalid())?,
+            ))
+            .map_err(|_| invalid())?;
+            if table_offset
+                .checked_add(table_length)
+                .is_none_or(|end| end > bytes.len())
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "dati font o indice non validi");
+    let Some(signature) = bytes.get(..4) else {
+        return Err(invalid());
+    };
+    if signature == b"ttcf" {
+        let version = bytes.get(4..8).ok_or_else(invalid)?;
+        if version != b"\x00\x01\x00\x00" && version != b"\x00\x02\x00\x00" {
+            return Err(invalid());
+        }
+        let count = u32::from_be_bytes(
+            bytes
+                .get(8..12)
+                .ok_or_else(invalid)?
+                .try_into()
+                .map_err(|_| invalid())?,
+        );
+        if index >= count {
+            return Err(invalid());
+        }
+        let offsets_end = 12_usize
+            .checked_add(
+                usize::try_from(count)
+                    .map_err(|_| invalid())?
+                    .checked_mul(4)
+                    .ok_or_else(invalid)?,
+            )
+            .ok_or_else(invalid)?;
+        if offsets_end > bytes.len() {
+            return Err(invalid());
+        }
+        let offset_position = 12_usize
+            .checked_add(
+                usize::try_from(index)
+                    .map_err(|_| invalid())?
+                    .checked_mul(4)
+                    .ok_or_else(invalid)?,
+            )
+            .ok_or_else(invalid)?;
+        let face_header_end = offset_position.checked_add(4).ok_or_else(invalid)?;
+        let offset = u32::from_be_bytes(
+            bytes
+                .get(offset_position..face_header_end)
+                .ok_or_else(invalid)?
+                .try_into()
+                .map_err(|_| invalid())?,
+        );
+        let offset = usize::try_from(offset).map_err(|_| invalid())?;
+        validate_sfnt_tables(bytes, offset)
+    } else if index == 0 && valid_sfnt_signature(signature) {
+        validate_sfnt_tables(bytes, 0)
+    } else {
+        Err(invalid())
+    }
+}
+
+/// Elenca programmi eseguibili nelle directory di sistema convenzionali.
+/// I percorsi completi distinguono programmi omonimi installati in directory diverse.
+#[cfg(unix)]
+pub fn installed_programs() -> &'static [PathBuf] {
+    use std::os::unix::fs::PermissionsExt;
+
+    static PROGRAMS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    PROGRAMS.get_or_init(|| {
+        let mut programs = Vec::new();
+        for directory in ["/usr/local/bin", "/usr/bin", "/bin"] {
+            let Ok(entries) = fs::read_dir(directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if fs::metadata(&path).is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                }) {
+                    programs.push(path);
+                }
+            }
+        }
+        programs.sort();
+        programs.dedup();
+        programs
+    })
+}
+
+#[cfg(windows)]
+pub fn installed_programs() -> &'static [PathBuf] {
+    static PROGRAMS: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    PROGRAMS.get_or_init(|| {
+        let Some(root) = std::env::var_os("SystemRoot") else {
+            return Vec::new();
+        };
+        let directory = PathBuf::from(root).join("System32");
+        let Ok(entries) = fs::read_dir(directory) else {
+            return Vec::new();
+        };
+        let mut programs = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+            })
+            .collect::<Vec<_>>();
+        programs.sort();
+        programs.dedup();
+        programs
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn installed_programs() -> &'static [PathBuf] {
+    &[]
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EditorMode {
     Guided,
@@ -18,9 +292,20 @@ pub enum EditorMode {
     External,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Language {
+    #[default]
+    Italian,
+    French,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Settings {
+    pub language: Language,
     pub background_color: String,
+    pub field_background_color: String,
+    pub font_path: Option<PathBuf>,
+    pub font_index: u32,
     pub text_color: String,
     pub accent_color: String,
     pub ui_font_size: u8,
@@ -34,9 +319,13 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         traced("desktop::settings::Settings::default", || Self {
+            language: Language::Italian,
             background_color: "#FFF8D6".to_owned(),
+            field_background_color: "#FFFFFF".to_owned(),
+            font_path: None,
+            font_index: 0,
             text_color: "#0033CC".to_owned(),
-            accent_color: "#3875D7".to_owned(),
+            accent_color: "#2056A0".to_owned(),
             ui_font_size: 14,
             editor_font_size: 14,
             editor_mode: EditorMode::Guided,
@@ -224,6 +513,12 @@ impl Settings {
         {
             return Err(invalid("editor_mode"));
         }
+        if table
+            .get("language")
+            .is_some_and(|item| item.as_str().is_none())
+        {
+            return Err(invalid("language"));
+        }
         let external_editor = table
             .get("external_editor")
             .map(|item| {
@@ -234,7 +529,34 @@ impl Settings {
             })
             .transpose()?;
         let settings = Self {
+            language: match table.get("language").and_then(Item::as_str) {
+                None | Some("it") => Language::Italian,
+                Some("fr") => Language::French,
+                _ => return Err(invalid("language")),
+            },
             background_color: color("background_color", &defaults.background_color)?,
+            field_background_color: color(
+                "field_background_color",
+                &defaults.field_background_color,
+            )?,
+            font_path: table
+                .get("font_path")
+                .map(|item| {
+                    item.as_str()
+                        .filter(|value| !value.is_empty())
+                        .map(PathBuf::from)
+                        .ok_or_else(|| invalid("font_path"))
+                })
+                .transpose()?,
+            font_index: table
+                .get("font_index")
+                .map(|item| {
+                    item.as_integer()
+                        .and_then(|value| u32::try_from(value).ok())
+                        .ok_or_else(|| invalid("font_index"))
+                })
+                .transpose()?
+                .unwrap_or(defaults.font_index),
             text_color: color("text_color", &defaults.text_color)?,
             accent_color: color("accent_color", &defaults.accent_color)?,
             ui_font_size: size("ui_font_size", defaults.ui_font_size)?,
@@ -268,6 +590,18 @@ impl Settings {
             io::Error::new(io::ErrorKind::InvalidData, "valore non valido per desktop")
         })?;
         desktop["background_color"] = value(&self.background_color);
+        desktop["language"] = value(match self.language {
+            Language::Italian => "it",
+            Language::French => "fr",
+        });
+        desktop["field_background_color"] = value(&self.field_background_color);
+        if let Some(path) = &self.font_path {
+            desktop["font_path"] = value(path.to_string_lossy().as_ref());
+            desktop["font_index"] = value(i64::from(self.font_index));
+        } else {
+            desktop.remove("font_path");
+            desktop.remove("font_index");
+        }
         desktop["text_color"] = value(&self.text_color);
         desktop["accent_color"] = value(&self.accent_color);
         desktop["ui_font_size"] = value(i64::from(self.ui_font_size.clamp(8, 32)));
@@ -288,10 +622,12 @@ impl Settings {
     fn validate(&self) -> io::Result<()> {
         traced("desktop::settings::validate", || {
             if parse_color(&self.background_color).is_none()
+                || parse_color(&self.field_background_color).is_none()
                 || parse_color(&self.text_color).is_none()
                 || parse_color(&self.accent_color).is_none()
                 || !(8..=32).contains(&self.ui_font_size)
                 || !(8..=32).contains(&self.editor_font_size)
+                || (self.font_path.is_none() && self.font_index != 0)
                 || self
                     .external_editor
                     .as_ref()
@@ -423,6 +759,124 @@ mod tests {
         assert_eq!(settings.editor_mode, EditorMode::Guided);
         assert_eq!(settings.background_color, "#FFF8D6");
         assert_eq!(settings.text_color, "#0033CC");
+        assert_eq!(settings.font_index, 0);
+    }
+
+    #[test]
+    fn font_list_keeps_multiple_faces_from_the_same_collection() {
+        let rows = b"AR PL UKai CN\t/usr/share/fonts/ukai.ttc\t0\nAR PL UKai HK\t/usr/share/fonts/ukai.ttc\t1\nAR PL UKai TW\t/usr/share/fonts/ukai.ttc\t2\ninvalid\t/usr/share/fonts/ukai.ttc\tbad\nignored\t/usr/share/fonts/ignored.pcf\t0\n";
+        let fonts = parse_font_list(rows);
+
+        assert_eq!(fonts.len(), 3);
+        assert_eq!(fonts[0].path, fonts[1].path);
+        assert_ne!(fonts[0].index, fonts[1].index);
+        assert_eq!(fonts[2].index, 2);
+    }
+
+    #[test]
+    fn safe_fallback_scans_supported_regular_files_and_collection_first_faces() {
+        let directory = tempfile::tempdir().expect("directory fixture");
+        let root = directory.path().join("fonts");
+        let nested = root.join("nested");
+        fs::create_dir_all(&nested).expect("directory font fixture");
+        fs::write(nested.join("single.ttf"), b"font fixture").expect("font fixture");
+        fs::write(nested.join("collection.ttc"), b"collection fixture")
+            .expect("font collection fixture");
+        fs::write(root.join("collection.OTC"), b"collection fixture")
+            .expect("OpenType collection fixture");
+        fs::write(root.join("readme.txt"), b"not a font").expect("non-font fixture");
+
+        #[cfg(unix)]
+        {
+            let external = directory.path().join("external");
+            fs::create_dir_all(&external).expect("directory outside font roots");
+            fs::write(external.join("outside.ttf"), b"outside font").expect("outside font");
+            std::os::unix::fs::symlink(&external, root.join("linked-font-directory"))
+                .expect("directory symlink");
+            std::os::unix::fs::symlink(external.join("outside.ttf"), root.join("linked-font.ttf"))
+                .expect("font symlink");
+        }
+
+        let fonts = fallback_font_faces(std::slice::from_ref(&root));
+        assert_eq!(fonts.len(), 3);
+        assert!(fonts.iter().all(|font| font.index == 0));
+        assert!(
+            fonts
+                .iter()
+                .any(|font| font.path.ends_with("collection.ttc"))
+        );
+        assert!(
+            fonts
+                .iter()
+                .any(|font| font.path.ends_with("collection.OTC"))
+        );
+        assert!(
+            fonts
+                .iter()
+                .all(|font| !font.path.to_string_lossy().contains("outside"))
+        );
+    }
+
+    #[test]
+    fn font_collection_face_validation_checks_signatures_and_indices_without_panicking() {
+        let mut collection = vec![0_u8; 80];
+        collection[..4].copy_from_slice(b"ttcf");
+        collection[4..8].copy_from_slice(b"\x00\x01\x00\x00");
+        collection[8..12].copy_from_slice(&2_u32.to_be_bytes());
+        collection[12..16].copy_from_slice(&20_u32.to_be_bytes());
+        collection[16..20].copy_from_slice(&48_u32.to_be_bytes());
+        collection[20..24].copy_from_slice(b"OTTO");
+        collection[24..26].copy_from_slice(&1_u16.to_be_bytes());
+        collection[32..36].copy_from_slice(b"name");
+        collection[40..44].copy_from_slice(&76_u32.to_be_bytes());
+        collection[44..48].copy_from_slice(&4_u32.to_be_bytes());
+        collection[48..52].copy_from_slice(b"\x00\x01\x00\x00");
+        collection[52..54].copy_from_slice(&1_u16.to_be_bytes());
+        collection[60..64].copy_from_slice(b"name");
+        collection[68..72].copy_from_slice(&76_u32.to_be_bytes());
+        collection[72..76].copy_from_slice(&4_u32.to_be_bytes());
+        collection[76..80].copy_from_slice(b"name");
+
+        assert!(validate_font_face(&collection, 0).is_ok());
+        assert!(validate_font_face(&collection, 1).is_ok());
+        assert_eq!(
+            validate_font_face(&collection, 2)
+                .expect_err("indice oltre le facce della raccolta")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            validate_font_face(b"not a font", 0)
+                .expect_err("header non valido")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            validate_font_face(b"\x00\x01\x00\x00", 1)
+                .expect_err("un font singolo non ha faccia 1")
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn installed_collection_face_headers_match_the_reported_fontconfig_index() {
+        let Some(face) = installed_fonts().iter().find(|font| {
+            font.index > 0
+                && font
+                    .path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        extension.eq_ignore_ascii_case("ttc")
+                            || extension.eq_ignore_ascii_case("otc")
+                    })
+        }) else {
+            return;
+        };
+        let bytes = fs::read(&face.path).expect("raccolta font installata");
+        validate_font_face(&bytes, face.index)
+            .expect("indice faccia fornito da fontconfig valido nella raccolta");
     }
 
     #[test]
@@ -438,9 +892,15 @@ mod tests {
         assert_eq!(settings.background_color, "#F0E0D0");
         assert_eq!(settings.ui_font_size, 18);
         settings.editor_mode = EditorMode::External;
+        settings.language = Language::French;
+        settings.field_background_color = "#EEDDCC".to_owned();
+        settings.font_path = Some(PathBuf::from("/synthetic/font-collection.ttc"));
+        settings.font_index = 2;
         settings.external_editor = Some(PathBuf::from("/usr/bin/editor;touch unsafe"));
         settings.save(&path).expect("save settings");
         assert_eq!(Settings::load(&path).expect("reload settings"), settings);
+        let saved = fs::read_to_string(path).expect("saved settings");
+        assert!(saved.contains("font_index = 2"));
     }
 
     #[test]

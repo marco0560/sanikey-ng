@@ -4,7 +4,9 @@ use super::{trace_metadata_call, trace_metadata_result};
 use crate::logging::{
     TraceField, TraceValue, trace_sensitive_text, trace_toml_table, trace_toml_value,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use std::path::Path;
 use toml::{Table, Value};
 
@@ -24,10 +26,17 @@ pub(super) fn require_table<'a>(
         },
         || {
             value.as_table().ok_or_else(|| {
-                value_error(format!(
-                    "{}: elemento {index} deve essere una tabella",
-                    path.display()
-                ))
+                let path = path.display().to_string();
+                value_error_with_localized_message(
+                    format!("{path}: elemento {index} deve essere una tabella"),
+                    value_message(
+                        "metadata.value.expected_table",
+                        "{path}: elemento {index} deve essere una tabella",
+                        "{path} : l’élément {index} doit être une table",
+                    )
+                    .with_argument("path", path)
+                    .with_argument("index", index.to_string()),
+                )
             })
         },
         |result| TraceValue::data(result.is_ok()),
@@ -54,10 +63,22 @@ pub(super) fn required_string(
             let value = item.get(field).and_then(Value::as_str).map(str::trim);
             match value {
                 Some(value) if !value.is_empty() => Ok(value.to_owned()),
-                _ => Err(value_error(format!(
-                    "{}: elemento {index} campo {field} deve essere una stringa non vuota",
-                    path.display()
-                ))),
+                _ => {
+                    let path = path.display().to_string();
+                    Err(value_error_with_localized_message(
+                        format!(
+                            "{path}: elemento {index} campo {field} deve essere una stringa non vuota"
+                        ),
+                        value_message(
+                            "metadata.value.required_string",
+                            "{path}: elemento {index} campo {field} deve essere una stringa non vuota",
+                            "{path} : l’élément {index}, champ {field}, doit être une chaîne non vide",
+                        )
+                        .with_argument("path", path)
+                        .with_argument("index", index.to_string())
+                        .with_argument("field", field.to_owned()),
+                    ))
+                }
             }
         },
         trace_metadata_result,
@@ -76,9 +97,15 @@ pub(super) fn optional_string(item: &Table, field: &str) -> Result<Option<String
         || match item.get(field) {
             None => Ok(None),
             Some(Value::String(value)) => Ok(Some(value.trim().to_owned())),
-            Some(_) => Err(value_error(format!(
-                "campo {field} deve essere una stringa"
-            ))),
+            Some(_) => Err(value_error_with_localized_message(
+                format!("campo {field} deve essere una stringa"),
+                value_message(
+                    "metadata.value.optional_string",
+                    "campo {field} deve essere una stringa",
+                    "le champ {field} doit être une chaîne",
+                )
+                .with_argument("field", field.to_owned()),
+            )),
         },
         trace_metadata_result,
     )
@@ -105,10 +132,20 @@ pub(super) fn optional_bool(
         || match item.get(field) {
             None => Ok(default),
             Some(Value::Boolean(value)) => Ok(*value),
-            Some(_) => Err(value_error(format!(
-                "{}: elemento {index} campo {field} deve essere booleano",
-                path.display()
-            ))),
+            Some(_) => {
+                let path = path.display().to_string();
+                Err(value_error_with_localized_message(
+                    format!("{path}: elemento {index} campo {field} deve essere booleano"),
+                    value_message(
+                        "metadata.value.optional_boolean",
+                        "{path}: elemento {index} campo {field} deve essere booleano",
+                        "{path} : l’élément {index}, champ {field}, doit être un booléen",
+                    )
+                    .with_argument("path", path)
+                    .with_argument("index", index.to_string())
+                    .with_argument("field", field.to_owned()),
+                ))
+            }
         },
         trace_metadata_result,
     )
@@ -134,10 +171,20 @@ pub(super) fn optional_float(
             None => Ok(None),
             Some(Value::Integer(value)) => Ok(Some(*value as f64)),
             Some(Value::Float(value)) => Ok(Some(*value)),
-            Some(_) => Err(value_error(format!(
-                "{}: elemento {index} campo {field} deve essere numerico",
-                path.display()
-            ))),
+            Some(_) => {
+                let path = path.display().to_string();
+                Err(value_error_with_localized_message(
+                    format!("{path}: elemento {index} campo {field} deve essere numerico"),
+                    value_message(
+                        "metadata.value.optional_number",
+                        "{path}: elemento {index} campo {field} deve essere numerico",
+                        "{path} : l’élément {index}, champ {field}, doit être numérique",
+                    )
+                    .with_argument("path", path)
+                    .with_argument("index", index.to_string())
+                    .with_argument("field", field.to_owned()),
+                ))
+            }
         },
         trace_metadata_result,
     )
@@ -164,18 +211,38 @@ pub(super) fn string_tuple(
                 return Ok(Vec::new());
             };
             let Some(values) = value.as_array() else {
-                return Err(value_error(format!(
-                    "{}: elemento {index} campo {field} deve essere un array di stringhe",
-                    path.display()
-                )));
+                let path = path.display().to_string();
+                return Err(value_error_with_localized_message(
+                    format!(
+                        "{path}: elemento {index} campo {field} deve essere un array di stringhe"
+                    ),
+                    value_message(
+                        "metadata.value.string_array_required",
+                        "{path}: elemento {index} campo {field} deve essere un array di stringhe",
+                        "{path} : l’élément {index}, champ {field}, doit être un tableau de chaînes",
+                    )
+                    .with_argument("path", path)
+                    .with_argument("index", index.to_string())
+                    .with_argument("field", field.to_owned()),
+                ));
             };
             let mut result = Vec::with_capacity(values.len());
             for value in values {
                 let Some(value) = value.as_str() else {
-                    return Err(value_error(format!(
-                        "{}: elemento {index} campo {field} deve contenere solo stringhe",
-                        path.display()
-                    )));
+                    let path = path.display().to_string();
+                    return Err(value_error_with_localized_message(
+                        format!(
+                            "{path}: elemento {index} campo {field} deve contenere solo stringhe"
+                        ),
+                        value_message(
+                            "metadata.value.string_array_element_required",
+                            "{path}: elemento {index} campo {field} deve contenere solo stringhe",
+                            "{path} : l’élément {index}, champ {field}, ne doit contenir que des chaînes",
+                        )
+                        .with_argument("path", path)
+                        .with_argument("index", index.to_string())
+                        .with_argument("field", field.to_owned()),
+                    ));
                 };
                 let value = value.trim();
                 if !value.is_empty() {
@@ -213,15 +280,32 @@ fn trace_named_toml_value(field: &str, value: Option<&Value>) -> TraceValue {
 }
 
 pub(super) fn value_error(message: impl Into<String>) -> OperationError {
-    let message = message.into();
+    value_error_inner(message.into(), None)
+}
+
+fn value_error_with_localized_message(
+    message: impl Into<String>,
+    localized_message: LocalizedMessage,
+) -> OperationError {
+    value_error_inner(message.into(), Some(localized_message))
+}
+
+fn value_error_inner(
+    message: String,
+    localized_message: Option<LocalizedMessage>,
+) -> OperationError {
     trace_metadata_call(
         "metadata::value_error",
         Vec::new,
         || {
-            if super::METADATA_DRAFT_TRACE_ACTIVE.with(std::cell::Cell::get) {
+            let error = if super::METADATA_DRAFT_TRACE_ACTIVE.with(std::cell::Cell::get) {
                 OperationError::new_secret(ErrorCode::Configuration, message)
             } else {
                 OperationError::new(ErrorCode::Configuration, message)
+            };
+            match localized_message {
+                Some(localized) => error.with_localized_message(localized),
+                None => error,
             }
         },
         |result| {
@@ -231,4 +315,134 @@ pub(super) fn value_error(message: impl Into<String>) -> OperationError {
             ])
         },
     )
+}
+
+fn value_message(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+) -> LocalizedMessage {
+    LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        optional_bool, optional_float, optional_string, require_table, required_string,
+        string_tuple,
+    };
+    use crate::operation::{OperationLocale, OperationMessageId};
+    use std::path::Path;
+    use toml::{Table, Value};
+
+    fn assert_localized_error(
+        error: crate::operation::OperationError,
+        expected_id: &'static str,
+        expected_french: &str,
+    ) {
+        assert_eq!(
+            error.localized_message_id().map(OperationMessageId::as_str),
+            Some(expected_id)
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some(expected_french)
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some(error.message())
+        );
+        assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+        assert_eq!(
+            error.trace_message_projection().to_json(),
+            crate::logging::trace_sensitive_text(error.message()).to_json()
+        );
+    }
+
+    #[test]
+    fn metadata_value_errors_render_structured_french_without_changing_raw_messages() {
+        let path = Path::new("/private/metadata.toml");
+        let table = "name = 17\nflag = \"true\"\namount = \"1\"\nitems = [\"valid\", 17]\n"
+            .parse::<Table>()
+            .expect("table TOML synthétique");
+
+        let error = require_table(&Value::String("text".into()), path, 2)
+            .expect_err("une valeur non table est refusée");
+        assert_localized_error(
+            error,
+            "metadata.value.expected_table",
+            "/private/metadata.toml : l’élément 2 doit être une table",
+        );
+
+        let error = required_string(&table, "name", path, 3)
+            .expect_err("une chaîne obligatoire de type incorrect est refusée");
+        assert_localized_error(
+            error,
+            "metadata.value.required_string",
+            "/private/metadata.toml : l’élément 3, champ name, doit être une chaîne non vide",
+        );
+
+        let error = optional_string(&table, "name")
+            .expect_err("une chaîne facultative de type incorrect est refusée");
+        assert_localized_error(
+            error,
+            "metadata.value.optional_string",
+            "le champ name doit être une chaîne",
+        );
+
+        let error = optional_bool(&table, "flag", false, path, 4)
+            .expect_err("un booléen facultatif de type incorrect est refusé");
+        assert_localized_error(
+            error,
+            "metadata.value.optional_boolean",
+            "/private/metadata.toml : l’élément 4, champ flag, doit être un booléen",
+        );
+
+        let error = optional_float(&table, "amount", path, 5)
+            .expect_err("un nombre facultatif de type incorrect est refusé");
+        assert_localized_error(
+            error,
+            "metadata.value.optional_number",
+            "/private/metadata.toml : l’élément 5, champ amount, doit être numérique",
+        );
+
+        let error = string_tuple(Some(&Value::Integer(1)), path, "items", 6)
+            .expect_err("une valeur qui n’est pas un tableau est refusée");
+        assert_localized_error(
+            error,
+            "metadata.value.string_array_required",
+            "/private/metadata.toml : l’élément 6, champ items, doit être un tableau de chaînes",
+        );
+
+        let error = string_tuple(table.get("items"), path, "items", 7)
+            .expect_err("un tableau qui contient une valeur non texte est refusé");
+        assert_localized_error(
+            error,
+            "metadata.value.string_array_element_required",
+            "/private/metadata.toml : l’élément 7, champ items, ne doit contenir que des chaînes",
+        );
+    }
+
+    #[test]
+    fn localized_metadata_error_keeps_secret_draft_trace_projection() {
+        let table = "name = 17"
+            .parse::<Table>()
+            .expect("table TOML synthétique");
+        let previous =
+            super::super::METADATA_DRAFT_TRACE_ACTIVE.with(|active| active.replace(true));
+        let error = required_string(&table, "name", Path::new("/private/metadata.toml"), 1)
+            .expect_err("valore sintetico non valido");
+        super::super::METADATA_DRAFT_TRACE_ACTIVE.with(|active| active.set(previous));
+
+        assert_eq!(
+            error.trace_message_projection().to_json()["kind"],
+            "secret_omitted"
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some("/private/metadata.toml : l’élément 1, champ name, doit être une chaîne non vide")
+        );
+    }
 }

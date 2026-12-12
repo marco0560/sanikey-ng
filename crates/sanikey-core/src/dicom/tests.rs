@@ -7,12 +7,77 @@ use super::{
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::logging::{Component, Level, Session, TraceValue};
 use crate::metadata::DocumentRecord;
+use crate::operation::OperationLocale;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn dicom_filesystem_error_localizes_context_and_preserves_legacy_values() {
+    use crate::logging::trace_sensitive_text;
+
+    let temp = TempDir::new();
+    let path = temp.path().join("synthetic-private-output");
+    let cause = "SYNTHETIC_IO_CAUSE";
+    let error = super::filesystem_error(
+        super::DicomFilesystemError::WriteManifest,
+        &path,
+        std::io::Error::other(cause),
+    );
+    let legacy = format!(
+        "impossibile scrivere il manifest: {}: {cause}",
+        path.display()
+    );
+
+    assert_eq!(error.message(), legacy);
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("dicom.filesystem.write_manifest")
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::ITALIAN).as_deref(),
+        Some(legacy.as_str())
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some(
+            format!(
+                "impossible d'écrire le manifeste : {} : {cause}",
+                path.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        trace_sensitive_text(&legacy).to_json()
+    );
+}
+
+#[test]
+fn dicom_unsupported_output_type_has_localized_descriptor() {
+    let temp = TempDir::new();
+    let path = temp.path().join("synthetic-private-output");
+    let error = super::unsupported_output_type_error(&path);
+
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("dicom.output.unsupported_kind")
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::ITALIAN).as_deref(),
+        Some(error.message())
+    );
+    assert!(error.message().contains(&path.display().to_string()));
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("message français");
+    assert!(french.starts_with("type de sortie non pris en charge : "));
+    assert!(french.contains(&path.display().to_string()));
+}
 
 struct TempDir(PathBuf);
 

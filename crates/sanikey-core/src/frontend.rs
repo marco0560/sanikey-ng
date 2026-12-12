@@ -5,7 +5,9 @@ use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, trace_current, trace_json_value,
     trace_sensitive_text,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::version;
 use serde_json::{Value, json};
 use std::fs;
@@ -482,6 +484,30 @@ fn copy_file(source: &Path, destination: &Path) -> Result<(), OperationError> {
 }
 
 fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> OperationError {
+    let french_context = match context {
+        "impossibile creare la directory frontend" => {
+            "impossible de créer le dossier frontend".to_owned()
+        }
+        "impossibile scrivere l'artefatto frontend" => {
+            "impossible d’écrire l’artefact frontend".to_owned()
+        }
+        "impossibile copiare l'asset frontend" => {
+            "impossible de copier la ressource frontend".to_owned()
+        }
+        "impossibile copiare l'immagine di sfondo frontend" => {
+            "impossible de copier l’image d’arrière-plan frontend".to_owned()
+        }
+        _ => format!("erreur du système de fichiers frontend ({context})"),
+    };
+    let path_text = path.display().to_string();
+    let cause_text = cause.to_string();
+    let localized = LocalizedMessage::new(OperationMessageId::new("frontend.filesystem_error"))
+        .with_template(OperationLocale::ITALIAN, "{context} {path}: {cause}")
+        .with_template(OperationLocale::FRENCH, "{french_context} {path} : {cause}")
+        .with_argument("context", context)
+        .with_argument("french_context", french_context)
+        .with_argument("path", path_text)
+        .with_argument("cause", cause_text);
     let error_data = json!({
         "kind": format!("{:?}", cause.kind()),
         "raw_os_error": cause.raw_os_error(),
@@ -497,7 +523,8 @@ fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> Operat
         OperationError::new(
             ErrorCode::Configuration,
             format!("{context} {}: {cause}", path.display()),
-        ),
+        )
+        .with_localized_message(localized.clone()),
         |result: &OperationError| result.trace_message_projection()
     )
 }

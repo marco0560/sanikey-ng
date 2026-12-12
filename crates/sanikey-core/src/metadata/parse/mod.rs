@@ -4,12 +4,29 @@ mod clinical;
 mod observations;
 mod timeline;
 
+use super::value::value_error;
 use super::{trace_metadata_call, trace_metadata_result};
 use crate::logging::{TraceField, TraceOmission, TraceValue, trace_toml_table};
-use crate::operation::OperationError;
+use crate::operation::{LocalizedMessage, OperationError, OperationLocale, OperationMessageId};
 use std::fmt::Debug;
 use std::path::Path;
 use toml::Table;
+
+pub(super) fn parse_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    value_error(message).with_localized_message(localized)
+}
 
 pub(super) fn trace_parse_call<T: Debug>(
     function: &'static str,

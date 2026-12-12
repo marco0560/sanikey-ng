@@ -13,7 +13,9 @@ use crate::logging::{
     trace_current,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
@@ -846,9 +848,12 @@ fn collect_files(
                     continue;
                 }
                 let relative = path.strip_prefix(root).map_err(|error| {
-                    OperationError::new(
-                        ErrorCode::Configuration,
+                    inventory_error(
                         format!("percorso sorgente fuori dalla directory configurata: {error}"),
+                        "inventory.source_path_outside_root",
+                        "percorso sorgente fuori dalla directory configurata: {cause}",
+                        "le chemin source est en dehors du dossier configuré : {cause}",
+                        &[("cause", error.to_string())],
                     )
                 })?;
                 let relative = relative
@@ -955,9 +960,12 @@ fn collect_all_file_paths(
                     continue;
                 }
                 let relative = path.strip_prefix(root).map_err(|error| {
-                    OperationError::new(
-                        ErrorCode::Configuration,
+                    inventory_error(
                         format!("percorso sorgente fuori dalla directory configurata: {error}"),
+                        "inventory.source_path_outside_root",
+                        "percorso sorgente fuori dalla directory configurata: {cause}",
+                        "le chemin source est en dehors du dossier configuré : {cause}",
+                        &[("cause", error.to_string())],
                     )
                 })?;
                 let relative = relative
@@ -1009,9 +1017,12 @@ fn document_record(
         || {
     let digest = sha256_file(&path)?;
     let relative = path.strip_prefix(root).map_err(|error| {
-        OperationError::new(
-            ErrorCode::Configuration,
+        inventory_error(
             format!("percorso sorgente fuori dalla directory configurata: {error}"),
+            "inventory.source_path_outside_root",
+            "percorso sorgente fuori dalla directory configurata: {cause}",
+            "le chemin source est en dehors du dossier configuré : {cause}",
+            &[("cause", error.to_string())],
         )
     })?;
     let (date, title) = classify::title_from_path(&path);
@@ -1056,9 +1067,12 @@ pub(crate) fn staged_document_record(
             .path
             .strip_prefix(root)
             .map_err(|error| {
-                OperationError::new(
-                    ErrorCode::Configuration,
+                inventory_error(
                     format!("percorso membro fuori dallo staging: {error}"),
+                    "inventory.staged_member_outside_root",
+                    "percorso membro fuori dallo staging: {cause}",
+                    "le chemin du membre est en dehors de la zone de staging : {cause}",
+                    &[("cause", error.to_string())],
                 )
             })?
             .components()
@@ -1106,9 +1120,44 @@ fn sha256_file(path: &Path) -> Result<String, OperationError> {
 
 fn filesystem_error(action: &str, path: &Path, cause: io::Error) -> OperationError {
     trace_inventory_call!("inventory::filesystem_error", ["action" => &action, "cause" => &cause], paths ["path" => path], || {
-        OperationError::new(
-            ErrorCode::Configuration,
-            format!("{action} {}: {cause}", path.display()),
+        let path = path.display().to_string();
+        let cause = cause.to_string();
+        let french_action = match action {
+            "impossibile leggere la directory" => "impossible de lire le dossier",
+            "impossibile scandire la directory" => "impossible de parcourir le dossier",
+            "impossibile leggere un elemento della directory" => "impossible de lire une entrée du dossier",
+            "impossibile determinare il tipo del percorso" => "impossible de déterminer le type du chemin",
+            "impossibile leggere il percorso" => "impossible de lire le chemin",
+            "impossibile aprire il documento" => "impossible d’ouvrir le document",
+            "impossibile leggere il documento" => "impossible de lire le document",
+            _ => "échec de l’opération sur le système de fichiers",
+        };
+        inventory_error(
+            format!("{action} {path}: {cause}"),
+            "inventory.filesystem_operation_failed",
+            "{action} {path}: {cause}",
+            "{action} {path} : {cause}",
+            &[
+                ("action", french_action.to_owned()),
+                ("path", path),
+                ("cause", cause),
+            ],
         )
     })
+}
+
+fn inventory_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    OperationError::new(ErrorCode::Configuration, message).with_localized_message(localized)
 }

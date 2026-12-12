@@ -124,9 +124,21 @@ fn test_default_accounts_path_uses_current_working_directory() {
 #[test]
 fn test_load_accounts_rejects_missing_file() {
     let directory = TestDirectory::new();
+    let path = directory.path().join("missing.toml");
+    let error = load_accounts(&path).expect_err("file assente");
     assert!(
-        message(load_accounts(directory.path().join("missing.toml")))
+        error
+            .message()
             .contains("configurazione account non trovata")
+    );
+    let french = error
+        .localized_message(crate::operation::OperationLocale::FRENCH)
+        .expect("diagnostica localizzata");
+    assert!(french.contains("fichier de configuration des comptes introuvable"));
+    assert!(french.contains(&path.display().to_string()));
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("config.accounts.not_found")
     );
 }
 
@@ -134,7 +146,17 @@ fn test_load_accounts_rejects_missing_file() {
 fn test_load_accounts_rejects_invalid_toml() {
     let directory = TestDirectory::new();
     let path = directory.accounts_file("[global\n");
-    assert!(message(load_accounts(path)).contains("TOML non valido"));
+    let error = load_accounts(&path).expect_err("TOML non valido");
+    assert!(error.message().contains("TOML non valido"));
+    let french = error
+        .localized_message(crate::operation::OperationLocale::FRENCH)
+        .expect("diagnostica localizzata");
+    assert!(french.starts_with("TOML invalide dans "));
+    assert!(french.contains(&path.display().to_string()));
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("config.toml.invalid")
+    );
 }
 
 #[test]

@@ -15,16 +15,17 @@ use super::{mirror_validated_txt_image_on_linux_volume, source_directory_bytes};
 
 use super::{
     CopyMode, UsbCopyStrategy, absolute_path, empty_result, ensure_target_disjoint_from_config,
-    mirror_directory, mirror_directory_with_strategy, mirror_validated_txt_image, normalize,
-    paths_overlap, reject_symlink_image_root, resolve_path, rsync_executable, trace_error,
-    trace_usb_copy_value, usb_error,
+    localized_usb_error, mirror_directory, mirror_directory_with_strategy,
+    mirror_validated_txt_image, normalize, paths_overlap, reject_symlink_image_root, resolve_path,
+    rsync_executable, trace_error, trace_usb_copy_value, usb_error, wrapped_validation_error,
 };
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
 };
 use crate::operation::{
-    CancellationToken, ErrorCode, OperationError, OperationEvent, OperationOutcome, OperationPhase,
-    OperationRun, run_operation_with_trace_result,
+    CancellationToken, ErrorCode, LocalizedMessage, OperationError, OperationEvent,
+    OperationLocale, OperationMessageId, OperationOutcome, OperationPhase, OperationRun,
+    run_operation_with_trace_result,
 };
 use crate::simulated_export::{export_txt_simulation, validate_txt_simulation};
 use serde_json::{Value, json};
@@ -33,6 +34,150 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+#[test]
+fn wrapped_usb_validation_preserves_nested_localization_and_raw_message() {
+    let cases = [
+        (
+            "immagine USB sorgente non valida: ",
+            "immagine USB sorgente non valida: errore di validazione sintetico",
+            "image USB source invalide : erreur de validation synthétique",
+            "usb.copy.source_image_invalid",
+        ),
+        (
+            "copia USB non valida: ",
+            "copia USB non valida: errore di validazione sintetico",
+            "copie USB invalide : erreur de validation synthétique",
+            "usb.copy.result_invalid",
+        ),
+        (
+            "preflight volume Linux fallito: ",
+            "preflight volume Linux fallito: errore di validazione sintetico",
+            "échec du contrôle préalable du volume Linux : erreur de validation synthétique",
+            "usb.copy.linux_preflight_failed",
+        ),
+        (
+            "verifica finale volume Linux fallita: ",
+            "verifica finale volume Linux fallita: errore di validazione sintetico",
+            "échec de la vérification finale du volume Linux : erreur de validation synthétique",
+            "usb.copy.linux_final_check_failed",
+        ),
+    ];
+    for (prefix, italian, french, id) in cases {
+        let child = OperationError::new_with_localized_message(
+            ErrorCode::Configuration,
+            "errore di validazione sintetico",
+            LocalizedMessage::new(OperationMessageId::new("test.validation.failure"))
+                .with_template(OperationLocale::ITALIAN, "errore di validazione sintetico")
+                .with_template(OperationLocale::FRENCH, "erreur de validation synthétique"),
+        );
+        let wrapped = wrapped_validation_error(prefix, child);
+
+        assert_eq!(wrapped.message(), italian);
+        assert_eq!(wrapped.to_string(), wrapped.message());
+        assert_eq!(
+            wrapped
+                .localized_message(OperationLocale::ITALIAN)
+                .as_deref(),
+            Some(italian)
+        );
+        assert_eq!(
+            wrapped
+                .localized_message(OperationLocale::FRENCH)
+                .as_deref(),
+            Some(french)
+        );
+        assert_eq!(
+            wrapped
+                .localized_message_id()
+                .map(OperationMessageId::as_str),
+            Some(id)
+        );
+    }
+}
+
+#[test]
+fn usb_filesystem_error_localizes_context_and_keeps_raw_detail() {
+    let path = Path::new("/synthetic/image");
+    let error = super::filesystem_error(
+        "immagine sorgente non leggibile",
+        path,
+        std::io::Error::other("synthetic I/O failure"),
+    );
+
+    assert_eq!(
+        error.message(),
+        "immagine sorgente non leggibile /synthetic/image: synthetic I/O failure"
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some("image source illisible /synthetic/image : synthetic I/O failure")
+    );
+}
+
+#[test]
+fn usb_copy_error_arguments_are_opaque() {
+    let path_value = "usb.copy.destination_is_symlink";
+    let error = localized_usb_error(
+        format!("la destinazione è un link simbolico: {path_value}"),
+        "usb.copy.destination_is_symlink",
+        "la destinazione è un link simbolico: {path}",
+        "la destination est un lien symbolique : {path}",
+        &[("path", path_value.to_owned())],
+    );
+
+    assert_eq!(
+        error.message(),
+        "la destinazione è un link simbolico: usb.copy.destination_is_symlink"
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some("la destination est un lien symbolique : usb.copy.destination_is_symlink")
+    );
+}
+
+#[test]
+fn all_usb_copy_filesystem_contexts_have_localized_descriptors() {
+    let contexts = [
+        "immagine sorgente non leggibile",
+        "file immagine non leggibile",
+        "impossibile creare la destinazione",
+        "impossibile creare una directory immagine",
+        "impossibile creare una directory destinazione",
+        "impossibile creare il file temporaneo di copia",
+        "impossibile sostituire il file destinazione",
+        "impossibile finalizzare il file copiato",
+        "impossibile rimuovere un file obsoleto",
+        "impossibile rimuovere una directory obsoleta",
+        "avvio di rsync non riuscito",
+        "attesa di rsync non riuscita",
+        "elemento sorgente non leggibile",
+        "tipo elemento sorgente non leggibile",
+        "destinazione non leggibile",
+        "elemento destinazione non leggibile",
+        "tipo elemento destinazione non leggibile",
+        "file sorgente non leggibile",
+        "copia file non riuscita",
+        "scrittura file temporaneo non riuscita",
+        "file non leggibile per il checksum",
+        "lettura checksum non riuscita",
+        "destinazione non risolvibile",
+        "directory corrente non leggibile",
+    ];
+
+    for context in contexts {
+        let error = super::filesystem_error(
+            context,
+            Path::new("/synthetic/path"),
+            std::io::Error::other("synthetic failure"),
+        );
+        assert!(
+            error.localized_message_id().is_some(),
+            "filesystem context lacks descriptor: {context}"
+        );
+        assert!(error.localized_message(OperationLocale::FRENCH).is_some());
+    }
+}
 
 fn run_mirror_with_mode(
     source: &Path,

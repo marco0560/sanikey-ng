@@ -10,7 +10,9 @@ use crate::logging::{
     trace_sensitive_text,
 };
 use crate::metadata::{CuratedMetadata, DocumentRecord};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::pdf::ExtractedText;
 use rusqlite::{Connection, Params, params};
 use serde_json::json;
@@ -20,6 +22,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static BUILD_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+
+macro_rules! database_error {
+    ($id:literal, $italian:literal, $french:literal $(, $name:ident = $value:expr)* $(,)?) => {{
+        let localized = LocalizedMessage::new(OperationMessageId::new($id))
+            .with_template(OperationLocale::ITALIAN, $italian)
+            .with_template(OperationLocale::FRENCH, $french)
+            $(.with_argument(stringify!($name), $value))*;
+        let message = localized.render_for(OperationLocale::ITALIAN)
+            .expect("il template italiano è presente");
+        trace_database_call!(
+            "database::database_error",
+            [TraceField::new("message", trace_sensitive_text(&message))],
+            OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized)
+        )
+    }};
+}
 
 macro_rules! trace_database_call {
     ($name:literal, [$($field:expr),* $(,)?], result $result_projection:expr, $body:expr) => {{
@@ -747,10 +765,13 @@ fn build_database_impl(
                 .parent()
                 .expect("il database ha una directory genitore");
             fs::create_dir_all(parent).map_err(|error| {
-                database_error(format!(
-                    "creazione directory SQLite {}: {error}",
-                    parent.display()
-                ))
+                database_error!(
+                    "database.sqlite.create_parent",
+                    "creazione directory SQLite {path}: {cause}",
+                    "création du répertoire SQLite {path} : {cause}",
+                    path = parent.display().to_string(),
+                    cause = error.to_string(),
+                )
             })?;
             let mut stage = DatabaseStage::new(&path);
             {
@@ -769,7 +790,12 @@ fn build_database_impl(
                     trace_sqlite_result,
                 )
                 .map_err(|error| {
-                    database_error(format!("apertura database SQLite temporaneo: {error}"))
+                    database_error!(
+                        "database.sqlite.open_temporary",
+                        "apertura database SQLite temporaneo: {cause}",
+                        "ouverture de la base SQLite temporaire : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
                 run_traced_sqlite_call(
                     "database::sqlite::pragma_update",
@@ -787,7 +813,12 @@ fn build_database_impl(
                     trace_sqlite_result,
                 )
                     .map_err(|error| {
-                        database_error(format!("attivazione foreign key SQLite: {error}"))
+                        database_error!(
+                            "database.sqlite.enable_foreign_keys",
+                            "attivazione foreign key SQLite: {cause}",
+                            "activation des clés étrangères SQLite : {cause}",
+                            cause = error.to_string(),
+                        )
                     })?;
                 let transaction = run_traced_sqlite_call(
                     "database::sqlite::transaction_begin",
@@ -801,7 +832,12 @@ fn build_database_impl(
                     trace_sqlite_result,
                 )
                 .map_err(|error| {
-                    database_error(format!("inizio transazione SQLite: {error}"))
+                    database_error!(
+                        "database.sqlite.begin_transaction",
+                        "inizio transazione SQLite: {cause}",
+                        "début de la transaction SQLite : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
                 run_traced_sqlite_call(
                     "database::sqlite::execute_schema",
@@ -817,7 +853,12 @@ fn build_database_impl(
                     || transaction.execute_batch(SCHEMA),
                     trace_sqlite_result,
                 )
-                    .map_err(|error| database_error(format!("creazione schema SQLite: {error}")))?;
+                    .map_err(|error| database_error!(
+                        "database.sqlite.create_schema",
+                        "creazione schema SQLite: {cause}",
+                        "création du schéma SQLite : {cause}",
+                        cause = error.to_string(),
+                    ))?;
                 insert_documents(&transaction, documents, extracted_text)?;
                 insert_metadata(&transaction, metadata)?;
                 insert_dicom(&transaction, dicom_studies)?;
@@ -833,14 +874,22 @@ fn build_database_impl(
                     trace_sqlite_result,
                 )
                 .map_err(|error| {
-                    database_error(format!("commit transazione SQLite: {error}"))
+                    database_error!(
+                        "database.sqlite.commit_transaction",
+                        "commit transazione SQLite: {cause}",
+                        "validation de la transaction SQLite : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
             }
             fs::rename(&stage.path, &path).map_err(|error| {
-                database_error(format!(
-                    "finalizzazione database {}: {error}",
-                    path.display()
-                ))
+                database_error!(
+                    "database.sqlite.finalize",
+                    "finalizzazione database {path}: {cause}",
+                    "finalisation de la base SQLite {path} : {cause}",
+                    path = path.display().to_string(),
+                    cause = error.to_string(),
+                )
             })?;
             stage.committed = true;
             Ok(DatabaseBuildResult {
@@ -985,12 +1034,14 @@ fn insert_documents_impl(
                 if let Some(previous) =
                     document_by_id.insert(document.document_id.as_str(), document)
                 {
-                    return Err(database_error(format!(
-                        "ID documento SQLite duplicato {} tra {} e {}; conflitto rilevato prima dell'inserimento",
-                        document.document_id,
-                        document_location(previous),
-                        document_location(document)
-                    )));
+                    return Err(database_error!(
+                        "database.sqlite.duplicate_document_id",
+                        "ID documento SQLite duplicato {id} tra {previous} e {current}; conflitto rilevato prima dell'inserimento",
+                        "identifiant de document SQLite {id} en double entre {previous} et {current} ; conflit détecté avant l'insertion",
+                        id = document.document_id.clone(),
+                        previous = document_location(previous),
+                        current = document_location(document),
+                    ));
                 }
             }
             let text_by_document_id: HashMap<_, _> = extracted_text
@@ -1000,11 +1051,14 @@ fn insert_documents_impl(
                 .collect();
             for document in documents {
                 execute_document_insert(connection, document).map_err(|error| {
-                    database_error(format!(
-                        "inserimento documento SQLite {} (id {}): {error}",
-                        document_location(document),
-                        document.document_id
-                    ))
+                    database_error!(
+                        "database.sqlite.insert_document",
+                        "inserimento documento SQLite {location} (id {id}): {cause}",
+                        "insertion du document SQLite {location} (identifiant {id}) : {cause}",
+                        location = document_location(document),
+                        id = document.document_id.clone(),
+                        cause = error.to_string(),
+                    )
                 })?;
                 let row_id_trace = trace_current(
                     LogComponent::Core,
@@ -1041,7 +1095,12 @@ fn insert_documents_impl(
                         },
                     )
                     .map_err(|error| {
-                        database_error(format!("inserimento testo estratto SQLite: {error}"))
+                        database_error!(
+                            "database.sqlite.insert_extracted_text",
+                            "inserimento testo estratto SQLite: {cause}",
+                            "insertion du texte extrait SQLite : {cause}",
+                            cause = error.to_string(),
+                        )
                     })?;
                 }
                 let tags = document.tags.join(" ");
@@ -1062,7 +1121,12 @@ fn insert_documents_impl(
                     },
                 )
                 .map_err(|error| {
-                    database_error(format!("indicizzazione documento FTS5: {error}"))
+                    database_error!(
+                        "database.sqlite.index_document_fts",
+                        "indicizzazione documento FTS5: {cause}",
+                        "indexation du document FTS5 : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
             }
             Ok(())
@@ -1122,8 +1186,16 @@ fn insert_metadata_impl(
         ],
         {
             for item in &metadata.problems {
-                execute_problem_insert(connection, &item.id, &item.title, &item.status)
-                    .map_err(|error| database_error(format!("inserimento problema: {error}")))?;
+                execute_problem_insert(connection, &item.id, &item.title, &item.status).map_err(
+                    |error| {
+                        database_error!(
+                            "database.sqlite.insert_problem",
+                            "inserimento problema: {cause}",
+                            "insertion du problème : {cause}",
+                            cause = error.to_string(),
+                        )
+                    },
+                )?;
             }
             for item in &metadata.medications {
                 execute_traced_sqlite(
@@ -1148,7 +1220,14 @@ fn insert_metadata_impl(
                         ]))
                     },
                 )
-                .map_err(|error| database_error(format!("inserimento farmaco: {error}")))?;
+                .map_err(|error| {
+                    database_error!(
+                        "database.sqlite.insert_medication",
+                        "inserimento farmaco: {cause}",
+                        "insertion du médicament : {cause}",
+                        cause = error.to_string(),
+                    )
+                })?;
             }
             for item in &metadata.therapies {
                 let schedule = item.schedule.join(",");
@@ -1172,7 +1251,12 @@ fn insert_metadata_impl(
                         ]))
                     },
                 )
-                .map_err(|error| database_error(format!("inserimento terapia: {error}")))?;
+                .map_err(|error| database_error!(
+                    "database.sqlite.insert_therapy",
+                    "inserimento terapia: {cause}",
+                    "insertion du traitement : {cause}",
+                    cause = error.to_string(),
+                ))?;
             }
             for item in &metadata.procedures {
                 execute_traced_sqlite(
@@ -1189,7 +1273,12 @@ fn insert_metadata_impl(
                         ]))
                     },
                 )
-                .map_err(|error| database_error(format!("inserimento procedura: {error}")))?;
+                .map_err(|error| database_error!(
+                    "database.sqlite.insert_procedure",
+                    "inserimento procedura: {cause}",
+                    "insertion de la procédure : {cause}",
+                    cause = error.to_string(),
+                ))?;
             }
             for item in &metadata.observations {
                 execute_traced_sqlite(
@@ -1206,7 +1295,12 @@ fn insert_metadata_impl(
                         ]))
                     },
                 )
-                .map_err(|error| database_error(format!("inserimento osservazione: {error}")))?;
+                .map_err(|error| database_error!(
+                    "database.sqlite.insert_observation",
+                    "inserimento osservazione: {cause}",
+                    "insertion de l'observation : {cause}",
+                    cause = error.to_string(),
+                ))?;
             }
             for item in &metadata.observation_series {
                 let warn_duplicate_same_day = if item.warn_duplicate_same_day {
@@ -1241,7 +1335,12 @@ fn insert_metadata_impl(
                         ]))
                     },
                 )
-                .map_err(|error| database_error(format!("inserimento serie osservazioni: {error}")))?;
+                .map_err(|error| database_error!(
+                    "database.sqlite.insert_observation_series",
+                    "inserimento serie osservazioni: {cause}",
+                    "insertion de la série d'observations : {cause}",
+                    cause = error.to_string(),
+                ))?;
             }
             for item in &metadata.observation_points {
                 execute_traced_sqlite(
@@ -1331,7 +1430,12 @@ fn insert_metadata_impl(
                     },
                 )
                 .map_err(|error| {
-                    database_error(format!("inserimento punto osservazioni: {error}"))
+                    database_error!(
+                        "database.sqlite.insert_observation_point",
+                        "inserimento punto osservazioni: {cause}",
+                        "insertion du point d'observation : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
             }
             for item in &metadata.timeline_events {
@@ -1361,7 +1465,12 @@ fn insert_metadata_impl(
                     },
                 )
                 .map_err(|error| {
-                    database_error(format!("inserimento evento cronologia: {error}"))
+                    database_error!(
+                        "database.sqlite.insert_timeline_event",
+                        "inserimento evento cronologia: {cause}",
+                        "insertion de l'événement chronologique : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
             }
             Ok(())
@@ -1399,13 +1508,28 @@ fn insert_dicom_impl(
         {
             for study in studies {
                 let viewer_count = i64::try_from(study.viewer_paths.len()).map_err(|error| {
-                    database_error(format!("conteggio viewer DICOM fuori intervallo: {error}"))
+                    database_error!(
+                        "database.dicom.viewer_count_out_of_range",
+                        "conteggio viewer DICOM fuori intervallo: {cause}",
+                        "nombre de visionneuses DICOM hors limites : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
                 let warning_count = i64::try_from(study.warnings.len()).map_err(|error| {
-                    database_error(format!("conteggio avvisi DICOM fuori intervallo: {error}"))
+                    database_error!(
+                        "database.dicom.warning_count_out_of_range",
+                        "conteggio avvisi DICOM fuori intervallo: {cause}",
+                        "nombre d'avertissements DICOM hors limites : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
                 let instance_count = i64::try_from(study.instance_count).map_err(|error| {
-                    database_error(format!("conteggio istanze DICOM fuori intervallo: {error}"))
+                    database_error!(
+                        "database.dicom.instance_count_out_of_range",
+                        "conteggio istanze DICOM fuori intervallo: {cause}",
+                        "nombre d'instances DICOM hors limites : {cause}",
+                        cause = error.to_string(),
+                    )
                 })?;
                 let support_path = study.support_path.to_string_lossy().into_owned();
                 let extracted_path = study
@@ -1437,18 +1561,15 @@ fn insert_dicom_impl(
                         ]))
                     },
                 )
-                .map_err(|error| database_error(format!("inserimento studio DICOM: {error}")))?;
+                .map_err(|error| database_error!(
+                    "database.sqlite.insert_dicom_study",
+                    "inserimento studio DICOM: {cause}",
+                    "insertion de l'étude DICOM : {cause}",
+                    cause = error.to_string(),
+                ))?;
             }
             Ok(())
         }
-    )
-}
-
-fn database_error(message: String) -> OperationError {
-    trace_database_call!(
-        "database::database_error",
-        [TraceField::new("message", trace_sensitive_text(&message))],
-        OperationError::new(ErrorCode::Configuration, message)
     )
 }
 

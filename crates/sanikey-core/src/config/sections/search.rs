@@ -4,7 +4,9 @@ use super::super::trace::{
     trace_config_call, trace_operation_result, trace_optional_path, trace_optional_toml_value,
     trace_search_result, trace_toml_value,
 };
-use super::super::validation::{error, optional_positive_integer, reject_unknown, table_or_empty};
+use super::super::validation::{
+    error_with_template, optional_positive_integer, reject_unknown, table_or_empty,
+};
 use super::super::{SearchConfig, SearchDictionary};
 use super::paths::optional_path;
 use crate::operation::OperationError;
@@ -71,13 +73,29 @@ fn load_search_dictionary(
         return Ok(SearchDictionary::default());
     };
     let source = fs::read_to_string(path).map_err(|cause| {
-        error(format!(
-            "impossibile leggere dizionario {context} in {}: {cause}",
-            path.display()
-        ))
+        let displayed_path = path.display().to_string();
+        error_with_template(
+            format!("impossibile leggere dizionario {context} in {displayed_path}: {cause}"),
+            "config.dictionary.read_failed",
+            "impossibile leggere dizionario {context} in {path}: {cause}",
+            "impossible de lire le dictionnaire {context} dans {path} : {cause}",
+            [
+                ("context", context.to_owned()),
+                ("path", displayed_path),
+                ("cause", cause.to_string()),
+            ],
+        )
     })?;
-    let value: Value = toml::from_str(&source)
-        .map_err(|cause| error(format!("TOML non valido in {}: {cause}", path.display())))?;
+    let value: Value = toml::from_str(&source).map_err(|cause| {
+        let displayed_path = path.display().to_string();
+        error_with_template(
+            format!("TOML non valido in {displayed_path}: {cause}"),
+            "config.toml.invalid",
+            "TOML non valido in {path}: {cause}",
+            "TOML invalide dans {path} : {cause}",
+            [("path", displayed_path), ("cause", cause.to_string())],
+        )
+    })?;
     parse_search_dictionary_data(&value, context)
         }
     )
@@ -94,9 +112,15 @@ pub(in crate::config) fn parse_search_dictionary_data(
         fields ["value" => trace_toml_value(value)],
         result_trace trace_operation_result,
         || {
-    let table = value
-        .as_table()
-        .ok_or_else(|| error(format!("{} dizionario deve essere una tabella", context)))?;
+    let table = value.as_table().ok_or_else(|| {
+        error_with_template(
+            format!("{context} dizionario deve essere una tabella"),
+            "config.dictionary.table",
+            "{context} dizionario deve essere una tabella",
+            "{context} le dictionnaire doit être une table",
+            [("context", context.to_owned())],
+        )
+    })?;
     let mut unknown: Vec<_> = table
         .keys()
         .filter(|key| !["terms", "months"].contains(&key.as_str()))
@@ -104,10 +128,14 @@ pub(in crate::config) fn parse_search_dictionary_data(
         .collect();
     unknown.sort();
     if !unknown.is_empty() {
-        return Err(error(format!(
-            "{context} dizionario sezioni sconosciute: {}",
-            unknown.join(", ")
-        )));
+        let sections = unknown.join(", ");
+        return Err(error_with_template(
+            format!("{context} dizionario sezioni sconosciute: {sections}"),
+            "config.dictionary.sections_unknown",
+            "{context} dizionario sezioni sconosciute: {sections}",
+            "{context} dictionnaire : sections inconnues : {sections}",
+            [("context", context.to_owned()), ("sections", sections)],
+        ));
     }
     let terms = parse_dictionary_section(table.get("terms"), &format!("{context}.terms"))?;
     let months = parse_dictionary_section(table.get("months"), &format!("{context}.months"))?;
@@ -124,30 +152,50 @@ fn parse_dictionary_section(
     let Some(value) = value else {
         return Ok(IndexMap::new());
     };
-    let table = value
-        .as_table()
-        .ok_or_else(|| error(format!("{context} deve essere una tabella")))?;
+    let table = value.as_table().ok_or_else(|| {
+        error_with_template(
+            format!("{context} deve essere una tabella"),
+            "config.value.table",
+            "{context} deve essere una tabella",
+            "{context} doit être une table",
+            [("context", context.to_owned())],
+        )
+    })?;
     let mut parsed = IndexMap::new();
     for (key, raw_values) in table {
         if key.trim().is_empty() {
-            return Err(error(format!(
-                "{context} chiavi devono essere stringhe non vuote"
-            )));
+            return Err(error_with_template(
+                format!("{context} chiavi devono essere stringhe non vuote"),
+                "config.dictionary.keys.nonempty_strings",
+                "{context} chiavi devono essere stringhe non vuote",
+                "{context} les clés doivent être des chaînes non vides",
+                [("context", context.to_owned())],
+            ));
         }
         let values = raw_values
             .as_array()
             .filter(|values| !values.is_empty())
             .ok_or_else(|| {
-                error(format!(
-                    "{context}.{key} deve essere una lista non vuota di stringhe"
-                ))
+                let key_context = format!("{context}.{key}");
+                error_with_template(
+                    format!("{key_context} deve essere una lista non vuota di stringhe"),
+                    "config.dictionary.values.nonempty_string_list",
+                    "{key_context} deve essere una lista non vuota di stringhe",
+                    "{key_context} doit être une liste non vide de chaînes",
+                    [("key_context", key_context)],
+                )
             })?;
         let mut expanded = Vec::with_capacity(values.len());
         for value in values {
             let Some(value) = value.as_str().filter(|value| !value.trim().is_empty()) else {
-                return Err(error(format!(
-                    "{context}.{key} deve contenere solo stringhe non vuote"
-                )));
+                let key_context = format!("{context}.{key}");
+                return Err(error_with_template(
+                    format!("{key_context} deve contenere solo stringhe non vuote"),
+                    "config.dictionary.values.nonempty_strings",
+                    "{key_context} deve contenere solo stringhe non vuote",
+                    "{key_context} ne doit contenir que des chaînes non vides",
+                    [("key_context", key_context)],
+                ));
             };
             expanded.push(value.trim().to_owned());
         }

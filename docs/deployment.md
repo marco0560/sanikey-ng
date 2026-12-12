@@ -80,12 +80,22 @@ Usare dati sintetici anche in screenshot, documenti dimostrativi e CI.
 
 ## Modificare configurazione e metadati dal desktop
 
-Nella scheda Help, la configurazione della GUI permette di scegliere colori,
-dimensioni dei caratteri e editor iniziale. Le preferenze sono personali e
+Nella scheda Aiuto, la configurazione della GUI permette di scegliere lingua,
+colori, carattere, dimensioni e editor iniziale. Le preferenze sono personali e
 separate dai profili; su Linux sono salvate in `sanikey/settings.toml` sotto
 `XDG_CONFIG_HOME`, oppure sotto la directory di configurazione dell'utente.
-Le modifiche si applicano quando vengono salvate; la guida completa si apre
-dalla stessa scheda e non richiede una connessione.
+«Configurazione» apre una finestra dedicata: colori e caratteri sono visibili
+in anteprima mentre è aperta; «Salva impostazioni GUI» li conserva e applica
+la lingua. I colori degli sfondi delle schermate e dei campi sono indipendenti.
+Il selettore dei caratteri identifica ogni faccia con famiglia, file e indice;
+salva il percorso e l'indice, così distingue più facce nella stessa raccolta
+TTC/OTC. Con fontconfig, `fc-list` fornisce l'elenco delle facce installate.
+Se non è disponibile, SaniKey esamina a profondità limitata le directory
+convenzionali e propone la prima faccia dei file TTF, OTF, TTC e OTC regolari,
+senza seguire link simbolici. Il selettore dell'editor esterno elenca gli
+eseguibili nelle directory di sistema e permette anche l'inserimento manuale.
+La guida completa si apre dalla stessa scheda in una finestra indipendente e
+non richiede una connessione.
 
 L'editor esterno riceve una bozza temporanea privata, non il file attivo.
 Dopo aver salvato nell'editor, usare «Importa modifiche dall'editor», quindi
@@ -96,6 +106,16 @@ La strategia USB `copy_strategy` accetta `portable` (copia portabile dei file)
 oppure `rsync-preferred` (usa rsync quando disponibile). Un profilo che usa
 un valore diverso deve essere aggiornato esplicitamente dall'utilizzatore;
 il programma non modifica automaticamente il profilo.
+
+Per rivedere i riferimenti AIFA, selezionare le persone, completare il
+preflight e aprire la scheda «AIFA». «Rivedi riferimenti AIFA» carica i
+farmaci; per ciascuno si può cercare per nome e principio attivo o inserire
+una ricerca manuale. Selezionare un candidato esatto o da rivedere e premere
+«Conferma candidato e verifica FI/RCP». SaniKey interroga il servizio AIFA e
+verifica entrambi i documenti prima di salvare il riferimento. È disponibile
+anche la scelta esplicita di stato non AIFA. La ricerca manuale del desktop
+mostra i candidati classificati esatti o plausibili, non tutti i risultati
+grezzi restituiti dal servizio.
 
 Aprire un profilo, scegliere la persona e la scheda «Configurazione», poi
 selezionare il file. Il selettore distingue profilo, dizionari e alias,

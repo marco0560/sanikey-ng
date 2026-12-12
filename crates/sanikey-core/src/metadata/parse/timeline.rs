@@ -1,9 +1,9 @@
 //! Parser per cronologia, tag documentali e sintesi.
 
 use super::super::models::TimelineEvent;
-use super::super::value::{optional_string, required_string, string_tuple, value_error};
+use super::super::value::{optional_string, required_string, string_tuple};
 use super::super::{trace_metadata_call, trace_metadata_result};
-use super::trace_parse_call;
+use super::{parse_error, trace_parse_call};
 use crate::logging::{TraceField, TraceValue};
 use crate::operation::OperationError;
 use indexmap::IndexMap;
@@ -51,10 +51,14 @@ pub(in crate::metadata) fn parse_document_tags_with_candidate(
                 return Ok(IndexMap::new());
             };
             let Some(tags) = tags.as_table() else {
-                return Err(value_error(format!(
-                    "{}: tags deve essere una tabella",
-                    path.display()
-                )));
+                let path_text = path.display().to_string();
+                return Err(parse_error(
+                    format!("{path_text}: tags deve essere una tabella"),
+                    "metadata.parse.document_tags_table_required",
+                    "{path}: tags deve essere una tabella",
+                    "{path} : tags doit être une table",
+                    &[("path", path_text)],
+                ));
             };
             let mut parsed = IndexMap::new();
             for (document, raw_tags) in tags {
@@ -90,10 +94,16 @@ pub(in crate::metadata) fn parse_summary_with_candidate(
             };
             match summary {
                 Value::String(summary) => Ok(Some(summary.clone())),
-                _ => Err(value_error(format!(
-                    "{}: summary deve essere una stringa",
-                    path.display()
-                ))),
+                _ => {
+                    let path_text = path.display().to_string();
+                    Err(parse_error(
+                        format!("{path_text}: summary deve essere una stringa"),
+                        "metadata.parse.summary_string_required",
+                        "{path}: summary deve essere una stringa",
+                        "{path} : summary doit être une chaîne",
+                        &[("path", path_text)],
+                    ))
+                }
             }
         },
         trace_metadata_result,

@@ -3,10 +3,35 @@
 use super::value::{require_table, value_error};
 use super::{trace_metadata_call, trace_metadata_result};
 use crate::logging::{TraceField, TraceOmission, TraceValue, trace_toml_table};
-use crate::operation::OperationError;
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use std::fs;
 use std::path::Path;
 use toml::{Table, Value};
+
+fn io_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+    secret_trace: bool,
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    let message = message.into();
+    let error = if secret_trace {
+        OperationError::new_secret(ErrorCode::Configuration, message)
+    } else {
+        value_error(message)
+    };
+    error.with_localized_message(localized)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct CandidateFile<'a> {
@@ -30,28 +55,40 @@ pub(super) fn load_toml_with_candidate(
                     return Ok(Table::new());
                 } else {
                     fs::read_to_string(path).map_err(|cause| {
-                        value_error(format!(
-                            "impossibile leggere metadati {}: {cause}",
-                            path.display()
-                        ))
+                        let path = path.display().to_string();
+                        let cause = cause.to_string();
+                        io_error(
+                            format!("impossibile leggere metadati {path}: {cause}"),
+                            "metadata.io.read_failed",
+                            "impossibile leggere metadati {path}: {cause}",
+                            "impossible de lire les métadonnées {path} : {cause}",
+                            &[("path", path), ("cause", cause)],
+                            false,
+                        )
                     })?
                 };
             let value: Value = toml::from_str(&source).map_err(|cause| {
-                let message = format!("TOML non valido in {}: {cause}", path.display());
-                if candidate_matches {
-                    crate::operation::OperationError::new_secret(
-                        crate::operation::ErrorCode::Configuration,
-                        message,
-                    )
-                } else {
-                    value_error(message)
-                }
+                let path = path.display().to_string();
+                let cause = cause.to_string();
+                io_error(
+                    format!("TOML non valido in {path}: {cause}"),
+                    "metadata.io.invalid_toml",
+                    "TOML non valido in {path}: {cause}",
+                    "TOML invalide dans {path} : {cause}",
+                    &[("path", path), ("cause", cause)],
+                    candidate_matches,
+                )
             })?;
             value.as_table().cloned().ok_or_else(|| {
-                value_error(format!(
-                    "file metadati deve contenere una tabella: {}",
-                    path.display()
-                ))
+                let path = path.display().to_string();
+                io_error(
+                    format!("file metadati deve contenere una tabella: {path}"),
+                    "metadata.io.root_table_required",
+                    "file metadati deve contenere una tabella: {path}",
+                    "le fichier de métadonnées doit contenir une table : {path}",
+                    &[("path", path)],
+                    candidate_matches,
+                )
             })
         },
         |result| match result {
@@ -106,15 +143,21 @@ pub(super) fn load_items_with_candidate<T: std::fmt::Debug>(
             ]
         },
         || {
+            let candidate_matches = candidate.is_some_and(|candidate| candidate.path == path);
             let table = load_toml_with_candidate(path, candidate)?;
             let Some(raw_items) = table.get(key) else {
                 return Ok(Vec::new());
             };
             let Some(items) = raw_items.as_array() else {
-                return Err(value_error(format!(
-                    "{}: {key} deve essere un array di tabelle",
-                    path.display()
-                )));
+                let path = path.display().to_string();
+                return Err(io_error(
+                    format!("{path}: {key} deve essere un array di tabelle"),
+                    "metadata.io.record_list_required",
+                    "{path}: {key} deve essere un array di tabelle",
+                    "{path} : {key} doit être un tableau de tables",
+                    &[("path", path), ("key", key.to_owned())],
+                    candidate_matches,
+                ));
             };
             items
                 .iter()

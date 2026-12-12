@@ -7,7 +7,9 @@ use crate::logging::{
     trace_json_value, trace_sensitive_text,
 };
 use crate::metadata::{CuratedMetadata, DocumentRecord, TimelineEvent};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::pdf::ExtractedText;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -26,6 +28,30 @@ macro_rules! trace_exports_call {
             let _ = trace.finish(trace_result(&result));
         }
         result
+    }};
+}
+
+macro_rules! export_error {
+    ($id:literal, $italian:literal, $french:literal $(, $name:ident = $value:expr)* $(,)?) => {{
+        let localized = LocalizedMessage::new(OperationMessageId::new($id))
+            .with_template(OperationLocale::ITALIAN, $italian)
+            .with_template(OperationLocale::FRENCH, $french)
+            $(.with_argument(stringify!($name), $value))*;
+        let message = localized.render_for(OperationLocale::ITALIAN)
+            .expect("il template italiano è presente");
+        let trace = trace_current(LogComponent::Core, "exports::export_error", || {
+            vec![TraceField::new("message", trace_sensitive_text(&message))]
+        });
+        let error = run_exports_body(|| {
+            OperationError::new_with_localized_message(ErrorCode::Configuration, message, localized)
+        });
+        if let Some(trace) = trace {
+            let _ = trace.finish(TraceValue::Data(json!({
+                "code": error.code().as_str(),
+                "message": error.trace_message_projection().to_json(),
+            })));
+        }
+        error
     }};
 }
 
@@ -485,10 +511,13 @@ fn generate_exports_impl(
             )?;
             let size_mb = fs::metadata(&content_search_script)
                 .map_err(|error| {
-                    export_error(format!(
-                        "lettura dimensione indice ricerca {}: {error}",
-                        content_search_script.display()
-                    ))
+                    export_error!(
+                        "exports.search_index.read_size",
+                        "lettura dimensione indice ricerca {path}: {cause}",
+                        "lecture de la taille de l'index de recherche {path} : {cause}",
+                        path = content_search_script.display().to_string(),
+                        cause = error.to_string(),
+                    )
                 })?
                 .len() as f64
                 / (1024.0 * 1024.0);
@@ -580,10 +609,13 @@ fn document_payload_impl(
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
             {
                 let bytes = fs::read(&document.path).map_err(|error| {
-                    export_error(format!(
-                        "lettura Markdown {}: {error}",
-                        document.path.display()
-                    ))
+                    export_error!(
+                        "exports.markdown.read_source",
+                        "lettura Markdown {path}: {cause}",
+                        "lecture du fichier Markdown {path} : {cause}",
+                        path = document.path.display().to_string(),
+                        cause = error.to_string(),
+                    )
                 })?;
                 let trace =
                     trace_current(LogComponent::Core, "exports::read_markdown_source", || {
@@ -1727,8 +1759,14 @@ fn write_json_impl(path: &Path, value: &Value) -> Result<PathBuf, OperationError
             TraceField::new("value", trace_json_value(value)),
         ],
         {
-            let bytes = serde_json::to_vec_pretty(value)
-                .map_err(|error| export_error(format!("serializzazione JSON: {error}")))?;
+            let bytes = serde_json::to_vec_pretty(value).map_err(|error| {
+                export_error!(
+                    "exports.json.serialize",
+                    "serializzazione JSON: {cause}",
+                    "sérialisation JSON : {cause}",
+                    cause = error.to_string(),
+                )
+            })?;
             let mut output = bytes;
             output.push(b'\n');
             write_bytes(path, &output)?;
@@ -1798,7 +1836,12 @@ fn serialize_script_json(value: &Value) -> Result<Vec<u8>, OperationError> {
                 let serialized = match value {
                     Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
                         serde_json::to_string(value).map_err(|error| {
-                            export_error(format!("serializzazione JavaScript: {error}"))
+                            export_error!(
+                                "exports.javascript.serialize",
+                                "serializzazione JavaScript: {cause}",
+                                "sérialisation JavaScript : {cause}",
+                                cause = error.to_string(),
+                            )
                         })?
                     }
                     Value::Array(items) => format!(
@@ -1819,9 +1862,12 @@ fn serialize_script_json(value: &Value) -> Result<Vec<u8>, OperationError> {
                             .map(|(key, value)| {
                                 let field_name = key.as_str();
                                 let key = serde_json::to_string(key).map_err(|error| {
-                                    export_error(format!(
-                                        "serializzazione chiave JavaScript: {error}"
-                                    ))
+                                    export_error!(
+                                        "exports.javascript.serialize_key",
+                                        "serializzazione chiave JavaScript: {cause}",
+                                        "sérialisation de la clé JavaScript : {cause}",
+                                        cause = error.to_string(),
+                                    )
                                 })?;
                                 let value = serialize(value, Some(field_name), secret_subtree)?;
                                 Ok(format!("{key}: {}", String::from_utf8_lossy(&value)))
@@ -1924,29 +1970,24 @@ fn write_bytes_impl(path: &Path, bytes: &[u8]) -> Result<(), OperationError> {
         {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent).map_err(|error| {
-                    export_error(format!(
-                        "creazione directory export {}: {error}",
-                        parent.display()
-                    ))
+                    export_error!(
+                        "exports.filesystem.create_parent",
+                        "creazione directory export {path}: {cause}",
+                        "création du répertoire d'exportation {path} : {cause}",
+                        path = parent.display().to_string(),
+                        cause = error.to_string(),
+                    )
                 })?;
             }
             fs::write(path, bytes).map_err(|error| {
-                export_error(format!("scrittura export {}: {error}", path.display()))
+                export_error!(
+                    "exports.filesystem.write",
+                    "scrittura export {path}: {cause}",
+                    "écriture de l'exportation {path} : {cause}",
+                    path = path.display().to_string(),
+                    cause = error.to_string(),
+                )
             })
         }
     )
-}
-
-fn export_error(message: String) -> OperationError {
-    let trace = trace_current(LogComponent::Core, "exports::export_error", || {
-        vec![TraceField::new("message", trace_sensitive_text(&message))]
-    });
-    let error = run_exports_body(|| OperationError::new(ErrorCode::Configuration, message));
-    if let Some(trace) = trace {
-        let _ = trace.finish(TraceValue::Data(json!({
-            "code": error.code().as_str(),
-            "message": error.trace_message_projection().to_json(),
-        })));
-    }
-    error
 }

@@ -11,10 +11,26 @@ use crate::observation_imports::{
     ObservationImportLayout, current_observation_import_layout,
     current_observation_import_layout_with_candidate,
 };
-use crate::operation::OperationError;
+use crate::operation::{LocalizedMessage, OperationError, OperationLocale, OperationMessageId};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+
+fn load_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    value_error(message).with_localized_message(localized)
+}
 
 /// Carica i metadati curati di una sola persona.
 ///
@@ -50,6 +66,68 @@ pub fn load_curated_metadata(
                 None
             };
             load_curated_metadata_with_import_layout(metadata_dir, import_layout)
+        },
+        trace_metadata_result,
+    )
+}
+
+/// Carica soltanto farmaci e riferimenti necessari alla revisione AIFA.
+///
+/// I file delle osservazioni e gli altri metadati curati non partecipano a
+/// questa operazione: un loro errore resta attribuito al flusso che li usa.
+///
+/// # Errors
+///
+/// Restituisce un errore se la directory o i metadati AIFA non sono validi.
+pub fn load_aifa_metadata(
+    metadata_dir: impl AsRef<Path>,
+) -> Result<CuratedMetadata, OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    trace_metadata_call(
+        "metadata::load_aifa_metadata",
+        || {
+            vec![TraceField::new(
+                "metadata_dir",
+                TraceValue::path(metadata_dir),
+            )]
+        },
+        || {
+            if !metadata_dir.exists() {
+                return Ok(CuratedMetadata::default());
+            }
+            if !metadata_dir.is_dir() {
+                let path = metadata_dir.display().to_string();
+                return Err(load_error(
+                    format!("il percorso dei metadati non è una directory: {path}"),
+                    "metadata.load.path_not_directory",
+                    "il percorso dei metadati non è una directory: {path}",
+                    "le chemin des métadonnées n’est pas un dossier : {path}",
+                    &[("path", path)],
+                ));
+            }
+            let metadata = CuratedMetadata {
+                medications: load_items_with_candidate(
+                    &metadata_dir.join("medications.toml"),
+                    "medication",
+                    parse::parse_medication,
+                    None,
+                )?,
+                medication_leaflets: load_items_with_candidate(
+                    &metadata_dir.join("medication_leaflets.toml"),
+                    "leaflet",
+                    parse::parse_leaflet,
+                    None,
+                )?,
+                medication_leaflet_exclusions: load_items_with_candidate(
+                    &metadata_dir.join("medication_leaflets.toml"),
+                    "unavailable",
+                    parse::parse_exclusion,
+                    None,
+                )?,
+                ..CuratedMetadata::default()
+            };
+            super::validation::validate_aifa_metadata(&metadata, metadata_dir)?;
+            Ok(metadata)
         },
         trace_metadata_result,
     )
@@ -119,9 +197,15 @@ pub fn validate_metadata_draft(
         || {
             let _draft_trace = super::MetadataDraftTraceGuard::enter();
             (|| {
-                let metadata_root = metadata_dir
-                    .canonicalize()
-                    .map_err(|_| value_error("directory dei metadati non disponibile"))?;
+                let metadata_root = metadata_dir.canonicalize().map_err(|_| {
+                    load_error(
+                        "directory dei metadati non disponibile",
+                        "metadata.load.directory_unavailable",
+                        "directory dei metadati non disponibile",
+                        "le dossier des métadonnées n’est pas disponible",
+                        &[],
+                    )
+                })?;
                 let candidate_path = validate_metadata_candidate_path(&metadata_root, target)?;
                 let import_layout = current_observation_import_layout_with_candidate(
                     &metadata_root,
@@ -136,9 +220,6 @@ pub fn validate_metadata_draft(
                     import_layout,
                 )
             })()
-            .map_err(|error: OperationError| {
-                OperationError::new_secret(error.code(), error.message().to_owned())
-            })
         },
         trace_metadata_result,
     )
@@ -169,9 +250,15 @@ pub fn validate_metadata_draft_live(
         || {
             let _draft_trace = super::MetadataDraftTraceGuard::enter();
             (|| {
-                let metadata_root = metadata_dir
-                    .canonicalize()
-                    .map_err(|_| value_error("directory dei metadati non disponibile"))?;
+                let metadata_root = metadata_dir.canonicalize().map_err(|_| {
+                    load_error(
+                        "directory dei metadati non disponibile",
+                        "metadata.load.directory_unavailable",
+                        "directory dei metadati non disponibile",
+                        "le dossier des métadonnées n’est pas disponible",
+                        &[],
+                    )
+                })?;
                 let candidate_path = validate_metadata_candidate_path(&metadata_root, target)?;
                 let observations_dir = metadata_root.join("observations");
                 let import_layout = if observations_dir
@@ -189,9 +276,6 @@ pub fn validate_metadata_draft_live(
                     import_layout,
                 )
             })()
-            .map_err(|error: OperationError| {
-                OperationError::new_secret(error.code(), error.message().to_owned())
-            })
         },
         trace_metadata_result,
     )
@@ -228,8 +312,12 @@ fn validate_metadata_draft_with_layout(
                     && import_layout != Some(ObservationImportLayout::RustIsolated)
                     && !coexisting_candidate
                 {
-                    return Err(value_error(
+                    return Err(load_error(
                         "i file importati Rust si modificano solo con un layout Rust isolato attivo",
+                        "metadata.candidate.imported_requires_isolated_layout",
+                        "i file importati Rust si modificano solo con un layout Rust isolato attivo",
+                        "les fichiers importés par Rust ne peuvent être modifiés qu’avec une disposition Rust isolée active",
+                        &[],
                     ));
                 }
                 let candidate = CandidateFile {
@@ -267,30 +355,60 @@ fn validate_metadata_candidate_path(
                 metadata_root.join(target)
             };
             let file_name = target.file_name().ok_or_else(|| {
-                super::value::value_error("il candidato metadata deve essere un file")
+                load_error(
+                    "il candidato metadata deve essere un file",
+                    "metadata.candidate.must_be_file",
+                    "il candidato metadata deve essere un file",
+                    "le candidat de métadonnées doit être un fichier",
+                    &[],
+                )
             })?;
             let parent = target.parent().ok_or_else(|| {
-                super::value::value_error("directory del candidato metadata non disponibile")
+                load_error(
+                    "directory del candidato metadata non disponibile",
+                    "metadata.candidate.parent_unavailable",
+                    "directory del candidato metadata non disponibile",
+                    "le dossier parent du candidat de métadonnées n’est pas disponible",
+                    &[],
+                )
             })?;
             let parent = parent.canonicalize().map_err(|_| {
-                super::value::value_error("directory del candidato metadata non disponibile")
+                load_error(
+                    "directory del candidato metadata non disponibile",
+                    "metadata.candidate.parent_unavailable",
+                    "directory del candidato metadata non disponibile",
+                    "le dossier parent du candidat de métadonnées n’est pas disponible",
+                    &[],
+                )
             })?;
             if !parent.starts_with(metadata_root) {
-                return Err(super::value::value_error(
+                return Err(load_error(
                     "il candidato metadata deve appartenere alla directory della persona",
+                    "metadata.candidate.outside_person_directory",
+                    "il candidato metadata deve appartenere alla directory della persona",
+                    "le candidat de métadonnées doit se trouver dans le dossier de la personne",
+                    &[],
                 ));
             }
             let candidate = parent.join(file_name);
             if std::fs::symlink_metadata(&candidate)
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
             {
-                return Err(super::value::value_error(
+                return Err(load_error(
                     "il candidato metadata non può essere un collegamento simbolico",
+                    "metadata.candidate.symlink_forbidden",
+                    "il candidato metadata non può essere un collegamento simbolico",
+                    "le candidat de métadonnées ne peut pas être un lien symbolique",
+                    &[],
                 ));
             }
             let relative = candidate.strip_prefix(metadata_root).map_err(|_| {
-                super::value::value_error(
+                load_error(
                     "il candidato metadata deve appartenere alla directory della persona",
+                    "metadata.candidate.outside_person_directory",
+                    "il candidato metadata deve appartenere alla directory della persona",
+                    "le candidat de métadonnées doit se trouver dans le dossier de la personne",
+                    &[],
                 )
             })?;
             let allowed = match relative.components().collect::<Vec<_>>().as_slice() {
@@ -326,8 +444,12 @@ fn validate_metadata_candidate_path(
                 _ => false,
             };
             if !allowed {
-                return Err(super::value::value_error(
+                return Err(load_error(
                     "tipo di file metadata non modificabile dall'editor curato",
+                    "metadata.candidate.file_type_not_editable",
+                    "tipo di file metadata non modificabile dall'editor curato",
+                    "ce type de fichier ne peut pas être modifié dans l’éditeur des métadonnées gérées",
+                    &[],
                 ));
             }
             Ok(candidate)
@@ -388,10 +510,14 @@ fn load_curated_metadata_with_candidate(
                 return Ok(CuratedMetadata::default());
             }
             if !metadata_dir.is_dir() {
-                return Err(value_error(format!(
-                    "il percorso dei metadati non è una directory: {}",
-                    metadata_dir.display()
-                )));
+                let path = metadata_dir.display().to_string();
+                return Err(load_error(
+                    format!("il percorso dei metadati non è una directory: {path}"),
+                    "metadata.load.path_not_directory",
+                    "il percorso dei metadati non è una directory: {path}",
+                    "le chemin des métadonnées n’est pas un dossier : {path}",
+                    &[("path", path)],
+                ));
             }
             let observations_dir = metadata_dir.join("observations");
             let mut metadata = CuratedMetadata {
@@ -531,11 +657,20 @@ fn merge_imported_series(
                     _ => false,
                 };
                 if existing.value_type != series.value_type || !units_match {
-                    return Err(value_error(format!(
-                        "{}: serie curata {} incompatibile con l'importazione",
-                        metadata_dir.join("observations/series.toml").display(),
-                        series.id
-                    )));
+                    let path = metadata_dir
+                        .join("observations/series.toml")
+                        .display()
+                        .to_string();
+                    let series_id = series.id.clone();
+                    return Err(load_error(
+                        format!(
+                            "{path}: serie curata {series_id} incompatibile con l'importazione"
+                        ),
+                        "observations.curated_series_import_conflict",
+                        "{path}: serie curata {series_id} incompatibile con l'importazione",
+                        "{path} : la série gérée {series_id} est incompatible avec l’importation",
+                        &[("path", path), ("series_id", series_id)],
+                    ));
                 }
             } else {
                 curated.push(series);
@@ -586,11 +721,25 @@ fn merge_imported_points(
         for point in imported {
             if let Some(index) = indexes.get(&point.id).copied() {
                 if curated[index] != point {
-                    return Err(value_error(format!(
-                        "{}: punto curato {} in conflitto con l'importazione",
-                        metadata_dir.join("observations").display(),
-                        point.id
-                    )));
+                    let observations_path = metadata_dir.join("observations").display().to_string();
+                    let point_id = point.id.clone();
+                    let message = format!(
+                        "{observations_path}: punto curato {point_id} in conflitto con l'importazione"
+                    );
+                    let localized = LocalizedMessage::new(OperationMessageId::new(
+                        "observations.curated_point_import_conflict",
+                    ))
+                    .with_template(
+                        OperationLocale::ITALIAN,
+                        "{observations_path}: punto curato {point_id} in conflitto con l'importazione",
+                    )
+                    .with_template(
+                        OperationLocale::FRENCH,
+                        "{observations_path} : le point géré {point_id} est en conflit avec l’importation",
+                    )
+                    .with_argument("observations_path", observations_path)
+                    .with_argument("point_id", point_id);
+                    return Err(value_error(message).with_localized_message(localized));
                 }
             } else {
                 indexes.insert(point.id.clone(), curated.len());
@@ -623,21 +772,37 @@ fn load_observation_points(
                 return Ok(Vec::new());
             }
             if !directory.is_dir() {
-                return Err(value_error(format!(
-                    "directory osservazioni non valida: {}",
-                    directory.display()
-                )));
+                let path = directory.display().to_string();
+                return Err(load_error(
+                    format!("directory osservazioni non valida: {path}"),
+                    "metadata.observations.directory_not_directory",
+                    "directory osservazioni non valida: {path}",
+                    "le dossier des observations n’est pas valide : {path}",
+                    &[("path", path)],
+                ));
             }
             let entries = fs::read_dir(directory).map_err(|cause| {
-                value_error(format!(
-                    "impossibile leggere directory osservazioni {}: {cause}",
-                    directory.display()
-                ))
+                let path = directory.display().to_string();
+                let cause = cause.to_string();
+                load_error(
+                    format!("impossibile leggere directory osservazioni {path}: {cause}"),
+                    "metadata.observations.directory_read_failed",
+                    "impossibile leggere directory osservazioni {path}: {cause}",
+                    "impossible de lire le dossier des observations {path} : {cause}",
+                    &[("path", path), ("cause", cause)],
+                )
             })?;
             let mut paths = entries
                 .map(|entry| {
                     entry.map(|entry| entry.path()).map_err(|cause| {
-                        value_error(format!("directory osservazioni non leggibile: {cause}"))
+                        let cause = cause.to_string();
+                        load_error(
+                            format!("directory osservazioni non leggibile: {cause}"),
+                            "metadata.observations.directory_entry_failed",
+                            "directory osservazioni non leggibile: {cause}",
+                            "impossible de lire une entrée du dossier des observations : {cause}",
+                            &[("cause", cause)],
+                        )
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;

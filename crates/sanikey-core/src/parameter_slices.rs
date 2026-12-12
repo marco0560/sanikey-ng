@@ -5,6 +5,9 @@ use crate::logging::{
     trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::pdf::{ExtractedText, TextPageSpan};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -501,6 +504,76 @@ pub struct DiscoveryResult {
     pub analyzed_lines: usize,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum DiscoverySettingsIssue {
+    MinimumLabelLength,
+    MaximumLabelLength,
+    MaximumLabelWords,
+    ProposalThreshold,
+}
+
+impl std::fmt::Debug for DiscoverySettingsIssue {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.message(), formatter)
+    }
+}
+
+impl DiscoverySettingsIssue {
+    fn message(self) -> &'static str {
+        match self {
+            Self::MinimumLabelLength => "min_label_length deve essere positivo",
+            Self::MaximumLabelLength => "max_label_length non puo' essere minore del minimo",
+            Self::MaximumLabelWords => "max_label_words deve essere positivo",
+            Self::ProposalThreshold => "le soglie di proposta devono essere positive",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::MinimumLabelLength => "parameter_slices.discovery.min_label_length_positive",
+            Self::MaximumLabelLength => {
+                "parameter_slices.discovery.max_label_length_at_least_minimum"
+            }
+            Self::MaximumLabelWords => "parameter_slices.discovery.max_label_words_positive",
+            Self::ProposalThreshold => "parameter_slices.discovery.proposal_thresholds_positive",
+        }
+    }
+
+    fn french_message(self) -> &'static str {
+        match self {
+            Self::MinimumLabelLength => "min_label_length doit être strictement positif",
+            Self::MaximumLabelLength => "max_label_length ne peut pas être inférieur au minimum",
+            Self::MaximumLabelWords => "max_label_words doit être strictement positif",
+            Self::ProposalThreshold => {
+                "les seuils de proposition doivent être strictement positifs"
+            }
+        }
+    }
+
+    fn into_operation_error(self) -> OperationError {
+        let localized = LocalizedMessage::new(OperationMessageId::new(self.id()))
+            .with_template(OperationLocale::ITALIAN, self.message())
+            .with_template(OperationLocale::FRENCH, self.french_message());
+        OperationError::new_with_localized_message(
+            ErrorCode::Configuration,
+            self.message(),
+            localized,
+        )
+    }
+}
+
+/// Convalida i limiti di discovery per i chiamanti che espongono OperationError.
+pub(crate) fn validate_discovery_settings_for_build(
+    settings: &DiscoverySettings,
+) -> Result<(), OperationError> {
+    trace_parameter_call!(
+        "parameter_slices::validate_discovery_settings_for_build",
+        [],
+        fields ["settings" => trace_debug(settings)],
+        || validate_settings(settings).map_err(DiscoverySettingsIssue::into_operation_error)
+    )
+}
+
 /// Cerca candidati nelle righe già estratte senza inferire nuove misure.
 ///
 /// Gli offset sono conteggiati in valori Unicode e riferiti al testo concatenato.
@@ -526,7 +599,7 @@ pub fn discover_candidates(
             "accepted_labels" => trace_optional_label_set(accepted_labels),
         ],
         || {
-    validate_settings(settings)?;
+    validate_settings(settings).map_err(|issue| issue.message().to_owned())?;
     let records: HashMap<_, _> = documents
         .iter()
         .map(|item| (item.document_id.as_str(), item))
@@ -1304,16 +1377,16 @@ fn proposed_groups(
     })
 }
 
-fn validate_settings(settings: &DiscoverySettings) -> Result<(), String> {
+fn validate_settings(settings: &DiscoverySettings) -> Result<(), DiscoverySettingsIssue> {
     trace_parameter_call!("parameter_slices::validate_settings", [], fields ["settings" => trace_debug(settings)], || {
     if settings.min_label_length == 0 {
-        return Err("min_label_length deve essere positivo".into());
+        return Err(DiscoverySettingsIssue::MinimumLabelLength);
     }
     if settings.max_label_length < settings.min_label_length {
-        return Err("max_label_length non puo' essere minore del minimo".into());
+        return Err(DiscoverySettingsIssue::MaximumLabelLength);
     }
     if settings.max_label_words == 0 {
-        return Err("max_label_words deve essere positivo".into());
+        return Err(DiscoverySettingsIssue::MaximumLabelWords);
     }
     if [
         settings.min_occurrences,
@@ -1322,7 +1395,7 @@ fn validate_settings(settings: &DiscoverySettings) -> Result<(), String> {
     ]
     .contains(&0)
     {
-        return Err("le soglie di proposta devono essere positive".into());
+        return Err(DiscoverySettingsIssue::ProposalThreshold);
     }
     Ok(())
     })
@@ -1441,6 +1514,7 @@ mod tests {
     };
     use crate::logging::{Component, Level, Session};
     use crate::metadata::DocumentRecord;
+    use crate::operation::OperationLocale;
     use crate::pdf::{ExtractedText, TextPageSpan};
     use std::collections::HashMap;
     use std::fs;
@@ -1502,6 +1576,68 @@ mod tests {
             min_distinct_documents: 1,
             min_distinct_dates: 1,
             ..DiscoverySettings::default()
+        }
+    }
+
+    #[test]
+    fn structured_discovery_settings_errors_preserve_legacy_messages() {
+        let cases = [
+            (
+                DiscoverySettings {
+                    min_label_length: 0,
+                    ..DiscoverySettings::default()
+                },
+                "min_label_length deve essere positivo",
+                "parameter_slices.discovery.min_label_length_positive",
+                "min_label_length doit être strictement positif",
+            ),
+            (
+                DiscoverySettings {
+                    min_label_length: 2,
+                    max_label_length: 1,
+                    ..DiscoverySettings::default()
+                },
+                "max_label_length non puo' essere minore del minimo",
+                "parameter_slices.discovery.max_label_length_at_least_minimum",
+                "max_label_length ne peut pas être inférieur au minimum",
+            ),
+            (
+                DiscoverySettings {
+                    max_label_words: 0,
+                    ..DiscoverySettings::default()
+                },
+                "max_label_words deve essere positivo",
+                "parameter_slices.discovery.max_label_words_positive",
+                "max_label_words doit être strictement positif",
+            ),
+            (
+                DiscoverySettings {
+                    min_occurrences: 0,
+                    ..DiscoverySettings::default()
+                },
+                "le soglie di proposta devono essere positive",
+                "parameter_slices.discovery.proposal_thresholds_positive",
+                "les seuils de proposition doivent être strictement positifs",
+            ),
+        ];
+
+        for (settings, italian, id, french) in cases {
+            let legacy = discover_configured_candidates(&[], &[], &[], None, &settings)
+                .expect_err("limiti legacy non validi");
+            assert_eq!(legacy, italian);
+
+            let error = super::validate_discovery_settings_for_build(&settings)
+                .expect_err("limiti strutturati non validi");
+            assert_eq!(error.message(), italian);
+            assert_eq!(
+                error.localized_message_id().map(|message| message.as_str()),
+                Some(id)
+            );
+            assert_eq!(
+                error.localized_message(OperationLocale::FRENCH).as_deref(),
+                Some(french)
+            );
+            assert_eq!(error.localized_message(OperationLocale::new("de")), None);
         }
     }
 

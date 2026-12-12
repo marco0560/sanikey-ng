@@ -13,7 +13,7 @@ use crate::metadata::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, Observation, ObservationPoint,
     ObservationSeries, Procedure, TherapyEpisode, TimelineEvent,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use crate::pdf::ExtractedText;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -1105,4 +1105,22 @@ fn duplicate_document_ids_report_both_source_locations() {
     assert!(error.message().contains(&staged.path.display().to_string()));
     assert!(error.message().contains("README/report.txt"));
     assert!(error.message().contains("synthetic-container-id"));
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("database.sqlite.duplicate_document_id")
+    );
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("message français structuré");
+    assert!(french.starts_with("identifiant de document SQLite"));
+    assert!(french.contains(&source.path.display().to_string()));
+    assert!(french.contains(&staged.path.display().to_string()));
+    assert!(french.contains("README/report.txt"));
+    assert!(french.contains("synthetic-container-id"));
+    assert!(
+        error
+            .localized_message(OperationLocale::ITALIAN)
+            .expect("message italien")
+            .starts_with("ID documento SQLite duplicato")
+    );
 }

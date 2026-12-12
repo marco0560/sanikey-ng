@@ -26,12 +26,14 @@ fn document_path_projection_redacts_secret_assignment_in_identifier() {
 }
 
 use super::{
-    InventoryProgress, excluded_source_files, find_duplicate_documents, scan_document_inventory,
-    scan_document_inventory_with_progress, scan_documents, sha256_file, trace_source_paths,
+    InventoryProgress, document_record, excluded_source_files, filesystem_error,
+    find_duplicate_documents, scan_document_inventory, scan_document_inventory_with_progress,
+    scan_documents, sha256_file, trace_source_paths,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::logging::{Component, Level, Session};
 use crate::metadata::DocumentRecord;
+use crate::operation::OperationLocale;
 use crate::operation::{ErrorCode, OperationError};
 use serde_json::{Value, json};
 use std::fs;
@@ -588,7 +590,114 @@ fn digest_read_errors_keep_a_configuration_error_and_path_context() {
     let error = sha256_file(&path).expect_err("file mancante");
 
     assert_eq!(error.code(), ErrorCode::Configuration);
-    assert!(error.message().contains("documento-assente.txt"));
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("inventory.filesystem_operation_failed")
+    );
+    let prefix = format!("impossibile aprire il documento {}: ", path.display());
+    let cause = error
+        .message()
+        .strip_prefix(&prefix)
+        .expect("causa filesystem conservata");
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("messaggio filesystem francese");
+    assert!(french.starts_with(&format!(
+        "impossible d’ouvrir le document {} : ",
+        path.display()
+    )));
+    assert!(french.ends_with(cause));
+    assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::trace_sensitive_text(error.message()).to_json()
+    );
+}
+
+#[test]
+fn inventory_filesystem_error_translates_each_preflight_action() {
+    let path = Path::new("synthetic/path");
+    let cause = "synthetic filesystem detail";
+    let actions = [
+        (
+            "impossibile leggere la directory",
+            "impossible de lire le dossier",
+        ),
+        (
+            "impossibile scandire la directory",
+            "impossible de parcourir le dossier",
+        ),
+        (
+            "impossibile leggere un elemento della directory",
+            "impossible de lire une entrée du dossier",
+        ),
+        (
+            "impossibile determinare il tipo del percorso",
+            "impossible de déterminer le type du chemin",
+        ),
+        (
+            "impossibile leggere il percorso",
+            "impossible de lire le chemin",
+        ),
+        (
+            "impossibile aprire il documento",
+            "impossible d’ouvrir le document",
+        ),
+        (
+            "impossibile leggere il documento",
+            "impossible de lire le document",
+        ),
+    ];
+
+    for (italian_action, french_action) in actions {
+        let error = filesystem_error(italian_action, path, std::io::Error::other(cause));
+        assert_eq!(
+            error.localized_message_id().map(|message| message.as_str()),
+            Some("inventory.filesystem_operation_failed")
+        );
+        assert_eq!(
+            error.message(),
+            format!("{italian_action} {}: {cause}", path.display())
+        );
+        let french = error
+            .localized_message(OperationLocale::FRENCH)
+            .expect("azione filesystem localizzata");
+        assert_eq!(
+            french,
+            format!("{french_action} {} : {cause}", path.display())
+        );
+    }
+}
+
+#[test]
+fn inventory_rejects_source_paths_outside_the_configured_root_with_localized_detail() {
+    let directory = TestDirectory::new();
+    let root = directory.path().join("configured-root");
+    fs::create_dir_all(&root).expect("root documenti sintetica");
+    let external = directory.path().join("external.txt");
+    fs::write(&external, b"synthetic content").expect("documento sintetico esterno");
+
+    let error = document_record(external, &root, "patient-a")
+        .expect_err("percorso esterno alla root configurata");
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("inventory.source_path_outside_root")
+    );
+    assert!(
+        error
+            .message()
+            .contains("percorso sorgente fuori dalla directory configurata")
+    );
+    assert!(
+        error
+            .localized_message(OperationLocale::FRENCH)
+            .expect("errore percorso francese")
+            .contains("le chemin source est en dehors du dossier configuré")
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::trace_sensitive_text(error.message()).to_json()
+    );
 }
 
 #[cfg(unix)]

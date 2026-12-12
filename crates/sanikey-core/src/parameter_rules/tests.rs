@@ -2,11 +2,11 @@
 
 use super::{
     ParameterBuildResult, RuleDecision, build_parameter_slices, evaluate_parameter_candidates,
-    load_parameter_rules, load_patient_parameter_rules,
+    load_parameter_rules, load_patient_parameter_rules, parse_parameter_rules_text,
 };
 use crate::config::SearchDictionary;
 use crate::logging::{Component, Level, Session, TraceValue};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use crate::parameter_slices::ParameterCandidate;
 use indexmap::IndexMap;
 use rust_decimal::Decimal;
@@ -47,6 +47,42 @@ fn dictionary() -> SearchDictionary {
         )]),
         months: IndexMap::new(),
     }
+}
+
+#[test]
+fn localized_parameter_rules_draft_errors_preserve_diagnostics_and_interpolate_values() {
+    let path = PathBuf::from("/synthetic/person/parameters.toml");
+    let invalid_toml = parse_parameter_rules_text("parameters = [", &path, &dictionary())
+        .expect_err("TOML draft invalido");
+    let french = invalid_toml
+        .localized_message(OperationLocale::FRENCH)
+        .expect("diagnostica francese");
+    assert!(invalid_toml.message().starts_with("TOML non valido in "));
+    assert_eq!(
+        invalid_toml
+            .localized_message(OperationLocale::ITALIAN)
+            .as_deref(),
+        Some(invalid_toml.message())
+    );
+    assert!(french.starts_with("TOML invalide dans /synthetic/person/parameters.toml"));
+    assert_eq!(
+        invalid_toml.localized_message_id().map(|id| id.as_str()),
+        Some("parameter_rules.toml.invalid")
+    );
+
+    let invalid_field = parse_parameter_rules_text("unexpected = true", &path, &dictionary())
+        .expect_err("campo sconosciuto");
+    let french = invalid_field
+        .localized_message(OperationLocale::FRENCH)
+        .expect("diagnostica francese");
+    assert!(invalid_field.message().contains("campi sconosciuti"));
+    assert!(french.contains("champs inconnus"));
+    assert!(french.contains("unexpected"));
+    assert!(french.contains("/synthetic/person/parameters.toml"));
+    assert_eq!(
+        invalid_field.localized_message_id().map(|id| id.as_str()),
+        Some("parameter_rules.fields.unknown")
+    );
 }
 
 fn candidate(label: &str, line: &str) -> ParameterCandidate {

@@ -1,14 +1,22 @@
 use super::{
     BuildCounts, BuildMode, BuildOptions, PatientBuildResult, build_all, build_error,
-    build_patient, build_patient_with_excluded_sources, collect_files, trace_patient_result_paths,
-    trace_person_paths,
+    build_patient, build_patient_with_excluded_sources, collect_files,
+    ensure_leaflet_downloads_succeeded, ensure_therapy_leaflets_complete, filesystem_error,
+    merge_parameter_observations, trace_patient_result_paths, trace_person_paths,
+};
+use crate::aifa::{
+    LeafletDownloadFailure, LeafletDownloadResult, LocalizedLeafletDownloadFailure,
+    LocalizedLeafletDownloadResult,
 };
 use crate::config::{
     AccountsConfig, IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig,
 };
 use crate::logging::{Component, Level, Session, TraceField, TraceValue};
-use crate::metadata::DocumentRecord;
+use crate::metadata::{
+    CuratedMetadata, DocumentRecord, MedicationLeaflet, ObservationSeries, TherapyEpisode,
+};
 use crate::observation_imports::import_observations;
+use crate::operation::{LocalizedMessage, OperationLocale, OperationMessageId};
 use crate::pdf::{ExtractedText, TextPageSpan};
 use serde_json::Value;
 use std::fs;
@@ -1658,8 +1666,30 @@ fn cli_build_adapters_trace_batch_results_cache_and_temporary_cleanup() {
     assert_eq!(extracted.text, "Contenuto sintetico\n");
     assert!(warnings.is_empty());
     assert_eq!(cached.expect("testo cache valido"), vec![extracted_cache]);
-    assert!(stale.is_err());
-    assert!(empty_cache.is_err());
+    let stale = stale.expect_err("cache con digest stantio");
+    assert_eq!(
+        stale.localized_message_id().map(|message| message.as_str()),
+        Some("build.extracted_text_stale")
+    );
+    assert!(
+        stale
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .expect("traduzione cache stale")
+            .contains("périmé")
+    );
+    let empty_cache = empty_cache.expect_err("cache assente");
+    assert_eq!(
+        empty_cache
+            .localized_message_id()
+            .map(|message| message.as_str()),
+        Some("build.extracted_text_unavailable")
+    );
+    assert!(
+        empty_cache
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .expect("traduzione cache assente")
+            .contains("n’est pas disponible")
+    );
     let temporary_root = temporary_success.expect("helper temporaneo valido");
     assert!(!temporary_root.exists(), "directory temporanea ripulita");
     assert!(temporary_operation_error.is_err());
@@ -1808,4 +1838,304 @@ fn accounts_config(root: &Path, people: Vec<PersonConfig>) -> AccountsConfig {
 fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).expect("JSON generato leggibile"))
         .expect("JSON generato valido")
+}
+
+#[test]
+fn build_preflight_aifa_errors_have_structured_translations_and_preserve_values() {
+    let temp = TestDirectory::new();
+    let mut patient = person(&temp.0, "patient-a");
+    patient.metadata_directory = temp.0.join("patient-a/metadata");
+    patient.local_build = temp.0.join("patient-a/build");
+
+    let therapy = TherapyEpisode {
+        id: "therapy-a".to_owned(),
+        medication_id: "drug-a".to_owned(),
+        start_date: None,
+        end_date: None,
+        dosage: None,
+        role: None,
+        schedule: Vec::new(),
+        instructions: None,
+    };
+    let missing_reference = CuratedMetadata {
+        therapies: vec![therapy.clone()],
+        ..CuratedMetadata::default()
+    };
+    let error = ensure_therapy_leaflets_complete(&patient, &missing_reference)
+        .expect_err("terapia senza riferimento AIFA");
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("build.therapy_aifa_reference_missing")
+    );
+    let french = error
+        .localized_message(crate::operation::OperationLocale::FRENCH)
+        .expect("traduzione riferimento terapia");
+    assert!(french.contains("medication_leaflets.toml"));
+    assert!(french.contains("drug-a"));
+    assert!(
+        error
+            .message()
+            .contains("farmaci in terapia senza riferimento AIFA")
+    );
+
+    let missing_files = CuratedMetadata {
+        therapies: vec![therapy],
+        medication_leaflets: vec![MedicationLeaflet {
+            medication_id: "drug-a".to_owned(),
+            codice_sis: "synthetic-sis".to_owned(),
+            aic6: "123456".to_owned(),
+            downloaded_at: None,
+            source_fingerprint: None,
+        }],
+        ..CuratedMetadata::default()
+    };
+    let error = ensure_therapy_leaflets_complete(&patient, &missing_files)
+        .expect_err("file AIFA locali assenti");
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("build.aifa_documents_missing_after_download")
+    );
+    let french = error
+        .localized_message(crate::operation::OperationLocale::FRENCH)
+        .expect("traduzione documenti AIFA assenti");
+    assert!(french.contains("drug-a"));
+    assert!(french.contains("foglio-illustrativo.pdf"));
+    assert!(french.contains("rcp.pdf"));
+
+    let localized_failure = |medication_id: &str, kind: &str, detail: &str, url: &str| {
+        let failure = LeafletDownloadFailure {
+            medication_id: medication_id.to_owned(),
+            kind: kind.to_owned(),
+            url: url.to_owned(),
+            reason: format!("errore di rete: {detail}"),
+        };
+        LocalizedLeafletDownloadFailure {
+            failure,
+            reason: LocalizedMessage::new(OperationMessageId::new("aifa.network.transport_failed"))
+                .with_template(OperationLocale::ITALIAN, "errore di rete: {detail}")
+                .with_template(OperationLocale::FRENCH, "erreur de réseau : {detail}")
+                .with_argument("detail", detail.to_owned()),
+        }
+    };
+    let first_failure = localized_failure(
+        "drug-a",
+        "FI",
+        "synthetic timeout 1",
+        "https://example.invalid/leaflet-a.pdf",
+    );
+    let second_failure = localized_failure(
+        "drug-b",
+        "RCP",
+        "synthetic timeout 2",
+        "https://example.invalid/leaflet-b.pdf",
+    );
+    let downloads = LocalizedLeafletDownloadResult {
+        result: LeafletDownloadResult {
+            failures: vec![
+                first_failure.failure.clone(),
+                second_failure.failure.clone(),
+            ],
+            ..LeafletDownloadResult::default()
+        },
+        failures: vec![first_failure, second_failure],
+    };
+    let error = ensure_leaflet_downloads_succeeded(&downloads)
+        .expect_err("download AIFA sintetico non riuscito");
+    assert_eq!(
+        error.localized_message_id().map(|message| message.as_str()),
+        Some("build.aifa_leaflet_download_failed")
+    );
+    let french = error
+        .localized_message(OperationLocale::FRENCH)
+        .expect("traduzione download AIFA");
+    assert!(french.contains("médicament=drug-a"));
+    assert!(french.contains("erreur de réseau : synthetic timeout 1"));
+    assert!(french.contains("médicament=drug-b"));
+    assert!(french.contains("erreur de réseau : synthetic timeout 2"));
+    assert!(french.contains("https://example.invalid/leaflet-a.pdf"));
+    assert!(french.contains("https://example.invalid/leaflet-b.pdf"));
+    assert!(!french.contains("errore di rete"));
+    assert!(french.find("drug-a").unwrap() < french.find("drug-b").unwrap());
+    assert!(
+        error
+            .message()
+            .contains("errore di rete: synthetic timeout 1")
+    );
+    assert!(
+        error
+            .message()
+            .contains("errore di rete: synthetic timeout 2")
+    );
+}
+
+#[test]
+fn parameter_observation_merge_errors_have_structured_translations() {
+    let series = |id: &str, name: &str, value_type: &str| ObservationSeries {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        value_type: value_type.to_owned(),
+        unit: Some("kg".to_owned()),
+        description: None,
+        warn_duplicate_same_day: true,
+        synonyms: Vec::new(),
+        parameter_rule_id: None,
+        parameter_rule_version: None,
+        parameter_rule_digest: None,
+        unit_variant: None,
+    };
+
+    let incompatible = merge_parameter_observations(
+        &CuratedMetadata {
+            observation_series: vec![series("weight", "Peso", "numeric")],
+            ..CuratedMetadata::default()
+        },
+        &crate::parameter_rules::ParameterBuildResult {
+            series: vec![series("weight", "Peso", "text")],
+            ..crate::parameter_rules::ParameterBuildResult::default()
+        },
+    )
+    .expect_err("serie incompatibile");
+    assert_eq!(
+        incompatible
+            .localized_message_id()
+            .map(|message| message.as_str()),
+        Some("build.parameter_series_incompatible")
+    );
+    assert!(
+        incompatible
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .expect("traduzione serie incompatibile")
+            .contains("weight")
+    );
+
+    let ambiguous = merge_parameter_observations(
+        &CuratedMetadata {
+            observation_series: vec![
+                series("weight-a", "Peso", "numeric"),
+                series("weight-b", "Peso", "numeric"),
+            ],
+            ..CuratedMetadata::default()
+        },
+        &crate::parameter_rules::ParameterBuildResult {
+            series: vec![series("derived-weight", "Peso", "numeric")],
+            ..crate::parameter_rules::ParameterBuildResult::default()
+        },
+    )
+    .expect_err("serie ambigue");
+    assert_eq!(
+        ambiguous
+            .localized_message_id()
+            .map(|message| message.as_str()),
+        Some("build.parameter_series_ambiguous")
+    );
+    assert!(
+        ambiguous
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .expect("traduzione serie ambigua")
+            .contains("Peso")
+    );
+}
+
+#[test]
+fn build_filesystem_contexts_have_french_templates() {
+    let path = Path::new("synthetic/build/path");
+    let cause = "synthetic filesystem cause";
+    let contexts = [
+        (
+            "impossibile creare la directory di build",
+            "impossible de créer le dossier de build",
+        ),
+        (
+            "impossibile creare la directory temporanea di estrazione",
+            "impossible de créer le dossier temporaire d’extraction",
+        ),
+        (
+            "impossibile rimuovere la directory temporanea di estrazione",
+            "impossible de supprimer le dossier temporaire d’extraction",
+        ),
+        (
+            "impossibile leggere il documento testuale",
+            "impossible de lire le document texte",
+        ),
+        (
+            "impossibile creare la cache",
+            "impossible de créer le cache",
+        ),
+        (
+            "impossibile aggiornare i derivati",
+            "impossible de mettre à jour les documents dérivés",
+        ),
+        (
+            "impossibile creare i derivati consultabili",
+            "impossible de créer les documents dérivés consultables",
+        ),
+        (
+            "impossibile creare la directory del documento derivato",
+            "impossible de créer le dossier du document dérivé",
+        ),
+        (
+            "impossibile copiare il documento derivato",
+            "impossible de copier le document dérivé",
+        ),
+        (
+            "impossibile leggere la directory build",
+            "impossible de lire le dossier de build",
+        ),
+        (
+            "impossibile leggere un artefatto build",
+            "impossible de lire un artefact de build",
+        ),
+        (
+            "impossibile determinare l'artefatto build",
+            "impossible de déterminer l’artefact de build",
+        ),
+        (
+            "impossibile calcolare il checksum",
+            "impossible de calculer la somme de contrôle",
+        ),
+        (
+            "impossibile creare la directory build",
+            "impossible de créer le dossier de build",
+        ),
+        (
+            "impossibile scrivere la cache di estrazione",
+            "impossible d’écrire le cache d’extraction",
+        ),
+        (
+            "impossibile scrivere il manifest build",
+            "impossible d’écrire le manifeste de build",
+        ),
+        (
+            "impossibile scrivere il report build",
+            "impossible d’écrire le rapport de build",
+        ),
+        (
+            "impossibile scrivere i checksum",
+            "impossible d’écrire les sommes de contrôle",
+        ),
+    ];
+
+    for (context, french_context) in contexts {
+        let error = filesystem_error(context, path, std::io::Error::other(cause));
+        assert_eq!(
+            error.localized_message_id().map(|message| message.as_str()),
+            Some("build.filesystem_operation_failed")
+        );
+        assert_eq!(
+            error.message(),
+            format!("{context} {}: {cause}", path.display())
+        );
+        assert_eq!(
+            error.localized_message(crate::operation::OperationLocale::ITALIAN),
+            Some(format!("{context} {}: {cause}", path.display()))
+        );
+        assert_eq!(
+            error.localized_message(crate::operation::OperationLocale::FRENCH),
+            Some(format!("{french_context} {} : {cause}", path.display()))
+        );
+        assert_eq!(
+            error.trace_message_projection().to_json(),
+            crate::logging::trace_sensitive_text(error.message()).to_json()
+        );
+    }
 }

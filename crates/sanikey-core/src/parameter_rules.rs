@@ -6,7 +6,9 @@ use crate::logging::{
     trace_sensitive_text, trace_toml_value,
 };
 use crate::metadata::{ObservationPoint, ObservationSeries};
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use crate::parameter_slices::{DiscoverySettings, ParameterCandidate, normalize_label};
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
@@ -731,13 +733,25 @@ pub fn load_parameter_rules(
                 rules: Vec::new(),
             });
         }
-        return Err(config_error(format!(
-            "impossibile leggere regole parametri in {}",
-            path.display()
-        )));
+        let displayed_path = path.display().to_string();
+        return Err(config_error_template(
+            format!("impossibile leggere regole parametri in {displayed_path}"),
+            "parameter_rules.file.read_failed",
+            "impossibile leggere regole parametri in {path}",
+            "impossible de lire le fichier des règles de paramètres {path}",
+            [("path", displayed_path)],
+        ));
     };
-    let data: Value = toml::from_str(&source)
-        .map_err(|cause| config_error(format!("TOML non valido in {}: {cause}", path.display())))?;
+    let data: Value = toml::from_str(&source).map_err(|cause| {
+        let displayed_path = path.display().to_string();
+        config_error_template(
+            format!("TOML non valido in {displayed_path}: {cause}"),
+            "parameter_rules.toml.invalid",
+            "TOML non valido in {path}: {cause}",
+            "TOML invalide dans {path} : {cause}",
+            [("path", displayed_path), ("cause", cause.to_string())],
+        )
+    })?;
     parse_parameter_rules(&data, dictionary, path)
     })
 }
@@ -756,13 +770,20 @@ pub(crate) fn parse_parameter_rules_text(
         fields ["draft" => trace_parameter_rules_draft(contents), "path" => trace_path(path), "dictionary" => trace_debug(dictionary)],
         result trace_operation_result,
         || {
-            let data: Value = toml::from_str(contents)
-                .map_err(|cause| {
-                    OperationError::new_secret(
-                        ErrorCode::Configuration,
-                        format!("TOML non valido in {}: {cause}", path.display()),
-                    )
-                })?;
+            let data: Value = toml::from_str(contents).map_err(|cause| {
+                let displayed_path = path.display().to_string();
+                let localized = localized_template(
+                    "parameter_rules.toml.invalid",
+                    "TOML non valido in {path}: {cause}",
+                    "TOML invalide dans {path} : {cause}",
+                    [("path", displayed_path.clone()), ("cause", cause.to_string())],
+                );
+                OperationError::new_secret(
+                    ErrorCode::Configuration,
+                    format!("TOML non valido in {displayed_path}: {cause}"),
+                )
+                .with_localized_message(localized)
+            })?;
             let has_discovery = data
                 .as_table()
                 .is_some_and(|table| table.contains_key("discovery"));
@@ -810,10 +831,14 @@ pub fn load_patient_parameter_rules(
     let patient_path = patient_path.as_ref();
     trace_parameter_rules_call!("parameter_rules::load_patient_parameter_rules", [], fields ["common_path" => trace_path(common_path), "patient_path" => trace_path(patient_path), "dictionary" => trace_debug(dictionary)], result trace_operation_result, || {
     if !common_path.is_file() {
-        return Err(config_error(format!(
-            "regole parametri comuni assenti: {}",
-            common_path.display()
-        )));
+        let displayed_path = common_path.display().to_string();
+        return Err(config_error_template(
+            format!("regole parametri comuni assenti: {displayed_path}"),
+            "parameter_rules.common.missing",
+            "regole parametri comuni assenti: {path}",
+            "fichier commun de règles de paramètres absent : {path}",
+            [("path", displayed_path)],
+        ));
     }
     let common = load_parameter_rules(common_path, dictionary)?;
     let patient = load_parameter_rules(patient_path, dictionary)?;
@@ -866,7 +891,16 @@ fn parse_parameter_rules(
     trace_parameter_rules_call!("parameter_rules::parse_parameter_rules", [], fields ["data" => trace_toml_value(data), "dictionary" => trace_debug(dictionary), "path" => trace_path(path)], result trace_operation_result, || {
     let root = data
         .as_table()
-        .ok_or_else(|| config_error(format!("file parametri non valido: {}", path.display())))?;
+        .ok_or_else(|| {
+            let displayed_path = path.display().to_string();
+            config_error_template(
+                format!("file parametri non valido: {displayed_path}"),
+                "parameter_rules.file.invalid",
+                "file parametri non valido: {path}",
+                "fichier de règles de paramètres invalide : {path}",
+                [("path", displayed_path)],
+            )
+        })?;
     reject_unknown(
         root,
         ROOT_FIELDS,
@@ -875,10 +909,14 @@ fn parse_parameter_rules(
     let discovery = parse_discovery(root.get("discovery"), path)?;
     let raw_rules = match root.get("parameters") {
         Some(value) => value.as_table().ok_or_else(|| {
-            config_error(format!(
-                "{} parameters deve essere una tabella",
-                path.display()
-            ))
+            let displayed_path = path.display().to_string();
+            config_error_template(
+                format!("{displayed_path} parameters deve essere una tabella"),
+                "parameter_rules.parameters.table",
+                "{path} parameters deve essere una tabella",
+                "{path} parameters doit être une table",
+                [("path", displayed_path)],
+            )
         })?,
         None => {
             return Ok(ParameterRules {
@@ -919,10 +957,14 @@ fn parse_discovery(
         return Ok(DiscoverySettings::default());
     };
     let table = value.as_table().ok_or_else(|| {
-        config_error(format!(
-            "{} discovery deve essere una tabella",
-            path.display()
-        ))
+        let context = format!("{} discovery", path.display());
+        config_error_template(
+            format!("{context} deve essere una tabella"),
+            "parameter_rules.discovery.table",
+            "{context} deve essere una tabella",
+            "{context} doit être une table",
+            [("context", context)],
+        )
     })?;
     reject_unknown(
         table,
@@ -939,10 +981,14 @@ fn parse_discovery(
         excluded_labels: strings(table.get("excluded_labels"), path, "excluded_labels")?,
     };
     if settings.max_label_length < settings.min_label_length {
-        return Err(config_error(format!(
-            "{} discovery max_label_length non puo' essere minore del minimo",
-            path.display()
-        )));
+        let context = format!("{} discovery", path.display());
+        return Err(config_error_template(
+            format!("{context} max_label_length non puo' essere minore del minimo"),
+            "parameter_rules.discovery.max_length_below_minimum",
+            "{context} max_label_length non puo' essere minore del minimo",
+            "{context} max_label_length ne peut pas être inférieur au minimum",
+            [("context", context)],
+        ));
     }
     Ok(settings)
     })
@@ -958,7 +1004,15 @@ fn parse_rule(
     let context = format!("{} parameters.{id}", path.display());
     let table = value
         .as_table()
-        .ok_or_else(|| config_error(format!("{context} deve essere una tabella")))?;
+        .ok_or_else(|| {
+            config_error_template(
+                format!("{context} deve essere una tabella"),
+                "parameter_rules.rule.table",
+                "{context} deve essere una tabella",
+                "{context} doit être une table",
+                [("context", context.clone())],
+            )
+        })?;
     let allowed = REQUIRED_RULE_FIELDS
         .iter()
         .chain(OPTIONAL_RULE_FIELDS.iter())
@@ -967,16 +1021,24 @@ fn parse_rule(
     reject_unknown(table, &allowed, &context)?;
     for field in REQUIRED_RULE_FIELDS {
         if !table.contains_key(*field) {
-            return Err(config_error(format!(
-                "{context} campo {field} obbligatorio"
-            )));
+            return Err(config_error_template(
+                format!("{context} campo {field} obbligatorio"),
+                "parameter_rules.field.required",
+                "{context} campo {field} obbligatorio",
+                "{context} le champ {field} est obligatoire",
+                [("context", context.clone()), ("field", (*field).to_owned())],
+            ));
         }
     }
     let term = string(table.get("term"), path, "term")?;
     let configured_synonyms = dictionary.terms.get(&term).ok_or_else(|| {
-        config_error(format!(
-            "{context} term non presente nel dizionario: {term}"
-        ))
+        config_error_template(
+            format!("{context} term non presente nel dizionario: {term}"),
+            "parameter_rules.term.unknown",
+            "{context} term non presente nel dizionario: {term}",
+            "{context} term absent du dictionnaire : {term}",
+            [("context", context.clone()), ("term", term.clone())],
+        )
     })?;
     let mut synonyms = BTreeSet::from([normalize_label(&term)]);
     synonyms.extend(configured_synonyms.iter().map(|item| normalize_label(item)));
@@ -986,26 +1048,56 @@ fn parse_rule(
             .iter()
             .any(|item| !FORMATS.contains(&item.as_str()))
     {
-        return Err(config_error(format!("{context} number_formats non validi")));
+        return Err(config_error_template(
+            format!("{context} number_formats non validi"),
+            "parameter_rules.number_formats.invalid",
+            "{context} number_formats non validi",
+            "{context} number_formats invalides",
+            [("context", context.clone())],
+        ));
     }
     let unit_policy = string(table.get("unit_policy"), path, "unit_policy")?;
     if !UNIT_POLICIES.contains(&unit_policy.as_str()) {
-        return Err(config_error(format!(
-            "{context} unit_policy non supportata"
-        )));
+        return Err(config_error_template(
+            format!("{context} unit_policy non supportata"),
+            "parameter_rules.unit_policy.unsupported",
+            "{context} unit_policy non supportata",
+            "{context} unit_policy non prise en charge",
+            [("context", context.clone())],
+        ));
     }
     let value_type = string(table.get("value_type"), path, "value_type")?;
     if !VALUE_TYPES.contains(&value_type.as_str()) {
-        return Err(config_error(format!("{context} value_type non supportato")));
+        return Err(config_error_template(
+            format!("{context} value_type non supportato"),
+            "parameter_rules.value_type.unsupported",
+            "{context} value_type non supportato",
+            "{context} value_type non pris en charge",
+            [("context", context.clone())],
+        ));
     }
     let enabled = table
         .get("enabled")
         .and_then(Value::as_bool)
-        .ok_or_else(|| config_error(format!("{context} enabled deve essere booleano")))?;
+        .ok_or_else(|| {
+            config_error_template(
+                format!("{context} enabled deve essere booleano"),
+                "parameter_rules.enabled.boolean",
+                "{context} enabled deve essere booleano",
+                "{context} enabled doit être un booléen",
+                [("context", context.clone())],
+            )
+        })?;
     let assumed_unit = optional_string(table.get("assumed_unit"), path, "assumed_unit")?
         .map(|item| normalize_unit(&item));
     if unit_policy == "assume-configured-unit" && assumed_unit.is_none() {
-        return Err(config_error(format!("{context} richiede assumed_unit")));
+        return Err(config_error_template(
+            format!("{context} richiede assumed_unit"),
+            "parameter_rules.assumed_unit.required",
+            "{context} richiede assumed_unit",
+            "{context} assumed_unit est requis",
+            [("context", context.clone())],
+        ));
     }
     let minimum = decimal(table.get("minimum"), path, "minimum")?;
     let maximum = decimal(table.get("maximum"), path, "maximum")?;
@@ -1013,7 +1105,13 @@ fn parse_rule(
         .zip(maximum)
         .is_some_and(|(minimum, maximum)| minimum > maximum)
     {
-        return Err(config_error(format!("{context} minimum supera maximum")));
+        return Err(config_error_template(
+            format!("{context} minimum supera maximum"),
+            "parameter_rules.range.reversed",
+            "{context} minimum supera maximum",
+            "{context} minimum est supérieur à maximum",
+            [("context", context.clone())],
+        ));
     }
     let mut formats = number_formats;
     formats.sort();
@@ -1089,17 +1187,29 @@ fn parse_conversions(
         return Ok(Vec::new());
     };
     let entries = value.as_array().ok_or_else(|| {
-        config_error(format!(
-            "{} parameters.{id} conversions deve essere un array",
-            path.display()
-        ))
+        let context = format!("{} parameters.{id}", path.display());
+        config_error_template(
+            format!("{context} conversions deve essere un array"),
+            "parameter_rules.conversions.array",
+            "{context} conversions deve essere un array",
+            "{context} conversions doit être un tableau",
+            [("context", context)],
+        )
     })?;
     let mut conversions = Vec::with_capacity(entries.len());
     for item in entries {
         let context = format!("{} parameters.{id} conversione", path.display());
         let table = item
             .as_table()
-            .ok_or_else(|| config_error(format!("{context} non valida")))?;
+            .ok_or_else(|| {
+                config_error_template(
+                    format!("{context} non valida"),
+                    "parameter_rules.conversion.invalid",
+                    "{context} non valida",
+                    "{context} invalide",
+                    [("context", context.clone())],
+                )
+            })?;
         reject_unknown(
             table,
             &["from_unit", "to_unit", "multiplier", "offset", "version"],
@@ -1136,10 +1246,14 @@ fn reject_unknown(table: &Table, allowed: &[&str], context: &str) -> Result<(), 
     if unknown.is_empty() {
         Ok(())
     } else {
-        Err(config_error(format!(
-            "{context} contiene campi sconosciuti: {}",
-            unknown.join(", ")
-        )))
+        let fields = unknown.join(", ");
+        Err(config_error_template(
+            format!("{context} contiene campi sconosciuti: {fields}"),
+            "parameter_rules.fields.unknown",
+            "{context} contiene campi sconosciuti: {fields}",
+            "{context} contient des champs inconnus : {fields}",
+            [("context", context.to_owned()), ("fields", fields)],
+        ))
     }
     })
 }
@@ -1156,10 +1270,13 @@ fn positive(
         None => default,
     };
     value.filter(|value| *value > 0).ok_or_else(|| {
-        config_error(format!(
-            "{} campo {key} deve essere un intero positivo",
-            path.display()
-        ))
+        config_error_template(
+            format!("{} campo {key} deve essere un intero positivo", path.display()),
+            "parameter_rules.integer.positive",
+            "{path} campo {key} deve essere un intero positivo",
+            "{path} le champ {key} doit être un entier positif",
+            [("path", path.display().to_string()), ("key", key.to_owned())],
+        )
     })
     })
 }
@@ -1172,10 +1289,13 @@ fn positive_usize(
 ) -> Result<usize, OperationError> {
     trace_parameter_rules_call!("parameter_rules::positive_usize", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "key" => trace_text(key), "default" => trace_debug(&default), "path" => trace_path(path)], result trace_operation_result, || {
     usize::try_from(positive(table, key, default, path)?).map_err(|_| {
-        config_error(format!(
-            "{} campo {key} supera il limite supportato",
-            path.display()
-        ))
+        config_error_template(
+            format!("{} campo {key} supera il limite supportato", path.display()),
+            "parameter_rules.integer.limit_exceeded",
+            "{path} campo {key} supera il limite supportato",
+            "{path} le champ {key} dépasse la limite prise en charge",
+            [("path", path.display().to_string()), ("key", key.to_owned())],
+        )
     })
     })
 }
@@ -1188,10 +1308,13 @@ fn string(value: Option<&Value>, path: &Path, key: &str) -> Result<String, Opera
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| {
-            config_error(format!(
-                "{} campo {key} deve essere una stringa non vuota",
-                path.display()
-            ))
+            config_error_template(
+                format!("{} campo {key} deve essere una stringa non vuota", path.display()),
+                "parameter_rules.string.required",
+                "{path} campo {key} deve essere una stringa non vuota",
+                "{path} le champ {key} doit être une chaîne non vide",
+                [("path", path.display().to_string()), ("key", key.to_owned())],
+            )
         })
     })
 }
@@ -1214,10 +1337,13 @@ fn strings(value: Option<&Value>, path: &Path, key: &str) -> Result<Vec<String>,
     value
         .as_array()
         .ok_or_else(|| {
-            config_error(format!(
-                "{} campo {key} deve essere un array di stringhe",
-                path.display()
-            ))
+            config_error_template(
+                format!("{} campo {key} deve essere un array di stringhe", path.display()),
+                "parameter_rules.string_array.required",
+                "{path} campo {key} deve essere un array di stringhe",
+                "{path} le champ {key} doit être un tableau de chaînes",
+                [("path", path.display().to_string()), ("key", key.to_owned())],
+            )
         })?
         .iter()
         .map(|item| string(Some(item), path, key))
@@ -1257,16 +1383,22 @@ fn decimal(
             Decimal::from_str_exact(&text)
         };
         parsed.map_err(|_| {
-            config_error(format!(
-                "{} campo {key} supera la precisione decimale supportata",
-                path.display()
-            ))
+            config_error_template(
+                format!("{} campo {key} supera la precisione decimale supportata", path.display()),
+                "parameter_rules.decimal.precision_exceeded",
+                "{path} campo {key} supera la precisione decimale supportata",
+                "{path} le champ {key} dépasse la précision décimale prise en charge",
+                [("path", path.display().to_string()), ("key", key.to_owned())],
+            )
         })?
     } else {
-        return Err(config_error(format!(
-            "{} campo {key} deve essere numerico e finito",
-            path.display()
-        )));
+        return Err(config_error_template(
+            format!("{} campo {key} deve essere numerico e finito", path.display()),
+            "parameter_rules.number.finite",
+            "{path} campo {key} deve essere numerico e finito",
+            "{path} le champ {key} doit être un nombre fini",
+            [("path", path.display().to_string()), ("key", key.to_owned())],
+        ));
     };
     Ok(Some(number))
     })
@@ -1331,6 +1463,45 @@ fn canonical_number(value: Decimal) -> String {
     })
 }
 
+fn localized_template<const N: usize>(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: [(&'static str, String); N],
+) -> LocalizedMessage {
+    arguments.into_iter().fold(
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+        |message, (name, value)| message.with_argument(name, value),
+    )
+}
+
+fn config_error_template<const N: usize>(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: [(&'static str, String); N],
+) -> OperationError {
+    let trace = trace_current(Component::Core, "parameter_rules::config_error", || {
+        vec![TraceField::new(
+            "message",
+            TraceValue::Omitted(TraceOmission::UnsupportedType),
+        )]
+    });
+    let error = OperationError::new_with_localized_message(
+        ErrorCode::Configuration,
+        message,
+        localized_template(id, italian, french, arguments),
+    );
+    if let Some(trace) = trace {
+        let _ = trace.finish(trace_operation_error(&error));
+    }
+    error
+}
+
+#[cfg(test)]
 fn config_error(message: impl Into<String>) -> OperationError {
     let trace = trace_current(Component::Core, "parameter_rules::config_error", || {
         vec![TraceField::new(
@@ -1338,7 +1509,6 @@ fn config_error(message: impl Into<String>) -> OperationError {
             TraceValue::Omitted(TraceOmission::UnsupportedType),
         )]
     });
-    let message = message.into();
     let error = OperationError::new(ErrorCode::Configuration, message);
     if let Some(trace) = trace {
         let _ = trace.finish(trace_operation_error(&error));

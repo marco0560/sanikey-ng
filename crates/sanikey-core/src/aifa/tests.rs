@@ -14,11 +14,13 @@ fn aifa_error_projection_keeps_explicit_secret_classification() {
 use super::{
     AifaCandidate, AifaCandidateSearch, AifaClient, ConfirmedReferenceDecision,
     confirm_aifa_candidate, create_private_temp_file, download_confirmed_leaflets_with,
-    leaflet_download_dates, local_leaflet_documents, lookup_candidate_search_with,
-    medication_fingerprint, update_confirmed_reference, write_confirmed_references,
+    download_confirmed_leaflets_with_localized, leaflet_download_dates, local_leaflet_documents,
+    localized_aifa_message, lookup_candidate_search_with, medication_fingerprint,
+    update_confirmed_reference, write_confirmed_references,
 };
 use crate::logging::{Component, Level, Session, TraceValue, trace_sensitive_text};
 use crate::metadata::{Medication, MedicationLeaflet, MedicationLeafletExclusion};
+use crate::operation::OperationLocale;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -452,7 +454,6 @@ fn persists_sorted_references_and_exclusions_as_loadable_toml() {
         [references[1].clone(), references[0].clone()]
     );
     assert_eq!(loaded.medication_leaflet_exclusions, exclusions);
-    fs::remove_dir_all(directory).expect("pulizia directory sintetica");
 }
 
 #[test]
@@ -508,6 +509,49 @@ fn update_reference_merges_unrelated_changes_made_after_review_loaded() {
             .medication_leaflets
             .iter()
             .any(|item| { item.medication_id == "drug-b" && item.aic6 == "333" })
+    );
+}
+
+#[test]
+fn update_reference_ignores_invalid_unrelated_observation_metadata() {
+    let directory = temporary_directory();
+    fs::create_dir_all(&directory).expect("creazione directory metadati");
+    fs::write(
+        directory.join("medications.toml"),
+        "[[medication]]\nid='drug-a'\nname='Drug A'\n",
+    )
+    .expect("farmaco sintetico");
+    fs::write(directory.join("observations.toml"), "not valid TOML = [\n")
+        .expect("metadati osservazioni invalidi sintetici");
+
+    let snapshot = crate::metadata::load_aifa_metadata(&directory)
+        .expect("snapshot AIFA indipendente dalle osservazioni");
+    let medication = &snapshot.medications[0];
+    let fingerprint = medication_fingerprint(medication);
+    let reference = MedicationLeaflet {
+        medication_id: medication.id.clone(),
+        codice_sis: "123".into(),
+        aic6: "456".into(),
+        downloaded_at: None,
+        source_fingerprint: Some(fingerprint.clone()),
+    };
+
+    update_confirmed_reference(
+        &directory,
+        &medication.id,
+        &fingerprint,
+        None,
+        None,
+        ConfirmedReferenceDecision::Confirm(reference.clone()),
+    )
+    .expect("persistenza AIFA indipendente dalle osservazioni");
+
+    let persisted = crate::metadata::load_aifa_metadata(&directory)
+        .expect("rilettura AIFA indipendente dalle osservazioni");
+    assert_eq!(persisted.medication_leaflets, [reference]);
+    assert_eq!(
+        fs::read_to_string(directory.join("observations.toml")).expect("osservazioni preservate"),
+        "not valid TOML = [\n"
     );
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");
 }
@@ -604,8 +648,19 @@ fn stale_reference_conflict_traces_update_error_without_overwriting_metadata() {
             ConfirmedReferenceDecision::Confirm(replacement.clone()),
         )
     });
-    assert!(result.is_err());
-    assert!(result.unwrap_err().message().contains("conflitto AIFA"));
+    let error = result.expect_err("conflitto AIFA rilevato");
+    assert_eq!(
+        error.message(),
+        "conflitto AIFA: il riferimento di drug-a è stato modificato da un'altra operazione"
+    );
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("aifa.reference_changed_concurrently")
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::FRENCH).as_deref(),
+        Some("conflit AIFA : la référence de drug-a a été modifiée par une autre opération")
+    );
     drop(session);
     assert_eq!(
         fs::read(&references_path).expect("reference invariata"),
@@ -931,6 +986,113 @@ fn downloads_and_records_only_a_complete_pdf_pair() {
     );
     assert_eq!(leaflet_download_dates(&directory), result.downloaded_at);
     assert!(result.downloaded_at.contains_key("drug-a"));
+    fs::remove_dir_all(directory).expect("pulizia directory sintetica");
+}
+
+#[test]
+fn localized_leaflet_download_failure_keeps_legacy_reason_and_renderable_descriptor() {
+    let directory = temporary_directory();
+    let reference = MedicationLeaflet {
+        medication_id: "drug-localized".into(),
+        codice_sis: "123".into(),
+        aic6: "456".into(),
+        downloaded_at: None,
+        source_fingerprint: None,
+    };
+    let result = download_confirmed_leaflets_with_localized(&directory, &[reference], |url| {
+        if url.ends_with("?ts=FI") {
+            Ok(b"%PDF-synthetic".to_vec())
+        } else {
+            Err(localized_aifa_message(
+                "aifa.network.transport_failed",
+                "errore di rete: synthetic timeout",
+                "erreur de réseau : synthetic timeout",
+                &[],
+            ))
+        }
+    })
+    .expect("risultato download localizzato");
+
+    assert_eq!(result.result.failures.len(), 1);
+    assert_eq!(result.failures.len(), 1);
+    let failure = &result.failures[0];
+    assert_eq!(failure.failure, result.result.failures[0]);
+    assert_eq!(failure.failure.kind, "RCP");
+    assert_eq!(failure.failure.reason, "errore di rete: synthetic timeout");
+    assert_eq!(
+        failure
+            .reason
+            .render_for(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("erreur de réseau : synthetic timeout")
+    );
+    assert_eq!(
+        failure.reason.id().as_str(),
+        "aifa.network.transport_failed"
+    );
+    assert!(
+        !directory
+            .join("medication-leaflets/drug-localized")
+            .exists()
+    );
+}
+
+#[test]
+fn localized_leaflet_probe_keeps_descriptor_and_traces_mocked_fetches() {
+    let directory = temporary_directory();
+    let reference = MedicationLeaflet {
+        medication_id: "drug-probe-localized".into(),
+        codice_sis: "123".into(),
+        aic6: "456".into(),
+        downloaded_at: None,
+        source_fingerprint: None,
+    };
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let mut requests = Vec::new();
+    let failures = session.scoped(|| {
+        super::probe_leaflet_documents_with_localized(&reference, |url| {
+            requests.push(url.to_owned());
+            if url.ends_with("ts=FI") {
+                Ok(b"%PDF-synthetic-fi".to_vec())
+            } else {
+                Err(localized_aifa_message(
+                    "aifa.network.transport_failed",
+                    "errore di rete: synthetic timeout",
+                    "erreur de réseau : synthetic timeout",
+                    &[],
+                ))
+            }
+        })
+    });
+    assert_eq!(requests.len(), 2);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].failure.kind, "RCP");
+    assert_eq!(
+        failures[0].failure.reason,
+        "errore di rete: synthetic timeout"
+    );
+    assert_eq!(
+        failures[0]
+            .reason
+            .render_for(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("erreur de réseau : synthetic timeout")
+    );
+
+    session.finish(Component::Core).expect("chiusura Trace");
+    drop(session);
+    let records: Vec<Value> = fs::read_to_string(log_path)
+        .expect("log Trace sintetico")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("record JSON valido"))
+        .collect();
+    assert_trace_span(&records, "aifa::probe_leaflet_documents_with_localized");
+    assert_trace_span(&records, "aifa::fetch_leaflet_documents_localized");
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");
 }
 
@@ -1877,6 +2039,30 @@ fn synthetic_trace_captures_aifa_request_and_pdf_bytes_but_events_stay_terse() {
         }
     }
     fs::remove_dir_all(directory).expect("pulizia directory sintetica");
+}
+
+#[test]
+fn aifa_pdf_request_diagnostics_retain_localized_origin_templates() {
+    let response = ureq::Response::new(
+        503,
+        "Service Unavailable",
+        r#"{"errors":["synthetic service unavailable"]}"#,
+    )
+    .expect("risposta HTTP sintetica");
+    let message = super::aifa_request_error_localized(ureq::Error::Status(503, response));
+
+    assert_eq!(
+        message.id().as_str(),
+        "aifa.network.http_status_with_detail"
+    );
+    assert_eq!(
+        message.render_for(OperationLocale::ITALIAN).as_deref(),
+        Some("HTTP 503: synthetic service unavailable")
+    );
+    assert_eq!(
+        message.render_for(OperationLocale::FRENCH).as_deref(),
+        Some("HTTP 503 : synthetic service unavailable")
+    );
 }
 
 #[test]

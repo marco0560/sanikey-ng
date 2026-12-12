@@ -6,7 +6,7 @@ use super::super::trace::{
     trace_accounts_result, trace_config_call, trace_optional_path, trace_path_result,
     trace_toml_value,
 };
-use super::super::validation::{error, reject_unknown, require_table};
+use super::super::validation::{error, error_with_template, reject_unknown, require_table};
 use super::paths::{absolute_non_strict, expand_path, path_base};
 use super::person::{parse_person, validate_enabled_usb_uuid, validate_unique_ids};
 use super::root_section;
@@ -43,7 +43,15 @@ pub fn default_accounts_path(repo_root: Option<&Path>) -> Result<PathBuf, Operat
     let root = match repo_root {
         Some(path) => path.to_path_buf(),
         None => std::env::current_dir()
-            .map_err(|cause| error(format!("directory corrente non disponibile: {cause}")))?,
+            .map_err(|cause| {
+                error_with_template(
+                    format!("directory corrente non disponibile: {cause}"),
+                    "config.cwd.unavailable",
+                    "directory corrente non disponibile: {cause}",
+                    "répertoire courant indisponible : {cause}",
+                    [("cause", cause.to_string())],
+                )
+            })?,
     };
     Ok(root.join("config").join("accounts.toml"))
         }
@@ -69,23 +77,35 @@ pub fn load_accounts(path: impl AsRef<Path>) -> Result<AccountsConfig, Operation
         Ok(path) if path.is_file() => path,
         _ => {
             let shown = absolute_non_strict(&expanded)?;
-            return Err(error(format!(
-                "configurazione account non trovata: {}",
-                shown.display()
-            )));
+            let shown_path = shown.display().to_string();
+            return Err(error_with_template(
+                format!("configurazione account non trovata: {shown_path}"),
+                "config.accounts.not_found",
+                "configurazione account non trovata: {path}",
+                "fichier de configuration des comptes introuvable : {path}",
+                [("path", shown_path)],
+            ));
         }
     };
     let source = fs::read_to_string(&resolved).map_err(|cause| {
-        error(format!(
-            "impossibile leggere configurazione account {}: {cause}",
-            resolved.display()
-        ))
+        let path = resolved.display().to_string();
+        error_with_template(
+            format!("impossibile leggere configurazione account {path}: {cause}"),
+            "config.accounts.read_failed",
+            "impossibile leggere configurazione account {path}: {cause}",
+            "impossible de lire la configuration des comptes {path} : {cause}",
+            [("path", path), ("cause", cause.to_string())],
+        )
     })?;
     let value: Value = toml::from_str(&source).map_err(|cause| {
-        error(format!(
-            "TOML non valido in {}: {cause}",
-            resolved.display()
-        ))
+        let path = resolved.display().to_string();
+        error_with_template(
+            format!("TOML non valido in {path}: {cause}"),
+            "config.toml.invalid",
+            "TOML non valido in {path}: {cause}",
+            "TOML invalide dans {path} : {cause}",
+            [("path", path), ("cause", cause.to_string())],
+        )
     })?;
     parse_accounts_data(&value, &resolved)
         }

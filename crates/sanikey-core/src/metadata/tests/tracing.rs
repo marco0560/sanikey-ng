@@ -382,6 +382,20 @@ fn metadata_draft_trace_omits_unclassifiable_syntax_and_semantic_values() {
         })
         .expect_err("TOML candidato malformato");
     assert!(syntax_error.message().contains("TOML non valido"));
+    assert_eq!(
+        syntax_error.localized_message_id().map(|id| id.as_str()),
+        Some("metadata.io.invalid_toml")
+    );
+    assert!(
+        syntax_error
+            .localized_message(crate::operation::OperationLocale::FRENCH)
+            .expect("traduzione TOML candidato")
+            .contains("TOML invalide dans")
+    );
+    assert_eq!(
+        syntax_error.trace_message_projection().to_json()["kind"],
+        "secret_omitted"
+    );
 
     let semantic_error = session
         .scoped(|| {
@@ -427,6 +441,37 @@ fn metadata_draft_trace_omits_unclassifiable_syntax_and_semantic_values() {
             && record["call_id"] == guard_drop["call_id"]
             && record["result"]["value"] == "restored"
     }));
+}
+
+#[test]
+fn metadata_draft_trace_guard_preserves_localized_validation_errors() {
+    use crate::operation::OperationLocale;
+
+    let directory = TestDirectory::new();
+    let source_documents = directory.path().join("source-documents");
+    fs::create_dir(&source_documents).expect("directory documenti sintetica");
+    let error = validate_metadata_draft(
+        directory.path(),
+        &source_documents,
+        directory.path().join("problems.toml"),
+        "[[problem]]\nid = \"synthetic-problem\"\ntitle = 42\n",
+    )
+    .expect_err("tipo di titolo non valido");
+
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("metadata.value.required_string")
+    );
+    assert!(
+        error
+            .localized_message(OperationLocale::FRENCH)
+            .expect("traduzione francese")
+            .contains("doit être une chaîne non vide")
+    );
+    assert_eq!(
+        error.trace_message_projection().to_json()["kind"],
+        "secret_omitted"
+    );
 }
 
 #[test]

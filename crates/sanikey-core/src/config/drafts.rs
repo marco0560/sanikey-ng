@@ -2,7 +2,7 @@
 
 use super::sections::parse_search_dictionary_data;
 use super::trace::{trace_config_call, trace_path, trace_sensitive_text, trace_toml_value};
-use super::validation::error;
+use super::validation::{error, error_with_template};
 use super::{AccountsConfig, PersonConfig, SearchDictionary, parse_accounts_data};
 use crate::logging::{Component, TraceField, TraceValue, trace_current};
 use crate::operation::{ErrorCode, OperationError};
@@ -236,7 +236,15 @@ pub fn validate_parameter_rules_draft(
                 .people
                 .iter()
                 .find(|person| person.id == selected_person_id)
-                .ok_or_else(|| error(format!("persona selezionata assente: {selected_person_id}")))?;
+                .ok_or_else(|| {
+                    error_with_template(
+                        format!("persona selezionata assente: {selected_person_id}"),
+                        "config.person.selected.missing",
+                        "persona selezionata assente: {person_id}",
+                        "personne sélectionnée absente : {person_id}",
+                        [("person_id", selected_person_id.to_owned())],
+                    )
+                })?;
             let target_path = match target {
                 ParameterRulesDraftTarget::Common => common_rules_path(selected),
                 ParameterRulesDraftTarget::Patient => patient_rules_path(selected),
@@ -378,10 +386,14 @@ fn validate_person_file_candidate(
             let (candidate, candidate_has_discovery) =
                 parse_parameter_rules_text(contents, candidate_path, dictionary)?;
             if !common_matches && !common_path.is_file() {
-                return Err(error(format!(
-                    "regole parametri comuni assenti: {}",
-                    common_path.display()
-                )));
+                let path = common_path.display().to_string();
+                return Err(error_with_template(
+                    format!("regole parametri comuni assenti: {path}"),
+                    "config.parameter_rules.common.missing",
+                    "regole parametri comuni assenti: {path}",
+                    "règles de paramètres communes absentes : {path}",
+                    [("path", path)],
+                ));
             }
             let common = if common_matches {
                 candidate.clone()
@@ -483,8 +495,19 @@ fn comparable_path(path: &Path) -> Result<PathBuf, OperationError> {
         result_paths super::trace::trace_path_result,
         || {
             if path.exists() {
-                return fs::canonicalize(path)
-                    .map_err(|cause| error(format!("percorso non risolvibile {}: {cause}", path.display())));
+                return fs::canonicalize(path).map_err(|cause| {
+                    let displayed_path = path.display().to_string();
+                    error_with_template(
+                        format!("percorso non risolvibile {displayed_path}: {cause}"),
+                        "config.path.unresolvable",
+                        "percorso non risolvibile {path}: {cause}",
+                        "chemin non résolvable {path} : {cause}",
+                        [
+                            ("path", displayed_path),
+                            ("cause", cause.to_string()),
+                        ],
+                    )
+                });
             }
             super::parse::absolute_non_strict(path)
         }
@@ -546,9 +569,17 @@ fn parse_draft_toml(contents: &str, path: &Path) -> Result<Value, OperationError
         result_trace trace_draft_result,
         || {
             toml::from_str(contents).map_err(|cause| {
-                OperationError::new_secret(
-                    ErrorCode::Configuration,
-                    format!("TOML non valido in {}: {cause}", path.display()),
+                let message = format!("TOML non valido in {}: {cause}", path.display());
+                OperationError::new_secret(ErrorCode::Configuration, message).with_localized_message(
+                    super::validation::localized_template(
+                        "config.toml.invalid",
+                        "TOML non valido in {path}: {cause}",
+                        "TOML invalide dans {path} : {cause}",
+                        [
+                            ("path", path.display().to_string()),
+                            ("cause", cause.to_string()),
+                        ],
+                    ),
                 )
             })
         }

@@ -5,10 +5,11 @@ use crate::logging::{
     trace_json_value, trace_sensitive_text,
 };
 use crate::metadata::{
-    CuratedMetadata, Medication, MedicationLeaflet, MedicationLeafletExclusion,
-    load_curated_metadata,
+    CuratedMetadata, Medication, MedicationLeaflet, MedicationLeafletExclusion, load_aifa_metadata,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -794,6 +795,27 @@ pub struct LeafletDownloadFailure {
     pub reason: String,
 }
 
+/// A leaflets download failure paired with a renderable localized reason.
+///
+/// The legacy [`LeafletDownloadFailure`] remains available unchanged for
+/// callers that expect the Italian `reason` string.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalizedLeafletDownloadFailure {
+    /// Legacy failure fields, including its Italian diagnostic string.
+    pub failure: LeafletDownloadFailure,
+    /// Stable message descriptor for rendering in the current UI language.
+    pub reason: LocalizedMessage,
+}
+
+/// Download result with localized descriptors for its per-document failures.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LocalizedLeafletDownloadResult {
+    /// Legacy result and failure strings.
+    pub result: LeafletDownloadResult,
+    /// The same failures paired with their localized descriptors.
+    pub failures: Vec<LocalizedLeafletDownloadFailure>,
+}
+
 /// Date e diagnostiche dei documenti AIFA scaricati per una generazione.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LeafletDownloadResult {
@@ -968,7 +990,14 @@ fn write_confirmed_references_impl(
         ],
         {
             fs::create_dir_all(metadata_directory).map_err(|error| {
-                aifa_persistence_error(format!("creazione directory metadati: {error}"))
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("creazione directory metadati: {detail}"),
+                    "aifa.metadata_directory_create_failed",
+                    "creazione directory metadati: {detail}",
+                    "échec de la création du répertoire de métadonnées : {detail}",
+                    &[("detail", detail)],
+                )
             })?;
             let _lock = lock_confirmed_references(metadata_directory)?;
             write_confirmed_references_unlocked(metadata_directory, references, exclusions)
@@ -1109,21 +1138,40 @@ fn update_confirmed_reference_impl(
         ],
         {
             fs::create_dir_all(metadata_directory).map_err(|error| {
-                aifa_persistence_error(format!("creazione directory metadati: {error}"))
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("creazione directory metadati: {detail}"),
+                    "aifa.metadata_directory_create_failed",
+                    "creazione directory metadati: {detail}",
+                    "échec de la création du répertoire de métadonnées : {detail}",
+                    &[("detail", detail)],
+                )
             })?;
             let _lock = lock_confirmed_references(metadata_directory)?;
-            let mut metadata = load_curated_metadata(metadata_directory)?;
+            let mut metadata = load_aifa_metadata(metadata_directory)?;
             let current_medication = metadata
                 .medications
                 .iter()
                 .find(|item| item.id == medication_id)
                 .ok_or_else(|| {
-                    aifa_persistence_error(format!("farmaco curato non trovato: {medication_id}"))
+                    aifa_persistence_error_localized(
+                        format!("farmaco curato non trovato: {medication_id}"),
+                        "aifa.curated_medication_not_found",
+                        "farmaco curato non trovato: {medication_id}",
+                        "médicament sélectionné introuvable : {medication_id}",
+                        &[("medication_id", medication_id.to_owned())],
+                    )
                 })?;
             if medication_fingerprint(current_medication) != expected_source_fingerprint {
-                return Err(aifa_persistence_error(format!(
-                    "conflitto AIFA: l'identità curata di {medication_id} è cambiata durante la ricerca"
-                )));
+                return Err(aifa_persistence_error_localized(
+                    format!(
+                        "conflitto AIFA: l'identità curata di {medication_id} è cambiata durante la ricerca"
+                    ),
+                    "aifa.curated_medication_changed",
+                    "conflitto AIFA: l'identità curata di {medication_id} è cambiata durante la ricerca",
+                    "conflit AIFA : l’identité sélectionnée de {medication_id} a changé pendant la recherche",
+                    &[("medication_id", medication_id.to_owned())],
+                ));
             }
             let current_reference = metadata
                 .medication_leaflets
@@ -1134,17 +1182,27 @@ fn update_confirmed_reference_impl(
                 .iter()
                 .find(|item| item.medication_id == medication_id);
             if current_reference != expected_reference || current_exclusion != expected_exclusion {
-                return Err(aifa_persistence_error(format!(
-                    "conflitto AIFA: il riferimento di {medication_id} è stato modificato da un'altra operazione"
-                )));
+                return Err(aifa_persistence_error_localized(
+                    format!(
+                        "conflitto AIFA: il riferimento di {medication_id} è stato modificato da un'altra operazione"
+                    ),
+                    "aifa.reference_changed_concurrently",
+                    "conflitto AIFA: il riferimento di {medication_id} è stato modificato da un'altra operazione",
+                    "conflit AIFA : la référence de {medication_id} a été modifiée par une autre opération",
+                    &[("medication_id", medication_id.to_owned())],
+                ));
             }
 
             match decision {
                 ConfirmedReferenceDecision::Confirm(reference) => {
                     if reference.medication_id != medication_id {
-                        return Err(aifa_persistence_error(format!(
-                            "la conferma AIFA non corrisponde al farmaco {medication_id}"
-                        )));
+                        return Err(aifa_persistence_error_localized(
+                            format!("la conferma AIFA non corrisponde al farmaco {medication_id}"),
+                            "aifa.confirmation_medication_mismatch",
+                            "la conferma AIFA non corrisponde al farmaco {medication_id}",
+                            "la confirmation AIFA ne correspond pas au médicament {medication_id}",
+                            &[("medication_id", medication_id.to_owned())],
+                        ));
                     }
                     metadata
                         .medication_leaflets
@@ -1156,9 +1214,13 @@ fn update_confirmed_reference_impl(
                 }
                 ConfirmedReferenceDecision::MarkNotApplicable(exclusion) => {
                     if exclusion.medication_id != medication_id || exclusion.reason != "non_aifa" {
-                        return Err(aifa_persistence_error(format!(
-                            "l'esclusione AIFA non corrisponde al farmaco {medication_id}"
-                        )));
+                        return Err(aifa_persistence_error_localized(
+                            format!("l'esclusione AIFA non corrisponde al farmaco {medication_id}"),
+                            "aifa.exclusion_medication_mismatch",
+                            "l'esclusione AIFA non corrisponde al farmaco {medication_id}",
+                            "l’exclusion AIFA ne correspond pas au médicament {medication_id}",
+                            &[("medication_id", medication_id.to_owned())],
+                        ));
                     }
                     metadata
                         .medication_leaflets
@@ -1268,7 +1330,14 @@ fn write_confirmed_references_unlocked_impl(
                 root.insert("unavailable".into(), toml::Value::Array(values));
             }
             let serialized = toml::to_string(&toml::Value::Table(root)).map_err(|error| {
-                aifa_persistence_error(format!("serializzazione dei riferimenti AIFA: {error}"))
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("serializzazione dei riferimenti AIFA: {detail}"),
+                    "aifa.references_serialization_failed",
+                    "serializzazione dei riferimenti AIFA: {detail}",
+                    "échec de la sérialisation des références AIFA : {detail}",
+                    &[("detail", detail)],
+                )
             })?;
             let target = metadata_directory.join("medication_leaflets.toml");
             write_file_atomically(metadata_directory, &target, serialized.as_bytes())?;
@@ -1334,11 +1403,25 @@ fn lock_confirmed_references_impl(metadata_directory: &Path) -> Result<File, Ope
                 use std::os::unix::fs::OpenOptionsExt;
                 options.mode(0o600);
             }
-            let lock = options
-                .open(&lock_path)
-                .map_err(|error| aifa_persistence_error(format!("apertura lock AIFA: {error}")))?;
+            let lock = options.open(&lock_path).map_err(|error| {
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("apertura lock AIFA: {detail}"),
+                    "aifa.lock_open_failed",
+                    "apertura lock AIFA: {detail}",
+                    "échec de l’ouverture du verrou AIFA : {detail}",
+                    &[("detail", detail)],
+                )
+            })?;
             lock.lock().map_err(|error| {
-                aifa_persistence_error(format!("lock riferimenti AIFA: {error}"))
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("lock riferimenti AIFA: {detail}"),
+                    "aifa.references_lock_failed",
+                    "lock riferimenti AIFA: {detail}",
+                    "échec du verrouillage des références AIFA : {detail}",
+                    &[("detail", detail)],
+                )
             })?;
             Ok(lock)
         },
@@ -1422,38 +1505,93 @@ fn write_file_atomically_impl(
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(error) => {
-                    return Err(aifa_persistence_error(format!(
-                        "lettura permessi {}: {error}",
-                        target.display()
-                    )));
+                    let path = target.display().to_string();
+                    let detail = error.to_string();
+                    return Err(aifa_persistence_error_localized(
+                        format!("lettura permessi {path}: {detail}"),
+                        "aifa.target_permissions_read_failed",
+                        "lettura permessi {path}: {detail}",
+                        "échec de la lecture des permissions de {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    ));
                 }
             };
             let (temporary, mut file) = create_private_temp_file(directory)?;
-            let result = (|| {
-                file.write_all(contents)
-                    .map_err(|error| format!("scrittura file temporaneo AIFA: {error}"))?;
-                file.sync_all()
-                    .map_err(|error| format!("sincronizzazione file temporaneo AIFA: {error}"))?;
+            let result: Result<(), OperationError> = (|| {
+                file.write_all(contents).map_err(|error| {
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("scrittura file temporaneo AIFA: {detail}"),
+                        "aifa.temporary_file_write_failed",
+                        "scrittura file temporaneo AIFA: {detail}",
+                        "échec de l’écriture du fichier temporaire AIFA : {detail}",
+                        &[("detail", detail)],
+                    )
+                })?;
+                file.sync_all().map_err(|error| {
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sincronizzazione file temporaneo AIFA: {detail}"),
+                        "aifa.temporary_file_sync_failed",
+                        "sincronizzazione file temporaneo AIFA: {detail}",
+                        "échec de la synchronisation du fichier temporaire AIFA : {detail}",
+                        &[("detail", detail)],
+                    )
+                })?;
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     let mut permissions = file
                         .metadata()
-                        .map_err(|error| format!("lettura permessi temporaneo AIFA: {error}"))?
+                        .map_err(|error| {
+                            let detail = error.to_string();
+                            aifa_persistence_error_localized(
+                                format!("lettura permessi temporaneo AIFA: {detail}"),
+                                "aifa.temporary_permissions_read_failed",
+                                "lettura permessi temporaneo AIFA: {detail}",
+                                "échec de la lecture des permissions temporaires AIFA : {detail}",
+                                &[("detail", detail)],
+                            )
+                        })?
                         .permissions();
                     permissions.set_mode(target_mode.unwrap_or(0o600));
-                    file.set_permissions(permissions)
-                        .map_err(|error| format!("ripristino permessi TOML AIFA: {error}"))?;
+                    file.set_permissions(permissions).map_err(|error| {
+                        let detail = error.to_string();
+                        aifa_persistence_error_localized(
+                            format!("ripristino permessi TOML AIFA: {detail}"),
+                            "aifa.metadata_permissions_restore_failed",
+                            "ripristino permessi TOML AIFA: {detail}",
+                            "échec du rétablissement des permissions TOML AIFA : {detail}",
+                            &[("detail", detail)],
+                        )
+                    })?;
                 }
-                file.sync_all()
-                    .map_err(|error| format!("sincronizzazione permessi TOML AIFA: {error}"))?;
+                file.sync_all().map_err(|error| {
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sincronizzazione permessi TOML AIFA: {detail}"),
+                        "aifa.metadata_permissions_sync_failed",
+                        "sincronizzazione permessi TOML AIFA: {detail}",
+                        "échec de la synchronisation des permissions TOML AIFA : {detail}",
+                        &[("detail", detail)],
+                    )
+                })?;
                 drop(file);
-                fs::rename(&temporary, target)
-                    .map_err(|error| format!("sostituzione atomica {}: {error}", target.display()))
+                fs::rename(&temporary, target).map_err(|error| {
+                    let path = target.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sostituzione atomica {path}: {detail}"),
+                        "aifa.atomic_replacement_failed",
+                        "sostituzione atomica {path}: {detail}",
+                        "échec du remplacement atomique de {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
+                })
             })();
             if let Err(error) = result {
                 let _ = fs::remove_file(&temporary);
-                return Err(aifa_persistence_error(error));
+                return Err(error);
             }
             Ok(())
         },
@@ -1509,14 +1647,23 @@ fn create_private_temp_file_impl(directory: &Path) -> Result<(PathBuf, File), Op
                     Ok(file) => return Ok((path, file)),
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(error) => {
-                        return Err(aifa_persistence_error(format!(
-                            "creazione file temporaneo AIFA: {error}"
-                        )));
+                        let detail = error.to_string();
+                        return Err(aifa_persistence_error_localized(
+                            format!("creazione file temporaneo AIFA: {detail}"),
+                            "aifa.temporary_file_create_failed",
+                            "creazione file temporaneo AIFA: {detail}",
+                            "échec de la création du fichier temporaire AIFA : {detail}",
+                            &[("detail", detail)],
+                        ));
                     }
                 }
             }
-            Err(aifa_persistence_error(
+            Err(aifa_persistence_error_localized(
                 "impossibile creare un file temporaneo univoco per i riferimenti AIFA".into(),
+                "aifa.unique_temporary_file_unavailable",
+                "impossibile creare un file temporaneo univoco per i riferimenti AIFA",
+                "impossible de créer un fichier temporaire unique pour les références AIFA",
+                &[],
             ))
         },
         |result: &Result<(PathBuf, File), OperationError>| match result {
@@ -1540,6 +1687,22 @@ fn aifa_persistence_error(message: String) -> OperationError {
         OperationError::new(ErrorCode::Configuration, message),
         |error: &OperationError| error.trace_message_projection()
     )
+}
+
+fn aifa_persistence_error_localized(
+    message: String,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    aifa_persistence_error(message).with_localized_message(localized)
 }
 
 /// Client sincrono per interrogare il catalogo pubblico AIFA.
@@ -1863,6 +2026,68 @@ impl AifaClient {
             }
         )
     }
+
+    fn get_pdf_localized(&self, url: &str) -> Result<Vec<u8>, LocalizedMessage> {
+        let url_has_secret = text_contains_identified_secret(url);
+        trace_aifa_call!(
+            "aifa::AifaClient::get_pdf_localized",
+            [
+                TraceField::new("url", trace_sensitive_text(url)),
+                TraceField::new("accept_header", TraceValue::data("application/pdf")),
+                TraceField::new("authorization_header_present", TraceValue::data(false)),
+                TraceField::new(
+                    "http_transport_internals",
+                    TraceValue::Omitted(TraceOmission::ExternalComponent)
+                ),
+            ],
+            self.get_pdf_localized_inner(url),
+            |result: &Result<Vec<u8>, LocalizedMessage>| {
+                if url_has_secret
+                    || result
+                        .as_ref()
+                        .is_ok_and(|bytes| bytes_contain_identified_secret(bytes))
+                {
+                    return TraceValue::Secret;
+                }
+                match result {
+                    Ok(bytes) => TraceValue::Data(serde_json::json!({
+                        "state":"received",
+                        "body_bytes":bytes,
+                        "byte_count":bytes.len(),
+                    })),
+                    Err(message) => TraceValue::Data(serde_json::json!({
+                        "state":"failed",
+                        "message":message.render_for(OperationLocale::ITALIAN)
+                            .map(|message| trace_sensitive_text(&message).to_json()),
+                        "message_id":message.id().as_str(),
+                    })),
+                }
+            }
+        )
+    }
+
+    fn get_pdf_localized_inner(&self, url: &str) -> Result<Vec<u8>, LocalizedMessage> {
+        let response = self
+            .agent
+            .get(url)
+            .set("Accept", "application/pdf")
+            .call()
+            .map_err(aifa_request_error_localized)?;
+        let mut content = Vec::new();
+        response
+            .into_reader()
+            .read_to_end(&mut content)
+            .map_err(|error| {
+                let detail = error.to_string();
+                localized_aifa_message(
+                    "aifa.network.response_read_failed",
+                    "errore di rete: {detail}",
+                    "erreur de réseau : {detail}",
+                    &[("detail", detail)],
+                )
+            })?;
+        Ok(content)
+    }
 }
 
 /// Verifica online la disponibilità di entrambi i documenti per un riferimento.
@@ -1891,6 +2116,73 @@ pub fn probe_leaflet_documents(reference: &MedicationLeaflet) -> Vec<LeafletDown
     )
 }
 
+/// Probes both online documents and retains renderable localized failure reasons.
+///
+/// The legacy [`probe_leaflet_documents`] remains unchanged for callers that
+/// expect Italian reason strings.
+pub fn probe_leaflet_documents_localized(
+    reference: &MedicationLeaflet,
+) -> Vec<LocalizedLeafletDownloadFailure> {
+    let input_has_secret = references_contain_identified_secret(std::slice::from_ref(reference));
+    trace_aifa_call!(
+        "aifa::probe_leaflet_documents_localized",
+        [
+            TraceField::new("reference", trace_reference(reference)),
+            TraceField::new(
+                "network_transport_internals",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+        ],
+        {
+            let client = AifaClient::new();
+            probe_leaflet_documents_with_localized(reference, |url| client.get_pdf_localized(url))
+        },
+        |result: &Vec<LocalizedLeafletDownloadFailure>| {
+            if input_has_secret {
+                TraceValue::Secret
+            } else {
+                let legacy = result
+                    .iter()
+                    .map(|failure| failure.failure.clone())
+                    .collect::<Vec<_>>();
+                trace_download_failures(&legacy)
+            }
+        }
+    )
+}
+
+fn probe_leaflet_documents_with_localized<F>(
+    reference: &MedicationLeaflet,
+    fetch_pdf: F,
+) -> Vec<LocalizedLeafletDownloadFailure>
+where
+    F: FnMut(&str) -> Result<Vec<u8>, LocalizedMessage>,
+{
+    let input_has_secret = references_contain_identified_secret(std::slice::from_ref(reference));
+    trace_aifa_call!(
+        "aifa::probe_leaflet_documents_with_localized",
+        [
+            TraceField::new("reference", trace_reference(reference)),
+            TraceField::new(
+                "fetch_closure",
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
+            ),
+        ],
+        fetch_leaflet_documents_localized(reference, fetch_pdf).1,
+        |result: &Vec<LocalizedLeafletDownloadFailure>| {
+            if input_has_secret {
+                TraceValue::Secret
+            } else {
+                let legacy = result
+                    .iter()
+                    .map(|failure| failure.failure.clone())
+                    .collect::<Vec<_>>();
+                trace_download_failures(&legacy)
+            }
+        }
+    )
+}
+
 /// Scarica i documenti FI/RCP dei riferimenti e aggiorna il manifest locale.
 pub fn download_confirmed_leaflets(
     build_root: &Path,
@@ -1914,6 +2206,39 @@ pub fn download_confirmed_leaflets(
         |result: &Result<LeafletDownloadResult, OperationError>| match result {
             _ if input_has_secret => TraceValue::Secret,
             Ok(result) => trace_download_result(result),
+            Err(error) => TraceValue::Data(serde_json::json!({
+                "state":"error","code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            })),
+        }
+    )
+}
+
+/// Downloads confirmed leaflet pairs and retains localized per-document reasons.
+pub fn download_confirmed_leaflets_localized(
+    build_root: &Path,
+    references: &[MedicationLeaflet],
+) -> Result<LocalizedLeafletDownloadResult, OperationError> {
+    let input_has_secret = references_contain_identified_secret(references);
+    trace_aifa_call!(
+        "aifa::download_confirmed_leaflets_localized",
+        [
+            TraceField::new("build_root", TraceValue::path(build_root)),
+            TraceField::new("references", trace_references(references)),
+            TraceField::new(
+                "network_transport_internals",
+                TraceValue::Omitted(TraceOmission::ExternalComponent)
+            ),
+        ],
+        {
+            let client = AifaClient::new();
+            download_confirmed_leaflets_with_localized(build_root, references, |url| {
+                client.get_pdf_localized(url)
+            })
+        },
+        |result: &Result<LocalizedLeafletDownloadResult, OperationError>| match result {
+            _ if input_has_secret => TraceValue::Secret,
+            Ok(result) => trace_download_result(&result.result),
             Err(error) => TraceValue::Data(serde_json::json!({
                 "state":"error","code":error.code().as_str(),
                 "message":error.trace_message_projection().to_json(),
@@ -2110,10 +2435,15 @@ where
                     .join("medication-leaflets")
                     .join(&reference.medication_id);
                 fs::create_dir_all(&target).map_err(|error| {
-                    aifa_persistence_error(format!(
-                        "creazione directory {}: {error}",
-                        target.display()
-                    ))
+                    let path = target.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("creazione directory {path}: {detail}"),
+                        "aifa.leaflet_directory_create_failed",
+                        "creazione directory {path}: {detail}",
+                        "échec de la création du répertoire {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
                 })?;
                 let fi = target.join("foglio-illustrativo.pdf");
                 let rcp = target.join("rcp.pdf");
@@ -2126,10 +2456,26 @@ where
                 )?;
                 write_temporary(&rcp_temporary, &downloaded["rcp.pdf"], input_has_secret)?;
                 fs::rename(&fi_temporary, &fi).map_err(|error| {
-                    aifa_persistence_error(format!("sostituzione {}: {error}", fi.display()))
+                    let path = fi.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sostituzione {path}: {detail}"),
+                        "aifa.leaflet_replacement_failed",
+                        "sostituzione {path}: {detail}",
+                        "échec du remplacement de {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
                 })?;
                 fs::rename(&rcp_temporary, &rcp).map_err(|error| {
-                    aifa_persistence_error(format!("sostituzione {}: {error}", rcp.display()))
+                    let path = rcp.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sostituzione {path}: {detail}"),
+                        "aifa.rcp_replacement_failed",
+                        "sostituzione {path}: {detail}",
+                        "échec du remplacement de {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
                 })?;
                 result.downloaded_at.insert(
                     reference.medication_id.clone(),
@@ -2148,6 +2494,154 @@ where
             } else {
                 match result {
                     Ok(result) => trace_download_result(result),
+                    Err(error) => TraceValue::Data(serde_json::json!({
+                        "state":"error",
+                        "code":error.code().as_str(),
+                        "message":error.trace_message_projection().to_json(),
+                    })),
+                }
+            }
+        }
+    )
+}
+
+fn download_confirmed_leaflets_with_localized<F>(
+    build_root: &Path,
+    references: &[MedicationLeaflet],
+    fetch_pdf: F,
+) -> Result<LocalizedLeafletDownloadResult, OperationError>
+where
+    F: FnMut(&str) -> Result<Vec<u8>, LocalizedMessage>,
+{
+    let input_has_secret = references_contain_identified_secret(references);
+    trace_aifa_call!(
+        "aifa::download_confirmed_leaflets_with_localized",
+        [
+            TraceField::new("build_root", TraceValue::path(build_root)),
+            TraceField::new("references", trace_references(references)),
+            TraceField::new(
+                "network_fetch_closure",
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
+            ),
+            TraceField::new(
+                "download_policy",
+                TraceValue::data("replace only complete FI/RCP pairs")
+            ),
+        ],
+        download_confirmed_leaflets_with_localized_impl(build_root, references, fetch_pdf),
+        |result: &Result<LocalizedLeafletDownloadResult, OperationError>| match result {
+            _ if input_has_secret => TraceValue::Secret,
+            Ok(result) => trace_download_result(&result.result),
+            Err(error) => TraceValue::Data(serde_json::json!({
+                "state":"error","code":error.code().as_str(),
+                "message":error.trace_message_projection().to_json(),
+            })),
+        }
+    )
+}
+
+fn download_confirmed_leaflets_with_localized_impl<F>(
+    build_root: &Path,
+    references: &[MedicationLeaflet],
+    mut fetch_pdf: F,
+) -> Result<LocalizedLeafletDownloadResult, OperationError>
+where
+    F: FnMut(&str) -> Result<Vec<u8>, LocalizedMessage>,
+{
+    let input_has_secret = references_contain_identified_secret(references);
+    trace_aifa_call!(
+        "aifa::download_confirmed_leaflets_with_localized_impl",
+        [
+            TraceField::new("build_root", TraceValue::path(build_root)),
+            TraceField::new("references", trace_references(references)),
+            TraceField::new(
+                "fetch_closure",
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
+            ),
+        ],
+        {
+            let mut result = LeafletDownloadResult {
+                downloaded_at: leaflet_download_dates(build_root),
+                failures: Vec::new(),
+            };
+            let mut localized_failures = Vec::new();
+            let mut changed = false;
+            for reference in references {
+                let (downloaded, failures) =
+                    fetch_leaflet_documents_localized(reference, &mut fetch_pdf);
+                result
+                    .failures
+                    .extend(failures.iter().map(|failure| failure.failure.clone()));
+                localized_failures.extend(failures);
+                if downloaded.len() != 2 {
+                    continue;
+                }
+                let target = build_root
+                    .join("medication-leaflets")
+                    .join(&reference.medication_id);
+                fs::create_dir_all(&target).map_err(|error| {
+                    let path = target.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("creazione directory {path}: {detail}"),
+                        "aifa.leaflet_directory_create_failed",
+                        "creazione directory {path}: {detail}",
+                        "échec de la création du répertoire {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
+                })?;
+                let fi = target.join("foglio-illustrativo.pdf");
+                let rcp = target.join("rcp.pdf");
+                let fi_temporary = target.join(".foglio-illustrativo.pdf.tmp");
+                let rcp_temporary = target.join(".rcp.pdf.tmp");
+                write_temporary(
+                    &fi_temporary,
+                    &downloaded["foglio-illustrativo.pdf"],
+                    input_has_secret,
+                )?;
+                write_temporary(&rcp_temporary, &downloaded["rcp.pdf"], input_has_secret)?;
+                fs::rename(&fi_temporary, &fi).map_err(|error| {
+                    let path = fi.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sostituzione {path}: {detail}"),
+                        "aifa.leaflet_replacement_failed",
+                        "sostituzione {path}: {detail}",
+                        "échec du remplacement de {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
+                })?;
+                fs::rename(&rcp_temporary, &rcp).map_err(|error| {
+                    let path = rcp.display().to_string();
+                    let detail = error.to_string();
+                    aifa_persistence_error_localized(
+                        format!("sostituzione {path}: {detail}"),
+                        "aifa.rcp_replacement_failed",
+                        "sostituzione {path}: {detail}",
+                        "échec du remplacement de {path} : {detail}",
+                        &[("path", path), ("detail", detail)],
+                    )
+                })?;
+                result.downloaded_at.insert(
+                    reference.medication_id.clone(),
+                    chrono::Utc::now().date_naive().to_string(),
+                );
+                changed = true;
+            }
+            if changed {
+                write_download_dates(build_root, &result.downloaded_at)?;
+            }
+            Ok(LocalizedLeafletDownloadResult {
+                result,
+                failures: localized_failures,
+            })
+        },
+        |result: &Result<LocalizedLeafletDownloadResult, OperationError>| {
+            if input_has_secret {
+                TraceValue::Secret
+            } else {
+                match result {
+                    Ok(result) => trace_download_result(&result.result),
                     Err(error) => TraceValue::Data(serde_json::json!({
                         "state":"error",
                         "code":error.code().as_str(),
@@ -2189,6 +2683,129 @@ where
                 TraceValue::Data(serde_json::json!({
                     "downloaded":&result.0,
                     "failures":trace_download_failures(&result.1).to_json(),
+                }))
+            }
+        }
+    )
+}
+
+fn fetch_leaflet_documents_localized<F>(
+    reference: &MedicationLeaflet,
+    fetch_pdf: F,
+) -> (
+    BTreeMap<String, Vec<u8>>,
+    Vec<LocalizedLeafletDownloadFailure>,
+)
+where
+    F: FnMut(&str) -> Result<Vec<u8>, LocalizedMessage>,
+{
+    let input_has_secret = references_contain_identified_secret(std::slice::from_ref(reference));
+    trace_aifa_call!(
+        "aifa::fetch_leaflet_documents_localized",
+        [
+            TraceField::new("reference", trace_reference(reference)),
+            TraceField::new(
+                "fetch_closure",
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
+            ),
+        ],
+        fetch_leaflet_documents_localized_impl(reference, fetch_pdf),
+        |result: &(
+            BTreeMap<String, Vec<u8>>,
+            Vec<LocalizedLeafletDownloadFailure>
+        )| {
+            if input_has_secret
+                || result
+                    .0
+                    .values()
+                    .any(|bytes| bytes_contain_identified_secret(bytes))
+            {
+                TraceValue::Secret
+            } else {
+                let legacy = result
+                    .1
+                    .iter()
+                    .map(|failure| failure.failure.clone())
+                    .collect::<Vec<_>>();
+                TraceValue::Data(serde_json::json!({
+                    "downloaded":&result.0,
+                    "failures":trace_download_failures(&legacy).to_json(),
+                }))
+            }
+        }
+    )
+}
+
+fn fetch_leaflet_documents_localized_impl<F>(
+    reference: &MedicationLeaflet,
+    mut fetch_pdf: F,
+) -> (
+    BTreeMap<String, Vec<u8>>,
+    Vec<LocalizedLeafletDownloadFailure>,
+)
+where
+    F: FnMut(&str) -> Result<Vec<u8>, LocalizedMessage>,
+{
+    let input_has_secret = references_contain_identified_secret(std::slice::from_ref(reference));
+    trace_aifa_call!(
+        "aifa::fetch_leaflet_documents_localized_impl",
+        [
+            TraceField::new("reference", trace_reference(reference)),
+            TraceField::new(
+                "fetch_closure",
+                TraceValue::Omitted(TraceOmission::UnsupportedType)
+            ),
+        ],
+        {
+            let mut downloaded = BTreeMap::new();
+            let mut failures = Vec::new();
+            for (kind, filename) in [("FI", "foglio-illustrativo.pdf"), ("RCP", "rcp.pdf")] {
+                let url = leaflet_document_url(reference, kind);
+                let reason = match fetch_pdf(&url) {
+                    Ok(content) if content.starts_with(b"%PDF-") => {
+                        downloaded.insert(filename.to_owned(), content);
+                        continue;
+                    }
+                    Ok(_) => localized_aifa_message(
+                        "aifa.download.response_not_pdf",
+                        "risposta AIFA non in formato PDF",
+                        "la réponse AIFA n’est pas au format PDF",
+                        &[],
+                    ),
+                    Err(reason) => reason,
+                };
+                let failure = LeafletDownloadFailure {
+                    medication_id: reference.medication_id.clone(),
+                    kind: kind.to_owned(),
+                    url,
+                    reason: reason
+                        .render_for(OperationLocale::ITALIAN)
+                        .unwrap_or_else(|| "errore di download AIFA".to_owned()),
+                };
+                failures.push(LocalizedLeafletDownloadFailure { failure, reason });
+            }
+            (downloaded, failures)
+        },
+        |result: &(
+            BTreeMap<String, Vec<u8>>,
+            Vec<LocalizedLeafletDownloadFailure>
+        )| {
+            if input_has_secret
+                || result
+                    .0
+                    .values()
+                    .any(|bytes| bytes_contain_identified_secret(bytes))
+            {
+                TraceValue::Secret
+            } else {
+                let legacy = result
+                    .1
+                    .iter()
+                    .map(|failure| failure.failure.clone())
+                    .collect::<Vec<_>>();
+                TraceValue::Data(serde_json::json!({
+                    "downloaded":&result.0,
+                    "failures":trace_download_failures(&legacy).to_json(),
                 }))
             }
         }
@@ -2292,6 +2909,55 @@ fn aifa_request_error(error: ureq::Error) -> String {
         },
         |result: &String| trace_sensitive_text(result)
     )
+}
+
+fn aifa_request_error_localized(error: ureq::Error) -> LocalizedMessage {
+    match error {
+        ureq::Error::Status(status, response) => {
+            let detail = response
+                .into_string()
+                .ok()
+                .and_then(|body| aifa_error_detail(&body));
+            match detail {
+                Some(detail) => localized_aifa_message(
+                    "aifa.network.http_status_with_detail",
+                    "HTTP {status}: {detail}",
+                    "HTTP {status} : {detail}",
+                    &[("status", status.to_string()), ("detail", detail)],
+                ),
+                None => localized_aifa_message(
+                    "aifa.network.http_status",
+                    "HTTP {status}",
+                    "HTTP {status}",
+                    &[("status", status.to_string())],
+                ),
+            }
+        }
+        ureq::Error::Transport(error) => {
+            let detail = error.to_string();
+            localized_aifa_message(
+                "aifa.network.transport_failed",
+                "errore di rete: {detail}",
+                "erreur de réseau : {detail}",
+                &[("detail", detail)],
+            )
+        }
+    }
+}
+
+fn localized_aifa_message(
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> LocalizedMessage {
+    let mut message = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        message = message.with_argument(name, value.clone());
+    }
+    message
 }
 
 fn trace_aifa_json_request_error(
@@ -2442,16 +3108,26 @@ fn write_temporary_impl(
         ],
         {
             let mut file = File::create(path).map_err(|error| {
-                aifa_persistence_error(format!(
-                    "creazione file temporaneo {}: {error}",
-                    path.display()
-                ))
+                let path_text = path.display().to_string();
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("creazione file temporaneo {path_text}: {detail}"),
+                    "aifa.temporary_file_create_failed",
+                    "creazione file temporaneo {path}: {detail}",
+                    "échec de la création du fichier temporaire {path} : {detail}",
+                    &[("path", path_text), ("detail", detail)],
+                )
             })?;
             file.write_all(content).map_err(|error| {
-                aifa_persistence_error(format!(
-                    "scrittura file temporaneo {}: {error}",
-                    path.display()
-                ))
+                let path_text = path.display().to_string();
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("scrittura file temporaneo {path_text}: {detail}"),
+                    "aifa.temporary_file_write_failed",
+                    "scrittura file temporaneo {path}: {detail}",
+                    "échec de l’écriture du fichier temporaire {path} : {detail}",
+                    &[("path", path_text), ("detail", detail)],
+                )
             })
         },
         |result: &Result<(), OperationError>| {
@@ -2514,18 +3190,37 @@ fn write_download_dates_impl(
         {
             let directory = build_root.join("manifests");
             fs::create_dir_all(&directory).map_err(|error| {
-                aifa_persistence_error(format!(
-                    "creazione directory {}: {error}",
-                    directory.display()
-                ))
+                let path = directory.display().to_string();
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("creazione directory {path}: {detail}"),
+                    "aifa.download_manifest_directory_create_failed",
+                    "creazione directory {path}: {detail}",
+                    "échec de la création du répertoire {path} : {detail}",
+                    &[("path", path), ("detail", detail)],
+                )
             })?;
             let content =
                 serde_json::to_vec_pretty(&serde_json::json!({"downloaded_at": downloaded_at}))
                     .map_err(|error| {
-                        aifa_persistence_error(format!("serializzazione manifest: {error}"))
+                        let detail = error.to_string();
+                        aifa_persistence_error_localized(
+                            format!("serializzazione manifest: {detail}"),
+                            "aifa.download_manifest_serialization_failed",
+                            "serializzazione manifest: {detail}",
+                            "échec de la sérialisation du manifest : {detail}",
+                            &[("detail", detail)],
+                        )
                     })?;
             fs::write(directory.join(DOWNLOAD_MANIFEST), content).map_err(|error| {
-                aifa_persistence_error(format!("scrittura manifest download AIFA: {error}"))
+                let detail = error.to_string();
+                aifa_persistence_error_localized(
+                    format!("scrittura manifest download AIFA: {detail}"),
+                    "aifa.download_manifest_write_failed",
+                    "scrittura manifest download AIFA: {detail}",
+                    "échec de l’écriture du manifest de téléchargement AIFA : {detail}",
+                    &[("detail", detail)],
+                )
             })
         },
         |result: &Result<(), OperationError>| {

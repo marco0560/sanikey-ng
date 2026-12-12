@@ -5,12 +5,13 @@ use super::super::trace::{
     trace_config_call, trace_operation_result, trace_person_result, trace_toml_value,
 };
 use super::super::validation::{
-    error, optional_bool, optional_nullable_string, reject_unknown, require_table, required_string,
+    error, error_with_localized_message, error_with_template, optional_bool, reject_unknown,
+    require_table, required_string,
 };
 use super::super::{IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig};
 use super::paths::resolve_person_path;
 use super::root_section;
-use crate::operation::OperationError;
+use crate::operation::{LocalizedMessage, OperationError, OperationLocale, OperationMessageId};
 use std::collections::BTreeSet;
 use std::path::Path;
 use toml::Value;
@@ -52,27 +53,74 @@ pub(super) fn parse_person(
         result_paths trace_person_result,
         || {
     let context = format!("voce [[person]] {index}");
-    let table = require_table(value, &context)?;
-    reject_unknown(table, PERSON_FIELDS, &context)?;
+    let table = require_table(value, &context).map_err(|_| {
+        person_error(
+            "config.person.table",
+            format!("{context} deve essere una tabella"),
+            "voce [[person]] {index} deve essere una tabella",
+            "personne [[person]] {index} doit être une table",
+            [("index", index.to_string())],
+        )
+    })?;
+    if reject_unknown(table, PERSON_FIELDS, &context).is_err() {
+        let mut unknown: Vec<_> = table
+            .keys()
+            .filter(|key| !PERSON_FIELDS.contains(&key.as_str()))
+            .cloned()
+            .collect();
+        unknown.sort();
+        let fields = unknown.join(", ");
+        return Err(person_error(
+            "config.person.fields.unknown",
+            format!("{context} campi sconosciuti: {fields}"),
+            "voce [[person]] {index} campi sconosciuti: {fields}",
+            "personne [[person]] {index} : champs inconnus : {fields}",
+            [("index", index.to_string()), ("fields", fields)],
+        ));
+    }
     let missing: Vec<_> = REQUIRED_PERSON_FIELDS
         .iter()
         .filter(|field| !table.contains_key(**field))
         .copied()
         .collect();
     if !missing.is_empty() {
-        return Err(error(format!(
-            "{context} campi mancanti: {}",
-            missing.join(", ")
-        )));
+        let fields = missing.join(", ");
+        return Err(error_with_template(
+            format!("{context} campi mancanti: {fields}"),
+            "config.person.fields_missing",
+            "voce [[person]] {index} campi mancanti: {fields}",
+            "personne [[person]] {index} champs manquants : {fields}",
+            [("index", index.to_string()), ("fields", fields)],
+        ));
     }
 
-    let id = required_string(table, "id", &context)?;
+    let id = required_string(table, "id", &context).map_err(|_| {
+        person_error(
+            "config.person.field.string_required",
+            format!("{context} campo id deve essere una stringa non vuota"),
+            "voce [[person]] {index} campo id deve essere una stringa non vuota",
+            "personne [[person]] {index} le champ id doit être une chaîne non vide",
+            [("index", index.to_string())],
+        )
+    })?;
     if !valid_person_id(&id) {
-        return Err(error(format!(
-            "{context} ha id non valido {id:?}; usare lettere minuscole, cifre e trattini"
-        )));
+        return Err(error_with_template(
+            format!("{context} ha id non valido {id:?}; usare lettere minuscole, cifre e trattini"),
+            "config.person.id.invalid",
+            "voce [[person]] {index} ha id non valido {id}; usare lettere minuscole, cifre e trattini",
+            "personne [[person]] {index} a un identifiant invalide {id} ; utiliser des lettres minuscules, des chiffres et des tirets",
+            [("index", index.to_string()), ("id", format!("{id:?}"))],
+        ));
     }
-    let enabled = optional_bool(table, "enabled", &context, true)?;
+    let enabled = optional_bool(table, "enabled", &context, true).map_err(|_| {
+        person_error(
+            "config.person.field.boolean",
+            format!("{context} campo enabled deve essere booleano"),
+            "voce [[person]] {index} campo enabled deve essere booleano",
+            "personne [[person]] {index} le champ enabled doit être booléen",
+            [("index", index.to_string())],
+        )
+    })?;
     let ui = parse_ui(
         root_section(table, "ui")?,
         &format!("[[person]] entry {index} ui"),
@@ -90,18 +138,53 @@ pub(super) fn parse_person(
         &format!("[[person]] entry {index} ingestion"),
         Some(global_ingestion),
     )?;
-    let usb_context = format!("[[person]] entry {index}");
-    let usb_uuid = optional_nullable_string(table, "usb_uuid", &usb_context)?
+    let usb_uuid_value = match table.get("usb_uuid") {
+        None => None,
+        Some(toml::Value::String(value)) if !value.trim().is_empty() => {
+            Some(value.trim().to_owned())
+        }
+        Some(toml::Value::String(_)) => {
+            return Err(person_error(
+                "config.person.field.string_required",
+                format!("[[person]] entry {index} campo usb_uuid deve essere una stringa non vuota"),
+                "[[person]] entry {index} campo usb_uuid deve essere una stringa non vuota",
+                "personne [[person]] {index} le champ usb_uuid doit être une chaîne non vide",
+                [("index", index.to_string())],
+            ));
+        }
+        Some(_) => {
+            return Err(person_error(
+                "config.person.field.string_or_null_required",
+                format!("[[person]] entry {index} campo usb_uuid deve essere una stringa non vuota o nullo"),
+                "[[person]] entry {index} campo usb_uuid deve essere una stringa non vuota o nullo",
+                "personne [[person]] {index} le champ usb_uuid doit être une chaîne non vide ou nul",
+                [("index", index.to_string())],
+            ));
+        }
+    };
+    let usb_uuid = usb_uuid_value
         .or_else(|| global_usb.usb_uuid.clone())
         .ok_or_else(|| {
-            error(format!(
-                "{context} campi mancanti: usb_uuid or [global.usb].usb_uuid"
-            ))
+            person_error(
+                "config.person.usb_uuid.required",
+                format!("{context} campi mancanti: usb_uuid or [global.usb].usb_uuid"),
+                "voce [[person]] {index} campi mancanti: usb_uuid or [global.usb].usb_uuid",
+                "personne [[person]] {index} : usb_uuid ou [global.usb].usb_uuid est requis",
+                [("index", index.to_string())],
+            )
         })?;
 
     Ok(PersonConfig {
         id,
-        display_name: required_string(table, "display_name", &context)?,
+        display_name: required_string(table, "display_name", &context).map_err(|_| {
+            person_error(
+                "config.person.field.string_required",
+                format!("{context} campo display_name deve essere una stringa non vuota"),
+                "voce [[person]] {index} campo display_name deve essere una stringa non vuota",
+                "personne [[person]] {index} le champ display_name doit être une chaîne non vide",
+                [("index", index.to_string())],
+            )
+        })?,
         source_documents: resolve_person_path(table, "source_documents", index, base_dir)?,
         metadata_directory: resolve_person_path(table, "metadata_directory", index, base_dir)?,
         local_build: resolve_person_path(table, "local_build", index, base_dir)?,
@@ -138,6 +221,22 @@ fn is_id_letter_or_digit(value: u8) -> bool {
     })
 }
 
+fn person_error<const N: usize>(
+    id: &'static str,
+    message: impl Into<String>,
+    italian: &'static str,
+    french: &'static str,
+    arguments: [(&'static str, String); N],
+) -> OperationError {
+    let localized = arguments.into_iter().fold(
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+        |localized, (name, value)| localized.with_argument(name, value),
+    );
+    error_with_localized_message(message, localized)
+}
+
 pub(super) fn validate_unique_ids(people: &[PersonConfig]) -> Result<(), OperationError> {
     trace_config_call!(
         "config::validate_unique_ids",
@@ -149,7 +248,13 @@ pub(super) fn validate_unique_ids(people: &[PersonConfig]) -> Result<(), Operati
     let mut seen = BTreeSet::new();
     for person in people {
         if !seen.insert(&person.id) {
-            return Err(error(format!("id paziente duplicato: {}", person.id)));
+            return Err(error_with_template(
+                format!("id paziente duplicato: {}", person.id),
+                "config.person.id.duplicate",
+                "id paziente duplicato: {id}",
+                "identifiant de personne en double : {id}",
+                [("id", person.id.clone())],
+            ));
         }
     }
     Ok(())
@@ -179,10 +284,14 @@ pub(super) fn validate_enabled_usb_uuid(
             .filter(|uuid| *uuid != global_uuid)
             .collect();
         if !mismatches.is_empty() {
-            return Err(error(format!(
-                "[global.usb].usb_uuid e' in conflitto con i valori usb_uuid dei pazienti abilitati: {}",
-                mismatches.join(", ")
-            )));
+            let values = mismatches.join(", ");
+            return Err(error_with_template(
+                format!("[global.usb].usb_uuid e' in conflitto con i valori usb_uuid dei pazienti abilitati: {values}"),
+                "config.usb.enabled_uuid_conflict",
+                "[global.usb].usb_uuid e' in conflitto con i valori usb_uuid dei pazienti abilitati: {values}",
+                "[global.usb].usb_uuid est en conflit avec les valeurs usb_uuid des personnes activées : {values}",
+                [("values", values)],
+            ));
         }
     } else if enabled_uuids.len() > 1 {
         return Err(error(
@@ -196,7 +305,11 @@ pub(super) fn validate_enabled_usb_uuid(
 
 #[cfg(test)]
 mod internal_tests {
-    use super::valid_person_id;
+    use super::{parse_person, valid_person_id};
+    use crate::config::{IngestionConfig, SearchConfig, UiConfig, UsbConfig};
+    use crate::operation::OperationLocale;
+    use std::path::Path;
+    use toml::{Table, Value};
 
     #[test]
     fn person_id_uses_lowercase_ascii_words_separated_by_hyphens() {
@@ -206,5 +319,36 @@ mod internal_tests {
         for rejected in ["", "A", "a-", "-a", "a--b", "a_b", "a b", "é"] {
             assert!(!valid_person_id(rejected), "{rejected}");
         }
+    }
+
+    #[test]
+    fn person_validation_keeps_italian_diagnostic_and_localizes_context() {
+        let error = parse_person(
+            &Value::Table(Table::new()),
+            3,
+            Path::new("/synthetic"),
+            &UiConfig::default(),
+            &SearchConfig::default(),
+            &IngestionConfig::default(),
+            &UsbConfig::default(),
+        )
+        .expect_err("campi persona mancanti");
+
+        assert_eq!(
+            error.message(),
+            "voce [[person]] 3 campi mancanti: id, display_name, source_documents, metadata_directory, local_build"
+        );
+        let french = error
+            .localized_message(OperationLocale::FRENCH)
+            .expect("diagnostica francese");
+        assert_eq!(
+            french,
+            "personne [[person]] 3 champs manquants : id, display_name, source_documents, metadata_directory, local_build"
+        );
+        assert!(!french.contains("voce"));
+        assert_eq!(
+            error.localized_message_id().map(|id| id.as_str()),
+            Some("config.person.fields_missing")
+        );
     }
 }

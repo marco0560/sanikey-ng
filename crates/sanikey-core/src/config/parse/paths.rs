@@ -1,7 +1,9 @@
 //! Filesystem path expansion and configuration-relative resolution.
 
 use super::super::trace::{trace_config_call, trace_path, trace_path_result, trace_toml_table};
-use super::super::validation::{error, expand_user_path, required_string, resolve_path};
+use super::super::validation::{
+    error_with_template, expand_user_path, required_string, resolve_path,
+};
 use crate::operation::OperationError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,16 @@ pub(super) fn resolve_person_path(
     base_dir: &Path,
 ) -> Result<PathBuf, OperationError> {
     trace_config_call!("config::resolve_person_path", ["field" => &field, "index" => &index], paths ["base_dir" => base_dir], fields ["table" => trace_toml_table(table)], result_paths trace_path_result, || {
-    let value = required_string(table, field, &format!("voce [[person]] {index}"))?;
+    let context = format!("voce [[person]] {index}");
+    let value = required_string(table, field, &context).map_err(|_| {
+        error_with_template(
+            format!("{context} campo {field} deve essere una stringa non vuota"),
+            "config.person.field.string_required",
+            "voce [[person]] {index} campo {field} deve essere una stringa non vuota",
+            "personne [[person]] {index} le champ {field} doit être une chaîne non vide",
+            [("index", index.to_string()), ("field", field.to_owned())],
+        )
+    })?;
     Ok(resolve_path(&value, base_dir))
     })
 }
@@ -44,7 +55,15 @@ pub(in crate::config) fn absolute_non_strict(path: &Path) -> Result<PathBuf, Ope
         path.to_path_buf()
     } else {
         std::env::current_dir()
-            .map_err(|cause| error(format!("directory corrente non disponibile: {cause}")))?
+            .map_err(|cause| {
+                error_with_template(
+                    format!("directory corrente non disponibile: {cause}"),
+                    "config.cwd.unavailable",
+                    "directory corrente non disponibile: {cause}",
+                    "répertoire courant indisponible : {cause}",
+                    [("cause", cause.to_string())],
+                )
+            })?
             .join(path)
     };
     let parent = absolute.parent().unwrap_or_else(|| Path::new("."));

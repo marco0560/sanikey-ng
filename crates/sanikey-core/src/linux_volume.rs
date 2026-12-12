@@ -5,7 +5,9 @@ use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
     trace_json_value, trace_sensitive_text,
 };
-use crate::operation::{ErrorCode, OperationError};
+use crate::operation::{
+    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+};
 use rustix::fs::{StatVfs, statvfs};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -122,8 +124,12 @@ fn inspect_linux_volume_with(
     let mut statvfs_trace = None;
     let result = (|| {
         if !target.is_dir() {
-            return Err(usb_error(
+            return Err(localized_usb_error(
                 "il target Linux deve essere una directory esistente",
+                "usb.linux.target_directory_required",
+                "il target Linux deve essere una directory esistente",
+                "la cible Linux doit être un répertoire existant",
+                &[],
             ));
         }
 
@@ -132,7 +138,14 @@ fn inspect_linux_volume_with(
             statvfs_trace = Some(trace_statvfs_result(&statistics_result));
         }
         let statistics = statistics_result.map_err(|error| {
-            usb_error(format!("lettura spazio del volume Linux fallita: {error}"))
+            let detail = error.to_string();
+            localized_usb_error(
+                format!("lettura spazio del volume Linux fallita: {detail}"),
+                "usb.linux.space_read_failed",
+                "lettura spazio del volume Linux fallita: {detail}",
+                "échec de la lecture de l’espace du volume Linux : {detail}",
+                &[("detail", detail)],
+            )
         })?;
         let available_bytes = calculate_available_bytes(&statistics)?;
 
@@ -224,10 +237,15 @@ fn calculate_available_bytes(statistics: &StatVfs) -> Result<u64, OperationError
     } else {
         statistics.f_frsize
     };
-    let result = statistics
-        .f_bfree
-        .checked_mul(block_size)
-        .ok_or_else(|| usb_error("spazio disponibile Linux fuori intervallo"));
+    let result = statistics.f_bfree.checked_mul(block_size).ok_or_else(|| {
+        localized_usb_error(
+            "spazio disponibile Linux fuori intervallo",
+            "usb.linux.available_space_out_of_range",
+            "spazio disponibile Linux fuori intervallo",
+            "espace disponible sur Linux hors limites",
+            &[],
+        )
+    });
     if let Some(trace) = trace {
         let result_value = match &result {
             Ok(available_bytes) => json!({"outcome":"succeeded","available_bytes":available_bytes}),
@@ -304,20 +322,42 @@ fn validate_volume_info(
         let reserve_bytes = u64::try_from(config.usb.min_free_space_mb)
             .ok()
             .and_then(|megabytes| megabytes.checked_mul(1024 * 1024))
-            .ok_or_else(|| usb_error("margine minimo dello spazio USB non valido"))?;
-        let required_bytes = image_bytes
-            .checked_add(reserve_bytes)
-            .ok_or_else(|| usb_error("spazio richiesto per l'export USB fuori intervallo"))?;
+            .ok_or_else(|| {
+                localized_usb_error(
+                    "margine minimo dello spazio USB non valido",
+                    "usb.linux.reserve_invalid",
+                    "margine minimo dello spazio USB non valido",
+                    "marge minimale d’espace USB invalide",
+                    &[],
+                )
+            })?;
+        let required_bytes = image_bytes.checked_add(reserve_bytes).ok_or_else(|| {
+            localized_usb_error(
+                "spazio richiesto per l'export USB fuori intervallo",
+                "usb.linux.required_space_out_of_range",
+                "spazio richiesto per l'export USB fuori intervallo",
+                "espace requis pour l’export USB hors limites",
+                &[],
+            )
+        })?;
         if info.available_bytes < required_bytes {
-            return Err(usb_error(
+            return Err(localized_usb_error(
                 "target USB Linux con spazio libero insufficiente",
+                "usb.linux.insufficient_free_space",
+                "target USB Linux con spazio libero insufficiente",
+                "espace libre insuffisant sur la cible USB Linux",
+                &[],
             ));
         }
 
         let Some(filesystem) = info.filesystem.as_deref() else {
             if config.usb.usb_uuid.is_some() || config.usb.require_exfat {
-                return Err(usb_error(
+                return Err(localized_usb_error(
                     "impossibile determinare i metadati filesystem Linux richiesti",
+                    "usb.linux.filesystem_metadata_required",
+                    "impossibile determinare i metadati filesystem Linux richiesti",
+                    "impossible de déterminer les métadonnées requises du système de fichiers Linux",
+                    &[],
                 ));
             }
             return Ok(info);
@@ -325,11 +365,21 @@ fn validate_volume_info(
 
         let expected_uuid = expected_uuid(config, is_likely_physical_target(target));
         if expected_uuid.is_some_and(|expected| info.uuid.as_deref() != Some(expected)) {
-            return Err(usb_error("UUID filesystem USB Linux non corrispondente"));
+            return Err(localized_usb_error(
+                "UUID filesystem USB Linux non corrispondente",
+                "usb.linux.filesystem_uuid_mismatch",
+                "UUID filesystem USB Linux non corrispondente",
+                "l’UUID du système de fichiers USB Linux ne correspond pas",
+                &[],
+            ));
         }
         if config.usb.require_exfat && filesystem != "exfat" {
-            return Err(usb_error(
+            return Err(localized_usb_error(
                 "il filesystem del volume USB Linux deve essere exFAT",
+                "usb.linux.exfat_required",
+                "il filesystem del volume USB Linux deve essere exFAT",
+                "le système de fichiers du volume USB Linux doit être exFAT",
+                &[],
             ));
         }
         Ok(info)
@@ -539,16 +589,34 @@ fn usb_error(message: impl Into<String>) -> OperationError {
     error
 }
 
+fn localized_usb_error(
+    message: impl Into<String>,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+    arguments: &[(&'static str, String)],
+) -> OperationError {
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    for (name, value) in arguments {
+        localized = localized.with_argument(name, value.clone());
+    }
+    usb_error(message).with_localized_message(localized)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         LinuxVolumeInfo, calculate_available_bytes, expected_uuid, find_mount_info,
         findmnt_command, inspect_linux_volume, inspect_linux_volume_with,
-        is_likely_physical_target, parse_findmnt_output, trace_findmnt_payload,
-        trace_statvfs_result, usb_error, validate_linux_volume, validate_volume_info,
+        is_likely_physical_target, localized_usb_error, parse_findmnt_output,
+        trace_findmnt_payload, trace_statvfs_result, usb_error, validate_linux_volume,
+        validate_volume_info,
     };
     use crate::config::{AccountsConfig, PersonConfig, UsbConfig};
     use crate::logging::{Component, Level, Session, TraceValue};
+    use crate::operation::OperationLocale;
     use rustix::fs::{StatVfs, StatVfsMountFlags};
     use serde_json::{Value, json};
     use std::cell::Cell;
@@ -556,6 +624,30 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
     use std::process::{ExitStatus, Output};
+
+    #[test]
+    fn linux_volume_error_keeps_raw_message_and_uses_localized_template() {
+        let error = localized_usb_error(
+            "lettura spazio del volume Linux fallita: synthetic detail",
+            "usb.linux.space_read_failed",
+            "lettura spazio del volume Linux fallita: {detail}",
+            "échec de la lecture de l’espace du volume Linux : {detail}",
+            &[("detail", "synthetic detail".to_owned())],
+        );
+
+        assert_eq!(
+            error.message(),
+            "lettura spazio del volume Linux fallita: synthetic detail"
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::FRENCH).as_deref(),
+            Some("échec de la lecture de l’espace du volume Linux : synthetic detail")
+        );
+        assert_eq!(
+            error.localized_message_id().map(|id| id.as_str()),
+            Some("usb.linux.space_read_failed")
+        );
+    }
 
     fn process_output(code: i32, stdout: &[u8], stderr: &[u8]) -> Output {
         Output {
