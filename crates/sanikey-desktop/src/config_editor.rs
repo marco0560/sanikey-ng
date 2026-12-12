@@ -162,7 +162,7 @@ struct ConfigDocument {
 }
 
 #[derive(Clone, Debug)]
-enum ConfigEditorError {
+pub(crate) enum ConfigEditorError {
     Operation(OperationError),
     Localized {
         fallback: String,
@@ -182,7 +182,7 @@ fn render_operation_error(error: &OperationError, language: Language) -> String 
 
 /// Converte gli errori interni dell'editor in messaggi localizzati per la GUI.
 impl ConfigEditorError {
-    fn render(&self, language: Language) -> String {
+    pub(crate) fn render(&self, language: Language) -> String {
         let _language_scope = LanguageScope::set(language);
         match self {
             Self::Operation(error) => render_operation_error(error, language),
@@ -294,12 +294,15 @@ impl ConfigEditorState {
     }
 
     /// Scopre i file reali del profilo e apre una bozza separata per ciascuno.
-    pub fn open(accounts: &AccountsConfig, selected_person_id: &str) -> Result<Self, String> {
+    pub(crate) fn open(
+        accounts: &AccountsConfig,
+        selected_person_id: &str,
+    ) -> Result<Self, ConfigEditorError> {
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open", fields [
             "accounts_path" => TraceValue::path(&accounts.path),
             "person_id" => TraceValue::Secret,
             "document_count" => TraceValue::data(accounts.people.len()),
-        ], output |result: &Result<Self, String>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
+        ], output |result: &Result<Self, ConfigEditorError>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
             let selected = accounts
                 .people
                 .iter()
@@ -355,15 +358,15 @@ impl ConfigEditorState {
     }
 
     /// Apre il pannello distinguendo profilo persistito e valori effettivi della sessione.
-    pub fn open_with_context(
+    pub(crate) fn open_with_context(
         persisted_accounts: &AccountsConfig,
         effective_accounts: &AccountsConfig,
         selected_person_id: &str,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ConfigEditorError> {
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open_with_context", fields [
             "same_path" => TraceValue::data(persisted_accounts.path == effective_accounts.path),
             "person_id" => TraceValue::Secret,
-        ], output |result: &Result<Self, String>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
+        ], output |result: &Result<Self, ConfigEditorError>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
             let mut editor = Self::open(effective_accounts, selected_person_id)?;
             editor.persisted_accounts = Some(persisted_accounts.clone());
             Ok(editor)
@@ -375,12 +378,12 @@ impl ConfigEditorState {
     /// Questa modalità consente di correggere errori di schema o percorsi; i
     /// dizionari e le regole dipendenti restano nascosti finché il chiamante
     /// non ricarica un profilo valido.
-    pub fn open_accounts_path(path: impl Into<PathBuf>) -> Result<Self, String> {
+    pub(crate) fn open_accounts_path(path: impl Into<PathBuf>) -> Result<Self, ConfigEditorError> {
         let path = path.into();
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::open_accounts_path", fields [
             "accounts_path" => TraceValue::path(&path),
-        ], output |result: &Result<Self, String>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
-            let session = EditorSession::open(&path, None).map_err(|error| error.to_string())?;
+        ], output |result: &Result<Self, ConfigEditorError>| trace_status(if result.is_ok() { "opened" } else { "error" }), {
+            let session = EditorSession::open(&path, None)?;
             let syntax = session.validate_syntax();
             let initial_draft = Some(session.draft().to_owned());
             Ok(Self {
@@ -433,7 +436,8 @@ impl ConfigEditorState {
             {
                 return Err("Ricaricare il profilo dal file aggiornato prima di riaprire i documenti dipendenti.".to_owned());
             }
-            *self = Self::open_with_context(persisted_accounts, effective_accounts, selected_person_id)?;
+            *self = Self::open_with_context(persisted_accounts, effective_accounts, selected_person_id)
+                .map_err(|error| error.render(Language::Italian))?;
             Ok(())
         })
     }
@@ -706,25 +710,25 @@ impl ConfigEditorState {
                 if external_change && ui.add_enabled(!pending_form_input, egui::Button::new(editor_i18n::text("Ricarica base mantenendo la bozza"))).clicked() { action = UiAction::Rebase; }
             });
             if operation_active {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Le modifiche ai file attivi sono disabilitate mentre un'operazione è in corso."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Le modifiche ai file attivi sono disabilitate mentre un'operazione è in corso."));
             }
             if external_change {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Il file attivo è cambiato dall'apertura. La bozza resta invariata. Ricaricare la base mantiene la bozza senza unione automatica; applicandola, sostituirà le modifiche esterne."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Il file attivo è cambiato dall'apertura. La bozza resta invariata. Ricaricare la base mantiene la bozza senza unione automatica; applicandola, sostituirà le modifiche esterne."));
             }
             if stale_other_context {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Un altro file da cui dipendono queste regole è cambiato. Aprilo e ricarica la base mantenendo la bozza prima di applicare."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Un altro file da cui dipendono queste regole è cambiato. Aprilo e ricarica la base mantenendo la bozza prima di applicare."));
             }
             if any_external_change && !external_change && !stale_other_context {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Un file di contesto non è più verificabile. Riaprire il profilo prima di applicare."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Un file di contesto non è più verificabile. Riaprire il profilo prima di applicare."));
             }
             if context_stale || self.context_stale {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("La base account o il dizionario è stata ricaricata. Ricarica il profilo e il contesto prima di applicare file dipendenti."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("La base account o il dizionario è stata ricaricata. Ricarica il profilo e il contesto prima di applicare file dipendenti."));
             }
             if other_unsaved_drafts {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Salva o scarta le bozze degli altri documenti prima di applicare e ricaricare il profilo."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Salva o scarta le bozze degli altri documenti prima di applicare e ricaricare il profilo."));
             }
             if pending_form_input {
-                ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli."));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli."));
                 for input in &document.pending_form_inputs {
                     ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display(&input.message));
                 }
@@ -734,7 +738,7 @@ impl ConfigEditorState {
             }
             match saved_draft {
                 Ok(false) => { ui.label(editor_i18n::text("Nessuna bozza salvata da ripristinare o scartare.")); }
-                Err(error) => { show_presented(ui, &error.to_string(), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_saved_draft_error"); }
+                Err(error) => { show_presented(ui, &render_operation_error(&error, self.language), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_saved_draft_error"); }
                 Ok(true) => {}
             }
             if let Some(error) = &document.action_error {
@@ -2405,6 +2409,94 @@ mod tests {
                 output.drop_without_applying_deltas();
             }
         }
+    }
+
+    #[test]
+    fn saved_draft_inspection_error_is_localized_and_warnings_contrast() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        fs::write(&path, fixture.account_text("Synthetic patient")).unwrap();
+        let mut editor = ConfigEditorState::open_accounts_path(&path).unwrap();
+        editor.documents[0]
+            .session
+            .as_mut()
+            .unwrap()
+            .save_draft()
+            .unwrap();
+        let draft = fs::read_dir(&fixture.0)
+            .unwrap()
+            .map(Result::unwrap)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".sanikey-draft-")
+            })
+            .expect("bozza sintetica");
+        fs::remove_file(&draft).unwrap();
+        fs::create_dir(&draft).unwrap();
+        for (language, expected, warning) in [
+            (
+                Language::Italian,
+                "La bozza salvata deve essere un file regolare.",
+                "Le modifiche ai file attivi sono disabilitate mentre un'operazione è in corso.",
+            ),
+            (
+                Language::French,
+                "Le brouillon enregistré doit être un fichier ordinaire.",
+                "La modification des fichiers actifs est désactivée pendant une opération.",
+            ),
+        ] {
+            editor.language = language;
+            for background in [
+                egui::Color32::WHITE,
+                egui::Color32::BLACK,
+                egui::Color32::from_gray(128),
+            ] {
+                let context = egui::Context::default();
+                let mut visuals = egui::Visuals::light();
+                visuals.panel_fill = background;
+                context.set_visuals(visuals);
+                let output = context.run_ui(egui::RawInput::default(), |ui| {
+                    editor.show(ui, &Settings::default(), true, false, None, &mut false);
+                });
+                assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::epaint::Shape::Text(text) if text.galley.text() == expected)), "errore di ispezione non localizzato");
+                let color = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) if text.galley.text() == warning => text
+                            .galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| section.format.color),
+                        _ => None,
+                    })
+                    .expect("avviso operazione in corso");
+                assert!(super::super::color_contrast(color, background) >= 4.5);
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
+    fn opening_accounts_retains_localized_operation_error() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("missing-parent").join("accounts.toml");
+        let error = match ConfigEditorState::open_accounts_path(path) {
+            Ok(_) => panic!("la cartella inesistente deve impedire l'apertura"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.render(Language::Italian),
+            "Impossibile risolvere la cartella del file."
+        );
+        assert_eq!(
+            error.render(Language::French),
+            "Impossible de résoudre le dossier du fichier."
+        );
     }
 
     #[test]

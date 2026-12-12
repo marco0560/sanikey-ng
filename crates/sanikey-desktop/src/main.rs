@@ -4782,7 +4782,14 @@ impl DesktopApp {
                 match opened {
                     Some(Ok(editor)) => self.config_editor = Some(editor),
                     Some(Err(error)) => {
-                        ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("configuration_open_error"), Classification::Unclassified, error));
+                        let language = match self.settings.language {
+                            settings::Language::Italian => config_editor::editor_i18n::Language::Italian,
+                            settings::Language::French => config_editor::editor_i18n::Language::French,
+                        };
+                        let display = error.render(language);
+                        let trace = trace_desktop_text(&error.render(config_editor::editor_i18n::Language::Italian));
+                        let presented = PresentedText::with_trace_projection(&display, &trace);
+                        ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented.capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("configuration_open_error")));
                         return;
                     }
                     None => {
@@ -10900,6 +10907,37 @@ enabled = false
         );
         assert!(summary.starts_with("Dernière importation réussie :"));
         assert!(summary.ends_with("0 avertissements"));
+    }
+
+    #[test]
+    fn configuration_open_error_follows_selected_language() {
+        let directory = TestDirectory::new();
+        let mut app = DesktopApp {
+            profile_path: directory
+                .0
+                .join("missing-parent/accounts.toml")
+                .display()
+                .to_string(),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        for (language, expected) in [
+            (
+                super::settings::Language::Italian,
+                "Impossibile risolvere la cartella del file.",
+            ),
+            (
+                super::settings::Language::French,
+                "Impossible de résoudre le dossier du fichier.",
+            ),
+        ] {
+            app.settings.language = language;
+            let output = context.run_ui(egui::RawInput::default(), |ui| {
+                app.show_configuration_editor(ui, false)
+            });
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text() == expected)));
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]

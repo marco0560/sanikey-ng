@@ -44,6 +44,9 @@ I nomi dei campi usano uno stile distinto dal testo esplicativo e i termini
 del glossario una vera faccia grassetta incorporata; la licenza del carattere
 è consultabile nella finestra Informazioni. Le ulteriori verifiche visive sono
 lasciate all'utente, come richiesto.
+Anche gli errori di apertura dell'editor e di ispezione delle bozze salvate
+seguono la lingua scelta; gli avvisi del pannello usano un colore leggibile
+sullo sfondo configurato.
 
 ## Correzioni dopo prova desktop — 2026-12-11
 
