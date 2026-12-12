@@ -47,6 +47,8 @@ lasciate all'utente, come richiesto.
 Anche gli errori di apertura dell'editor e di ispezione delle bozze salvate
 seguono la lingua scelta; gli avvisi del pannello usano un colore leggibile
 sullo sfondo configurato.
+Il conteggio delle persone dopo il caricamento del profilo usa un messaggio
+interamente localizzato e segue i cambi di lingua successivi.
 
 ## Correzioni dopo prova desktop — 2026-12-11
 

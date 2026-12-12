@@ -1531,7 +1531,16 @@ impl DesktopApp {
                     .map(selection_from_person)
                     .collect();
                 self.profile_path = profile.source_path().display().to_string();
-                self.status = format!("Profilo caricato: {} persone", self.selections.len());
+                let message = main_i18n::localized_message(
+                    "desktop.profile.loaded",
+                    "Profilo caricato: {people} persone",
+                    "Profil chargé : {people} personnes",
+                    [("people", self.selections.len().to_string())],
+                );
+                self.set_localized_status(LocalizedStatus::new(
+                    String::new(),
+                    LocalizedOperationErrors::from_localized_message(message),
+                ));
                 self.profile = Some(profile);
                 self.review = None;
                 self.observation_import = None;
@@ -11093,6 +11102,20 @@ enabled = false
                 .to_string()
                 .contains("dettaglio tecnico privato")
         );
+    }
+
+    #[test]
+    fn profile_import_success_follows_selected_language() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+
+        assert_eq!(app.rendered_status_text(), "Profilo caricato: 1 persone");
+        app.settings.language = super::settings::Language::French;
+        assert_eq!(app.rendered_status_text(), "Profil chargé : 1 personnes");
+        app.settings.language = super::settings::Language::Italian;
+        assert_eq!(app.rendered_status_text(), "Profilo caricato: 1 persone");
     }
 
     #[test]
