@@ -28,6 +28,10 @@ Una revisione successiva ha corretto la posizione dei controlli di
 registrazione descritta nella guida italiana e francese, la misura della
 barra di navigazione sui testi tradotti e la localizzazione degli errori
 dei report dei parametri.
+Un'ulteriore verifica ha corretto il contrasto degli avvisi sugli sfondi
+personalizzati, l'anteprima immediata dei colori di titoli e stato e la
+traduzione degli errori applicativi delle preferenze. I dettagli esterni
+degli errori restano opachi e vengono presentati come ricevuti.
 
 ## Correzioni dopo prova desktop — 2026-12-11
 

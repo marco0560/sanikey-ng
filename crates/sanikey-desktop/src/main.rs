@@ -3202,7 +3202,7 @@ fn show_aifa_candidate(
         );
         let text = PresentedText::new(&text, Classification::Private);
         ui.colored_label(
-            warning_text_color(ui.visuals().dark_mode),
+            warning_text_color(ui.visuals().panel_fill),
             text.capture(
                 session,
                 log_failure,
@@ -3935,14 +3935,25 @@ fn show_captured_path(
     })
 }
 
-/// Sceglie un rosso leggibile sia sul fondo chiaro sia su quello scuro.
-fn warning_text_color(dark_mode: bool) -> egui::Color32 {
-    trace_desktop_call!("desktop::warning_text_color", fields ["dark_mode" => TraceValue::data(dark_mode)], || {
-    if dark_mode {
-        egui::Color32::LIGHT_RED
-    } else {
-        egui::Color32::DARK_RED
-    }
+/// Sceglie un colore di avviso leggibile sul fondo corrente.
+fn warning_text_color(background: egui::Color32) -> egui::Color32 {
+    trace_desktop_call!("desktop::warning_text_color", fields [], || {
+        let dark_red = egui::Color32::DARK_RED;
+        let light_red = egui::Color32::LIGHT_RED;
+        let red = if color_contrast(dark_red, background) >= color_contrast(light_red, background) {
+            dark_red
+        } else {
+            light_red
+        };
+        if color_contrast(red, background) >= 4.5 {
+            red
+        } else if color_contrast(egui::Color32::BLACK, background)
+            >= color_contrast(egui::Color32::WHITE, background)
+        {
+            egui::Color32::BLACK
+        } else {
+            egui::Color32::WHITE
+        }
     })
 }
 
@@ -4128,7 +4139,7 @@ impl DesktopApp {
                 let localized_error =
                     main_i18n::log_action_error_text(error, self.settings.language);
                 ui.colored_label(
-                    warning_text_color(ui.visuals().dark_mode),
+                    warning_text_color(ui.visuals().panel_fill),
                     presented!(
                         self,
                         DisplayControl::new("logging_action_error"),
@@ -4464,7 +4475,7 @@ impl eframe::App for DesktopApp {
                         .show(content, |content| self.show_logging_controls(content)); }
                         if let Some(error) = &self.log_action_error {
                             content.colored_label(
-                                warning_text_color(content.visuals().dark_mode),
+                                warning_text_color(content.visuals().panel_fill),
                                 presented!(self, DisplayControl::new("logging_global_error"), Classification::Unclassified, error),
                             );
                         }
@@ -4557,7 +4568,7 @@ impl DesktopApp {
             "ui" => trace_egui_boundary(),
             "settings" => TraceValue::Secret,
         ], || {
-            let accent = configured_color(&self.settings.accent_color, BLUE_TEXT);
+            let accent = ui.visuals().hyperlink_color;
             ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("settings_heading"), Classification::Public, "Configurazione della GUI")).color(accent).strong());
             ui.label(presented!(self, DisplayControl::new("settings_scope"), Classification::Public, "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua."));
             egui::ComboBox::from_label(main_i18n::text("Lingua dell'interfaccia"))
@@ -4596,15 +4607,15 @@ impl DesktopApp {
                 foreground,
             ) >= 4.5;
             if !screen_text_contrast_ok {
-                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_contrast_warning"), Classification::Public, "Il contrasto fra testo e sfondo è basso: il testo potrebbe essere difficile da leggere."));
+                ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("settings_contrast_warning"), Classification::Public, "Il contrasto fra testo e sfondo è basso: il testo potrebbe essere difficile da leggere."));
             }
             if !field_text_contrast_ok {
-                ui.colored_label(warning_text_color(ui.visuals().dark_mode), main_i18n::text("Il contrasto fra testo e sfondo dei campi è basso."));
+                ui.colored_label(warning_text_color(ui.visuals().panel_fill), main_i18n::text("Il contrasto fra testo e sfondo dei campi è basso."));
             }
             let accent = configured_color(&self.settings_draft.accent_color, BLUE_TEXT);
             let accent_contrast_ok = color_contrast(background, accent) >= 4.5;
             if !accent_contrast_ok {
-                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_accent_contrast_warning"), Classification::Public, "Il colore principale ha poco contrasto con lo sfondo: titoli e collegamenti potrebbero essere poco leggibili."));
+                ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("settings_accent_contrast_warning"), Classification::Public, "Il colore principale ha poco contrasto con lo sfondo: titoli e collegamenti potrebbero essere poco leggibili."));
             }
             if font_error {
                 let message = main_i18n::localized_message(
@@ -4614,7 +4625,7 @@ impl DesktopApp {
                     [],
                 );
                 ui.colored_label(
-                    warning_text_color(ui.visuals().dark_mode),
+                    warning_text_color(ui.visuals().panel_fill),
                     main_i18n::render_message(&message, self.settings.language),
                 );
             }
@@ -4698,7 +4709,7 @@ impl DesktopApp {
             let editor_configured = self.settings_draft.editor_mode != settings::EditorMode::External
                 || self.settings_draft.external_editor.as_ref().is_some_and(|path| !path.as_os_str().is_empty());
             if !editor_configured {
-                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_editor_required"), Classification::Public, "Indica il programma per usare l'editor esterno."));
+                ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("settings_editor_required"), Classification::Public, "Indica il programma per usare l'editor esterno."));
             }
             let can_save = gui_settings_can_save(
                 &self.settings_draft,
@@ -4708,11 +4719,11 @@ impl DesktopApp {
             if ui.add_enabled(can_save, egui::Button::new(presented!(self, DisplayControl::new("save_gui_settings"), Classification::Public, "Salva impostazioni GUI"))).clicked() {
                 match self.settings_draft.save_current() {
                     Ok(()) => { self.settings = self.settings_draft.clone(); self.settings_error = None; }
-                    Err(error) => self.settings_error = Some(main_i18n::localized_message(
+                    Err(error) => self.settings_error = Some(settings::localized_error(
+                        &error,
                         "desktop.settings.save_failed",
-                        "Impossibile salvare le impostazioni personali: {detail}",
-                        "Impossible d’enregistrer les paramètres personnels : {detail}",
-                        [("detail", error.to_string())],
+                        "Impossibile salvare le impostazioni personali: {detail_it}",
+                        "Impossible d’enregistrer les paramètres personnels : {detail_fr}",
                     )),
                 }
             }
@@ -4720,17 +4731,17 @@ impl DesktopApp {
             if ui.button(presented!(self, DisplayControl::new("reload_gui_settings"), Classification::Public, "Ricarica impostazioni salvate")).on_hover_text(reload_hint).clicked() {
                 match settings::Settings::load_current() {
                     Ok(settings) => { self.settings_draft = settings.clone(); self.settings = settings; self.settings_error = None; }
-                    Err(error) => self.settings_error = Some(main_i18n::localized_message(
+                    Err(error) => self.settings_error = Some(settings::localized_error(
+                        &error,
                         "desktop.settings.reload_failed",
-                        "Impossibile ricaricare le impostazioni personali: {detail}",
-                        "Impossible de recharger les paramètres personnels : {detail}",
-                        [("detail", error.to_string())],
+                        "Impossibile ricaricare le impostazioni personali: {detail_it}",
+                        "Impossible de recharger les paramètres personnels : {detail_fr}",
                     )),
                 }
             }
             if let Some(error) = &self.settings_error {
                 let display = main_i18n::render_message(error, self.settings.language);
-                ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display));
+                ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display));
             }
         })
     }
@@ -4756,7 +4767,7 @@ impl DesktopApp {
                 match opened {
                     Some(Ok(editor)) => self.config_editor = Some(editor),
                     Some(Err(error)) => {
-                        ui.colored_label(warning_text_color(ui.visuals().dark_mode), presented!(self, DisplayControl::new("configuration_open_error"), Classification::Unclassified, error));
+                        ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("configuration_open_error"), Classification::Unclassified, error));
                         return;
                     }
                     None => {
@@ -4898,7 +4909,7 @@ impl DesktopApp {
             .ctx()
             .data(|data| data.get_temp::<DesktopTab>(egui::Id::unique(DESKTOP_TAB_ID)))
             .unwrap_or_default();
-        let accent = configured_color(&self.settings.accent_color, BLUE_TEXT);
+        let accent = ui.visuals().hyperlink_color;
         if self.worker_handle.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(30));
@@ -5095,7 +5106,7 @@ impl DesktopApp {
             );
             if !self.selections.iter().any(|person| person.selected) {
                 ui.colored_label(
-                    warning_text_color(ui.visuals().dark_mode),
+                    warning_text_color(ui.visuals().panel_fill),
                     presented!(
                         self,
                         DisplayControl::new("no_person_selected"),
@@ -5217,7 +5228,7 @@ impl DesktopApp {
                                 ] {
                                     if let Some(issue) = issue {
                                         ui.colored_label(
-                                            warning_text_color(ui.visuals().dark_mode),
+                                            warning_text_color(ui.visuals().panel_fill),
                                             presented!(self, DisplayControl::indexed(control, person_index, None), Classification::Public, issue),
                                         );
                                     }
@@ -5235,7 +5246,7 @@ impl DesktopApp {
                 });
         } else {
             ui.colored_label(
-                warning_text_color(ui.visuals().dark_mode),
+                warning_text_color(ui.visuals().panel_fill),
                 presented!(
                     self,
                     DisplayControl::new("profile_not_loaded"),
@@ -5304,7 +5315,7 @@ impl DesktopApp {
                     let projection = trace_desktop_projection(&error.trace_projection);
                     let display = error.status.render(operation_locale(self.settings.language));
                     let text = PresentedText::with_trace_projection(&display, &projection).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("build_failure"));
-                    ui.colored_label(warning_text_color(ui.visuals().dark_mode), text);
+                    ui.colored_label(warning_text_color(ui.visuals().panel_fill), text);
                 }
                 let ready = self.review.is_some() && selected && !busy;
                 if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("start_build"), Classification::Public, "Avvia build incrementale"))).clicked() {
@@ -5446,7 +5457,7 @@ impl DesktopApp {
                             volume.available_bytes,
                         )
                     ));
-                    ui.colored_label(warning_text_color(ui.visuals().dark_mode),
+                    ui.colored_label(warning_text_color(ui.visuals().panel_fill),
                         presented!(self, DisplayControl::new("usb_warning"), Classification::Public, "La copia aggiorna la cartella SaniKey nel volume e rimuove da quella cartella i file che non appartengono all'immagine. Gli altri file del volume restano intatti."));
                     let confirmation = presented!(
                         self,
@@ -6062,7 +6073,7 @@ impl DesktopApp {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(warning)
-                                    .color(warning_text_color(ui.visuals().dark_mode)),
+                                    .color(warning_text_color(ui.visuals().panel_fill)),
                             )
                             .wrap_mode(egui::TextWrapMode::Wrap),
                         );
@@ -6093,7 +6104,7 @@ impl DesktopApp {
         if self.shutdown_timed_out {
             ui.group(|ui| {
                 ui.colored_label(
-                    warning_text_color(ui.visuals().dark_mode),
+                    warning_text_color(ui.visuals().panel_fill),
                     presented!(
                         self,
                         DisplayControl::new("shutdown_timeout_title"),
@@ -6119,7 +6130,7 @@ impl DesktopApp {
                     let localized_error =
                         main_i18n::log_action_error_text(error, self.settings.language);
                     ui.colored_label(
-                        warning_text_color(ui.visuals().dark_mode),
+                        warning_text_color(ui.visuals().panel_fill),
                         presented!(
                             self,
                             DisplayControl::new("shutdown_log_write_error"),
@@ -6209,14 +6220,14 @@ impl DesktopApp {
             DisplayControl::new("status"),
         );
         let status_color = if self.status.contains("fallit") || self.status.contains("errore") {
-            warning_text_color(ui.visuals().dark_mode)
+            warning_text_color(ui.visuals().panel_fill)
         } else {
-            configured_color(&self.settings.text_color, BLUE_TEXT)
+            ui.visuals().text_color()
         };
         ui.add(egui::Label::new(egui::RichText::new(displayed).strong().color(status_color)).wrap_mode(egui::TextWrapMode::Wrap));
         if self.log_failure {
             ui.colored_label(
-                warning_text_color(ui.visuals().dark_mode),
+                warning_text_color(ui.visuals().panel_fill),
                 presented!(
                     self,
                     DisplayControl::new("log_failure_warning"),
@@ -6352,11 +6363,11 @@ fn main() -> eframe::Result {
                 let mut app = desktop_from_startup(startup);
                 match settings::Settings::load_current() {
                     Ok(settings) => { app.settings_draft = settings.clone(); app.settings = settings; }
-                    Err(error) => app.settings_error = Some(main_i18n::localized_message(
+                    Err(error) => app.settings_error = Some(settings::localized_error(
+                        &error,
                         "desktop.settings.load_failed",
-                        "Impossibile caricare le impostazioni personali: {detail}",
-                        "Impossible de charger les paramètres personnels : {detail}",
-                        [("detail", error.to_string())],
+                        "Impossibile caricare le impostazioni personali: {detail_it}",
+                        "Impossible de charger les paramètres personnels : {detail_fr}",
                     )),
                 }
                 Ok(Box::new(app))
@@ -9693,6 +9704,57 @@ enabled = false
     }
 
     #[test]
+    fn settings_preview_colors_apply_to_headings_and_status_without_saving() {
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp {
+            show_settings: true,
+            ..DesktopApp::default()
+        };
+        app.settings_draft.background_color = "#101010".into();
+        app.settings_draft.field_background_color = "#101010".into();
+        app.settings_draft.text_color = "#FFFFFF".into();
+        app.settings_draft.accent_color = "#FFFF00".into();
+        assert!(super::settings_palette_is_legible(&app.settings_draft));
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let colors = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == label => text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.color),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let background = egui::Color32::from_rgb(16, 16, 16);
+        let accent = egui::Color32::YELLOW;
+        let foreground = egui::Color32::WHITE;
+        assert!(colors("Configurazione della GUI").contains(&accent));
+        assert!(colors("Profilo").contains(&accent));
+        assert!(colors("Aprire un profilo account per iniziare").contains(&foreground));
+        assert!(super::color_contrast(accent, background) >= 4.5);
+        assert!(super::color_contrast(foreground, background) >= 4.5);
+        assert_ne!(
+            app.settings.background_color,
+            app.settings_draft.background_color
+        );
+        output.drop_without_applying_deltas();
+        app.show_settings = false;
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
+        assert_eq!(
+            context.style_of(egui::Theme::Light).visuals.panel_fill,
+            super::STRAW_BACKGROUND
+        );
+    }
+
+    #[test]
     fn gui_settings_require_legible_screen_and_field_palettes_to_save() {
         let mut settings = super::settings::Settings::default();
         assert!(super::gui_settings_can_save(&settings, true, true));
@@ -12574,9 +12636,31 @@ text_value='nota'
     }
 
     #[test]
-    fn warning_text_color_matches_light_and_dark_themes() {
-        assert_eq!(warning_text_color(true), egui::Color32::LIGHT_RED);
-        assert_eq!(warning_text_color(false), egui::Color32::DARK_RED);
+    fn warning_text_color_contrasts_with_custom_backgrounds() {
+        let mut settings = super::settings::Settings::default();
+        settings.background_color = "#808080".to_owned();
+        settings.text_color = "#000000".to_owned();
+        settings.accent_color = "#000000".to_owned();
+        assert!(super::settings_palette_is_legible(&settings));
+        for background in [
+            egui::Color32::from_rgb(255, 248, 214),
+            egui::Color32::from_rgb(18, 18, 18),
+            super::desktop_visuals_for_settings(&settings).panel_fill,
+        ] {
+            let color = warning_text_color(background);
+            assert!(
+                super::color_contrast(color, background) >= 4.5,
+                "warning {color:?} on {background:?}"
+            );
+        }
+        assert_eq!(
+            warning_text_color(egui::Color32::WHITE),
+            egui::Color32::DARK_RED
+        );
+        assert_eq!(
+            warning_text_color(egui::Color32::BLACK),
+            egui::Color32::LIGHT_RED
+        );
     }
 
     #[test]

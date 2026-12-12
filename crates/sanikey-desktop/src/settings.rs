@@ -6,10 +6,66 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use sanikey_core::logging::{Component, TraceValue, trace_current};
+use sanikey_core::operation::{LocalizedMessage, OperationLocale, OperationMessageId};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 const APP_DIRECTORY: &str = "sanikey";
 const SETTINGS_FILE: &str = "settings.toml";
+
+#[derive(Debug)]
+/// Dettaglio delle impostazioni nelle lingue supportate dalla GUI.
+struct SettingsError {
+    italian: String,
+    french: String,
+}
+
+/// Preserva il testo italiano per i chiamanti che usano `Display`.
+impl std::fmt::Display for SettingsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.italian)
+    }
+}
+
+/// Consente di distinguere gli errori interni dai dettagli esterni.
+impl std::error::Error for SettingsError {}
+
+fn settings_error(
+    kind: io::ErrorKind,
+    italian: impl Into<String>,
+    french: impl Into<String>,
+) -> io::Error {
+    io::Error::new(
+        kind,
+        SettingsError {
+            italian: italian.into(),
+            french: french.into(),
+        },
+    )
+}
+
+/// Traduce gli errori delle preferenze e conserva opachi i dettagli esterni.
+pub(crate) fn localized_error(
+    error: &io::Error,
+    id: &'static str,
+    italian: &'static str,
+    french: &'static str,
+) -> LocalizedMessage {
+    let (detail_it, detail_fr) = match error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<SettingsError>())
+    {
+        Some(detail) => (detail.italian.clone(), detail.french.clone()),
+        None => {
+            let detail = error.to_string();
+            (detail.clone(), detail)
+        }
+    };
+    LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french)
+        .with_argument("detail_it", detail_it)
+        .with_argument("detail_fr", detail_fr)
+}
 
 /// Faccia di un font installato; una raccolta può avere più indici nello stesso file.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -126,8 +182,13 @@ pub fn validate_font_face(bytes: &[u8], index: u32) -> io::Result<()> {
         bytes == b"\x00\x01\x00\x00" || bytes == b"OTTO" || bytes == b"true" || bytes == b"typ1"
     }
     fn validate_sfnt_tables(bytes: &[u8], offset: usize) -> io::Result<()> {
-        let invalid =
-            || io::Error::new(io::ErrorKind::InvalidData, "dati font o indice non validi");
+        let invalid = || {
+            settings_error(
+                io::ErrorKind::InvalidData,
+                "dati font o indice non validi",
+                "données de police ou indice invalides",
+            )
+        };
         let signature_end = offset.checked_add(4).ok_or_else(invalid)?;
         if !valid_sfnt_signature(bytes.get(offset..signature_end).ok_or_else(invalid)?) {
             return Err(invalid());
@@ -169,7 +230,13 @@ pub fn validate_font_face(bytes: &[u8], index: u32) -> io::Result<()> {
         }
         Ok(())
     }
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "dati font o indice non validi");
+    let invalid = || {
+        settings_error(
+            io::ErrorKind::InvalidData,
+            "dati font o indice non validi",
+            "données de police ou indice invalides",
+        )
+    };
     let Some(signature) = bytes.get(..4) else {
         return Err(invalid());
     };
@@ -405,9 +472,10 @@ impl Settings {
             Err(error) => return Err(error),
         };
         if current != self.source {
-            return Err(io::Error::new(
+            return Err(settings_error(
                 io::ErrorKind::WouldBlock,
                 "impostazioni modificate da un'altra sessione; ricaricarle prima di salvare",
+                "paramètres modifiés par une autre session ; rechargez-les avant d’enregistrer",
             ));
         }
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
@@ -446,9 +514,10 @@ impl Settings {
 
     fn launch_external_editor_inner(&self, private_draft: &Path) -> io::Result<Child> {
         if self.editor_mode != EditorMode::External {
-            return Err(io::Error::new(
+            return Err(settings_error(
                 io::ErrorKind::InvalidInput,
                 "editor esterno non selezionato",
+                "éditeur externe non sélectionné",
             ));
         }
         let program = self
@@ -456,9 +525,10 @@ impl Settings {
             .as_ref()
             .filter(|path| !path.as_os_str().is_empty())
             .ok_or_else(|| {
-                io::Error::new(
+                settings_error(
                     io::ErrorKind::InvalidInput,
                     "programma editor non configurato",
+                    "programme d’édition non configuré",
                 )
             })?;
         Command::new(program).arg(private_draft).spawn()
@@ -476,12 +546,17 @@ impl Settings {
             return Ok(defaults);
         };
         let table = item.as_table().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "valore non valido per desktop")
+            settings_error(
+                io::ErrorKind::InvalidData,
+                "valore non valido per desktop",
+                "valeur invalide pour desktop",
+            )
         })?;
         let invalid = |field: &str| {
-            io::Error::new(
+            settings_error(
                 io::ErrorKind::InvalidData,
                 format!("valore non valido per desktop.{field}"),
+                format!("valeur invalide pour desktop.{field}"),
             )
         };
         let color = |key: &str, default: &str| -> io::Result<String> {
@@ -591,7 +666,11 @@ impl Settings {
             document["desktop"] = Item::Table(Table::new());
         }
         let desktop = document["desktop"].as_table_mut().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "valore non valido per desktop")
+            settings_error(
+                io::ErrorKind::InvalidData,
+                "valore non valido per desktop",
+                "valeur invalide pour desktop",
+            )
         })?;
         desktop["background_color"] = value(&self.background_color);
         desktop["language"] = value(match self.language {
@@ -638,9 +717,10 @@ impl Settings {
                     .is_some_and(|path| path.as_os_str().is_empty())
                 || (self.editor_mode == EditorMode::External && self.external_editor.is_none())
             {
-                return Err(io::Error::new(
+                return Err(settings_error(
                     io::ErrorKind::InvalidInput,
                     "impostazioni desktop non valide",
+                    "paramètres du bureau invalides",
                 ));
             }
             Ok(())
@@ -703,9 +783,10 @@ fn config_path_from_env_platform() -> io::Result<PathBuf> {
         });
     base.map(|path| path.join(APP_DIRECTORY).join(SETTINGS_FILE))
         .ok_or_else(|| {
-            io::Error::new(
+            settings_error(
                 io::ErrorKind::NotFound,
                 "directory configurazione utente non disponibile",
+                "répertoire de configuration utilisateur indisponible",
             )
         })
 }
@@ -743,9 +824,10 @@ impl SettingsLock {
             }
             match file.try_lock() {
                 Ok(()) => Ok(Self { _file: file }),
-                Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::new(
+                Err(std::fs::TryLockError::WouldBlock) => Err(settings_error(
                     io::ErrorKind::WouldBlock,
                     "salvataggio impostazioni già in corso",
+                    "enregistrement des paramètres déjà en cours",
                 )),
                 Err(std::fs::TryLockError::Error(error)) => Err(error),
             }
@@ -919,6 +1001,45 @@ mod tests {
             io::ErrorKind::InvalidData
         );
         assert_eq!(fs::read(path).expect("preserved fixture"), invalid);
+    }
+
+    #[test]
+    fn settings_errors_render_in_both_languages_and_keep_external_details_opaque() {
+        fn render(error: &io::Error, language: OperationLocale) -> String {
+            localized_error(
+                error,
+                "desktop.settings.test",
+                "Erreur : {detail_it}",
+                "Erreur : {detail_fr}",
+            )
+            .render_for(language)
+            .expect("message localizzato")
+        }
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let path = directory.path().join(SETTINGS_FILE);
+        let mut current = Settings::load(&path).expect("impostazioni iniziali");
+        let mut stale = current.clone();
+        current.save(&path).expect("prima scrittura");
+        let conflict = stale.save(&path).expect_err("conflitto");
+        assert!(render(&conflict, OperationLocale::ITALIAN).contains("altra sessione"));
+        assert!(render(&conflict, OperationLocale::FRENCH).contains("autre session"));
+
+        let lock = SettingsLock::acquire(&path.with_extension("toml.lock")).expect("lock iniziale");
+        let busy = match SettingsLock::acquire(&path.with_extension("toml.lock")) {
+            Ok(_) => panic!("il secondo lock deve fallire"),
+            Err(error) => error,
+        };
+        assert!(render(&busy, OperationLocale::FRENCH).contains("déjà en cours"));
+        drop(lock);
+
+        fs::write(&path, "[desktop]\nui_font_size = 'invalid'\n").expect("fixture invalida");
+        let invalid = Settings::load(&path).expect_err("valore invalido");
+        assert!(
+            render(&invalid, OperationLocale::FRENCH)
+                .contains("valeur invalide pour desktop.ui_font_size")
+        );
+        let external = io::Error::other("SYNTHETIC-OS-DETAIL");
+        assert!(render(&external, OperationLocale::FRENCH).contains("SYNTHETIC-OS-DETAIL"));
     }
 
     #[test]
