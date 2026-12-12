@@ -566,7 +566,7 @@ impl ConfigEditorState {
             ui.heading(editor_i18n::text("Scelta del file"));
             let selected_label = self.documents.get(self.selected_document).map_or_else(|| editor_i18n::text("Seleziona un file").into_owned(), |document| editor_i18n::display_label(&document.info.label).into_owned());
             ui.add_enabled_ui(!current_pending_form_input && !external_editor_active, |ui| {
-                egui::ComboBox::from_label(editor_i18n::text("File da modificare"))
+                egui::ComboBox::from_label(egui::RichText::new(editor_i18n::text("File da modificare")).italics())
                     .selected_text(selected_label)
                     .show_ui(ui, |ui| {
                         for (scope, heading) in [
@@ -1495,7 +1495,7 @@ fn show_table_form<'a>(
             let full_path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
             ui.push_id((scope, &full_path), |ui| {
                 ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&key).strong());
+                        ui.label(egui::RichText::new(&key).italics());
                         let help = config_field_help(&full_path, item);
                         let help_foreground = egui::Color32::from_rgb(0x00, 0x2F, 0x6C);
                         let help_background = egui::Color32::from_rgb(0xE8, 0xF0, 0xFA);
@@ -1555,7 +1555,7 @@ fn show_table_form<'a>(
         let mut new_value = persistent_form_text(ui, scope, ("table-value", path), "");
         let mut addition_error = None;
         ui.horizontal_wrapped(|ui| {
-            ui.label(editor_i18n::text("Nuova chiave"));
+            ui.label(egui::RichText::new(editor_i18n::text("Nuova chiave")).italics());
             ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(responsive_field_width(ui, 12.0)).hint_text(editor_i18n::text("nome")));
             let value_kind = show_new_value_input(ui, scope, ("table-kind", path), &mut new_value);
             if ui.button(editor_i18n::text("Aggiungi voce")).clicked() {
@@ -1875,7 +1875,7 @@ fn show_array_form(
         let values = array.iter().enumerate().collect::<Vec<_>>();
         for (index, value) in values {
             ui.horizontal(|ui| {
-                ui.label(format!("{}[{}]", path, index + 1));
+                ui.label(egui::RichText::new(format!("{}[{}]", path, index + 1)).italics());
                 if ui.small_button(editor_i18n::text("Rimuovi elemento")).clicked() {
                     match crate::guided_removal::array_element_removal(source, array, index) {
                         Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
@@ -1961,7 +1961,7 @@ fn show_new_value_input(
         match kind {
             NewValueKind::Boolean => {
                 let mut value = text == "true";
-                ui.checkbox(&mut value, editor_i18n::text("Valore"));
+                ui.checkbox(&mut value, egui::RichText::new(editor_i18n::text("Valore")).italics());
                 *text = value.to_string();
             }
             NewValueKind::Array | NewValueKind::Table => {
@@ -2012,7 +2012,7 @@ fn show_inline_table_form(
         let entries = table.iter().map(|(key, value)| (key.to_owned(), value)).collect::<Vec<_>>();
         for (key, value) in entries {
             ui.horizontal(|ui| {
-                ui.label(&key);
+                ui.label(egui::RichText::new(&key).italics());
                 if ui.small_button(editor_i18n::text("Rimuovi campo")).clicked() {
                     match crate::guided_inline::inline_table_remove_edits(source, table, &key) {
                         Ok(edits) => inline_edit = Some(inline_edits_to_source(edits)),
@@ -2025,7 +2025,7 @@ fn show_inline_table_form(
         let mut new_key = persistent_form_text(ui, scope, ("inline-key", path), "");
         let mut new_value = persistent_form_text(ui, scope, ("inline-value", path), "");
         ui.horizontal_wrapped(|ui| {
-            ui.label(editor_i18n::text("Nuovo campo"));
+            ui.label(egui::RichText::new(editor_i18n::text("Nuovo campo")).italics());
             ui.add(egui::TextEdit::singleline(&mut new_key).desired_width(responsive_field_width(ui, 10.0)));
             let kind = show_new_value_input(ui, scope, ("inline-kind", path), &mut new_value);
             if ui.button(editor_i18n::text("Aggiungi")).clicked() {
@@ -2292,6 +2292,31 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
     use toml_edit::{Document, Item, Value};
+
+    #[test]
+    fn guided_form_field_names_have_a_distinct_typographic_style() {
+        let context = egui::Context::default();
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            let mut pending = Vec::new();
+            super::show_document_form(ui, "name = \"sintetico\"\n", "test", &mut pending)
+                .expect("modulo sintetico valido");
+        });
+        let field_format = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == "name" => text
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.clone()),
+                _ => None,
+            })
+            .expect("etichetta del campo visibile");
+        assert!(field_format.italics);
+        output.drop_without_applying_deltas();
+    }
 
     /// Directory temporanea con percorsi sintetici usata dai test dell'editor.
     struct Fixture(PathBuf);

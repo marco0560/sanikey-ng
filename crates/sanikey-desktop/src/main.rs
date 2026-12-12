@@ -11,6 +11,7 @@ mod launch;
 mod main_i18n;
 mod presentation;
 mod settings;
+mod typography;
 
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -3576,7 +3577,7 @@ fn choose_folder_with_picker(
     };
     let translated_label = main_i18n::display(label_text);
     let label_text = PresentedText::new(&translated_label, Classification::Public);
-    let label = ui.label(egui::RichText::new(label_text.capture(session, log_failure, control.with_part(DisplayPart::Label))).strong());
+    let label = ui.label(egui::RichText::new(label_text.capture(session, log_failure, control.with_part(DisplayPart::Label))).italics());
     let mut text = path.display().to_string();
     ui.horizontal_wrapped(|ui| {
         let response = add_responsive_path_edit(ui, label.id, &mut text, 100.0);
@@ -3765,7 +3766,7 @@ fn apply_desktop_settings(
             .map(|path| (path, settings.font_index));
         let loaded_font = context.data(|data| data.get_temp::<Option<(PathBuf, u32)>>(font_key));
         let mut font_error = None;
-        if loaded_font.as_ref() != Some(&selected_font) && (loaded_font.is_some() || selected_font.is_some()) {
+        if loaded_font.as_ref() != Some(&selected_font) {
             match selected_font
                 .as_ref()
                 .map(|(path, index)| std::fs::read(path).map(|bytes| (bytes, *index)))
@@ -3802,14 +3803,23 @@ fn apply_desktop_settings(
                                 family.insert(0, "selected".into());
                             }
                         }
+                        typography::register_bold_font(&mut fonts);
                         context.set_fonts(fonts);
                         context.data_mut(|data| data.insert_temp(font_key, selected_font));
                     }
                 }
                 Err(error) => font_error = Some(error),
             }
-        } else if loaded_font.is_none() {
-            context.data_mut(|data| data.insert_temp(font_key, selected_font));
+        }
+        // Anche un font selezionato non leggibile deve lasciare la guida utilizzabile.
+        if font_error.is_some() && loaded_font.is_none() {
+            let fallback_key = egui::Id::unique("desktop_fallback_fonts_initialized");
+            if !context.data(|data| data.get_temp::<bool>(fallback_key).unwrap_or(false)) {
+                let mut fallback = egui::FontDefinitions::default();
+                typography::register_bold_font(&mut fallback);
+                context.set_fonts(fallback);
+                context.data_mut(|data| data.insert_temp(fallback_key, true));
+            }
         }
         let visuals = desktop_visuals_for_settings(settings);
         context.set_theme(egui::Theme::Light);
@@ -3905,7 +3915,7 @@ fn render_path(ui: &mut egui::Ui, label_text: &str, text: &str) {
         "label_text" => TraceValue::data("captured by caller presentation"),
         "path_text" => TraceValue::data("captured by caller presentation"),
     ], || {
-    ui.label(egui::RichText::new(label_text).strong());
+    ui.label(egui::RichText::new(label_text).italics());
     ui.add(
         egui::Label::new(egui::RichText::new(text).monospace()).wrap_mode(egui::TextWrapMode::Wrap),
     );
@@ -4422,6 +4432,11 @@ impl eframe::App for DesktopApp {
                 let mut open = true;
                 egui::Window::new(main_i18n::text("Informazioni")).open(&mut open).show(ui.ctx(), |ui| {
                     ui.label(main_i18n::about(env!("CARGO_PKG_VERSION")));
+                    ui.collapsing(main_i18n::text("Licenza del carattere incorporato"), |ui| {
+                        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                            ui.label(typography::license());
+                        });
+                    });
                 });
                 self.show_about = open;
             }
@@ -4571,7 +4586,7 @@ impl DesktopApp {
             let accent = ui.visuals().hyperlink_color;
             ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("settings_heading"), Classification::Public, "Configurazione della GUI")).color(accent).strong());
             ui.label(presented!(self, DisplayControl::new("settings_scope"), Classification::Public, "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua."));
-            egui::ComboBox::from_label(main_i18n::text("Lingua dell'interfaccia"))
+            egui::ComboBox::from_label(egui::RichText::new(main_i18n::text("Lingua dell'interfaccia")).italics())
                 .selected_text(match self.settings_draft.language { settings::Language::Italian => "Italiano", settings::Language::French => "Français" })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.settings_draft.language, settings::Language::Italian, "Italiano");
@@ -4587,7 +4602,7 @@ impl DesktopApp {
                 let color = configured_color(source, BLUE_TEXT);
                 let mut rgb = [color.r(), color.g(), color.b()];
                 ui.horizontal(|ui| {
-                    let label_response = ui.label(egui::RichText::new(presented!(self, DisplayControl::indexed("settings_color_label", index, None), Classification::Public, label)).strong());
+                    let label_response = ui.label(egui::RichText::new(presented!(self, DisplayControl::indexed("settings_color_label", index, None), Classification::Public, label)).italics());
                     if ui.color_edit_button_srgb(&mut rgb).labelled_by(label_response.id).changed() {
                         let value = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
                         match index {
@@ -4650,7 +4665,7 @@ impl DesktopApp {
                 },
                 font_face_label,
             );
-            egui::ComboBox::from_label(main_i18n::text("Carattere interfaccia")).selected_text(font_label).show_ui(ui, |ui| {
+            egui::ComboBox::from_label(egui::RichText::new(main_i18n::text("Carattere interfaccia")).italics()).selected_text(font_label).show_ui(ui, |ui| {
                 if ui.selectable_label(self.settings_draft.font_path.is_none(), main_i18n::text("Predefinito")).clicked() {
                     self.settings_draft.font_path = None;
                     self.settings_draft.font_index = 0;
@@ -4667,9 +4682,9 @@ impl DesktopApp {
                     }
                 });
             });
-            ui.add(egui::Slider::new(&mut self.settings_draft.ui_font_size, 10..=30).text(ui_size_label));
-            ui.add(egui::Slider::new(&mut self.settings_draft.editor_font_size, 10..=30).text(editor_size_label));
-            ui.label(presented!(self, DisplayControl::new("settings_editor_label"), Classification::Public, "Editor iniziale"));
+            ui.add(egui::Slider::new(&mut self.settings_draft.ui_font_size, 10..=30).text(egui::RichText::new(ui_size_label).italics()));
+            ui.add(egui::Slider::new(&mut self.settings_draft.editor_font_size, 10..=30).text(egui::RichText::new(editor_size_label).italics()));
+            ui.label(egui::RichText::new(presented!(self, DisplayControl::new("settings_editor_label"), Classification::Public, "Editor iniziale")).italics());
             let guided = presented!(self, DisplayControl::new("settings_editor_guided"), Classification::Public, "Guidato");
             let advanced = presented!(self, DisplayControl::new("settings_editor_advanced"), Classification::Public, "TOML avanzato");
             let external = presented!(self, DisplayControl::new("settings_editor_external"), Classification::Public, "Esterno");
@@ -4679,7 +4694,7 @@ impl DesktopApp {
                 ui.selectable_value(&mut self.settings_draft.editor_mode, settings::EditorMode::External, external);
             });
             if self.settings_draft.editor_mode == settings::EditorMode::External {
-                let program_label = ui.label(egui::RichText::new(presented!(self, DisplayControl::new("settings_external_label"), Classification::Public, "Programma editor esterno (senza argomenti)")).strong());
+                let program_label = ui.label(egui::RichText::new(presented!(self, DisplayControl::new("settings_external_label"), Classification::Public, "Programma editor esterno (senza argomenti)")).italics());
                 let mut program = self.settings_draft.external_editor.as_ref().map_or_else(String::new, |path| path.display().to_string());
                 let program_edit = ui.horizontal(|ui| {
                     let program_edit = ui.text_edit_singleline(&mut program).labelled_by(program_label.id);
@@ -4694,7 +4709,7 @@ impl DesktopApp {
                 if program_edit.changed() {
                     self.settings_draft.external_editor = (!program.trim().is_empty()).then(|| PathBuf::from(program));
                 }
-                egui::ComboBox::from_label(main_i18n::text("Programmi installati"))
+                egui::ComboBox::from_label(egui::RichText::new(main_i18n::text("Programmi installati")).italics())
                     .selected_text(main_i18n::text("Scegli un programma"))
                     .show_ui(ui, |ui| {
                         egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
@@ -4781,7 +4796,7 @@ impl DesktopApp {
                 profile.accounts().people.iter().map(|person| (person.id.clone(), person.display_name.clone())).collect::<Vec<_>>()
             }).unwrap_or_default();
             if !people.is_empty() {
-                ui.label(presented!(self, DisplayControl::new("configuration_person_heading"), Classification::Public, "Persona per dizionari e regole"));
+                ui.label(egui::RichText::new(presented!(self, DisplayControl::new("configuration_person_heading"), Classification::Public, "Persona per dizionari e regole")).italics());
                 let mut selected = self.config_editor_person.clone().unwrap_or_default();
                 ui.horizontal_wrapped(|ui| {
                     for (index, (id, name)) in people.iter().enumerate() {
@@ -4978,7 +4993,7 @@ impl DesktopApp {
                 DisplayControl::new("profile_label"),
                 Classification::Public,
                 "Profilo account"
-            )).strong());
+            )).italics());
             ui.horizontal_wrapped(|ui| {
                 let path_edit =
                     add_responsive_path_edit(ui, label.id, &mut self.profile_path, 180.0);
@@ -5764,7 +5779,7 @@ impl DesktopApp {
                                         ),
                                         Classification::Public,
                                         "Ricerca manuale"
-                                    )).strong());
+                                    )).italics());
                                     if ui
                                         .text_edit_singleline(&mut item.query)
                                         .labelled_by(label.id)
@@ -9862,6 +9877,12 @@ enabled = false
         );
         assert!(!super::gui_settings_can_save(&settings, true, false));
 
+        // Il glossario deve restare accessibile anche con un font selezionato mancante.
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            ui.label(super::typography::bold("Termine sintetico"));
+        });
+        output.drop_without_applying_deltas();
+
         let message = main_i18n::localized_message(
             "desktop.settings.font_unreadable",
             "Il carattere selezionato non è leggibile. Scegline un altro o ripristina quello predefinito.",
@@ -10077,6 +10098,45 @@ enabled = false
             index_visible,
             "il manuale aperto deve mostrare il proprio indice: {visible_text:?}"
         );
+    }
+
+    #[test]
+    fn field_labels_use_italic_style_with_the_selected_text_family() {
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp::default();
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let format = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == label => text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("testo non trovato: {label}"))
+        };
+        let label = format("Profilo account");
+        let explanation =
+            format("Per creare o modificare il file dei profili usa la scheda Configurazione.");
+        assert!(
+            label.italics,
+            "il nome del campo deve usare uno stile distinto"
+        );
+        assert!(
+            !explanation.italics,
+            "il testo esplicativo deve restare ordinario"
+        );
+        assert_eq!(
+            label.font_id.family, explanation.font_id.family,
+            "lo stile conserva il font scelto"
+        );
+        output.drop_without_applying_deltas();
     }
 
     #[test]

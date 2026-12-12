@@ -704,6 +704,7 @@ fn french(italian: &str) -> Option<&'static str> {
         "Apri la guida completa" => "Ouvrir le guide complet",
         "Apri la guida" => "Ouvrir le guide",
         "Informazioni" => "À propos",
+        "Licenza del carattere incorporato" => "Licence de la police intégrée",
         "Visualizza riepilogo in sola lettura" => "Afficher le résumé en lecture seule",
         "Scegli programma…" => "Choisir un programme…",
         "Importa/aggiorna osservazioni" => "Importer/actualiser les observations",

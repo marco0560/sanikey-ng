@@ -553,7 +553,7 @@ impl GuideState {
                                             );
                                     if let Some((term, definition)) = presented.split_once(": ") {
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.strong(term);
+                                            ui.label(crate::typography::bold(format!("{term}:")));
                                             ui.label(definition);
                                         });
                                     } else {
@@ -742,6 +742,45 @@ mod tests {
                 .expect("voce glossario con termine in grassetto");
             assert!(!term.is_empty());
             assert!(!definition.is_empty());
+        }
+    }
+
+    #[test]
+    fn glossario_usa_una_vera_faccia_grassetta_in_entrambe_le_lingue() {
+        for language in [GuideLanguage::Italian, GuideLanguage::French] {
+            let context = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            crate::typography::register_bold_font(&mut fonts);
+            context.set_fonts(fonts);
+            let mut state = GuideState {
+                selected_chapter: 7,
+            };
+            let output = frame_in_language(&mut state, &context, language, Vec::new());
+            let (term, definition) = super::chapters(language)[7].body.split_once(": ").unwrap();
+            let font_for = |expected: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) if text.galley.text() == expected => text
+                            .galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| section.format.font_id.family.clone()),
+                        _ => None,
+                    })
+            };
+            assert_eq!(
+                font_for(&format!("{term}:")),
+                Some(egui::FontFamily::Name("sanikey-bold".into()))
+            );
+            let first_definition = definition.split("\n\n").next().unwrap();
+            assert_eq!(
+                font_for(first_definition),
+                Some(egui::FontFamily::Proportional)
+            );
+            output.drop_without_applying_deltas();
         }
     }
 

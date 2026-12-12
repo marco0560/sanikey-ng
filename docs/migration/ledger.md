@@ -40,6 +40,10 @@ L'apertura del dialogo Configurazione non è verificata: il puntatore non ha
 raggiunto il bersaglio e il controllo della prova ha annullato il clic.
 Una successiva correzione conserva la traduzione degli errori di salvataggio
 delle bozze e adatta il colore dei messaggi dell'editor allo sfondo.
+I nomi dei campi usano uno stile distinto dal testo esplicativo e i termini
+del glossario una vera faccia grassetta incorporata; la licenza del carattere
+è consultabile nella finestra Informazioni. Le ulteriori verifiche visive sono
+lasciate all'utente, come richiesto.
 
 ## Correzioni dopo prova desktop — 2026-12-11
 
