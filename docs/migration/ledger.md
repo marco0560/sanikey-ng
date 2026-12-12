@@ -32,6 +32,13 @@ Un'ulteriore verifica ha corretto il contrasto degli avvisi sugli sfondi
 personalizzati, l'anteprima immediata dei colori di titoli e stato e la
 traduzione degli errori applicativi delle preferenze. I dettagli esterni
 degli errori restano opachi e vengono presentati come ricevuti.
+Una prova grafica isolata su Weston/X11 con impostazioni sintetiche ha aperto
+la schermata Profilo e prodotto una cattura della sola finestra del
+compositore; questa evidenza riguarda solo la schermata iniziale. Il tentativo
+di selezionare Aiuto tramite evento X11 sintetico ha causato un'asserzione di
+Weston, quindi non verifica l'interazione né la resa delle altre schede.
+Una successiva correzione conserva la traduzione degli errori di salvataggio
+delle bozze e adatta il colore dei messaggi dell'editor allo sfondo.
 
 ## Correzioni dopo prova desktop — 2026-12-11
 

@@ -258,7 +258,7 @@ pub struct ConfigEditorState {
     advanced_mode: bool,
     reload_required: bool,
     no_dictionary: bool,
-    save_all_error: Option<String>,
+    save_all_error: Option<ConfigEditorError>,
     context_stale: bool,
     initial_editor_mode_applied: bool,
     external_editor_default: bool,
@@ -481,10 +481,10 @@ impl ConfigEditorState {
     }
 
     /// Salva esplicitamente le bozze modificate prima di un cambio di contesto.
-    pub fn save_all_drafts(&mut self) -> Result<(), String> {
+    fn save_all_drafts(&mut self) -> Result<(), ConfigEditorError> {
         trace_config_editor_call!("desktop::config_editor::ConfigEditorState::save_all_drafts", fields [
             "document_count" => TraceValue::data(self.documents.len()),
-        ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "saved" } else { "error" }), {
+        ], output |result: &Result<(), ConfigEditorError>| trace_status(if result.is_ok() { "saved" } else { "error" }), {
             for document in &mut self.documents {
                 if let Some(session) = &mut document.session {
                     if !document.pending_form_inputs.is_empty() {
@@ -495,7 +495,7 @@ impl ConfigEditorState {
                     if document.initial_draft.as_deref() == Some(session.draft()) {
                         continue;
                     }
-                    session.save_draft().map_err(|error| error.to_string())?;
+                    session.save_draft()?;
                     document.persisted_draft = Some(session.draft().to_owned());
                 }
             }
@@ -540,7 +540,7 @@ impl ConfigEditorState {
                 self.set_initial_editor_mode(settings.editor_mode);
             }
             if self.reload_required {
-                ui.colored_label(egui::Color32::DARK_GREEN, editor_i18n::text("Configurazione applicata. Ricaricare il profilo prima di continuare."));
+                ui.colored_label(ui.visuals().text_color(), editor_i18n::text("Configurazione applicata. Ricaricare il profilo prima di continuare."));
             }
             if self.accounts.is_some() && self.no_dictionary {
                 ui.label(editor_i18n::text("Il profilo non configura un dizionario di ricerca: la ricerca usa le espansioni predefinite."));
@@ -554,7 +554,7 @@ impl ConfigEditorState {
                 self.save_all_error = self.save_all_drafts().err();
             }
             if let Some(error) = &self.save_all_error {
-                ui.colored_label(egui::Color32::RED, editor_i18n::display(error));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), error.render(self.language));
             }
             let current_pending_form_input = self.documents.get(self.selected_document).is_some_and(|document| {
                 !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
@@ -726,7 +726,7 @@ impl ConfigEditorState {
             if pending_form_input {
                 ui.colored_label(egui::Color32::DARK_RED, editor_i18n::text("Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli."));
                 for input in &document.pending_form_inputs {
-                    ui.colored_label(egui::Color32::RED, editor_i18n::display(&input.message));
+                    ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display(&input.message));
                 }
             }
             if current_unsaved {
@@ -753,7 +753,7 @@ impl ConfigEditorState {
                     ),
                     _ => String::new(),
                 };
-                ui.colored_label(egui::Color32::RED, editor_i18n::text("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta.").replace("{location}", &location));
+                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta.").replace("{location}", &location));
                 if let Some(message) = &document.syntax.message { show_presented(ui, message, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_syntax_error"); }
             } else if let Some(message) = &document.semantic_error {
                 let rendered = message
@@ -771,7 +771,7 @@ impl ConfigEditorState {
                 let message = if matches!(document.info.kind, ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
                     editor_i18n::text("Controllo preliminare valido; la verifica completa viene eseguita all'applicazione.")
                 } else { editor_i18n::text("Sintassi e validazione semantica valide.") };
-                ui.colored_label(egui::Color32::DARK_GREEN, editor_i18n::display(message.as_ref()));
+                ui.colored_label(ui.visuals().text_color(), editor_i18n::display(message.as_ref()));
             }
             if self.advanced_mode {
                 let mut draft = session.draft().to_owned();
@@ -1643,7 +1643,7 @@ fn show_item_form<'scope, 'document>(
                 if ui.button(editor_i18n::text("Aggiungi record vuoto")).clicked() {
                     match array_of_tables_append_edit(source, tables, path) {
                         Ok(edit) => edits.push(edit),
-                        Err(error) => { ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&error)); }
+                        Err(error) => { ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&error)); }
                     }
                 }
                 Ok(())
@@ -1798,7 +1798,7 @@ fn show_value_form(
                             &[("path", path)],
                         );
                         record_pending_form_input(pending, "integer", path, &span, source, &text, Some(&message));
-                        ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&message));
+                        ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&message));
                     }
                 }
             }
@@ -1816,7 +1816,7 @@ fn show_value_form(
                             &[("path", path)],
                         );
                         record_pending_form_input(pending, "float", path, &span, source, &text, Some(&message));
-                        ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&message));
+                        ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&message));
                     }
                 }
             }
@@ -1838,7 +1838,7 @@ fn show_value_form(
                             &[("path", path)],
                         );
                         record_pending_form_input(pending, "datetime", path, &span, source, &text, Some(&message));
-                        ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&message));
+                        ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&message));
                     }
                 }
             }
@@ -1879,7 +1879,7 @@ fn show_array_form(
                 if ui.small_button(editor_i18n::text("Rimuovi elemento")).clicked() {
                     match crate::guided_removal::array_element_removal(source, array, index) {
                         Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
-                        Err(error) => { ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&error)); },
+                        Err(error) => { ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&error)); },
                     }
                 }
             });
@@ -1891,7 +1891,7 @@ fn show_array_form(
             if ui.button(editor_i18n::text("Aggiungi elemento")).clicked() {
                 match typed_form_value(value_kind, &value_text).and_then(|value| array_append_edit(source, array, &span, &value)) {
                     Ok(edit) => { edits.push(edit); value_text.clear(); },
-                    Err(error) => { ui.colored_label(egui::Color32::RED, editor_i18n::display_catalog_message(&error)); }
+                    Err(error) => { ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&error)); }
                 }
             }
         });
@@ -2329,6 +2329,56 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn save_all_draft_error_keeps_language_and_contrast_on_custom_backgrounds() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        fs::write(&path, fixture.account_text("Synthetic patient")).unwrap();
+        let mut editor = ConfigEditorState::open_accounts_path(&path).unwrap();
+        let session = editor.documents[0].session.as_mut().unwrap();
+        session.set_draft(format!("{}\n# modifica", session.draft()));
+        fs::create_dir(fixture.0.join(".accounts.toml.sanikey-editor.lock")).unwrap();
+        editor.save_all_error = Some(editor.save_all_drafts().unwrap_err());
+
+        for (language, expected) in [
+            (Language::Italian, "Il lock deve essere un file regolare."),
+            (
+                Language::French,
+                "Le verrou doit être un fichier ordinaire.",
+            ),
+        ] {
+            editor.language = language;
+            for background in [
+                egui::Color32::WHITE,
+                egui::Color32::BLACK,
+                egui::Color32::from_gray(128),
+            ] {
+                let context = egui::Context::default();
+                let mut visuals = egui::Visuals::light();
+                visuals.panel_fill = background;
+                context.set_visuals(visuals);
+                let output = context.run_ui(egui::RawInput::default(), |ui| {
+                    editor.show(ui, &Settings::default(), false, false, None, &mut false);
+                });
+                let color = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) if text.galley.text() == expected => text
+                            .galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| section.format.color),
+                        _ => None,
+                    })
+                    .expect("errore localizzato mostrato");
+                assert!(super::super::color_contrast(color, background) >= 4.5);
+                output.drop_without_applying_deltas();
+            }
         }
     }
 
