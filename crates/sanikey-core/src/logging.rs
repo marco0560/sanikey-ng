@@ -420,6 +420,10 @@ pub enum Activity {
     GuiAifaReviewRequested,
     /// GUI operator requested import or refresh of observations.
     GuiObservationImportRequested,
+    /// GUI operator requested discovery of conflicting observation points.
+    GuiObservationConflictsRequested,
+    /// GUI operator changed a session-only observation exclusion.
+    GuiObservationExclusionChanged,
     /// GUI operator requested the selected people to be built.
     GuiBuildRequested,
     /// GUI operator requested to choose the Linux USB target folder.
@@ -483,6 +487,8 @@ impl Activity {
             Self::GuiPreflightRepeatRequested => "gui_preflight_repeat_requested",
             Self::GuiAifaReviewRequested => "gui_aifa_review_requested",
             Self::GuiObservationImportRequested => "gui_observation_import_requested",
+            Self::GuiObservationConflictsRequested => "gui_observation_conflicts_requested",
+            Self::GuiObservationExclusionChanged => "gui_observation_exclusion_changed",
             Self::GuiBuildRequested => "gui_build_requested",
             Self::GuiUsbTargetSelectionRequested => "gui_usb_target_selection_requested",
             Self::GuiUsbConfirmation => "gui_usb_confirmation",

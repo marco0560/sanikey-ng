@@ -1,6 +1,9 @@
 //! Preparazione completa dei metadati prima del lavoro sui documenti.
 
-use super::load::{load_curated_metadata, load_curated_metadata_with_current_imports};
+use super::load::{
+    ObservationConflict, load_curated_metadata, load_curated_metadata_for_build_with_exclusions,
+    load_curated_metadata_with_current_imports, stale_observation_exclusion,
+};
 use super::models::CuratedMetadata;
 use super::{trace_metadata_call, trace_metadata_result};
 use crate::config::AccountsConfig;
@@ -41,7 +44,31 @@ pub fn prepare_people_metadata(
                 TraceField::new("config_path", TraceValue::path(&config.path)),
             ]
         },
-        || prepare_people_metadata_inner(config, repo_root, false),
+        || prepare_people_metadata_inner(config, repo_root, false, None),
+        trace_metadata_result,
+    )
+}
+
+/// Valida privacy e metadati per il preflight con esclusioni esplicite per persona.
+///
+/// # Errors
+///
+/// Rifiuta selezioni obsolete e qualunque errore non coperto dall'esclusione.
+pub fn prepare_people_metadata_with_observation_exclusions(
+    config: &AccountsConfig,
+    repo_root: impl AsRef<Path>,
+    exclusions: &std::collections::HashMap<String, Vec<ObservationConflict>>,
+) -> Result<Vec<PersonMetadata>, OperationError> {
+    let repo_root = repo_root.as_ref();
+    trace_metadata_call(
+        "metadata::prepare_people_metadata_with_observation_exclusions",
+        || {
+            vec![
+                TraceField::new("repo_root", TraceValue::path(repo_root)),
+                TraceField::new("person_count", TraceValue::data(exclusions.len())),
+            ]
+        },
+        || prepare_people_metadata_inner(config, repo_root, false, Some(exclusions)),
         trace_metadata_result,
     )
 }
@@ -59,7 +86,7 @@ pub(crate) fn prepare_people_metadata_for_build(
                 TraceField::new("config_path", TraceValue::path(&config.path)),
             ]
         },
-        || prepare_people_metadata_inner(config, repo_root, true),
+        || prepare_people_metadata_inner(config, repo_root, true, None),
         trace_metadata_result,
     )
 }
@@ -68,6 +95,7 @@ fn prepare_people_metadata_inner(
     config: &AccountsConfig,
     repo_root: &Path,
     require_current_imports: bool,
+    exclusions: Option<&std::collections::HashMap<String, Vec<ObservationConflict>>>,
 ) -> Result<Vec<PersonMetadata>, OperationError> {
     trace_metadata_call(
         "metadata::prepare_people_metadata_inner",
@@ -94,17 +122,31 @@ fn prepare_people_metadata_inner(
         },
         || {
             validate_runtime_privacy(config, repo_root)?;
+            if exclusions.is_some_and(|selected| {
+                selected
+                    .keys()
+                    .any(|id| !config.enabled_people().any(|person| &person.id == id))
+            }) {
+                return Err(stale_observation_exclusion());
+            }
             config
                 .enabled_people()
                 .map(|person| {
-                    let metadata = if require_current_imports {
-                        load_curated_metadata_with_current_imports(
-                            &person.metadata_directory,
-                            &person.source_documents,
-                        )?
-                    } else {
-                        load_curated_metadata(&person.metadata_directory)?
-                    };
+                    let metadata =
+                        if let Some(selected) = exclusions.and_then(|all| all.get(&person.id)) {
+                            load_curated_metadata_for_build_with_exclusions(
+                                &person.metadata_directory,
+                                &person.source_documents,
+                                selected,
+                            )?
+                        } else if require_current_imports {
+                            load_curated_metadata_with_current_imports(
+                                &person.metadata_directory,
+                                &person.source_documents,
+                            )?
+                        } else {
+                            load_curated_metadata(&person.metadata_directory)?
+                        };
                     Ok(PersonMetadata {
                         person_id: person.id.clone(),
                         metadata,

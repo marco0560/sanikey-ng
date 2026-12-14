@@ -13,7 +13,7 @@ mod presentation;
 mod settings;
 mod typography;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -30,12 +30,15 @@ use presentation::{Classification, PresentedText};
 use sanikey_core::aifa::LeafletDownloadFailure;
 use sanikey_core::aifa::{
     AifaCandidate, AifaCandidateSearch, ConfirmedReferenceDecision,
-    LocalizedLeafletDownloadFailure, confirm_aifa_candidate, lookup_aifa_candidate_search,
-    medication_fingerprint, probe_leaflet_documents_localized, update_confirmed_reference,
+    LocalizedLeafletDownloadFailure, confirm_aifa_candidate,
+    lookup_aifa_candidate_search_localized, medication_fingerprint,
+    probe_leaflet_documents_localized, update_confirmed_reference,
 };
 #[cfg(test)]
 use sanikey_core::build::build_patient;
-use sanikey_core::build::{BuildOptions, PatientBuildResult, build_patient_with_excluded_sources};
+use sanikey_core::build::{
+    BuildOptions, PatientBuildResult, build_patient_with_observation_exclusions,
+};
 use sanikey_core::config::{AccountsConfig, AccountsProfile, PersonConfig};
 use sanikey_core::inventory::{find_duplicate_documents, scan_document_inventory_with_progress};
 #[cfg(target_os = "linux")]
@@ -47,7 +50,7 @@ use sanikey_core::logging::{
 };
 use sanikey_core::metadata::{
     CuratedMetadata, Medication, MedicationLeaflet, MedicationLeafletExclusion, load_aifa_metadata,
-    prepare_people_metadata,
+    prepare_people_metadata, prepare_people_metadata_with_observation_exclusions,
 };
 use sanikey_core::observation_imports::import_observations;
 #[cfg(target_os = "linux")]
@@ -91,6 +94,8 @@ macro_rules! trace_desktop_call {
         trace_desktop_call!($function, fields [$($name => $value),*], output trace_desktop_debug, $body)
     };
 }
+
+mod observation_review;
 
 fn run_desktop_body<R>(body: impl FnOnce() -> R) -> R {
     let trace = trace_current(Component::Desktop, "desktop::run_desktop_body", || {
@@ -574,6 +579,7 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
         "kind" => TraceValue::data(match event {
             DesktopEvent::Preflight(_) => "preflight",
             DesktopEvent::ObservationsImported(_) => "observations_imported",
+            DesktopEvent::ObservationConflictsDiscovered(_) => "observation_conflicts_discovered",
             DesktopEvent::AifaMetadataLoaded(_) => "aifa_metadata_loaded",
             DesktopEvent::AifaSearchFinished { .. } => "aifa_search_finished",
             DesktopEvent::AifaDecisionSaved { .. } => "aifa_decision_saved",
@@ -600,11 +606,24 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
             TraceField::new("state", TraceValue::data("error")),
             TraceField::new("error", trace_desktop_projection(&error.trace_projection)),
         ]),
+        DesktopEvent::ObservationConflictsDiscovered(result) => match result {
+            Ok(people) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("complete")),
+                TraceField::new("people", TraceValue::data(people.len())),
+                TraceField::new("conflicts", TraceValue::data(people.iter().map(|person| person.conflicts.len()).sum::<usize>())),
+            ]),
+            Err(error) => TraceValue::record(&[
+                TraceField::new("state", TraceValue::data("error")),
+                TraceField::new("person", trace_desktop_text(&error.display_name)),
+                TraceField::new("error", error.error.trace_message_projection()),
+            ]),
+        },
         DesktopEvent::AifaMetadataLoaded(result) => trace_aifa_people_result(result),
         DesktopEvent::AifaSearchFinished {
             person_id,
             medication_id,
             result,
+            ..
         } => TraceValue::record(&[
             TraceField::new("person_id", trace_desktop_text(person_id)),
             TraceField::new("medication_id", trace_desktop_text(medication_id)),
@@ -708,6 +727,7 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
             TraceValue::data(match event {
                 DesktopEvent::Preflight(_) => "preflight",
                 DesktopEvent::ObservationsImported(_) => "observations_imported",
+                DesktopEvent::ObservationConflictsDiscovered(_) => "observation_conflicts_discovered",
                 DesktopEvent::AifaMetadataLoaded(_) => "aifa_metadata_loaded",
                 DesktopEvent::AifaSearchFinished { .. } => "aifa_search_finished",
                 DesktopEvent::AifaDecisionSaved { .. } => "aifa_decision_saved",
@@ -1132,11 +1152,15 @@ impl LocalizedStatus {
 enum DesktopEvent {
     Preflight(Result<ReviewSummary, OperationError>),
     ObservationsImported(Result<ObservationImportSummary, ClassifiedStatus>),
+    ObservationConflictsDiscovered(
+        Result<Vec<observation_review::PersonConflicts>, observation_review::DiscoveryFailure>,
+    ),
     AifaMetadataLoaded(Result<Vec<AifaPersonReview>, LocalizedOperationErrors>),
     AifaSearchFinished {
         person_id: String,
         medication_id: String,
         result: Option<AifaCandidateSearch>,
+        error: Option<LocalizedMessage>,
     },
     AifaDecisionSaved {
         person_id: String,
@@ -1242,6 +1266,7 @@ struct DesktopApp {
     config_editor_person: Option<String>,
     selections: Vec<PersonSelection>,
     status: String,
+    error_status: Option<String>,
     status_trace: Option<ClassifiedStatus>,
     status_localization: Option<LocalizedStatus>,
     config_editor_status: Option<String>,
@@ -1254,7 +1279,10 @@ struct DesktopApp {
     preflight_summary_text: String,
     excluded_duplicates: HashSet<(String, PathBuf)>,
     observation_import: Option<ObservationImportSummary>,
+    observation_review: observation_review::ObservationReview,
     aifa_people: Option<Vec<AifaPersonReview>>,
+    pending_aifa_error_scroll: Option<(String, String)>,
+    aifa_error_statuses: HashSet<(String, String)>,
     progress: Option<f32>,
     completed_people: Vec<String>,
     completed_builds: Vec<PatientBuildResult>,
@@ -1313,6 +1341,7 @@ impl Default for DesktopApp {
             config_editor_person: None,
             selections: Vec::new(),
             status: "Aprire un profilo account per iniziare".to_owned(),
+            error_status: None,
             status_trace: None,
             status_localization: None,
             config_editor_status: None,
@@ -1325,7 +1354,10 @@ impl Default for DesktopApp {
             preflight_summary_text: String::new(),
             excluded_duplicates: HashSet::new(),
             observation_import: None,
+            observation_review: observation_review::ObservationReview::default(),
             aifa_people: None,
+            pending_aifa_error_scroll: None,
+            aifa_error_statuses: HashSet::new(),
             progress: Some(0.0),
             completed_people: Vec::new(),
             completed_builds: Vec::new(),
@@ -1353,6 +1385,7 @@ impl DesktopApp {
             || vec![TraceField::new("display", projection.clone())],
         );
         self.status = display.clone();
+        self.error_status = None;
         self.status_localization = None;
         self.status_trace = Some(ClassifiedStatus {
             display,
@@ -1374,10 +1407,12 @@ impl DesktopApp {
         self.config_editor_status = None;
         self.set_status_with_trace_projection(display, projection);
         self.status_localization = Some(status);
+        self.mark_status_error();
     }
 
     fn set_localized_status(&mut self, status: LocalizedStatus) {
         self.status = status.source.clone();
+        self.error_status = None;
         self.status_trace = None;
         self.status_localization = Some(status);
         self.config_editor_status = None;
@@ -1388,6 +1423,12 @@ impl DesktopApp {
         self.status_trace = None;
         self.status_localization = None;
         self.config_editor_status = Some(status);
+        self.mark_status_error();
+    }
+
+    /// Distingue uno stato di errore dal testo informativo, senza analizzarne le parole.
+    fn mark_status_error(&mut self) {
+        self.error_status = Some(self.status.clone());
     }
 
     fn rendered_status_text(&self) -> String {
@@ -1501,6 +1542,7 @@ impl DesktopApp {
             self.status = "Salva le bozze modificate nella scheda Configurazione prima di cambiare profilo.".to_owned();
             return;
         }
+        self.observation_review.clear();
         self.config_editor = None;
         self.config_editor_person = None;
         self.profile_path = path.display().to_string();
@@ -1674,9 +1716,10 @@ impl DesktopApp {
             self.confirm_usb_target = false;
         }
         self.status = "Controllo privacy, metadati, documenti e duplicati…".to_owned();
+        let observation_exclusions = self.observation_review.exclusions();
         self.launch_operation_worker(Activity::Preflight, move |_| {
             let progress_sender = sender.clone();
-            let result = review_profile_with_progress(&config, &root, |completed, total| {
+            let result = review_profile_with_progress(&config, &root, &observation_exclusions, |completed, total| {
                 let _ = progress_sender.send(DesktopEvent::Progress(OperationEvent::Progress {
                     phase: OperationPhase::Preparing,
                     completed,
@@ -1728,9 +1771,11 @@ impl DesktopApp {
             "Build in corso; l'annullamento viene applicato al termine della persona corrente."
                 .to_owned();
         let excluded = self.excluded_duplicates.clone();
+        let observation_exclusions = self.observation_review.exclusions();
         self.launch_session_worker(move || build_selected_people_with(selected, cancellation, sender, |person| {
             let paths = excluded.iter().filter(|(id, _)| id == &person.id).map(|(_, path)| path.clone()).collect::<Vec<_>>();
-            build_patient_with_excluded_sources(person, BuildOptions::default(), &paths)
+            let conflicts = observation_exclusions.get(&person.id).map_or(&[][..], Vec::as_slice);
+            build_patient_with_observation_exclusions(person, BuildOptions::default(), &paths, conflicts)
         }));
         })
     }
@@ -1752,6 +1797,8 @@ impl DesktopApp {
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
         self.progress = None;
+        if !self.observation_review.exclusions().is_empty() { self.invalidate_observation_builds(); }
+        self.observation_review.clear();
         self.observation_import = None;
         self.build_failure = None;
         self.status_trace = None;
@@ -1765,6 +1812,52 @@ impl DesktopApp {
             let _ = sender.send(DesktopEvent::ObservationsImported(result));
             outcome
         });
+        })
+    }
+
+    /// Controlla privacy e rileva i conflitti nel worker senza modificare gli input.
+    fn start_observation_conflict_discovery(&mut self) {
+        trace_desktop_call!("desktop::DesktopApp::start_observation_conflict_discovery", fields [
+            "profile_loaded" => TraceValue::data(self.profile.is_some()),
+            "selected_people" => TraceValue::data(self.selections.iter().filter(|person| person.selected).count()),
+        ], || {
+        let Some(config) = self.effective_config() else { return; };
+        let Some(profile) = &self.profile else { return; };
+        let root = profile.base_directory().to_path_buf();
+        let people = config.enabled_people().cloned().collect::<Vec<_>>();
+        if people.is_empty() { return; }
+        let (sender, receiver) = mpsc::channel();
+        self.receiver = Some(receiver);
+        self.progress = None;
+        self.invalidate_observation_builds();
+        self.observation_review.clear();
+        self.status = "Controllo dei conflitti tra osservazioni…".to_owned();
+        self.launch_operation_worker(Activity::Observations, move |_| {
+            let result = sanikey_core::privacy::validate_runtime_privacy(&config, &root)
+                .map_err(|error| observation_review::DiscoveryFailure { display_name: String::new(), error })
+                .and_then(|_| observation_review::discover(&people));
+            let outcome = outcome_from_result(&result, FailureCategory::Configuration);
+            let _ = sender.send(DesktopEvent::ObservationConflictsDiscovered(result));
+            outcome
+        });
+        })
+    }
+
+    /// Una scelta sulle osservazioni invalida preflight e risultati derivati.
+    fn invalidate_observation_builds(&mut self) {
+        trace_desktop_call!("desktop::DesktopApp::invalidate_observation_builds", fields [], || {
+        self.review = None;
+        self.completed_people.clear();
+        self.completed_builds.clear();
+        self.build_failure = None;
+        self.usb_image = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.usb_target = None;
+            self.usb_volume = None;
+            self.usb_copy = None;
+            self.confirm_usb_target = false;
+        }
         })
     }
 
@@ -1827,8 +1920,20 @@ impl DesktopApp {
         self.receiver = Some(receiver);
         self.status = format!("Ricerca AIFA in corso per {medication_id}…");
         self.launch_operation_worker(Activity::Aifa, move |_| {
-            let result = lookup_aifa_candidate_search(&medication, query.as_deref());
-            let outcome = if result.is_some() {
+            let search = lookup_aifa_candidate_search_localized(&medication, query.as_deref());
+            let error = if search.errors.is_empty() {
+                None
+            } else {
+                let details = |locale| search.errors.iter().filter_map(|error| error.render_for(locale)).collect::<Vec<_>>().join("; ");
+                Some(main_i18n::localized_message(
+                    "aifa.search.request_errors",
+                    "{detail_it}",
+                    "{detail_fr}",
+                    [("detail_it", details(OperationLocale::ITALIAN)), ("detail_fr", details(OperationLocale::FRENCH))],
+                ))
+            };
+            let result = search.search;
+            let outcome = if result.is_some() && error.is_none() {
                 Outcome::Succeeded
             } else {
                 Outcome::FailedWith(FailureCategory::Other)
@@ -1837,6 +1942,7 @@ impl DesktopApp {
                 person_id,
                 medication_id,
                 result,
+                error,
             });
             outcome
         });
@@ -2121,6 +2227,7 @@ impl DesktopApp {
         };
         let Some(strategy) = UsbCopyStrategy::from_config_value(&config.usb.copy_strategy) else {
             self.status = "La strategia di copia USB configurata non è valida.".to_owned();
+            self.mark_status_error();
             return;
         };
         if !self.confirm_usb_target {
@@ -2217,7 +2324,40 @@ impl DesktopApp {
                     self.set_localized_status_with_trace_projection(status, projection);
                     self.receiver = None;
                 }
+                DesktopEvent::ObservationConflictsDiscovered(Ok(people)) => {
+                    let count = people
+                        .iter()
+                        .map(|person| person.conflicts.len())
+                        .sum::<usize>();
+                    self.observation_review.replace(people);
+                    let message = main_i18n::localized_message(
+                        "observations.conflict.discovery_complete",
+                        "Conflitti osservazioni rilevati: {count}. Nessun punto è escluso senza scelta esplicita.",
+                        "Conflits d’observations détectés : {count}. Aucun point n’est exclu sans choix explicite.",
+                        [("count", count.to_string())],
+                    );
+                    self.set_localized_status(LocalizedStatus::new(
+                        String::new(),
+                        LocalizedOperationErrors::from_localized_message(message),
+                    ));
+                    self.receiver = None;
+                }
+                DesktopEvent::ObservationConflictsDiscovered(Err(failure)) => {
+                    let context = if failure.display_name.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}: ", failure.display_name)
+                    };
+                    let (status, projection) = localized_operation_status(
+                        "Ricerca conflitti osservazioni fallita: ".to_owned(),
+                        context,
+                        failure.error,
+                    );
+                    self.set_localized_status_with_trace_projection(status, projection);
+                    self.receiver = None;
+                }
                 DesktopEvent::AifaMetadataLoaded(Ok(people)) => {
+                    self.aifa_error_statuses.clear();
                     let medication_count = people
                         .iter()
                         .map(|person| person.medications.len())
@@ -2243,6 +2383,7 @@ impl DesktopApp {
                         "Caricamento metadati AIFA fallito: ".to_owned(),
                         error,
                     ));
+                    self.mark_status_error();
                     self.aifa_people = None;
                     self.receiver = None;
                 }
@@ -2250,7 +2391,18 @@ impl DesktopApp {
                     person_id,
                     medication_id,
                     result,
+                    error,
                 } => {
+                    let search_failed = result.is_none() || error.is_some();
+                    if search_failed {
+                        self.aifa_error_statuses
+                            .insert((person_id.clone(), medication_id.clone()));
+                        self.pending_aifa_error_scroll =
+                            Some((person_id.clone(), medication_id.clone()));
+                    } else {
+                        self.aifa_error_statuses
+                            .remove(&(person_id.clone(), medication_id.clone()));
+                    }
                     if let Some(medication) = self
                         .aifa_people
                         .as_mut()
@@ -2265,12 +2417,56 @@ impl DesktopApp {
                         medication.selected_candidate = None;
                         medication.search = result.clone();
                         let localized = match result {
-                            None => main_i18n::localized_message(
-                                "aifa.search.unavailable",
-                                "Servizio AIFA non disponibile; nessun riferimento modificato.",
-                                "Service AIFA indisponible ; aucune référence n’a été modifiée.",
-                                [],
-                            ),
+                            None => {
+                                let detail_it = error
+                                    .as_ref()
+                                    .and_then(|message| {
+                                        message.render_for(OperationLocale::ITALIAN)
+                                    })
+                                    .unwrap_or_default();
+                                let detail_fr = error
+                                    .as_ref()
+                                    .and_then(|message| message.render_for(OperationLocale::FRENCH))
+                                    .unwrap_or_default();
+                                if error.is_some() {
+                                    main_i18n::localized_message(
+                                        "aifa.search.unavailable_detail",
+                                        "Servizio AIFA non disponibile: {detail_it}. Nessun riferimento modificato.",
+                                        "Service AIFA indisponible : {detail_fr}. Aucune référence n’a été modifiée.",
+                                        [("detail_it", detail_it), ("detail_fr", detail_fr)],
+                                    )
+                                } else {
+                                    main_i18n::localized_message(
+                                        "aifa.search.unavailable",
+                                        "Servizio AIFA non disponibile; nessun riferimento modificato.",
+                                        "Service AIFA indisponible ; aucune référence n’a été modifiée.",
+                                        [],
+                                    )
+                                }
+                            }
+                            Some(search) if error.is_some() => {
+                                let detail_it = error
+                                    .as_ref()
+                                    .and_then(|message| {
+                                        message.render_for(OperationLocale::ITALIAN)
+                                    })
+                                    .unwrap_or_default();
+                                let detail_fr = error
+                                    .as_ref()
+                                    .and_then(|message| message.render_for(OperationLocale::FRENCH))
+                                    .unwrap_or_default();
+                                main_i18n::localized_message(
+                                    "aifa.search.partial",
+                                    "Ricerca AIFA incompleta: {detail_it}. Risultati parziali: {exact} candidati esatti, {review} da rivedere.",
+                                    "Recherche AIFA incomplète : {detail_fr}. Résultats partiels : {exact} candidats exacts, {review} à examiner.",
+                                    [
+                                        ("detail_it", detail_it),
+                                        ("detail_fr", detail_fr),
+                                        ("exact", search.exact.len().to_string()),
+                                        ("review", search.review.len().to_string()),
+                                    ],
+                                )
+                            }
                             Some(search) if search.all_candidates.is_empty() => {
                                 main_i18n::localized_message(
                                     "aifa.search.no_candidates",
@@ -2292,8 +2488,16 @@ impl DesktopApp {
                         medication.status = localized
                             .render_for(OperationLocale::ITALIAN)
                             .expect("template italiano AIFA presente");
-                        medication.localized_status = Some(localized);
-                        self.status = format!("Ricerca AIFA completata per {medication_id}.");
+                        medication.localized_status = Some(localized.clone());
+                        if search_failed {
+                            self.set_localized_status(LocalizedStatus::new(
+                                String::new(),
+                                LocalizedOperationErrors::from_localized_message(localized),
+                            ));
+                            self.mark_status_error();
+                        } else {
+                            self.status = format!("Ricerca AIFA completata per {medication_id}.");
+                        }
                     }
                     self.receiver = None;
                 }
@@ -2304,6 +2508,8 @@ impl DesktopApp {
                 } => {
                     match *result {
                         Ok(saved) => {
+                            self.aifa_error_statuses
+                                .remove(&(person_id.clone(), medication_id.clone()));
                             if let Some(person) = self.aifa_people.as_mut().and_then(|people| {
                                 people.iter_mut().find(|person| person.id == person_id)
                             }) {
@@ -2328,10 +2534,42 @@ impl DesktopApp {
                             ));
                         }
                         Err(error) => {
+                            self.aifa_error_statuses
+                                .insert((person_id.clone(), medication_id.clone()));
+                            self.pending_aifa_error_scroll =
+                                Some((person_id.clone(), medication_id.clone()));
+                            let message = main_i18n::localized_message(
+                                "aifa.decision.not_saved",
+                                "Riferimento AIFA non salvato: {detail_it}",
+                                "Référence AIFA non enregistrée : {detail_fr}",
+                                [
+                                    ("detail_it", error.render(OperationLocale::ITALIAN)),
+                                    ("detail_fr", error.render(OperationLocale::FRENCH)),
+                                ],
+                            );
+                            if let Some(medication) = self
+                                .aifa_people
+                                .as_mut()
+                                .and_then(|people| {
+                                    people.iter_mut().find(|person| person.id == person_id)
+                                })
+                                .and_then(|person| {
+                                    person
+                                        .medications
+                                        .iter_mut()
+                                        .find(|item| item.medication.id == medication_id)
+                                })
+                            {
+                                medication.status = message
+                                    .render_for(OperationLocale::ITALIAN)
+                                    .unwrap_or_default();
+                                medication.localized_status = Some(message);
+                            }
                             self.set_localized_status(LocalizedStatus::new(
                                 "Riferimento AIFA non salvato: ".to_owned(),
                                 error,
                             ));
+                            self.mark_status_error();
                         }
                     }
                     self.receiver = None;
@@ -2458,7 +2696,10 @@ impl DesktopApp {
                             });
                             self.set_localized_status_with_trace_projection(status, projection);
                         }
-                        _ => self.status = "Evento terminale inatteso.".to_owned(),
+                        _ => {
+                            self.status = "Evento terminale inatteso.".to_owned();
+                            self.mark_status_error();
+                        }
                     }
                     self.receiver = None;
                     self.cancellation = None;
@@ -2469,6 +2710,7 @@ impl DesktopApp {
             self.receiver = None;
             self.cancellation = None;
             self.status = "Operazione interrotta senza esito; controlla gli artefatti e ripeti la build incrementale.".to_owned();
+            self.mark_status_error();
         }
         self.invalidate_status_trace_if_changed();
         if self.receiver.is_none()
@@ -2832,7 +3074,7 @@ fn diagnose_profile_file(base_directory: &Path, path: Option<&Path>) -> Option<P
 
 #[cfg(test)]
 fn review_profile(config: &AccountsConfig, root: &Path) -> Result<ReviewSummary, OperationError> {
-    review_profile_with_progress(config, root, |_, _| {})
+    review_profile_with_progress(config, root, &HashMap::new(), |_, _| {})
 }
 
 fn create_preflight_summary_file(
@@ -2911,10 +3153,15 @@ fn render_preflight_summary(
 fn review_profile_with_progress(
     config: &AccountsConfig,
     root: &Path,
+    observation_exclusions: &HashMap<String, Vec<sanikey_core::metadata::ObservationConflict>>,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<ReviewSummary, OperationError> {
     trace_desktop_call!("desktop::review_profile", fields ["config" => trace_desktop_debug(config), "native_paths" => trace_config_paths(config), "root" => trace_desktop_path(root)], output trace_review_result, || {
-    prepare_people_metadata(config, root)?;
+    if observation_exclusions.is_empty() {
+        prepare_people_metadata(config, root)?;
+    } else {
+        prepare_people_metadata_with_observation_exclusions(config, root, observation_exclusions)?;
+    }
     let mut summary = ReviewSummary::default();
     let mut previous_weight = 0;
     for person in config.enabled_people() {
@@ -3976,6 +4223,15 @@ fn warning_text_color(background: egui::Color32) -> egui::Color32 {
     })
 }
 
+/// Evidenzia gli errori con un colore leggibile e un carattere più grande.
+pub(crate) fn error_text(ui: &egui::Ui, text: impl Into<String>) -> egui::RichText {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size + 2.0;
+    egui::RichText::new(text)
+        .size(size)
+        .color(egui::Color32::DARK_RED)
+        .background_color(egui::Color32::WHITE)
+}
+
 /// Gestisce i controlli di registrazione e le viste operative della GUI.
 impl DesktopApp {
     fn can_start_logging(&self) -> bool {
@@ -4157,15 +4413,14 @@ impl DesktopApp {
             if let Some(error) = &self.log_action_error {
                 let localized_error =
                     main_i18n::log_action_error_text(error, self.settings.language);
-                ui.colored_label(
-                    warning_text_color(ui.visuals().panel_fill),
+                ui.label(error_text(ui,
                     presented!(
                         self,
                         DisplayControl::new("logging_action_error"),
                         Classification::Unclassified,
                         localized_error
-                    ),
-                );
+                    )
+                ));
             }
         });
         })
@@ -4488,6 +4743,16 @@ impl eframe::App for DesktopApp {
                         }),
                 )
                 .show(ui, |content| {
+                    if self.error_status.as_deref() == Some(self.status.as_str()) {
+                        let display = self.rendered_status_text();
+                        let status = self.status_trace.as_ref().filter(|trace| trace.display == self.status).map_or_else(
+                            || PresentedText::new(&display, Classification::Unclassified),
+                            |trace| PresentedText::with_trace_projection(&display, &trace_desktop_projection(&trace.trace_projection)),
+                        );
+                        let captured = status.capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("status_error_banner"));
+                        content.add(egui::Label::new(error_text(content, captured)).wrap_mode(egui::TextWrapMode::Wrap));
+                        content.separator();
+                    }
                     egui::ScrollArea::vertical().show(content, |content| {
                         if active_tab == DesktopTab::Help { egui::CollapsingHeader::new(presented!(
                             self,
@@ -4498,10 +4763,7 @@ impl eframe::App for DesktopApp {
                         .default_open(false)
                         .show(content, |content| self.show_logging_controls(content)); }
                         if let Some(error) = &self.log_action_error {
-                            content.colored_label(
-                                warning_text_color(content.visuals().panel_fill),
-                                presented!(self, DisplayControl::new("logging_global_error"), Classification::Unclassified, error),
-                            );
+                            content.label(error_text(content, presented!(self, DisplayControl::new("logging_global_error"), Classification::Unclassified, error)));
                         }
                         self.show_contents(content);
                     });
@@ -4648,10 +4910,7 @@ impl DesktopApp {
                     "La police sélectionnée est illisible. Choisissez-en une autre ou rétablissez la police par défaut.",
                     [],
                 );
-                ui.colored_label(
-                    warning_text_color(ui.visuals().panel_fill),
-                    main_i18n::render_message(&message, self.settings.language),
-                );
+                ui.label(error_text(ui, main_i18n::render_message(&message, self.settings.language)));
             }
             let ui_size_label = presented!(self, DisplayControl::new("settings_ui_font"), Classification::Public, "Dimensione carattere interfaccia");
             let editor_size_label = presented!(self, DisplayControl::new("settings_editor_font"), Classification::Public, "Dimensione carattere editor");
@@ -4733,7 +4992,7 @@ impl DesktopApp {
             let editor_configured = self.settings_draft.editor_mode != settings::EditorMode::External
                 || self.settings_draft.external_editor.as_ref().is_some_and(|path| !path.as_os_str().is_empty());
             if !editor_configured {
-                ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("settings_editor_required"), Classification::Public, "Indica il programma per usare l'editor esterno."));
+                ui.label(error_text(ui, presented!(self, DisplayControl::new("settings_editor_required"), Classification::Public, "Indica il programma per usare l'editor esterno.")));
             }
             let can_save = gui_settings_can_save(
                 &self.settings_draft,
@@ -4765,7 +5024,7 @@ impl DesktopApp {
             }
             if let Some(error) = &self.settings_error {
                 let display = main_i18n::render_message(error, self.settings.language);
-                ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display));
+                ui.label(error_text(ui, presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display)));
             }
         })
     }
@@ -4798,7 +5057,7 @@ impl DesktopApp {
                         let display = error.render(language);
                         let trace = trace_desktop_text(&error.render(config_editor::editor_i18n::Language::Italian));
                         let presented = PresentedText::with_trace_projection(&display, &trace);
-                        ui.colored_label(warning_text_color(ui.visuals().panel_fill), presented.capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("configuration_open_error")));
+                        ui.label(error_text(ui, presented.capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("configuration_open_error"))));
                         return;
                     }
                     None => {
@@ -5258,10 +5517,7 @@ impl DesktopApp {
                                     ("search_dictionary_issue", dictionary_issue.map(|issue| issue.text(self.settings.language))),
                                 ] {
                                     if let Some(issue) = issue {
-                                        ui.colored_label(
-                                            warning_text_color(ui.visuals().panel_fill),
-                                            presented!(self, DisplayControl::indexed(control, person_index, None), Classification::Public, issue),
-                                        );
+                                        ui.label(error_text(ui, presented!(self, DisplayControl::indexed(control, person_index, None), Classification::Public, issue)));
                                     }
                                 }
                             });
@@ -5287,7 +5543,8 @@ impl DesktopApp {
             );
         }
         if self.selections != previous_selections {
-            self.review = None;
+            self.invalidate_observation_builds();
+            self.observation_review.clear();
             self.aifa_people = None;
             self.editing_selection = false;
         }
@@ -5296,6 +5553,41 @@ impl DesktopApp {
         match active_tab {
             DesktopTab::Observations => {
                 ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("observations_heading"), Classification::Public, "Osservazioni")).color(accent).strong());
+                ui.separator();
+                if ui.add_enabled(self.profile.is_some() && selected && !busy, egui::Button::new(presented!(self, DisplayControl::new("observation_conflicts_discover"), Classification::Public, "Rileva conflitti osservazioni"))).clicked() {
+                    record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiObservationConflictsRequested, DisplayControl::new("observation_conflicts_discover"));
+                    self.start_observation_conflict_discovery();
+                }
+                if self.observation_review.discovered() {
+                    ui.label(presented!(self, DisplayControl::new("observation_conflict_exclusion_explanation"), Classification::Public, "I punti selezionati saranno esclusi dalle serie di osservazioni della build. Le versioni originali restano immutate; la stessa misura può comparire in altri punti derivati, nei documenti originali e nei report di estrazione."));
+                    let mut toggles = Vec::new();
+                    for (person_index, person) in self.observation_review.people().iter().enumerate() {
+                        if person.conflicts.is_empty() { continue; }
+                        let name = PresentedText::new(&person.display_name, Classification::Private).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::indexed("observation_conflict_person", person_index, None));
+                        ui.label(egui::RichText::new(name).strong());
+                        for (conflict_index, conflict) in person.conflicts.iter().enumerate() {
+                            let mut excluded = self.observation_review.is_selected(&person.person_id, conflict);
+                            let label = main_i18n::text("Escludi il punto {id}").replace("{id}", conflict.point_id());
+                            let label = PresentedText::new(&label, Classification::Private).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::indexed("observation_conflict_choice", person_index, Some(conflict_index)));
+                            if ui.add_enabled(!busy, egui::Checkbox::new(&mut excluded, label)).changed() {
+                                record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiObservationExclusionChanged, DisplayControl::indexed("observation_conflict_choice", person_index, Some(conflict_index)));
+                                toggles.push((person.person_id.clone(), conflict.clone(), excluded));
+                            }
+                        }
+                    }
+                    for (person_id, conflict, excluded) in toggles {
+                        if self.observation_review.set_selected(&person_id, &conflict, excluded) {
+                            self.invalidate_observation_builds();
+                            let message = main_i18n::localized_message(
+                                "observations.conflict.selection_changed",
+                                "Scelta aggiornata. Ripeti il preflight prima della build.",
+                                "Choix mis à jour. Relancez le contrôle préalable avant la génération.",
+                                [],
+                            );
+                            self.set_localized_status(LocalizedStatus::new(String::new(), LocalizedOperationErrors::from_localized_message(message)));
+                        }
+                    }
+                }
                 ui.separator();
                 if self.observation_import.is_some() && self.build_failure.is_some() {
                     ui.label(presented!(self, DisplayControl::new("observations_build_error_hint"), Classification::Public, "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build."));
@@ -5342,11 +5634,17 @@ impl DesktopApp {
             DesktopTab::Build => {
                 ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("build_heading"), Classification::Public, "Build")).color(accent).strong());
                 ui.separator();
+                let excluded_count = self.observation_review.exclusions().values().map(Vec::len).sum::<usize>();
+                if excluded_count > 0 {
+                    let text = main_i18n::text("Punti esclusi dalle serie di osservazioni: {count}. La stessa misura può comparire in altri punti derivati, nei documenti originali e nei report di estrazione.").replace("{count}", &excluded_count.to_string());
+                    let text = PresentedText::new(&text, Classification::Public).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("observation_exclusion_build_warning"));
+                    ui.label(error_text(ui, text));
+                }
                 if let Some(error) = &self.build_failure {
                     let projection = trace_desktop_projection(&error.trace_projection);
                     let display = error.status.render(operation_locale(self.settings.language));
                     let text = PresentedText::with_trace_projection(&display, &projection).capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("build_failure"));
-                    ui.colored_label(warning_text_color(ui.visuals().panel_fill), text);
+                    ui.label(error_text(ui, text));
                 }
                 let ready = self.review.is_some() && selected && !busy;
                 if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("start_build"), Classification::Public, "Avvia build incrementale"))).clicked() {
@@ -5560,7 +5858,10 @@ impl DesktopApp {
                         self.preflight_summary_text = contents;
                         self.show_preflight_summary = true;
                     }
-                    Err(error) => self.status = format!("Impossibile creare il riepilogo temporaneo: {error}"),
+                    Err(error) => {
+                        self.status = format!("Impossibile creare il riepilogo temporaneo: {error}");
+                        self.error_status = Some(self.status.clone());
+                    }
                 }
             }
             ui.heading(presented!(
@@ -6018,7 +6319,7 @@ impl DesktopApp {
                                     status_text,
                                     Classification::Unclassified,
                                 );
-                                ui.label(status.capture(
+                                let status_text = status.capture(
                                     self.log_session.as_ref(),
                                     &mut self.log_failure,
                                     DisplayControl::indexed(
@@ -6026,7 +6327,16 @@ impl DesktopApp {
                                         person_index,
                                         Some(medication_index),
                                     ),
-                                ));
+                                );
+                                if self.aifa_error_statuses.contains(&(person.id.clone(), item.medication.id.clone())) {
+                                    let response = ui.label(error_text(ui, status_text));
+                                    if self.pending_aifa_error_scroll.as_ref().is_some_and(|(person_id, medication_id)| person_id == &person.id && medication_id == &item.medication.id) {
+                                        response.scroll_to_me(Some(egui::Align::Center));
+                                        self.pending_aifa_error_scroll = None;
+                                    }
+                                } else {
+                                    ui.label(status_text);
+                                }
                             });
                         }
                     });
@@ -6160,15 +6470,14 @@ impl DesktopApp {
                     );
                     let localized_error =
                         main_i18n::log_action_error_text(error, self.settings.language);
-                    ui.colored_label(
-                        warning_text_color(ui.visuals().panel_fill),
+                    ui.label(error_text(ui,
                         presented!(
                             self,
                             DisplayControl::new("shutdown_log_write_error"),
                             Classification::Unclassified,
                             localized_error
-                        ),
-                    );
+                        )
+                    ));
                 }
                 ui.horizontal(|ui| {
                     if ui
@@ -6250,22 +6559,21 @@ impl DesktopApp {
             &mut self.log_failure,
             DisplayControl::new("status"),
         );
-        let status_color = if self.status.contains("fallit") || self.status.contains("errore") {
-            warning_text_color(ui.visuals().panel_fill)
+        let status_style = if self.error_status.as_deref() == Some(self.status.as_str()) {
+            error_text(ui, displayed)
         } else {
-            ui.visuals().text_color()
+            egui::RichText::new(displayed).strong().color(ui.visuals().text_color())
         };
-        ui.add(egui::Label::new(egui::RichText::new(displayed).strong().color(status_color)).wrap_mode(egui::TextWrapMode::Wrap));
+        ui.add(egui::Label::new(status_style).wrap_mode(egui::TextWrapMode::Wrap));
         if self.log_failure {
-            ui.colored_label(
-                warning_text_color(ui.visuals().panel_fill),
+            ui.label(error_text(ui,
                 presented!(
                     self,
                     DisplayControl::new("log_failure_warning"),
                     Classification::Public,
                     "Registrazione interrotta o incompleta; verifica il file di log."
-                ),
-            );
+                )
+            ));
         }
         })
     }
@@ -10470,6 +10778,7 @@ enabled = false
                 person_id: "PERSON-SYNTHETIC-WORKER".into(),
                 medication_id: "MED-SYNTHETIC-WORKER".into(),
                 result: Some(search),
+                error: None,
             })
             .expect("evento ricerca AIFA sintetico");
         sender
@@ -10560,6 +10869,7 @@ enabled = false
                 person_id: "PERSON-SYNTHETIC-WORKER".into(),
                 medication_id: "MED-SYNTHETIC-WORKER".into(),
                 result: None,
+                error: None,
             })
             .expect("evento errore AIFA sintetico");
         sender
@@ -10837,6 +11147,272 @@ enabled = false
             operation_result["result"]["value"]["value"]["value"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn observation_conflict_discovery_checks_privacy_before_reading_metadata() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+        app.selections[0].metadata_directory = profile.base_directory().join("forbidden-metadata");
+        app.start_observation_conflict_discovery();
+        app.worker_handle
+            .take()
+            .expect("ricerca avviata")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(!app.observation_review.discovered());
+        assert!(app.status.contains("contenuto versionato"));
+    }
+
+    #[test]
+    fn observation_conflict_discovery_invalidates_preflight_when_conflict_appears() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let person = profile.accounts().people[0].clone();
+        fs::write(
+            person.source_documents.join("input.csv"),
+            "Data,Peso\n2026-01-02,70.5\n",
+        )
+        .unwrap();
+        fs::write(
+            person.metadata_directory.join("observation_imports.toml"),
+            "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n",
+        )
+        .unwrap();
+
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+        app.start_preflight();
+        app.worker_handle
+            .take()
+            .expect("preflight iniziale avviato")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.review.is_some(), "il preflight iniziale riesce");
+        assert!(app.observation_review.exclusions().is_empty());
+
+        sanikey_core::observation_imports::import_observations(
+            &person.metadata_directory,
+            &person.source_documents,
+        )
+        .unwrap();
+        let observations = person.metadata_directory.join("observations");
+        let imported = fs::read_to_string(observations.join("imported/points.toml")).unwrap();
+        let curated = imported.replace("numeric_value = 70.5", "numeric_value = 71.5");
+        assert_ne!(curated, imported);
+        fs::write(observations.join("curated_points.toml"), curated).unwrap();
+
+        app.completed_people.push(person.id.clone());
+        app.usb_image = Some(sanikey_core::usb_image::UsbImageResult {
+            root: directory.0.join("immagine"),
+            manifest: directory.0.join("immagine/manifest.json"),
+            patients: 1,
+            files: 1,
+            bytes: 1,
+        });
+        assert!(app.observation_review.exclusions().is_empty());
+        app.start_observation_conflict_discovery();
+        assert!(
+            app.review.is_none(),
+            "la nuova ricerca invalida il preflight"
+        );
+        assert!(
+            app.completed_people.is_empty(),
+            "rimuove i risultati precedenti"
+        );
+        assert!(app.usb_image.is_none(), "invalida l'immagine preparata");
+
+        app.worker_handle
+            .take()
+            .expect("ricerca conflitti avviata")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.observation_review.discovered());
+        assert!(app.observation_review.exclusions().is_empty());
+        assert_eq!(app.observation_review.people()[0].conflicts.len(), 1);
+    }
+
+    #[test]
+    fn observation_conflict_selection_is_available_before_preflight_and_invalidates_results() {
+        use sanikey_core::logging::{Component, Level, Session};
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let person = profile.accounts().people[0].clone();
+        fs::write(
+            person.source_documents.join("input.csv"),
+            "Data,Peso\n2026-01-02,70.5\n",
+        )
+        .unwrap();
+        fs::write(person.metadata_directory.join("observation_imports.toml"), "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n").unwrap();
+        sanikey_core::observation_imports::import_observations(
+            &person.metadata_directory,
+            &person.source_documents,
+        )
+        .unwrap();
+        let observations = person.metadata_directory.join("observations");
+        let imported = fs::read_to_string(observations.join("imported/points.toml")).unwrap();
+        let curated = imported.replace("numeric_value = 70.5", "numeric_value = 71.5");
+        assert_ne!(curated, imported);
+        fs::write(observations.join("curated_points.toml"), &curated).unwrap();
+        let (session, log_path) = Session::create_in_directory_with_level(
+            &directory.0,
+            Component::Desktop,
+            Level::Events,
+        )
+        .unwrap();
+        let mut app = DesktopApp {
+            log_session: Some(session.clone()),
+            ..DesktopApp::default()
+        };
+        app.import_profile(profile.source_path());
+        assert!(app.review.is_none());
+        app.start_preflight();
+        app.worker_handle
+            .take()
+            .expect("preflight iniziale")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.review.is_none());
+        assert!(app.status.contains("in conflitto con l'importazione"));
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Osservazioni");
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            "Rileva conflitti osservazioni",
+        );
+        app.worker_handle
+            .take()
+            .expect("ricerca avviata senza preflight")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.observation_review.discovered());
+        assert!(app.observation_review.exclusions().is_empty());
+        let id = app.observation_review.people()[0].conflicts[0]
+            .point_id()
+            .to_owned();
+        app.review = Some(ReviewSummary::default());
+        app.usb_image = Some(sanikey_core::usb_image::UsbImageResult {
+            root: directory.0.join("immagine"),
+            manifest: directory.0.join("immagine/manifest.json"),
+            patients: 1,
+            files: 1,
+            bytes: 1,
+        });
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            &format!("Escludi il punto {id}"),
+        );
+        assert!(
+            app.review.is_none(),
+            "un consenso diverso richiede un nuovo preflight"
+        );
+        assert!(
+            app.usb_image.is_none(),
+            "una vecchia immagine non deve essere distribuita"
+        );
+        assert_eq!(app.observation_review.exclusions()["patient-a"].len(), 1);
+        assert_eq!(
+            fs::read_to_string(observations.join("curated_points.toml")).unwrap(),
+            curated
+        );
+        assert_eq!(
+            fs::read_to_string(observations.join("imported/points.toml")).unwrap(),
+            imported
+        );
+        app.start_preflight();
+        app.worker_handle
+            .take()
+            .expect("preflight avviato")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(
+            app.review.is_some(),
+            "il preflight deve accettare lo snapshot escluso"
+        );
+        fs::write(
+            observations.join("curated_points.toml"),
+            curated.replace("numeric_value = 71.5", "numeric_value = 72.5"),
+        )
+        .unwrap();
+        app.start_build();
+        app.worker_handle
+            .take()
+            .expect("build avviata")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(
+            app.status.contains("non è più valida"),
+            "uno snapshot modificato deve bloccare la build: {}",
+            app.status
+        );
+        assert!(
+            !person.local_build.exists(),
+            "la build obsoleta non deve creare output"
+        );
+        fs::write(observations.join("curated_points.toml"), &curated).unwrap();
+        app.start_observation_import();
+        assert!(
+            app.observation_review.exclusions().is_empty(),
+            "reimport invalida il consenso"
+        );
+        assert!(app.review.is_none(), "reimport richiede nuova verifica");
+        app.worker_handle.take().unwrap().join().unwrap();
+        session.finish(Component::Desktop).unwrap();
+        let log = fs::read_to_string(log_path).unwrap();
+        assert!(log.contains("gui_observation_conflicts_requested"));
+        assert!(log.contains("gui_observation_exclusion_changed"));
+        assert!(
+            !log.contains(&id),
+            "il log Events non deve contenere ID clinici"
+        );
+        app.receive_worker_events();
+        let (diagnostic, diagnostic_path) = Session::create_in_directory_with_level(
+            &directory.0,
+            Component::Desktop,
+            Level::Diagnostic,
+        )
+        .unwrap();
+        app.log_session = Some(diagnostic.clone());
+        app.observation_review.replace(
+            super::observation_review::discover(std::slice::from_ref(&person))
+                .unwrap_or_else(|_| panic!("ricerca diagnostica")),
+        );
+        let conflict = app.observation_review.people()[0].conflicts[0].clone();
+        assert!(
+            app.observation_review
+                .set_selected("patient-a", &conflict, true)
+        );
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        output.drop_without_applying_deltas();
+        click_text(&mut app, &context, &mut frame, "Build");
+        diagnostic.finish(Component::Desktop).unwrap();
+        let log = fs::read_to_string(diagnostic_path).unwrap();
+        for control in [
+            "observation_conflicts_discover",
+            "observation_conflict_exclusion_explanation",
+            "observation_conflict_person",
+            "observation_conflict_choice",
+            "observation_exclusion_build_warning",
+        ] {
+            assert!(
+                log.contains(&format!("\"control\":\"{control}\"")),
+                "controllo diagnostico mancante: {control}"
+            );
+        }
     }
 
     #[test]
@@ -11442,6 +12018,7 @@ enabled = false
                 person_id: "person-synthetic".into(),
                 medication_id: "drug-synthetic".into(),
                 result: Some(AifaCandidateSearch::default()),
+                error: None,
             })
             .expect("evento AIFA sintetico");
         app.receiver = Some(receiver);
@@ -12814,6 +13391,169 @@ text_value='nota'
             loaded[0].medications[0].medication.name,
             "Farmaco sintetico"
         );
+    }
+
+    #[test]
+    fn aifa_confirmation_error_is_visible_for_the_medication_in_both_languages() {
+        use super::settings::Language;
+        use sanikey_core::operation::OperationLocale;
+
+        let (sender, receiver) = mpsc::channel();
+        let mut app = DesktopApp {
+            receiver: Some(receiver),
+            aifa_people: Some(vec![AifaPersonReview {
+                id: "person-synthetic".into(),
+                display_name: "Persona sintetica".into(),
+                metadata_directory: PathBuf::from("metadata"),
+                metadata: CuratedMetadata::default(),
+                medications: vec![AifaMedicationReview {
+                    medication: Medication {
+                        id: "drug-synthetic".into(),
+                        name: "Farmaco sintetico".into(),
+                        active_ingredient: None,
+                        form: None,
+                        strength_per_unit: None,
+                    },
+                    query: String::new(),
+                    search: Some(AifaCandidateSearch::default()),
+                    selected_candidate: None,
+                    status: "2 candidati".into(),
+                    localized_status: None,
+                }],
+            }]),
+            ..DesktopApp::default()
+        };
+        sender
+            .send(DesktopEvent::AifaDecisionSaved {
+                person_id: "person-synthetic".into(),
+                medication_id: "drug-synthetic".into(),
+                result: Box::new(Err(super::LocalizedOperationErrors::from_plain(
+                    "FI: HTTP 500\nRCP: HTTP 500".into(),
+                ))),
+            })
+            .unwrap();
+        app.receive_worker_events();
+        let medication = &app.aifa_people.as_ref().unwrap()[0].medications[0];
+        assert!(medication.search.is_some(), "la ricerca resta disponibile");
+        let localized = medication.localized_status.as_ref().unwrap();
+        assert!(
+            localized
+                .render_for(OperationLocale::ITALIAN)
+                .unwrap()
+                .contains("FI: HTTP 500")
+        );
+        assert!(
+            localized
+                .render_for(OperationLocale::FRENCH)
+                .unwrap()
+                .starts_with("Référence AIFA non enregistrée")
+        );
+        assert!(app.rendered_status_text().contains("RCP: HTTP 500"));
+
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        context.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique(super::DESKTOP_TAB_ID),
+                super::DesktopTab::Aifa,
+            )
+        });
+        for language in [Language::Italian, Language::French] {
+            app.settings.language = language;
+            let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+            let error_styles: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text)
+                        if text.galley.text().contains("FI: HTTP 500") =>
+                    {
+                        text.galley.job.sections.first().map(|section| {
+                            (
+                                section.format.color,
+                                section.format.background,
+                                section.format.font_id.size,
+                            )
+                        })
+                    }
+                    _ => None,
+                })
+                .collect();
+            output.drop_without_applying_deltas();
+            assert!(
+                error_styles.len() >= 2,
+                "errore AIFA assente dal banner o dal farmaco: {error_styles:?}"
+            );
+            assert!(
+                error_styles.iter().all(|(color, background, size)| *color
+                    == egui::Color32::DARK_RED
+                    && *background == egui::Color32::WHITE
+                    && *size > f32::from(app.settings.ui_font_size)),
+                "errore non evidenziato in rosso e ingrandito: {error_styles:?}"
+            );
+        }
+        assert!(
+            app.pending_aifa_error_scroll.is_none(),
+            "il messaggio ha richiesto lo scorrimento"
+        );
+        assert!(super::color_contrast(egui::Color32::DARK_RED, egui::Color32::WHITE) >= 4.5);
+        let (sender, receiver) = mpsc::channel();
+        app.receiver = Some(receiver);
+        sender
+            .send(DesktopEvent::AifaSearchFinished {
+                person_id: "person-synthetic".into(),
+                medication_id: "drug-synthetic".into(),
+                result: None,
+                error: None,
+            })
+            .unwrap();
+        app.receive_worker_events();
+        assert_eq!(app.error_status.as_deref(), Some(app.status.as_str()));
+        assert!(app.status.contains("Servizio AIFA non disponibile"));
+        assert!(
+            app.aifa_error_statuses
+                .contains(&("person-synthetic".into(), "drug-synthetic".into()))
+        );
+        let (sender, receiver) = mpsc::channel();
+        app.receiver = Some(receiver);
+        sender
+            .send(DesktopEvent::AifaSearchFinished {
+                person_id: "person-synthetic".into(),
+                medication_id: "drug-synthetic".into(),
+                result: Some(AifaCandidateSearch::default()),
+                error: Some(main_i18n::localized_message(
+                    "test.aifa.partial_failure",
+                    "HTTP 500",
+                    "HTTP 500",
+                    [],
+                )),
+            })
+            .unwrap();
+        app.receive_worker_events();
+        assert!(
+            app.aifa_people.as_ref().unwrap()[0].medications[0]
+                .search
+                .is_some()
+        );
+        assert_eq!(app.error_status.as_deref(), Some(app.status.as_str()));
+        for (language, expected) in [
+            (Language::Italian, "Ricerca AIFA incompleta"),
+            (Language::French, "Recherche AIFA incomplète"),
+        ] {
+            app.settings.language = language;
+            let status = app.rendered_status_text();
+            assert!(
+                status.contains(expected) && status.contains("HTTP 500"),
+                "{status}"
+            );
+        }
+        for background in [
+            egui::Color32::WHITE,
+            egui::Color32::BLACK,
+            egui::Color32::GRAY,
+        ] {
+            assert!(super::color_contrast(warning_text_color(background), background) >= 4.5);
+        }
     }
 
     #[test]

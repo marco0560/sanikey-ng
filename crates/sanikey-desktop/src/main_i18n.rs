@@ -256,6 +256,10 @@ pub(crate) fn display(message: &str) -> Cow<'_, str> {
             }
             for (prefix, translated_prefix) in [
                 (
+                    "Ricerca conflitti osservazioni fallita: ",
+                    "Recherche des conflits d’observations impossible : ",
+                ),
+                (
                     "Importazione osservazioni fallita: ",
                     "Échec de l’importation des observations : ",
                 ),
@@ -793,6 +797,15 @@ fn french(italian: &str) -> Option<&'static str> {
             "La copie met à jour le dossier SaniKey sur le volume et supprime de ce dossier les fichiers absents de l’image. Les autres fichiers du volume restent intacts."
         }
         "Osservazioni" => "Observations",
+        "Rileva conflitti osservazioni" => "Détecter les conflits d’observations",
+        "Controllo dei conflitti tra osservazioni…" => "Contrôle des conflits d’observations…",
+        "I punti selezionati saranno esclusi dalle serie di osservazioni della build. Le versioni originali restano immutate; la stessa misura può comparire in altri punti derivati, nei documenti originali e nei report di estrazione." => {
+            "Les points sélectionnés seront exclus des séries d’observations de la génération. Les versions originales restent inchangées ; la même mesure peut apparaître dans d’autres points dérivés, dans les documents originaux et dans les rapports d’extraction."
+        }
+        "Escludi il punto {id}" => "Exclure le point {id}",
+        "Punti esclusi dalle serie di osservazioni: {count}. La stessa misura può comparire in altri punti derivati, nei documenti originali e nei report di estrazione." => {
+            "Points exclus des séries d’observations : {count}. La même mesure peut apparaître dans d’autres points dérivés, dans les documents originaux et dans les rapports d’extraction."
+        }
         "Configurazione della GUI" => "Configuration de l’interface",
         "Editor iniziale" => "Éditeur au démarrage",
         "Guidato" => "Guidé",

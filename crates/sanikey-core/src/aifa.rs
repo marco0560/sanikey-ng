@@ -652,6 +652,39 @@ fn trace_search_result(result: &Option<AifaCandidateSearch>) -> TraceValue {
     )
 }
 
+fn trace_localized_search_result(result: &AifaLocalizedSearch) -> TraceValue {
+    trace_aifa_call!(
+        "aifa::trace_localized_search_result",
+        [
+            TraceField::new("search", trace_search_result(&result.search)),
+            TraceField::new(
+                "error_ids",
+                TraceValue::data(
+                    result
+                        .errors
+                        .iter()
+                        .map(|error| error.id().as_str())
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+        ],
+        TraceValue::record(&[
+            TraceField::new("search", trace_search_result(&result.search)),
+            TraceField::new(
+                "error_ids",
+                TraceValue::data(
+                    result
+                        .errors
+                        .iter()
+                        .map(|error| error.id().as_str())
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+        ]),
+        |result: &TraceValue| result.clone()
+    )
+}
+
 fn trace_download_failures(failures: &[LeafletDownloadFailure]) -> TraceValue {
     trace_aifa_call!(
         "aifa::trace_download_failures",
@@ -780,6 +813,15 @@ pub struct AifaCandidateSearch {
     pub review: Vec<AifaCandidate>,
     /// Tutti i candidati restituiti dalle richieste riuscite.
     pub all_candidates: Vec<AifaCandidate>,
+}
+
+/// Risultati disponibili e fallimenti delle singole richieste al catalogo.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AifaLocalizedSearch {
+    /// Candidati delle richieste riuscite, assenti se nessuna è riuscita.
+    pub search: Option<AifaCandidateSearch>,
+    /// Errori localizzati delle richieste fallite, anche in caso di successo parziale.
+    pub errors: Vec<LocalizedMessage>,
 }
 
 /// Descrive il fallimento del download di un singolo documento AIFA.
@@ -1879,6 +1921,159 @@ impl AifaClient {
                             ),
                         ),
                     ])
+                }
+            }
+        )
+    }
+
+    /// Preserva lo stato HTTP o l'errore di trasporto per la presentazione localizzata.
+    fn get_json_localized_with_request(
+        &self,
+        path: &str,
+        request: impl FnOnce(&str) -> Result<ureq::Response, Box<ureq::Error>>,
+    ) -> Result<Value, LocalizedMessage> {
+        let url = format!("{}{path}", self.api_root);
+        let input_has_secret = request_path_contains_identified_secret(path);
+        let mut payload_has_secret = false;
+        trace_aifa_call!(
+            "aifa::AifaClient::get_json_localized_with_request",
+            [
+                TraceField::new("url", trace_aifa_request_url(&url, path)),
+                TraceField::new(
+                    "request_closure",
+                    TraceValue::Omitted(TraceOmission::UnsupportedType),
+                ),
+            ],
+            {
+                let mut failure = None;
+                let result = self.get_json_with_request(path, |url| match request(url) {
+                    Ok(response) => Ok(response),
+                    Err(error) => {
+                        failure = Some(match error.as_ref() {
+                            ureq::Error::Status(status, _) => localized_aifa_message(
+                                "aifa.network.http_status",
+                                "HTTP {status}",
+                                "HTTP {status}",
+                                &[("status", status.to_string())],
+                            ),
+                            ureq::Error::Transport(error) => localized_aifa_message(
+                                "aifa.network.transport_failed",
+                                "errore di rete: {detail}",
+                                "erreur de réseau : {detail}",
+                                &[("detail", error.to_string())],
+                            ),
+                        });
+                        Err(error)
+                    }
+                });
+                let result = result.ok_or_else(|| {
+                    failure.unwrap_or_else(|| {
+                        localized_aifa_message(
+                            "aifa.search.invalid_response",
+                            "Risposta AIFA non valida o non leggibile.",
+                            "Réponse AIFA invalide ou illisible.",
+                            &[],
+                        )
+                    })
+                });
+                if let Ok(payload) = &result {
+                    payload_has_secret = json_contains_identified_secret(payload);
+                }
+                result
+            },
+            |result: &Result<Value, LocalizedMessage>| {
+                if input_has_secret || payload_has_secret {
+                    TraceValue::Secret
+                } else {
+                    match result {
+                        Ok(payload) => TraceValue::record(&[
+                            TraceField::new("outcome", TraceValue::data("succeeded")),
+                            TraceField::new("payload", trace_aifa_json_value(payload)),
+                        ]),
+                        Err(error) => TraceValue::record(&[
+                            TraceField::new("outcome", TraceValue::data("failed")),
+                            TraceField::new("error_id", TraceValue::data(error.id().as_str())),
+                        ]),
+                    }
+                }
+            }
+        )
+    }
+
+    /// Ricerca conservando i fallimenti anche se altre richieste riescono.
+    #[must_use]
+    pub fn lookup_candidate_search_localized(
+        &self,
+        medication: &Medication,
+        query: Option<&str>,
+    ) -> AifaLocalizedSearch {
+        let input_has_secret = medication_contains_identified_secret(medication)
+            || query.is_some_and(text_contains_identified_secret);
+        let mut payload_has_secret = false;
+        trace_aifa_call!(
+            "aifa::AifaClient::lookup_candidate_search_localized",
+            [
+                TraceField::new("medication", trace_medication(medication)),
+                TraceField::new(
+                    "query",
+                    query.map_or_else(|| TraceValue::data(Value::Null), trace_sensitive_text,),
+                ),
+                TraceField::new("api_root", TraceValue::data(self.api_root.as_str())),
+            ],
+            {
+                let (result, has_secret) =
+                    self.lookup_candidate_search_localized_classified(medication, query);
+                payload_has_secret = has_secret;
+                result
+            },
+            |result: &AifaLocalizedSearch| {
+                if input_has_secret || payload_has_secret {
+                    TraceValue::Secret
+                } else {
+                    trace_localized_search_result(result)
+                }
+            }
+        )
+    }
+
+    fn lookup_candidate_search_localized_classified(
+        &self,
+        medication: &Medication,
+        query: Option<&str>,
+    ) -> (AifaLocalizedSearch, bool) {
+        let input_has_secret = medication_contains_identified_secret(medication)
+            || query.is_some_and(text_contains_identified_secret);
+        trace_aifa_call!(
+            "aifa::AifaClient::lookup_candidate_search_localized_classified",
+            [
+                TraceField::new("medication", trace_medication(medication)),
+                TraceField::new(
+                    "query",
+                    query.map_or_else(|| TraceValue::data(Value::Null), trace_sensitive_text,),
+                ),
+                TraceField::new("agent", TraceValue::Omitted(TraceOmission::UnsupportedType),),
+            ],
+            {
+                let (result, has_secret) = lookup_candidate_search_with_localized_error_classified(
+                    medication,
+                    query,
+                    |path| {
+                        self.get_json_localized_with_request(path, |url| {
+                            self.agent
+                                .get(url)
+                                .set("Accept", "application/json")
+                                .call()
+                                .map_err(Box::new)
+                        })
+                    },
+                );
+                (result, has_secret)
+            },
+            |(result, has_secret): &(AifaLocalizedSearch, bool)| {
+                if input_has_secret || *has_secret {
+                    TraceValue::Secret
+                } else {
+                    trace_localized_search_result(result)
                 }
             }
         )
@@ -3267,6 +3462,40 @@ pub fn lookup_aifa_candidate_search(
     )
 }
 
+/// Cerca candidati AIFA conservando tutti gli errori localizzati di richiesta.
+#[must_use]
+pub fn lookup_aifa_candidate_search_localized(
+    medication: &Medication,
+    query: Option<&str>,
+) -> AifaLocalizedSearch {
+    let input_has_secret = medication_contains_identified_secret(medication)
+        || query.is_some_and(text_contains_identified_secret);
+    let mut payload_has_secret = false;
+    trace_aifa_call!(
+        "aifa::lookup_aifa_candidate_search_localized",
+        [
+            TraceField::new("medication", trace_medication(medication)),
+            TraceField::new(
+                "query",
+                query.map_or_else(|| TraceValue::data(Value::Null), trace_sensitive_text)
+            )
+        ],
+        {
+            let (result, has_secret) =
+                AifaClient::new().lookup_candidate_search_localized_classified(medication, query);
+            payload_has_secret = has_secret;
+            result
+        },
+        |result: &AifaLocalizedSearch| {
+            if input_has_secret || payload_has_secret {
+                TraceValue::Secret
+            } else {
+                trace_localized_search_result(result)
+            }
+        }
+    )
+}
+
 /// Restituisce soltanto le corrispondenze esatte, distinguendo servizio
 /// irraggiungibile (`None`) da una ricerca valida senza risultati.
 #[must_use]
@@ -3377,6 +3606,69 @@ where
     F: FnMut(&str) -> Option<Value>,
 {
     lookup_candidate_search_with_classification(medication, query, fetch_json).0
+}
+
+/// Conserva tutti gli errori insieme agli eventuali candidati parziali.
+#[cfg(test)]
+fn lookup_candidate_search_with_localized_error<F>(
+    medication: &Medication,
+    query: Option<&str>,
+    fetch_json: F,
+) -> AifaLocalizedSearch
+where
+    F: FnMut(&str) -> Result<Value, LocalizedMessage>,
+{
+    lookup_candidate_search_with_localized_error_classified(medication, query, fetch_json).0
+}
+
+fn lookup_candidate_search_with_localized_error_classified<F>(
+    medication: &Medication,
+    query: Option<&str>,
+    mut fetch_json: F,
+) -> (AifaLocalizedSearch, bool)
+where
+    F: FnMut(&str) -> Result<Value, LocalizedMessage>,
+{
+    let input_has_secret = medication_contains_identified_secret(medication)
+        || query.is_some_and(text_contains_identified_secret);
+    let mut payload_has_secret = false;
+    trace_aifa_call!(
+        "aifa::lookup_candidate_search_with_localized_error_classified",
+        [
+            TraceField::new("medication", trace_medication(medication)),
+            TraceField::new(
+                "query",
+                query.map_or_else(|| TraceValue::data(Value::Null), trace_sensitive_text),
+            ),
+            TraceField::new(
+                "fetch_json_closure",
+                TraceValue::Omitted(TraceOmission::UnsupportedType),
+            ),
+        ],
+        {
+            let mut errors = Vec::new();
+            let search = lookup_candidate_search_with_impl(medication, query, |path| {
+                match fetch_json(path) {
+                    Ok(payload) => {
+                        payload_has_secret |= json_contains_identified_secret(&payload);
+                        Some(payload)
+                    }
+                    Err(error) => {
+                        errors.push(error);
+                        None
+                    }
+                }
+            });
+            (AifaLocalizedSearch { search, errors }, payload_has_secret)
+        },
+        |(result, has_secret): &(AifaLocalizedSearch, bool)| {
+            if input_has_secret || *has_secret {
+                TraceValue::Secret
+            } else {
+                trace_localized_search_result(result)
+            }
+        }
+    )
 }
 
 fn lookup_candidate_search_with_classification<F>(

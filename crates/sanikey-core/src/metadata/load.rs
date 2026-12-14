@@ -1,9 +1,9 @@
 //! Caricamento della directory TOML dei metadati curati.
 
 use super::io::{CandidateFile, load_items_with_candidate};
-use super::models::CuratedMetadata;
+use super::models::{CuratedMetadata, ObservationPoint};
 use super::parse;
-use super::validation::validate_curated_metadata;
+use super::validation::{validate_curated_metadata, validate_unique_ids};
 use super::value::value_error;
 use super::{trace_metadata_call, trace_metadata_result};
 use crate::logging::{TraceField, TraceValue};
@@ -12,9 +12,93 @@ use crate::observation_imports::{
     current_observation_import_layout_with_candidate,
 };
 use crate::operation::{LocalizedMessage, OperationError, OperationLocale, OperationMessageId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+
+/// Conflitto tra due rappresentazioni di uno stesso punto, legato alla directory persona.
+#[derive(Clone)]
+pub struct ObservationConflict {
+    /// Identificatore del punto coinvolto.
+    point_id: String,
+    /// Versione curata attuale.
+    curated: ObservationPoint,
+    /// Versione importata attuale.
+    imported: ObservationPoint,
+    metadata_dir: PathBuf,
+}
+
+/// Confronta gli snapshot senza perdere i bit dei valori numerici non finiti.
+fn same_observation_snapshot(left: &ObservationPoint, right: &ObservationPoint) -> bool {
+    trace_metadata_call(
+        "metadata::same_observation_snapshot",
+        || vec![TraceField::new("points", TraceValue::Secret)],
+        || {
+            let numbers_equal = [
+                (left.numeric_value, right.numeric_value),
+                (left.systolic, right.systolic),
+                (left.diastolic, right.diastolic),
+                (left.pulse, right.pulse),
+                (left.parsed_value, right.parsed_value),
+            ]
+            .iter()
+            .all(|(a, b)| a.map(f64::to_bits) == b.map(f64::to_bits));
+            let mut a = left.clone();
+            let mut b = right.clone();
+            for point in [&mut a, &mut b] {
+                point.numeric_value = None;
+                point.systolic = None;
+                point.diastolic = None;
+                point.pulse = None;
+                point.parsed_value = None;
+            }
+            numbers_equal && a == b
+        },
+        |equal| TraceValue::data(*equal),
+    )
+}
+
+/// Confronta identità, provenienza e valori degli snapshot esatti.
+impl PartialEq for ObservationConflict {
+    fn eq(&self, other: &Self) -> bool {
+        self.point_id == other.point_id
+            && self.metadata_dir == other.metadata_dir
+            && same_observation_snapshot(&self.curated, &other.curated)
+            && same_observation_snapshot(&self.imported, &other.imported)
+    }
+}
+
+/// Espone soltanto viste immutabili delle due versioni esaminate.
+impl ObservationConflict {
+    /// Identificatore del punto coinvolto.
+    pub fn point_id(&self) -> &str {
+        &self.point_id
+    }
+    /// Versione curata osservata durante la ricognizione.
+    pub fn curated(&self) -> &ObservationPoint {
+        &self.curated
+    }
+    /// Versione importata osservata durante la ricognizione.
+    pub fn imported(&self) -> &ObservationPoint {
+        &self.imported
+    }
+}
+
+/// Evita di esporre dati sanitari nella rappresentazione di debug.
+impl std::fmt::Debug for ObservationConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ObservationConflict")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Comportamento del merge dei punti per i diversi chiamanti del loader.
+enum ObservationConflictPolicy<'a> {
+    Strict,
+    Collect(&'a mut Vec<ObservationConflict>),
+    Exclude(&'a [ObservationConflict]),
+}
 
 fn load_error(
     message: impl Into<String>,
@@ -161,6 +245,76 @@ pub fn load_curated_metadata_with_current_imports(
             let import_layout =
                 current_observation_import_layout(metadata_dir, source_documents_dir)?;
             load_curated_metadata_with_import_layout(metadata_dir, import_layout)
+        },
+        trace_metadata_result,
+    )
+}
+
+/// Elenca tutti i punti curati/importati discordanti per una build, senza modificare i file.
+///
+/// # Errors
+///
+/// Restituisce gli errori di freschezza, lettura e validazione dei metadati.
+pub fn observation_conflicts_for_build(
+    metadata_dir: impl AsRef<Path>,
+    source_documents_dir: impl AsRef<Path>,
+) -> Result<Vec<ObservationConflict>, OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    let source_documents_dir = source_documents_dir.as_ref();
+    trace_metadata_call(
+        "metadata::observation_conflicts_for_build",
+        || {
+            vec![TraceField::new(
+                "metadata_dir",
+                TraceValue::path(metadata_dir),
+            )]
+        },
+        || {
+            let layout = current_observation_import_layout(metadata_dir, source_documents_dir)?;
+            let mut conflicts = Vec::new();
+            load_curated_metadata_with_policy(
+                metadata_dir,
+                layout,
+                None,
+                &mut ObservationConflictPolicy::Collect(&mut conflicts),
+            )?;
+            Ok(conflicts)
+        },
+        |result: &Result<Vec<ObservationConflict>, OperationError>| match result {
+            Ok(conflicts) => TraceValue::data(conflicts.len()),
+            Err(error) => error.trace_message_projection(),
+        },
+    )
+}
+
+/// Carica metadati per la build omettendo soltanto conflitti confermati e ancora identici.
+///
+/// # Errors
+///
+/// Rifiuta selezioni obsolete, conflitti non esclusi e ogni errore ordinario di validazione.
+pub fn load_curated_metadata_for_build_with_exclusions(
+    metadata_dir: impl AsRef<Path>,
+    source_documents_dir: impl AsRef<Path>,
+    exclusions: &[ObservationConflict],
+) -> Result<CuratedMetadata, OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    let source_documents_dir = source_documents_dir.as_ref();
+    trace_metadata_call(
+        "metadata::load_curated_metadata_for_build_with_exclusions",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new("exclusion_count", TraceValue::data(exclusions.len())),
+            ]
+        },
+        || {
+            let layout = current_observation_import_layout(metadata_dir, source_documents_dir)?;
+            load_curated_metadata_with_policy(
+                metadata_dir,
+                layout,
+                None,
+                &mut ObservationConflictPolicy::Exclude(exclusions),
+            )
         },
         trace_metadata_result,
     )
@@ -488,6 +642,21 @@ fn load_curated_metadata_with_candidate(
     import_layout: Option<ObservationImportLayout>,
     candidate: Option<CandidateFile<'_>>,
 ) -> Result<CuratedMetadata, OperationError> {
+    load_curated_metadata_with_policy(
+        metadata_dir,
+        import_layout,
+        candidate,
+        &mut ObservationConflictPolicy::Strict,
+    )
+}
+
+/// Carica i metadati applicando la politica esplicita ai punti discordanti.
+fn load_curated_metadata_with_policy(
+    metadata_dir: impl AsRef<Path>,
+    import_layout: Option<ObservationImportLayout>,
+    candidate: Option<CandidateFile<'_>>,
+    policy: &mut ObservationConflictPolicy<'_>,
+) -> Result<CuratedMetadata, OperationError> {
     let metadata_dir = metadata_dir.as_ref();
     trace_metadata_call(
         "metadata::load_curated_metadata_with_candidate",
@@ -507,6 +676,10 @@ fn load_curated_metadata_with_candidate(
         },
         || {
             if !metadata_dir.exists() {
+                if matches!(policy, ObservationConflictPolicy::Exclude(exclusions) if !exclusions.is_empty())
+                {
+                    return Err(stale_observation_exclusion());
+                }
                 return Ok(CuratedMetadata::default());
             }
             if !metadata_dir.is_dir() {
@@ -617,7 +790,11 @@ fn load_curated_metadata_with_candidate(
                     &mut metadata.observation_points,
                     imported_points,
                     metadata_dir,
+                    policy,
                 )?;
+            } else if matches!(policy, ObservationConflictPolicy::Exclude(exclusions) if !exclusions.is_empty())
+            {
+                return Err(stale_observation_exclusion());
             }
             validate_curated_metadata(&metadata, metadata_dir)?;
             Ok(metadata)
@@ -694,6 +871,7 @@ fn merge_imported_points(
     curated: &mut Vec<super::models::ObservationPoint>,
     imported: Vec<super::models::ObservationPoint>,
     metadata_dir: &Path,
+    policy: &mut ObservationConflictPolicy<'_>,
 ) -> Result<(), OperationError> {
     let trace = crate::logging::trace_current(
         crate::logging::Component::Core,
@@ -713,6 +891,25 @@ fn merge_imported_points(
         },
     );
     let result = (|| {
+        validate_unique_ids(
+            "observation_point",
+            curated.iter().map(|point| point.id.as_str()),
+            &metadata_dir.join("observations"),
+        )?;
+        validate_unique_ids(
+            "observation_point",
+            imported.iter().map(|point| point.id.as_str()),
+            &metadata_dir.join("observations/imported/points.toml"),
+        )?;
+        let mut excluded = HashSet::new();
+        if let ObservationConflictPolicy::Exclude(selections) = &*policy {
+            let mut ids = HashSet::new();
+            if selections.iter().any(|selection| {
+                selection.metadata_dir != metadata_dir || !ids.insert(&selection.point_id)
+            }) {
+                return Err(stale_observation_exclusion());
+            }
+        }
         let mut indexes: HashMap<String, usize> = curated
             .iter()
             .enumerate()
@@ -720,7 +917,33 @@ fn merge_imported_points(
             .collect();
         for point in imported {
             if let Some(index) = indexes.get(&point.id).copied() {
-                if curated[index] != point {
+                if !same_observation_snapshot(&curated[index], &point) {
+                    match &mut *policy {
+                        ObservationConflictPolicy::Collect(conflicts) => {
+                            conflicts.push(ObservationConflict {
+                                point_id: point.id.clone(),
+                                curated: curated[index].clone(),
+                                imported: point.clone(),
+                                metadata_dir: metadata_dir.to_path_buf(),
+                            });
+                            continue;
+                        }
+                        ObservationConflictPolicy::Exclude(selections) => {
+                            if let Some(selection) = selections
+                                .iter()
+                                .find(|selection| selection.point_id == point.id)
+                            {
+                                if !same_observation_snapshot(&selection.curated, &curated[index])
+                                    || !same_observation_snapshot(&selection.imported, &point)
+                                {
+                                    return Err(stale_observation_exclusion());
+                                }
+                                excluded.insert(point.id.clone());
+                                continue;
+                            }
+                        }
+                        ObservationConflictPolicy::Strict => {}
+                    }
                     let observations_path = metadata_dir.join("observations").display().to_string();
                     let point_id = point.id.clone();
                     let message = format!(
@@ -746,6 +969,12 @@ fn merge_imported_points(
                 curated.push(point);
             }
         }
+        if let ObservationConflictPolicy::Exclude(selections) = &*policy {
+            if excluded.len() != selections.len() {
+                return Err(stale_observation_exclusion());
+            }
+            curated.retain(|point| !excluded.contains(&point.id));
+        }
         Ok(())
     })();
     if let Some(trace) = trace {
@@ -758,6 +987,17 @@ fn merge_imported_points(
         ]));
     }
     result
+}
+
+/// Segnala una selezione di esclusione non più corrispondente ai dati attuali.
+pub(super) fn stale_observation_exclusion() -> OperationError {
+    load_error(
+        "La selezione delle osservazioni da escludere non è più valida; riesaminare i conflitti.",
+        "observations.exclusion.stale",
+        "La selezione delle osservazioni da escludere non è più valida; riesaminare i conflitti.",
+        "La sélection des observations à exclure n’est plus valide ; examinez à nouveau les conflits.",
+        &[],
+    )
 }
 
 fn load_observation_points(

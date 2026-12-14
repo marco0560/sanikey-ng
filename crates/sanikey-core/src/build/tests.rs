@@ -796,6 +796,120 @@ fn build_patient_persists_current_rust_imported_observations() {
 }
 
 #[test]
+fn build_omits_explicit_conflict_from_database_and_report_records_choice() {
+    use crate::metadata::{
+        observation_conflicts_for_build, prepare_people_metadata,
+        prepare_people_metadata_with_observation_exclusions,
+    };
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0, "synthetic-conflict");
+    fs::create_dir_all(&patient.source_documents).unwrap();
+    fs::create_dir_all(&patient.metadata_directory).unwrap();
+    let source = patient.source_documents.join("input.csv");
+    fs::write(&source, "Data,Peso\n2026-01-02,70.5\n").unwrap();
+    fs::write(
+        patient.source_documents.join("20260102 referto.txt"),
+        "Peso 75 kg\n",
+    )
+    .unwrap();
+    let manifest = patient.metadata_directory.join("observation_imports.toml");
+    fs::write(&manifest, "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n").unwrap();
+    import_observations(&patient.metadata_directory, &patient.source_documents).unwrap();
+    let imported_path = patient
+        .metadata_directory
+        .join("observations/imported/points.toml");
+    let curated_path = patient.metadata_directory.join("observations/peso.toml");
+    let imported = fs::read(&imported_path).unwrap();
+    let curated = String::from_utf8(imported.clone())
+        .unwrap()
+        .replace("numeric_value = 70.5", "numeric_value = 70.6");
+    fs::write(&curated_path, &curated).unwrap();
+    let conflicts =
+        observation_conflicts_for_build(&patient.metadata_directory, &patient.source_documents)
+            .unwrap();
+    assert_eq!(conflicts.len(), 1);
+    let config = accounts_config(&temp.0, vec![patient.clone()]);
+    assert!(prepare_people_metadata(&config, &temp.0).is_err());
+    let selections = std::collections::HashMap::from([(patient.id.clone(), conflicts.clone())]);
+    let reviewed =
+        prepare_people_metadata_with_observation_exclusions(&config, &temp.0, &selections).unwrap();
+    assert!(reviewed[0].metadata.observation_points.is_empty());
+    let inventory = crate::inventory::scan_document_inventory(&patient).unwrap();
+    let extracted =
+        super::extract_documents(&patient, &inventory, build_options(BuildMode::Incremental))
+            .unwrap();
+    let vital_signs = crate::vital_signs::extract_vital_signs(&inventory, &extracted.items, None);
+    let derived_id = vital_signs
+        .points
+        .iter()
+        .find(|point| point.series_id == "peso" && point.observation_date == "2026-01-02")
+        .expect("punto derivato corrispondente al conflitto")
+        .id
+        .clone();
+    let wrong_person =
+        std::collections::HashMap::from([("different-person".to_owned(), conflicts.clone())]);
+    assert!(
+        prepare_people_metadata_with_observation_exclusions(&config, &temp.0, &wrong_person)
+            .is_err()
+    );
+    assert!(build_patient(&patient, build_options(BuildMode::Incremental)).is_err());
+    for _ in 0..2 {
+        let built = super::build_patient_with_observation_exclusions(
+            &patient,
+            build_options(BuildMode::Incremental),
+            &[],
+            &conflicts,
+        )
+        .expect("build con esclusione esplicita");
+        let database = rusqlite::Connection::open(&built.database).unwrap();
+        let count: i64 = database
+            .query_row(
+                "SELECT COUNT(*) FROM observation_points WHERE id = ?1",
+                [conflicts[0].point_id()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        let derived: i64 = database.query_row("SELECT COUNT(*) FROM observation_points WHERE series_id = 'peso' AND observation_date = '2026-01-02' AND source_kind = 'document-extraction'", [], |row| row.get(0)).unwrap();
+        assert_eq!(derived, 1);
+        let frontend_data = fs::read_to_string(built.build_root.join("web/data.js")).unwrap();
+        assert!(!frontend_data.contains(conflicts[0].point_id()));
+        assert!(frontend_data.contains(&derived_id));
+        let report = read_json(&built.report);
+        let expected_warning = format!(
+            "Punto {} escluso dalle serie di osservazioni della build su scelta dell'utente; punti derivati, documenti originali e report di estrazione possono ancora contenere la misura.",
+            conflicts[0].point_id()
+        );
+        assert!(
+            report["warning_messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message.as_str() == Some(expected_warning.as_str()))
+        );
+    }
+    assert_eq!(fs::read(&imported_path).unwrap(), imported);
+    assert_eq!(fs::read_to_string(&curated_path).unwrap(), curated);
+    fs::write(
+        &curated_path,
+        curated.replace("numeric_value = 70.6", "numeric_value = 72.5"),
+    )
+    .unwrap();
+    assert!(
+        prepare_people_metadata_with_observation_exclusions(&config, &temp.0, &selections).is_err()
+    );
+    assert!(
+        super::build_patient_with_observation_exclusions(
+            &patient,
+            build_options(BuildMode::Incremental),
+            &[],
+            &conflicts
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn archive_duplicates_are_deduplicated_but_excluded_readmes_are_ignored() {
     let temp = TestDirectory::new();
     let mut person = person(&temp.0, "synthetic-archive-duplicates");

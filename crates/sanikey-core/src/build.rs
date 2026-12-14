@@ -16,7 +16,8 @@ use crate::frontend::build_frontend;
 use crate::inventory::{find_duplicate_documents, scan_document_inventory};
 use crate::logging::{Component, TraceField, TraceValue, redact_secret_assignments, trace_current};
 use crate::metadata::{
-    CuratedMetadata, DocumentRecord, load_curated_metadata_with_current_imports,
+    CuratedMetadata, DocumentRecord, ObservationConflict,
+    load_curated_metadata_for_build_with_exclusions, load_curated_metadata_with_current_imports,
     prepare_people_metadata_for_build,
 };
 use crate::observation_imports::ensure_observation_imports_current;
@@ -562,7 +563,39 @@ pub fn build_patient_with_excluded_sources(
                 parameter_rules,
                 options,
                 excluded_source_paths,
+                &[],
             )
+        }
+    )
+}
+
+/// Costruisce una persona omettendo punti esplicitamente selezionati tra i conflitti correnti.
+///
+/// Le esclusioni sono verificate sui dati attuali e non modificano i file sorgente.
+///
+/// # Errors
+///
+/// Rifiuta selezioni obsolete, conflitti non esclusi e ogni errore ordinario della build.
+pub fn build_patient_with_observation_exclusions(
+    person: &PersonConfig,
+    options: BuildOptions,
+    excluded_source_paths: &[PathBuf],
+    exclusions: &[ObservationConflict],
+) -> Result<PatientBuildResult, OperationError> {
+    trace_build_operation_call!(
+        "build::build_patient_with_observation_exclusions",
+        ["person" => person, "options" => &options],
+        paths ["metadata_directory" => &person.metadata_directory],
+        fields ["exclusion_count" => TraceValue::data(exclusions.len())],
+        result_paths ["patient_native_paths" => trace_patient_result_paths],
+        || {
+            let parameter_rules = load_person_parameter_rules(person)?;
+            let metadata = load_curated_metadata_for_build_with_exclusions(
+                &person.metadata_directory,
+                &person.source_documents,
+                exclusions,
+            )?;
+            build_prepared_patient(person.clone(), metadata, parameter_rules, options, excluded_source_paths, exclusions)
         }
     )
 }
@@ -625,6 +658,7 @@ pub fn build_all(
                         patient.parameter_rules,
                         options,
                         &[],
+                        &[],
                     )
                 })
                 .collect()
@@ -638,6 +672,7 @@ fn build_prepared_patient(
     parameter_rules: Option<ParameterRules>,
     options: BuildOptions,
     excluded_source_paths: &[PathBuf],
+    excluded_observations: &[ObservationConflict],
 ) -> Result<PatientBuildResult, OperationError> {
     trace_build_operation_call!(
         "build::build_prepared_patient",
@@ -651,6 +686,7 @@ fn build_prepared_patient(
         fields [
             "person_native_paths" => trace_person_paths(&person),
             "excluded_source_paths" => trace_path_vector(excluded_source_paths),
+            "excluded_observation_count" => TraceValue::data(excluded_observations.len()),
         ],
         result_paths ["patient_native_paths" => trace_patient_result_paths],
         || {
@@ -722,6 +758,9 @@ fn build_prepared_patient(
         Some(&parameter_document_hrefs(&person, &catalog_documents)),
     );
     metadata = merge_vital_signs(&metadata, &vital_signs);
+    metadata.observation_points.retain(|point| {
+        !excluded_observations.iter().any(|excluded| excluded.point_id() == point.id)
+    });
     if let (Some(discovery), Some(result)) = (&parameter_discovery, &parameter_result) {
         write_parameter_rejections(build_root, discovery, result, &vital_signs.rejections)?;
     }
@@ -755,6 +794,7 @@ fn build_prepared_patient(
     build_frontend(&person)?;
     let mut warning_messages =
         inspection_warnings(&documents, &duplicates, &dicom_studies, &staging);
+    warning_messages.extend(excluded_observations.iter().map(|excluded| format!("Punto {} escluso dalle serie di osservazioni della build su scelta dell'utente; punti derivati, documenti originali e report di estrazione possono ancora contenere la misura.", excluded.point_id())));
     warning_messages.extend(static_document_warning_messages(&staging.documents));
     warning_messages.extend(extraction_warning_messages(
         &extraction_documents,

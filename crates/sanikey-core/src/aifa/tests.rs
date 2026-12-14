@@ -1751,6 +1751,116 @@ fn distinguishes_unavailable_service_from_empty_catalog_response() {
 }
 
 #[test]
+fn localized_search_keeps_successful_candidates_and_failed_request_details() {
+    let medication = Medication {
+        id: "drug-a".into(),
+        name: "Drug A".into(),
+        active_ingredient: Some("Active B".into()),
+        form: None,
+        strength_per_unit: None,
+    };
+    let result = super::lookup_candidate_search_with_localized_error(&medication, None, |path| {
+        if path.contains("Drug+A") {
+            Ok(response_with_candidates(vec![candidate(
+                "Drug A",
+                &["Active B"],
+                "capsule",
+                "1 mg",
+                11,
+            )]))
+        } else {
+            Err(localized_aifa_message(
+                "aifa.network.http_status",
+                "HTTP {status}",
+                "HTTP {status}",
+                &[("status", "503".into())],
+            ))
+        }
+    });
+
+    let search = result.search.expect("risultato parziale disponibile");
+    assert_eq!(search.all_candidates.len(), 1);
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(
+        result.errors[0]
+            .render_for(OperationLocale::ITALIAN)
+            .as_deref(),
+        Some("HTTP 503")
+    );
+    assert_eq!(
+        result.errors[0]
+            .render_for(OperationLocale::FRENCH)
+            .as_deref(),
+        Some("HTTP 503")
+    );
+}
+
+#[test]
+fn localized_json_request_keeps_http_status_for_both_locales() {
+    let client = AifaClient::new();
+    let error = client
+        .get_json_localized_with_request("synthetic/http", |_| {
+            let response = ureq::Response::new(
+                503,
+                "Service Unavailable",
+                r#"{"errors":["synthetic service unavailable"]}"#,
+            )
+            .expect("risposta HTTP sintetica");
+            Err(Box::new(ureq::Error::Status(503, response)))
+        })
+        .expect_err("lo status HTTP deve restare un errore localizzato");
+
+    assert_eq!(error.id().as_str(), "aifa.network.http_status");
+    assert_eq!(
+        error.render_for(OperationLocale::ITALIAN).as_deref(),
+        Some("HTTP 503")
+    );
+    assert_eq!(
+        error.render_for(OperationLocale::FRENCH).as_deref(),
+        Some("HTTP 503")
+    );
+}
+
+#[test]
+fn localized_search_trace_omits_identified_secrets_from_aifa_payloads() {
+    let directory = temporary_directory();
+    let (session, log_path) = Session::create_in_directory_with_level(
+        &directory.join("logs"),
+        Component::Core,
+        Level::Trace,
+    )
+    .expect("sessione Trace sintetica");
+    let secret = "password=synthetic-aifa-secret";
+    let medication = Medication {
+        id: "drug-a".into(),
+        name: "Drug A".into(),
+        active_ingredient: None,
+        form: None,
+        strength_per_unit: None,
+    };
+
+    let (result, payload_has_secret) = session.scoped(|| {
+        super::lookup_candidate_search_with_localized_error_classified(&medication, None, |_| {
+            Ok(response_with_candidates(vec![candidate(
+                secret,
+                &["ACTIVE"],
+                "capsule",
+                "1 mg",
+                11,
+            )]))
+        })
+    });
+
+    assert!(result.search.is_some());
+    assert!(payload_has_secret);
+    drop(session);
+    let log = fs::read_to_string(log_path).expect("log sintetico");
+    assert!(!log.contains(secret));
+    assert!(log.contains("secret_omitted"));
+    fs::remove_dir_all(directory).expect("pulizia directory sintetica");
+}
+
+#[test]
 fn keeps_only_exact_dosage_and_form_as_confirmed_candidates() {
     let medication = Medication {
         id: "atenololo".into(),

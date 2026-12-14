@@ -145,8 +145,9 @@ pub(super) fn trace_metadata_result<T: std::fmt::Debug>(
 mod tests;
 
 pub use load::{
-    load_aifa_metadata, load_curated_metadata, load_curated_metadata_with_current_imports,
-    validate_metadata_draft, validate_metadata_draft_live,
+    ObservationConflict, load_aifa_metadata, load_curated_metadata,
+    load_curated_metadata_for_build_with_exclusions, load_curated_metadata_with_current_imports,
+    observation_conflicts_for_build, validate_metadata_draft, validate_metadata_draft_live,
 };
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,
@@ -154,4 +155,6 @@ pub use models::{
     Provenance, TherapyEpisode, TimelineEvent,
 };
 pub(crate) use preflight::prepare_people_metadata_for_build;
-pub use preflight::{PersonMetadata, prepare_people_metadata};
+pub use preflight::{
+    PersonMetadata, prepare_people_metadata, prepare_people_metadata_with_observation_exclusions,
+};

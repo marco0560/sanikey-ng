@@ -468,6 +468,178 @@ fn imported_candidates_allow_compatible_curated_series_and_identical_curated_poi
 }
 
 #[test]
+fn explicit_conflict_exclusions_are_person_scoped_and_reject_stale_choices() {
+    use crate::metadata::{
+        load_curated_metadata_for_build_with_exclusions, observation_conflicts_for_build,
+    };
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (_directory, metadata, documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n2026-01-03,71.5\n", manifest);
+    import_observations(&metadata, &documents).unwrap();
+    let imported_path = metadata.join("observations/imported/points.toml");
+    let curated_path = metadata.join("observations/peso.toml");
+    let imported = fs::read_to_string(&imported_path).unwrap();
+    let curated = imported
+        .replace("numeric_value = 70.5", "numeric_value = 70.6")
+        .replace("numeric_value = 71.5", "numeric_value = 71.6");
+    fs::write(&curated_path, &curated).unwrap();
+    let conflicts = observation_conflicts_for_build(&metadata, &documents).unwrap();
+    assert_eq!(conflicts.len(), 2);
+    assert_ne!(conflicts[0].point_id(), conflicts[1].point_id());
+    assert!(load_curated_metadata_with_current_imports(&metadata, &documents).is_err());
+    assert!(
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts[..1])
+            .is_err()
+    );
+    let loaded =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts).unwrap();
+    assert!(loaded.observation_points.is_empty());
+    assert_eq!(fs::read_to_string(&curated_path).unwrap(), curated);
+    assert_eq!(fs::read_to_string(&imported_path).unwrap(), imported);
+    let (_other_directory, other_metadata, other_documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n2026-01-03,71.5\n", manifest);
+    import_observations(&other_metadata, &other_documents).unwrap();
+    fs::write(other_metadata.join("observations/peso.toml"), &curated).unwrap();
+    let foreign = load_curated_metadata_for_build_with_exclusions(
+        &other_metadata,
+        &other_documents,
+        &conflicts,
+    )
+    .unwrap_err();
+    assert_eq!(
+        foreign.localized_message_id().map(|id| id.as_str()),
+        Some("observations.exclusion.stale")
+    );
+    let mut duplicates = conflicts.clone();
+    duplicates.push(conflicts[0].clone());
+    assert!(
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &duplicates)
+            .is_err()
+    );
+    fs::write(&curated_path, format!("{curated}\n{curated}")).unwrap();
+    let duplicate_curated =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts)
+            .unwrap_err();
+    assert_eq!(
+        duplicate_curated
+            .localized_message_id()
+            .map(|id| id.as_str()),
+        Some("metadata.validation.duplicate_id")
+    );
+    assert!(load_curated_metadata_with_current_imports(&metadata, &documents).is_err());
+    assert!(observation_conflicts_for_build(&metadata, &documents).is_err());
+    fs::write(&curated_path, &curated).unwrap();
+    fs::write(&imported_path, format!("{imported}\n{imported}")).unwrap();
+    let duplicate_imported =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts)
+            .unwrap_err();
+    assert_eq!(
+        duplicate_imported
+            .localized_message_id()
+            .map(|id| id.as_str()),
+        Some("metadata.validation.duplicate_id")
+    );
+    assert!(load_curated_metadata_with_current_imports(&metadata, &documents).is_err());
+    assert!(observation_conflicts_for_build(&metadata, &documents).is_err());
+    fs::write(&imported_path, &imported).unwrap();
+    let curated_nan = curated.replace("numeric_value = 70.6", "numeric_value = nan");
+    let imported_nan = imported.replace("numeric_value = 70.5", "numeric_value = nan");
+    fs::write(&curated_path, &curated_nan).unwrap();
+    fs::write(&imported_path, &imported_nan).unwrap();
+    let equal_nan = observation_conflicts_for_build(&metadata, &documents).unwrap();
+    assert_eq!(
+        equal_nan.len(),
+        1,
+        "NaN identici non devono generare un falso conflitto"
+    );
+    let retained_nan =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &equal_nan).unwrap();
+    assert_eq!(retained_nan.observation_points.len(), 1);
+    assert!(
+        retained_nan.observation_points[0]
+            .numeric_value
+            .unwrap()
+            .is_nan()
+    );
+    let curated_nan_conflict = curated_nan.replace(
+        "numeric_value = nan",
+        "numeric_value = nan\nnote = 'nota sintetica'",
+    );
+    fs::write(&curated_path, &curated_nan_conflict).unwrap();
+    let nan_conflicts = observation_conflicts_for_build(&metadata, &documents).unwrap();
+    assert_eq!(nan_conflicts.len(), 2);
+    assert_eq!(nan_conflicts, nan_conflicts.clone());
+    let without_nan =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &nan_conflicts)
+            .unwrap();
+    assert!(without_nan.observation_points.is_empty());
+    fs::write(
+        &curated_path,
+        curated_nan_conflict.replace("numeric_value = nan", "numeric_value = -nan"),
+    )
+    .unwrap();
+    let changed_nan =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &nan_conflicts)
+            .unwrap_err();
+    assert_eq!(
+        changed_nan.localized_message_id().map(|id| id.as_str()),
+        Some("observations.exclusion.stale")
+    );
+    fs::write(&curated_path, &curated).unwrap();
+    fs::write(&imported_path, &imported).unwrap();
+    let changed = curated.replace("numeric_value = 70.6", "numeric_value = 70.7");
+    fs::write(&curated_path, changed).unwrap();
+    let error = load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts)
+        .unwrap_err();
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("observations.exclusion.stale")
+    );
+    fs::write(&curated_path, &curated).unwrap();
+    fs::write(
+        &imported_path,
+        imported.replace("numeric_value = 70.5", "numeric_value = 70.8"),
+    )
+    .unwrap();
+    let error = load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts)
+        .unwrap_err();
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("observations.exclusion.stale")
+    );
+    fs::write(&imported_path, &imported).unwrap();
+    fs::write(documents.join("input.csv"), "Data,Peso\n2026-01-02,69\n").unwrap();
+    let error = load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts)
+        .unwrap_err();
+    assert_eq!(
+        error.localized_message_id().map(|id| id.as_str()),
+        Some("observations.import.stale")
+    );
+}
+
+#[test]
+fn excluding_one_point_preserves_another_imported_point_on_the_same_day() {
+    use crate::metadata::{
+        load_curated_metadata_for_build_with_exclusions, observation_conflicts_for_build,
+    };
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
+    let (_directory, metadata, documents) =
+        setup("Data,Peso\n2026-01-02,70.5\n2026-01-02,71.5\n", manifest);
+    import_observations(&metadata, &documents).unwrap();
+    let imported = fs::read_to_string(metadata.join("observations/imported/points.toml")).unwrap();
+    let second_point = imported.match_indices("[[point]]").nth(1).unwrap().0;
+    let curated = imported[..second_point].replace("numeric_value = 70.5", "numeric_value = 70.6");
+    fs::write(metadata.join("observations/peso.toml"), curated).unwrap();
+    let conflicts = observation_conflicts_for_build(&metadata, &documents).unwrap();
+    assert_eq!(conflicts.len(), 1);
+    let loaded =
+        load_curated_metadata_for_build_with_exclusions(&metadata, &documents, &conflicts).unwrap();
+    assert_eq!(loaded.observation_points.len(), 1);
+    assert_eq!(loaded.observation_points[0].numeric_value, Some(71.5));
+    assert_eq!(loaded.observation_points[0].observation_date, "2026-01-02");
+}
+
+#[test]
 fn current_layout_traces_source_directory_and_events_hide_private_paths() {
     let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n";
     let (directory, initial_metadata, initial_documents) =
@@ -784,6 +956,92 @@ fn supports_xlsx_spreadsheets() {
     let result = import_observations(&metadata, &documents).expect("lettura XLSX");
     assert_eq!(result.points[0].observation_date, "2026-01-02");
     assert_eq!(result.points[0].numeric_value, Some(70.5));
+}
+
+#[test]
+fn excel_temporal_cells_preserve_python_text_and_dates() {
+    use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+
+    let datetime = |serial, kind| Data::DateTime(ExcelDateTime::new(serial, kind, false));
+    let cases = [
+        (0.5, ExcelDateTimeType::DateTime, "12:00:00", None),
+        (
+            0.500_005_787_037_037,
+            ExcelDateTimeType::DateTime,
+            "12:00:00.500000",
+            None,
+        ),
+        (
+            46_000.0,
+            ExcelDateTimeType::DateTime,
+            "2025-12-09",
+            Some("2025-12-09"),
+        ),
+        (
+            46_000.5,
+            ExcelDateTimeType::DateTime,
+            "2025-12-09 12:00:00",
+            Some("2025-12-09"),
+        ),
+        (1.5, ExcelDateTimeType::TimeDelta, "1 day, 12:00:00", None),
+        (-0.5, ExcelDateTimeType::TimeDelta, "-1 day, 12:00:00", None),
+        (1.0, ExcelDateTimeType::TimeDelta, "1 day, 0:00:00", None),
+        (
+            0.500_005_787_037_037,
+            ExcelDateTimeType::TimeDelta,
+            "12:00:00.500000",
+            None,
+        ),
+    ];
+    for (serial, kind, expected_text, expected_date) in cases {
+        let cell = super::cell_from_calamine(&datetime(serial, kind));
+        assert_eq!(
+            super::cell_text(&cell, None).as_deref(),
+            Some(expected_text)
+        );
+        assert_eq!(super::date_value(&cell, None).as_deref(), expected_date);
+    }
+}
+
+#[test]
+fn xlsx_time_note_matches_curated_point_without_conflict() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    let directory = TestDirectory::new();
+    let (metadata, documents) = directory.roots();
+    let workbook = documents.join("input.xlsx");
+    write_xlsx_with_sheets(
+        &workbook,
+        &[(
+            "Sheet1",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Data</t></is></c><c r="B1" t="inlineStr"><is><t>Peso</t></is></c><c r="C1" t="inlineStr"><is><t>Ora</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>2026-01-02</t></is></c><c r="B2"><v>70.5</v></c><c r="C2" s="1"><v>0.5</v></c></row></sheetData></worksheet>"#,
+        )],
+    );
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&workbook)
+        .unwrap();
+    let mut zip = zip::ZipWriter::new_append(file).unwrap();
+    zip.start_file("xl/styles.xml", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font/></fonts><fills count="1"><fill/></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="21"/></cellXfs></styleSheet>"#).unwrap();
+    zip.finish().unwrap();
+    fs::write(metadata.join("observation_imports.toml"), "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\nunit='kg'\n[[source]]\npath='input.xlsx'\nseries_id='peso'\nnote_columns=['Ora']\n[source.columns]\ndate='Data'\nnumeric_value='Peso'\n").unwrap();
+    let imported = import_observations(&metadata, &documents).expect("importazione XLSX sintetica");
+    assert_eq!(imported.points[0].note.as_deref(), Some("12:00:00"));
+    let points_path = metadata.join("observations/imported/points.toml");
+    let generated = fs::read_to_string(&points_path).unwrap();
+    assert!(generated.contains("note = \"12:00:00\""));
+    fs::write(metadata.join("observations/peso.toml"), &generated).unwrap();
+    let merged = load_curated_metadata_with_current_imports(&metadata, &documents)
+        .expect("punto curato e punto importato identici");
+    assert_eq!(merged.observation_points.len(), 1);
+    assert_eq!(
+        merged.observation_points[0].note.as_deref(),
+        Some("12:00:00")
+    );
 }
 
 #[test]

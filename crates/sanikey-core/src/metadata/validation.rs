@@ -221,7 +221,7 @@ pub(super) fn validate_aifa_metadata<'a>(
     )
 }
 
-fn validate_unique_ids<'a>(
+pub(super) fn validate_unique_ids<'a>(
     label: &str,
     ids: impl IntoIterator<Item = &'a str>,
     path: &Path,

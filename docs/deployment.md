@@ -115,7 +115,29 @@ una ricerca manuale. Selezionare un candidato esatto o da rivedere e premere
 verifica entrambi i documenti prima di salvare il riferimento. È disponibile
 anche la scelta esplicita di stato non AIFA. La ricerca manuale del desktop
 mostra i candidati classificati esatti o plausibili, non tutti i risultati
-grezzi restituiti dal servizio.
+grezzi restituiti dal servizio. Se la verifica FI/RCP fallisce, il riferimento
+non viene salvato: l'errore è mostrato presso il farmaco interessato e nel
+messaggio generale dell'interfaccia. Se solo alcune richieste della ricerca
+riescono, i risultati disponibili restano consultabili e l'interfaccia segnala
+che sono parziali, con i dettagli degli errori ricevuti.
+
+Se la build segnala un conflitto fra un punto curato e quello importato,
+aprire «Osservazioni» e premere «Rileva conflitti osservazioni». Per procedere
+escludendo un punto, selezionare esplicitamente «Escludi il punto» per la
+persona interessata e ripetere il preflight prima della build. La scelta vale
+solo nella sessione corrente: il punto scelto viene escluso dalle serie di
+osservazioni della build, ma la stessa misura può essere presente in punti
+derivati, documenti originali e report di estrazione. La scelta non modifica i
+file curati o importati; cambiare selezione o contesto invalida i risultati
+precedenti. Se i dati cambiano, riesaminare i conflitti e ripetere la scelta.
+
+La correzione della conversione delle celle temporali XLS e XLSX agisce sulle nuove
+importazioni: per sostituire un output generato prima della correzione occorre
+importare di nuovo le osservazioni. L'importazione può sovrascrivere gli
+output generati e richiede un preflight riuscito nella GUI; le scelte di
+esclusione vengono azzerate. Se il conflitto persiste, confrontare le due
+versioni e risolverlo o scegliere nuovamente l'esclusione: la nuova
+importazione non garantisce da sola che la build riesca.
 
 Aprire un profilo, scegliere la persona e la scheda «Configurazione», poi
 selezionare il file. Il selettore distingue profilo, dizionari e alias,

@@ -62,6 +62,12 @@ fn trace_status(value: &'static str) -> TraceValue {
     ], output |result: &TraceValue| result.clone(), TraceValue::data(value))
 }
 
+#[derive(Clone, Copy)]
+enum PresentationControl {
+    Path,
+    Error(&'static str),
+}
+
 fn show_presented(
     ui: &mut egui::Ui,
     text: &str,
@@ -69,8 +75,12 @@ fn show_presented(
     projection: Option<&TraceValue>,
     session: Option<&Session>,
     capture_failed: &mut bool,
-    control: &'static str,
+    presentation: PresentationControl,
 ) {
+    let control = match presentation {
+        PresentationControl::Path => "config_editor_path",
+        PresentationControl::Error(control) => control,
+    };
     let localized_text = editor_i18n::display(text);
     trace_config_editor_call!("desktop::config_editor::show_presented", fields [
         "classification" => TraceValue::data(format!("{classification:?}")),
@@ -82,7 +92,10 @@ fn show_presented(
             |projection| PresentedText::with_trace_projection(&localized_text, projection),
         );
         let displayed = presented.capture(session, capture_failed, DisplayControl::new(control));
-        ui.label(displayed);
+        match presentation {
+            PresentationControl::Path => { ui.label(displayed); }
+            PresentationControl::Error(_) => { ui.label(crate::error_text(ui, displayed)); }
+        }
     })
 }
 
@@ -558,7 +571,7 @@ impl ConfigEditorState {
                 self.save_all_error = self.save_all_drafts().err();
             }
             if let Some(error) = &self.save_all_error {
-                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), error.render(self.language));
+                ui.label(crate::error_text(ui, error.render(self.language)));
             }
             let current_pending_form_input = self.documents.get(self.selected_document).is_some_and(|document| {
                 !document.pending_form_inputs.is_empty() || match (&document.session, &document.initial_draft) {
@@ -642,7 +655,7 @@ impl ConfigEditorState {
                 }
                 if let Some(error) = &document.action_error {
                     let rendered = error.render(self.language);
-                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_external_error");
+                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_external_error"));
                 }
                 ui.label(editor_i18n::text("Chiudere la sessione rimuove il file temporaneo e non termina il processo."));
                 return self.outcome();
@@ -657,10 +670,10 @@ impl ConfigEditorState {
                 "Percorso: {path}",
                 &[("path", &document.info.path.display().to_string())],
             );
-            show_presented(ui, &path_text, Classification::Secret, None, log_session, capture_failed, "config_editor_path");
+            show_presented(ui, &path_text, Classification::Secret, None, log_session, capture_failed, PresentationControl::Path);
             if let Some(error) = &document.open_error {
                 let localized = render_operation_error(error, self.language);
-                show_presented(ui, &localized, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
+                show_presented(ui, &localized, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_open_error"));
                 if matches!(document.info.kind, ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters | ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations)
                     && let Some(parent) = document.info.path.parent()
                     && !parent.exists()
@@ -681,7 +694,7 @@ impl ConfigEditorState {
                 }
                 if let Some(action_error) = &document.action_error {
                     let rendered = action_error.render(self.language);
-                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_open_error");
+                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_open_error"));
                 }
                 return self.outcome();
             }
@@ -730,7 +743,7 @@ impl ConfigEditorState {
             if pending_form_input {
                 ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Completa o correggi i campi numerici e data/ora incompleti. Puoi usare «Scarta modifiche in memoria» per eliminarli."));
                 for input in &document.pending_form_inputs {
-                    ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display(&input.message));
+                    ui.label(crate::error_text(ui, editor_i18n::display(&input.message)));
                 }
             }
             if current_unsaved {
@@ -738,12 +751,12 @@ impl ConfigEditorState {
             }
             match saved_draft {
                 Ok(false) => { ui.label(editor_i18n::text("Nessuna bozza salvata da ripristinare o scartare.")); }
-                Err(error) => { show_presented(ui, &render_operation_error(&error, self.language), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_saved_draft_error"); }
+                Err(error) => { show_presented(ui, &render_operation_error(&error, self.language), Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_saved_draft_error")); }
                 Ok(true) => {}
             }
             if let Some(error) = &document.action_error {
                 let rendered = error.render(self.language);
-                show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_action_error");
+                show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_action_error"));
             }
             if !document.syntax.valid {
                 let location = match (document.syntax.line, document.syntax.column) {
@@ -757,8 +770,8 @@ impl ConfigEditorState {
                     ),
                     _ => String::new(),
                 };
-                ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::text("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta.").replace("{location}", &location));
-                if let Some(message) = &document.syntax.message { show_presented(ui, message, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_syntax_error"); }
+                ui.label(crate::error_text(ui, editor_i18n::text("Sintassi TOML non valida{location}. L'editor guidato è disattivato finché la bozza non è corretta.").replace("{location}", &location)));
+                if let Some(message) = &document.syntax.message { show_presented(ui, message, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_syntax_error")); }
             } else if let Some(message) = &document.semantic_error {
                 let rendered = message
                     .localized_message(match self.language {
@@ -770,7 +783,7 @@ impl ConfigEditorState {
                     "Validazione semantica: {message}",
                     &[("message", &rendered)],
                 );
-                show_presented(ui, &semantic_error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, "config_editor_semantic_error");
+                show_presented(ui, &semantic_error, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_semantic_error"));
             } else {
                 let message = if matches!(document.info.kind, ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations) {
                     editor_i18n::text("Controllo preliminare valido; la verifica completa viene eseguita all'applicazione.")
@@ -1647,7 +1660,7 @@ fn show_item_form<'scope, 'document>(
                 if ui.button(editor_i18n::text("Aggiungi record vuoto")).clicked() {
                     match array_of_tables_append_edit(source, tables, path) {
                         Ok(edit) => edits.push(edit),
-                        Err(error) => { ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&error)); }
+                        Err(error) => { ui.label(crate::error_text(ui, editor_i18n::display_catalog_message(&error))); }
                     }
                 }
                 Ok(())
@@ -1802,7 +1815,7 @@ fn show_value_form(
                             &[("path", path)],
                         );
                         record_pending_form_input(pending, "integer", path, &span, source, &text, Some(&message));
-                        ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&message));
+                        ui.label(crate::error_text(ui, editor_i18n::display_catalog_message(&message)));
                     }
                 }
             }
@@ -1820,7 +1833,7 @@ fn show_value_form(
                             &[("path", path)],
                         );
                         record_pending_form_input(pending, "float", path, &span, source, &text, Some(&message));
-                        ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&message));
+                        ui.label(crate::error_text(ui, editor_i18n::display_catalog_message(&message)));
                     }
                 }
             }
@@ -1842,7 +1855,7 @@ fn show_value_form(
                             &[("path", path)],
                         );
                         record_pending_form_input(pending, "datetime", path, &span, source, &text, Some(&message));
-                        ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&message));
+                        ui.label(crate::error_text(ui, editor_i18n::display_catalog_message(&message)));
                     }
                 }
             }
@@ -1883,7 +1896,7 @@ fn show_array_form(
                 if ui.small_button(editor_i18n::text("Rimuovi elemento")).clicked() {
                     match crate::guided_removal::array_element_removal(source, array, index) {
                         Ok(ranges) => edits.extend(ranges.into_iter().map(|range| SourceEdit::Replace(range, String::new()))),
-                        Err(error) => { ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&error)); },
+                        Err(error) => { ui.label(crate::error_text(ui, editor_i18n::display_catalog_message(&error))); },
                     }
                 }
             });
@@ -1895,7 +1908,7 @@ fn show_array_form(
             if ui.button(editor_i18n::text("Aggiungi elemento")).clicked() {
                 match typed_form_value(value_kind, &value_text).and_then(|value| array_append_edit(source, array, &span, &value)) {
                     Ok(edit) => { edits.push(edit); value_text.clear(); },
-                    Err(error) => { ui.colored_label(super::warning_text_color(ui.visuals().panel_fill), editor_i18n::display_catalog_message(&error)); }
+                    Err(error) => { ui.label(crate::error_text(ui, editor_i18n::display_catalog_message(&error))); }
                 }
             }
         });
@@ -2392,7 +2405,7 @@ mod tests {
                 let output = context.run_ui(egui::RawInput::default(), |ui| {
                     editor.show(ui, &Settings::default(), false, false, None, &mut false);
                 });
-                let color = output
+                let format = output
                     .shapes
                     .iter()
                     .find_map(|clipped| match &clipped.shape {
@@ -2401,11 +2414,11 @@ mod tests {
                             .job
                             .sections
                             .first()
-                            .map(|section| section.format.color),
+                            .map(|section| &section.format),
                         _ => None,
                     })
                     .expect("errore localizzato mostrato");
-                assert!(super::super::color_contrast(color, background) >= 4.5);
+                assert!(super::super::color_contrast(format.color, format.background) >= 4.5);
                 output.drop_without_applying_deltas();
             }
         }
@@ -2455,13 +2468,45 @@ mod tests {
                 egui::Color32::from_gray(128),
             ] {
                 let context = egui::Context::default();
+                context.enable_accesskit();
                 let mut visuals = egui::Visuals::light();
                 visuals.panel_fill = background;
                 context.set_visuals(visuals);
+                let mut body_size = 0.0;
                 let output = context.run_ui(egui::RawInput::default(), |ui| {
+                    body_size = egui::TextStyle::Body.resolve(ui.style()).size;
                     editor.show(ui, &Settings::default(), true, false, None, &mut false);
                 });
-                assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::epaint::Shape::Text(text) if text.galley.text() == expected)), "errore di ispezione non localizzato");
+                let format = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text) if text.galley.text() == expected => text
+                            .galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| &section.format),
+                        _ => None,
+                    })
+                    .expect("errore di ispezione non localizzato");
+                assert!(super::super::color_contrast(format.color, format.background) >= 4.5);
+                assert!(
+                    format.font_id.size > body_size,
+                    "errore non più grande del testo ordinario"
+                );
+                let tree = output
+                    .platform_output
+                    .accesskit_update
+                    .as_ref()
+                    .expect("albero accessibile");
+                assert!(
+                    tree.nodes
+                        .iter()
+                        .any(|(_, node)| node.label() == Some(expected)
+                            || node.value() == Some(expected)),
+                    "errore assente dall'albero accessibile"
+                );
                 let color = output
                     .shapes
                     .iter()

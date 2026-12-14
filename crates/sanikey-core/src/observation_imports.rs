@@ -3098,8 +3098,46 @@ fn cell_from_calamine(value: &Data) -> Cell {
             Data::Float(value) => Cell::Number(*value),
             Data::Bool(value) => Cell::Boolean(*value),
             Data::DateTime(value) => {
-                let (year, month, day, _, _, _, _) = value.to_ymd_hms_milli();
-                Cell::Date(format!("{year:04}-{month:02}-{day:02}"))
+                if value.is_duration() {
+                    // Python's timedelta renders negative values with floor-divided days.
+                    let millis = (value.as_f64() * 86_400_000.0).round() as i64;
+                    let days = millis.div_euclid(86_400_000);
+                    let remainder = millis.rem_euclid(86_400_000);
+                    let hour = remainder / 3_600_000;
+                    let minute = (remainder / 60_000) % 60;
+                    let second = (remainder / 1_000) % 60;
+                    let fraction = remainder % 1_000;
+                    let mut text = if days == 0 {
+                        format!("{hour}:{minute:02}:{second:02}")
+                    } else {
+                        let label = if days == 1 || days == -1 {
+                            "day"
+                        } else {
+                            "days"
+                        };
+                        format!("{days} {label}, {hour}:{minute:02}:{second:02}")
+                    };
+                    if fraction != 0 {
+                        text.push_str(&format!(".{fraction:03}000"));
+                    }
+                    Cell::Text(text)
+                } else {
+                    let (year, month, day, hour, minute, second, millis) = value.to_ymd_hms_milli();
+                    let mut time = format!("{hour:02}:{minute:02}:{second:02}");
+                    if millis != 0 {
+                        time.push_str(&format!(".{millis:03}000"));
+                    }
+                    if (0.0..1.0).contains(&value.as_f64()) {
+                        Cell::Text(time)
+                    } else {
+                        let date = format!("{year:04}-{month:02}-{day:02}");
+                        if hour == 0 && minute == 0 && second == 0 && millis == 0 {
+                            Cell::Date(date)
+                        } else {
+                            Cell::Date(format!("{date} {time}"))
+                        }
+                    }
+                }
             }
             Data::DateTimeIso(value) => Cell::Text(value.clone()),
             Data::DurationIso(value) => Cell::Text(value.clone()),
@@ -3863,7 +3901,7 @@ fn date_value(value: &Cell, source_column: Option<&str>) -> Option<String> {
             )]
         },
         || match value {
-            Cell::Date(value) => Some(value.clone()),
+            Cell::Date(value) => value.get(..10).map(str::to_owned),
             Cell::Text(value) => {
                 let value = value.trim();
                 ["%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"]
