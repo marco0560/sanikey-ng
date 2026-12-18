@@ -30,11 +30,11 @@ pub(crate) fn progress_status(
             total.unwrap_or(0)
         ),
         (Language::Italian, ProgressLabel::Processing) => format!(
-            "Build completate: {completed}{}",
+            "Avanzamento: {completed}{}",
             total.map_or(String::new(), |total| format!("/{total}"))
         ),
         (Language::French, ProgressLabel::Processing) => format!(
-            "Générations terminées : {completed}{}",
+            "Progression : {completed}{}",
             total.map_or(String::new(), |total| format!("/{total}"))
         ),
         (Language::Italian, ProgressLabel::Finalizing) => "Finalizzazione build…".to_owned(),
@@ -569,6 +569,21 @@ fn french(italian: &str) -> Option<&'static str> {
         "Confezioni" => "Conditionnements",
         "Identificativo AIFA" => "Identifiant AIFA",
         "Campi da verificare" => "Champs à vérifier",
+        "Dati locali del medicinale" => "Données locales du médicament",
+        "Identificativo locale" => "Identifiant local",
+        "Principio attivo" => "Principe actif",
+        "Licenza del programma" => "Licence du logiciel",
+        "Impostazioni salvate" => "Paramètres enregistrés",
+        "Modifiche non salvate" => "Modifications non enregistrées",
+        "Seleziona un profilo prima di importare le osservazioni." => {
+            "Sélectionnez un profil avant d’importer les observations."
+        }
+        "Confronta i dati locali con quelli del candidato AIFA; verifica le differenze prima di confermare." => {
+            "Comparez les données locales à celles du candidat AIFA ; vérifiez les différences avant de confirmer."
+        }
+        "Se FI o RCP non sono disponibili, riprova più tardi confermando nuovamente il candidato." => {
+            "Si la notice ou le RCP ne sont pas disponibles, confirmez à nouveau le candidat plus tard."
+        }
         "ATC" => "ATC",
         "Stato registrato: non applicabile ad AIFA." => {
             "Statut enregistré : non référencé par l’AIFA."
@@ -1214,11 +1229,11 @@ mod tests {
         );
         assert_eq!(
             progress_status(Language::French, ProgressLabel::Processing, 3, Some(5)),
-            "Générations terminées : 3/5"
+            "Progression : 3/5"
         );
         assert_eq!(
             progress_status(Language::French, ProgressLabel::Processing, 3, None),
-            "Générations terminées : 3"
+            "Progression : 3"
         );
         assert_eq!(
             progress_status(Language::French, ProgressLabel::Finalizing, 0, None),

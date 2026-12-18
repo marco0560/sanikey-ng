@@ -379,6 +379,85 @@ pub fn validate_metadata_draft(
     )
 }
 
+/// Valida farmaci e riferimenti dipendenti senza caricare osservazioni indipendenti.
+///
+/// # Errors
+/// Restituisce un errore per percorsi non validi, documenti non leggibili o
+/// riferimenti e identificatori incoerenti.
+pub fn validate_medications_draft(
+    metadata_dir: impl AsRef<Path>,
+    target: impl AsRef<Path>,
+    draft: &str,
+) -> Result<(), OperationError> {
+    let metadata_dir = metadata_dir.as_ref();
+    let target = target.as_ref();
+    trace_metadata_call(
+        "metadata::validate_medications_draft",
+        || {
+            vec![
+                TraceField::new("metadata_dir", TraceValue::path(metadata_dir)),
+                TraceField::new("target", TraceValue::path(target)),
+                TraceField::new("draft", TraceValue::Secret),
+            ]
+        },
+        || {
+            let _draft_trace = super::MetadataDraftTraceGuard::enter();
+            let root = metadata_dir.canonicalize().map_err(|_| {
+                load_error(
+                    "directory dei metadati non disponibile",
+                    "metadata.load.directory_unavailable",
+                    "directory dei metadati non disponibile",
+                    "le dossier des métadonnées n’est pas disponible",
+                    &[],
+                )
+            })?;
+            let target = validate_metadata_candidate_path(&root, target)?;
+            if target != root.join("medications.toml") {
+                return Err(load_error(
+                    "percorso farmaci non valido",
+                    "metadata.candidate.invalid_medications_path",
+                    "percorso farmaci non valido",
+                    "chemin des médicaments invalide",
+                    &[],
+                ));
+            }
+            let candidate = Some(CandidateFile {
+                path: &target,
+                contents: draft,
+            });
+            let metadata = CuratedMetadata {
+                medications: load_items_with_candidate(
+                    &target,
+                    "medication",
+                    parse::parse_medication,
+                    candidate,
+                )?,
+                medication_leaflets: load_items_with_candidate(
+                    &root.join("medication_leaflets.toml"),
+                    "leaflet",
+                    parse::parse_leaflet,
+                    candidate,
+                )?,
+                medication_leaflet_exclusions: load_items_with_candidate(
+                    &root.join("medication_leaflets.toml"),
+                    "unavailable",
+                    parse::parse_exclusion,
+                    candidate,
+                )?,
+                therapies: load_items_with_candidate(
+                    &root.join("therapies.toml"),
+                    "therapy",
+                    parse::parse_therapy,
+                    candidate,
+                )?,
+                ..CuratedMetadata::default()
+            };
+            super::validation::validate_medication_dependencies(&metadata, &root)
+        },
+        trace_metadata_result,
+    )
+}
+
 /// Valida un candidato senza ricalcolare la freschezza dei file importati.
 ///
 /// Usare questa variante per la validazione interattiva a ogni modifica; prima

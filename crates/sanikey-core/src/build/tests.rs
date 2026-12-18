@@ -756,8 +756,20 @@ fn build_patient_persists_current_rust_imported_observations() {
     assert_eq!(imported.series.len(), 1);
     assert_eq!(imported.points.len(), 1);
 
-    let built = build_patient(&person, build_options(BuildMode::Full))
-        .expect("build singola con osservazioni importate");
+    let mut progress = Vec::new();
+    let built = super::build_patient_with_progress(
+        &person,
+        build_options(BuildMode::Full),
+        &[],
+        &[],
+        &mut |value| progress.push(value),
+    )
+    .expect("build singola con osservazioni importate");
+    assert_eq!(progress.first(), Some(&0));
+    assert_eq!(progress.last(), Some(&100));
+    assert!(progress.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(progress.contains(&20));
+    assert!(progress.contains(&70));
     let database = rusqlite::Connection::open(&built.database).expect("database creato");
     let observation_count: i64 = database
         .query_row("SELECT COUNT(*) FROM observation_points", [], |row| {
@@ -786,8 +798,16 @@ fn build_patient_persists_current_rust_imported_observations() {
     let database_before = fs::read(&built.database).expect("database prima del preflight");
     fs::remove_file(person.metadata_directory.join("observation_imports.toml"))
         .expect("manifest rimosso per simulare metadati incoerenti");
-    let error = build_patient(&person, build_options(BuildMode::Full))
-        .expect_err("build deve rifiutare output importati privi del manifest");
+    let mut failed_progress = Vec::new();
+    let error = super::build_patient_with_progress(
+        &person,
+        build_options(BuildMode::Full),
+        &[],
+        &[],
+        &mut |value| failed_progress.push(value),
+    )
+    .expect_err("build deve rifiutare output importati privi del manifest");
+    assert!(!failed_progress.contains(&100));
     assert!(error.message().contains("manifest assente"));
     assert_eq!(
         fs::read(&built.database).expect("database conservato dopo il rifiuto"),

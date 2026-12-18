@@ -7,6 +7,20 @@ piattaforma. OS minimi e architetture saranno fissati con le prove P04 e P12.
 P03.04 ha provato la sola CLI minima su Linux in un'installazione temporanea;
 nessun pacchetto di prodotto è disponibile.
 
+## Proposta per versioni scaricabili
+
+Un workflow GitHub Actions potrebbe compilare su runner ospitati Linux,
+Windows e macOS, raccogliere i pacchetti e le rispettive impronte SHA-256 e
+allegarli a una release associata a un tag. La compilazione userebbe la
+toolchain installata sui runner, senza richiederla sui computer degli utenti.
+Le release preliminari potrebbero essere distinte dalle versioni stabili.
+Prima dell'attivazione occorre scegliere architetture e sistemi minimi,
+contenuto e dipendenze dei pacchetti, firma e notarizzazione, e verificare
+installazione e funzionamento su sistemi puliti. Una build riuscita non
+qualifica le funzionalità sulle piattaforme interessate. Questa è una
+proposta: il workflow di pubblicazione non è ancora implementato né attivato.
+GitHub documenta i [runner ospitati](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
 ## Integrazione desktop KDE su Wayland
 
 Il desktop assegna alla finestra l'application ID `org.sanikey.SaniKey` e
@@ -229,6 +243,18 @@ Le tracce e gli eventi sono **incompleti** durante l'implementazione. Ogni
 sessione scrive un record `coverage` con questo stato; l'inventario sintattico
 è ottenibile con `cargo xtask log-inventory` dal checkout di sviluppo. Le
 invocazioni di macro e le chiamate esterne richiedono verifiche separate.
+
+Per migliorare la reattività con Traccia completa si propone prima una misura
+con dati sintetici, confrontando latenza della GUI, volume di record e tempo
+di scrittura con registrazione disattivata, diagnostica e traccia. La scrittura
+attuale serializza e scarica ogni record sotto un lock; un possibile intervento
+è un writer dedicato con buffer limitato, mantenendo ordine, protezione dei
+dati, rilevazione degli errori e chiusura esplicita. Saturazione del buffer,
+arresto improvviso e perdita di record richiedono una politica esplicita e
+test prima dell'adozione. Non è ancora dimostrato che questa modifica risolva
+il problema né che il costo dipenda soltanto dall'I/O: anche la produzione dei
+record e il rendering devono essere misurati.
+
 Ogni riga JSON contiene un numero `sequence` crescente assegnato alla scrittura;
 con thread concorrenti i timestamp di creazione possono risultare fuori ordine.
 Un `parent_call_id` propagato a un worker indica causalità: la chiamata padre

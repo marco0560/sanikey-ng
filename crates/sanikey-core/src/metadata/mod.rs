@@ -147,7 +147,8 @@ mod tests;
 pub use load::{
     ObservationConflict, load_aifa_metadata, load_curated_metadata,
     load_curated_metadata_for_build_with_exclusions, load_curated_metadata_with_current_imports,
-    observation_conflicts_for_build, validate_metadata_draft, validate_metadata_draft_live,
+    observation_conflicts_for_build, validate_medications_draft, validate_metadata_draft,
+    validate_metadata_draft_live,
 };
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,

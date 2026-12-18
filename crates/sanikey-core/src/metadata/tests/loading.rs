@@ -221,6 +221,38 @@ fn imported_point_conflict_has_localized_message_and_keeps_raw_detail() {
     assert_ne!(curated_points, imported_points, "valore curato divergente");
     directory.write("observations/curated_points.toml", &curated_points);
 
+    let medications = "[[medication]]\nid='drug-a'\nname='Drug A'\n";
+    directory.write("medications.toml", medications);
+    directory.write(
+        "therapies.toml",
+        "[[therapy]]\nmedication_id='drug-a'\nstart_date='2026-01-01'\ndosage='1 tablet'\n",
+    );
+    let target = directory.path().join("medications.toml");
+    crate::metadata::validate_medications_draft(directory.path(), &target, medications)
+        .expect("conflitto osservazioni indipendente dal farmaco");
+    assert!(
+        crate::metadata::validate_medications_draft(directory.path(), &target, "").is_err(),
+        "terapia senza farmaco"
+    );
+    assert!(
+        crate::metadata::validate_medications_draft(
+            directory.path(),
+            &target,
+            &format!("{medications}{medications}")
+        )
+        .is_err(),
+        "farmaco duplicato"
+    );
+    directory.write("therapies.toml", "");
+    directory.write(
+        "medication_leaflets.toml",
+        "[[unavailable]]\nmedication_id='drug-a'\nreason='non_aifa'\n",
+    );
+    assert!(
+        crate::metadata::validate_medications_draft(directory.path(), &target, "").is_err(),
+        "riferimento AIFA senza farmaco"
+    );
+
     let error = load_curated_metadata_with_current_imports(directory.path(), &source_documents)
         .expect_err("conflitto tra punto curato e punto importato");
     let observations_path = directory.path().join("observations").display().to_string();

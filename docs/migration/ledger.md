@@ -1,5 +1,18 @@
 # Registro di avanzamento
 
+## Correzioni dopo prova desktop — 2026-12-18
+
+La versione del workspace è 0.7.2. La revisione riguarda configurazione,
+osservazioni, AIFA, progresso della build e finestre di aiuto. Le proposte
+per accelerare la traccia e distribuire pacchetti tramite GitHub sono in
+[`deployment.md`](../deployment.md). Le verifiche visive native sono affidate
+al manutentore e non sono dimostrate dai test automatici.
+`cargo xtask check` è superato: 621 test core passati e 3 ignorati,
+223 test desktop passati, oltre agli altri test, Clippy, doctest, build e
+controlli documentali. La risposta del primo selettore colore richiede una
+verifica visiva: gli ID sono stati separati, ma il difetto iniziale non è
+stato riprodotto automaticamente.
+
 ## Correzioni importazione e segnalazione errori — 2026-12-14
 
 La conversione delle celle temporali Excel conserva anche ore e durate. Per
@@ -23,7 +36,7 @@ caricamento dei farmaci per la revisione AIFA. Il caricamento AIFA è ora
 circoscritto ai metadati dei farmaci; una prova sintetica verifica anche la
 selezione di un candidato nella GUI. Non è una prova del servizio reale.
 
-La versione corrente è 0.7.1. Le modifiche comprendono contrasto e disposizione dell'interfaccia,
+La versione allora corrente era 0.7.1. Le modifiche comprendono contrasto e disposizione dell'interfaccia,
 preferenze personali, finestra indipendente della guida e localizzazione
 italiana/francese. I messaggi applicativi usano template e parametri
 separati; gli eventuali dettagli tecnici prodotti dal sistema o da librerie

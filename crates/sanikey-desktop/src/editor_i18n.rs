@@ -166,6 +166,23 @@ pub(crate) fn french(italian: &str) -> Option<&'static str> {
         }
         "Salva tutte le bozze modificate" => "Enregistrer tous les brouillons modifiés",
         "Scelta del file" => "Choix du fichier",
+        "Nuovo dizionario nella cartella metadata" => {
+            "Nouveau dictionnaire dans le dossier des métadonnées"
+        }
+        "Crea dizionario vuoto" => "Créer un dictionnaire vide",
+        "Nome del dizionario non valido." => "Nom du dictionnaire invalide.",
+        "Il nome del dizionario deve iniziare con dizionario- e terminare con .toml." => {
+            "Le nom du dictionnaire doit commencer par dizionario- et se terminer par .toml."
+        }
+        "Dizionario creato: {path}. Collega questo percorso nel file Account e applica il profilo." => {
+            "Dictionnaire créé : {path}. Ajoutez ce chemin au fichier des comptes et appliquez le profil."
+        }
+        "Creazione dizionario fallita: {error}" => "Échec de la création du dictionnaire : {error}",
+        "Nuovo file punti osservazioni" => "Nouveau fichier de points d’observation",
+        "Aggiungi file" => "Ajouter un fichier",
+        "Usa un nome .toml con lettere, numeri, trattini o underscore." => {
+            "Utilisez un nom .toml avec lettres, chiffres, tirets ou underscores."
+        }
         "Seleziona un file" => "Sélectionnez un fichier",
         "File da modificare" => "Fichier à modifier",
         "File globali" => "Fichiers globaux",

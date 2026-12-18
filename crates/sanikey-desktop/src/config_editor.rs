@@ -271,6 +271,9 @@ pub struct ConfigEditorState {
     advanced_mode: bool,
     reload_required: bool,
     no_dictionary: bool,
+    new_observation_filename: String,
+    new_dictionary_filename: String,
+    dictionary_creation_status: Option<String>,
     save_all_error: Option<ConfigEditorError>,
     context_stale: bool,
     initial_editor_mode_applied: bool,
@@ -361,6 +364,9 @@ impl ConfigEditorState {
                 advanced_mode: false,
                 reload_required: false,
                 no_dictionary,
+                new_observation_filename: String::new(),
+                new_dictionary_filename: String::new(),
+                dictionary_creation_status: None,
                 save_all_error: None,
                 context_stale: false,
                 initial_editor_mode_applied: false,
@@ -420,6 +426,9 @@ impl ConfigEditorState {
                 advanced_mode: false,
                 reload_required: false,
                 no_dictionary: true,
+                new_observation_filename: String::new(),
+                new_dictionary_filename: String::new(),
+                dictionary_creation_status: None,
                 save_all_error: None,
                 context_stale: false,
                 initial_editor_mode_applied: false,
@@ -580,6 +589,47 @@ impl ConfigEditorState {
                 }
             });
             ui.separator();
+            if let (Some(accounts), Some(person_id)) = (&self.accounts, &self.selected_person_id)
+                && let Some(person) = accounts.people.iter().find(|person| &person.id == person_id)
+            {
+                ui.horizontal(|ui| {
+                    ui.label(editor_i18n::text("Nuovo dizionario nella cartella metadata"));
+                    ui.text_edit_singleline(&mut self.new_dictionary_filename);
+                    if ui.add_enabled(!operation_active && !context_stale && !self.context_stale && self.new_dictionary_filename.starts_with("dizionario-") && valid_observation_filename(&self.new_dictionary_filename), egui::Button::new(editor_i18n::text("Crea dizionario vuoto"))).clicked() {
+                        let path = person.metadata_directory.join(&self.new_dictionary_filename);
+                        self.dictionary_creation_status = Some(match create_empty_dictionary(&path) {
+                            Ok(()) => editor_i18n::interpolate("Dizionario creato: {path}. Collega questo percorso nel file Account e applica il profilo.", &[("path", &path.display().to_string())]),
+                            Err(error) => editor_i18n::interpolate("Creazione dizionario fallita: {error}", &[("error", &error)]),
+                        });
+                    }
+                });
+                ui.label(editor_i18n::text("Il nome del dizionario deve iniziare con dizionario- e terminare con .toml."));
+                if let Some(message) = &self.dictionary_creation_status {
+                    show_presented(ui, message, Classification::Secret, None, log_session, capture_failed, PresentationControl::Path);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(editor_i18n::text("Nuovo file punti osservazioni"));
+                    ui.text_edit_singleline(&mut self.new_observation_filename);
+                    if ui.add_enabled(!current_pending_form_input && !external_editor_active && !operation_active && valid_observation_filename(&self.new_observation_filename), egui::Button::new(editor_i18n::text("Aggiungi file"))).clicked() {
+                        let path = person.metadata_directory.join("observations").join(&self.new_observation_filename);
+                        if let Some(index) = self.documents.iter().position(|document| document.info.path == path) {
+                            self.selected_document = index;
+                        } else {
+                            let info = ConfigDocumentInfo { kind: ConfigDocumentKind::PatientMetadata, scope: ConfigDocumentScope::Person, label: editor_i18n::interpolate("Punti osservazioni · {name}", &[("name", &self.new_observation_filename)]), path };
+                            let patient_identity = Some(person_id.clone());
+                            let opened = EditorSession::open(&info.path, patient_identity.clone().map(PatientIdentity::new));
+                            let (session, initial_draft, syntax, open_error) = match opened {
+                                Ok(session) => { let syntax = session.validate_syntax(); let draft = Some(session.draft().to_owned()); (Some(session), draft, syntax, None) },
+                                Err(error) => (None, None, SyntaxValidation { valid: false, line: None, column: None, message: None }, Some(error)),
+                            };
+                            self.documents.push(ConfigDocument { info, session, patient_identity, initial_draft, persisted_draft: None, open_error, action_error: None, semantic_error: None, syntax, pending_form_inputs: Vec::new(), external_edit: None });
+                            self.selected_document = self.documents.len() - 1;
+                        }
+                        self.new_observation_filename.clear();
+                    }
+                });
+                ui.label(editor_i18n::text("Usa un nome .toml con lettere, numeri, trattini o underscore."));
+            }
             ui.heading(editor_i18n::text("Scelta del file"));
             let selected_label = self.documents.get(self.selected_document).map_or_else(|| editor_i18n::text("Seleziona un file").into_owned(), |document| editor_i18n::display_label(&document.info.label).into_owned());
             ui.add_enabled_ui(!current_pending_form_input && !external_editor_active, |ui| {
@@ -1068,6 +1118,35 @@ enum NewValueKind {
     Datetime,
 }
 
+fn create_empty_dictionary(path: &Path) -> Result<(), String> {
+    trace_config_editor_call!("desktop::config_editor::create_empty_dictionary", fields [
+        "path" => TraceValue::path(path),
+    ], output |result: &Result<(), String>| trace_status(if result.is_ok() { "created" } else { "error" }), {
+        if !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("dizionario-") && valid_observation_filename(name)) { return Err("Nome del dizionario non valido.".to_owned()); }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(path).map_err(|error| error.to_string())?;
+        Ok(())
+    })
+}
+
+fn valid_observation_filename(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".toml") else {
+        return false;
+    };
+    !stem.is_empty()
+        && stem != "series"
+        && stem != "import_state"
+        && stem
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 fn discover_documents(
     accounts: &AccountsConfig,
     person_id: &str,
@@ -1333,7 +1412,9 @@ fn validate_metadata_alias_roles(
                 }
                 let target = metadata_root.join(relative);
                 if role == MetadataCandidateRole::Curated {
-                    let validation = if for_apply {
+                    let validation = if relative == Path::new("medications.toml") {
+                        sanikey_core::metadata::validate_medications_draft(&metadata_root, &target, draft)
+                    } else if for_apply {
                         sanikey_core::metadata::validate_metadata_draft(
                             &metadata_root,
                             &person.source_documents,
@@ -2286,6 +2367,20 @@ fn value_kind(value: &Value) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn observation_filenames_are_restricted_to_safe_new_files() {
+        assert!(super::valid_observation_filename("misure-2026.toml"));
+        for invalid in [
+            "../points.toml",
+            "series.toml",
+            "import_state.toml",
+            ".toml",
+            "a/b.toml",
+            "points.txt",
+        ] {
+            assert!(!super::valid_observation_filename(invalid));
+        }
+    }
     use super::{
         ConfigDocument, ConfigDocumentInfo, ConfigDocumentKind, ConfigDocumentScope,
         ConfigEditorError, ConfigEditorState, DictionaryScopes, EditorSession, Language, Settings,
@@ -3080,6 +3175,34 @@ mod tests {
             }),
             ConfigDocumentScope::Shared
         );
+    }
+
+    #[test]
+    fn new_dictionary_is_valid_and_never_overwrites_existing_file() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("metadata/dizionario-test.toml");
+        super::create_empty_dictionary(&path).expect("dizionario creato");
+        let text = fixture.account_text("Synthetic patient").replace(
+            "[[person]]",
+            &format!(
+                "[global.search]\ndictionary = '{}'
+[[person]]",
+                path.display()
+            ),
+        );
+        super::validate_accounts_draft(&text, &fixture.account_path(), None)
+            .expect("profilo con dizionario vuoto valido");
+        fs::write(&path, "existing content").unwrap();
+        assert!(super::create_empty_dictionary(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "existing content");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = fixture.0.join("metadata/dizionario-link.toml");
+            symlink(&path, &link).unwrap();
+            assert!(super::create_empty_dictionary(&link).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), "existing content");
+        }
     }
 
     #[test]

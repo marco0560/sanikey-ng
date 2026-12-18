@@ -73,6 +73,8 @@ Non copiare questo esempio come profilo pronto all'uso: il valore di `usb_uuid` 
 
 I metadati curati prevalgono sui valori derivati dall'estrazione. Una correzione manuale non va sostituita automaticamente con un risultato estratto. Nel desktop, le modifiche possono essere salvate come bozza privata anche quando il testo è incompleto; soltanto un'applicazione valida aggiorna il file attivo. I file di stato e gli output importati sono generati e una successiva importazione può sovrascriverli.
 
+Per creare un dizionario non ancora configurato, nella scheda «Configurazione» scegli un nome che inizi con `dizionario-` e termini con `.toml`, poi premi «Crea dizionario vuoto». Il file viene creato nella cartella metadata della persona solo se il nome non esiste già. Copia il percorso mostrato nel campo del dizionario del file Account, applica e ricarica il profilo; poi seleziona il dizionario per modificarlo. Per aggiungere punti di osservazione, inserisci un nome `.toml` in «Nuovo file punti osservazioni», aggiungilo e modifica e applica la bozza.
+
 Se una build segnala un conflitto fra un punto curato e uno importato, apri «Osservazioni» e premi «Rileva conflitti osservazioni». Puoi selezionare esplicitamente «Escludi il punto» per la persona interessata e ripetere il preflight prima della build. La scelta vale solo per la sessione: il punto scelto è escluso dalle serie di osservazioni generate, mentre la misura può restare in punti derivati, documenti originali e report di estrazione. I file curati e importati restano invariati. Se i dati o il contesto cambiano, riesamina i conflitti e ripeti la scelta.
 
 La correzione della conversione temporale XLS e XLSX agisce sulle nuove importazioni: per sostituire un output generato prima della correzione occorre importare di nuovo le osservazioni. La GUI richiede un preflight riuscito per importare e azzera le scelte di esclusione. Una nuova importazione può sovrascrivere gli output generati e non garantisce da sola la risoluzione di ogni conflitto."#,
@@ -135,6 +137,8 @@ Esempio sintetico di `reports/build_report.json`; il testo di avviso qui sotto �
 
 Gli ID e i valori sono dimostrativi, non identificano persone né attestano una build reale. Lo schema del report può estendersi con nuovi campi quando il prodotto evolve.
 
+La barra di avanzamento della build combina le persone selezionate e le fasi completate usando pesi indicativi: la percentuale non è una stima del tempo rimanente. Durante l'OCR di un singolo documento può restare ferma fino al termine del documento. Il 100% indica il completamento della lavorazione delle persone selezionate; verifica comunque il risultato e gli avvisi.
+
 Il frontend statico usa riferimenti relativi e deve poter essere aperto offline da `file://`. Questa proprietà dell'output generato non dimostra da sola che ogni browser o supporto sia stato qualificato."#,
     },
     Chapter {
@@ -195,7 +199,7 @@ Questa guida descrive le funzioni implementate e i limiti di qualifica noti. Non
 
 La preferenza «Editor iniziale» offre modalità guidata, TOML avanzato ed esterno. Selezionando l'editor esterno puoi indicare il programma da avviare. Dalla scheda Configurazione premi «Apri editor esterno»: SaniKey prepara un file temporaneo privato e lo passa al programma. L'editor può rimanere aperto. Salva lì le modifiche, poi premi «Importa modifiche dall'editor» per caricarle esplicitamente nella bozza SaniKey. Questo passaggio non applica la bozza al profilo. Rivedi e valida il testo importato prima di premere «Applica». «Chiudi sessione editor» rimuove il file temporaneo e non termina il programma esterno.
 
-Per la registrazione apri il riquadro «Registrazione» in cima al pannello Aiuto. Scegli «Eventi», «Diagnostica» o «Traccia completa», poi «Attiva / applica livello». Diagnostica e Traccia possono registrare dati sanitari, percorsi e altro testo privato mostrato nella GUI: spunta prima la conferma esplicita per questa sessione. Eventi non registra il testo privato della GUI. Per terminare la registrazione premi «Disattiva»; l'operazione non può essere cambiata mentre un'attività è in corso.
+Per la registrazione apri la finestra «Registrazione» dal pannello Aiuto. Scegli «Eventi», «Diagnostica» o «Traccia completa», poi «Attiva / applica livello». Diagnostica e Traccia possono registrare dati sanitari, percorsi e altro testo privato mostrato nella GUI: spunta prima la conferma esplicita per questa sessione. Eventi non registra il testo privato della GUI. Per terminare la registrazione premi «Disattiva»; l'operazione non può essere cambiata mentre un'attività è in corso.
 
 La registrazione è disattivata all'avvio, limitata alla sessione e non ricostruisce le azioni precedenti. Traccia e diagnostica sono soggette a copertura progressiva e possono omettere informazioni. Tratta i file di log come dati privati e condividili solo dopo aver verificato il contenuto."#,
     },
@@ -311,6 +315,8 @@ Exemple synthétique de `reports/build_report.json` ; le message ci-dessous est 
     }
 
 Les identifiants et les valeurs sont des exemples : ils ne désignent aucune personne et n'attestent pas d'une génération réelle. Le schéma du rapport peut évoluer avec de nouveaux champs.
+
+La barre de progression combine les personnes sélectionnées et les étapes achevées avec des pondérations indicatives : le pourcentage n'est pas une estimation du temps restant. Pendant l'OCR d'un document, il peut rester inchangé jusqu'à la fin du document. Les 100 % indiquent la fin du traitement des personnes sélectionnées ; vérifiez néanmoins le résultat et les avertissements.
 
 L'interface web statique utilise des références relatives et doit pouvoir être ouverte hors ligne avec `file://`. Cette propriété des fichiers générés ne prouve pas à elle seule que tous les navigateurs ou supports ont été qualifiés."#,
     },

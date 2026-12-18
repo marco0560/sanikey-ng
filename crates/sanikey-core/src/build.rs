@@ -564,6 +564,7 @@ pub fn build_patient_with_excluded_sources(
                 options,
                 excluded_source_paths,
                 &[],
+                &mut |_| {},
             )
         }
     )
@@ -582,6 +583,31 @@ pub fn build_patient_with_observation_exclusions(
     excluded_source_paths: &[PathBuf],
     exclusions: &[ObservationConflict],
 ) -> Result<PatientBuildResult, OperationError> {
+    build_patient_with_progress(
+        person,
+        options,
+        excluded_source_paths,
+        exclusions,
+        &mut |_| {},
+    )
+}
+
+/// Costruisce una persona notificando avanzamenti indicativi delle fasi completate.
+///
+/// I valori sono monotoni da 0 a 100; 100 è emesso solo dopo il successo.
+/// Le fasi hanno pesi convenzionali e non rappresentano una stima del tempo.
+///
+/// # Errors
+///
+/// Restituisce gli stessi errori di [`build_patient_with_observation_exclusions`].
+pub fn build_patient_with_progress(
+    person: &PersonConfig,
+    options: BuildOptions,
+    excluded_source_paths: &[PathBuf],
+    exclusions: &[ObservationConflict],
+    progress: &mut dyn FnMut(u8),
+) -> Result<PatientBuildResult, OperationError> {
+    progress(0);
     trace_build_operation_call!(
         "build::build_patient_with_observation_exclusions",
         ["person" => person, "options" => &options],
@@ -595,7 +621,7 @@ pub fn build_patient_with_observation_exclusions(
                 &person.source_documents,
                 exclusions,
             )?;
-            build_prepared_patient(person.clone(), metadata, parameter_rules, options, excluded_source_paths, exclusions)
+            build_prepared_patient(person.clone(), metadata, parameter_rules, options, excluded_source_paths, exclusions, progress)
         }
     )
 }
@@ -659,6 +685,7 @@ pub fn build_all(
                         options,
                         &[],
                         &[],
+                        &mut |_| {},
                     )
                 })
                 .collect()
@@ -673,6 +700,7 @@ fn build_prepared_patient(
     options: BuildOptions,
     excluded_source_paths: &[PathBuf],
     excluded_observations: &[ObservationConflict],
+    progress: &mut dyn FnMut(u8),
 ) -> Result<PatientBuildResult, OperationError> {
     trace_build_operation_call!(
         "build::build_prepared_patient",
@@ -705,6 +733,7 @@ fn build_prepared_patient(
     ensure_observation_imports_current(&person.metadata_directory, &person.source_documents)?;
 
     let excluded_source_paths: HashSet<_> = excluded_source_paths.iter().collect();
+    progress(5);
     let inventory: Vec<_> = scan_document_inventory(&person)?
         .into_iter()
         .filter(|document| !excluded_source_paths.contains(&document.path))
@@ -724,7 +753,13 @@ fn build_prepared_patient(
         .filter(|document| !document.kind.starts_with("dicom_"))
         .cloned()
         .collect();
-    let extraction = extract_documents(&person, &extraction_documents, options)?;
+    progress(20);
+    let extraction = extract_documents_with_progress(&person, &extraction_documents, options, &mut |done, total| {
+        if let Some(completed) = (done * 50).checked_div(total) {
+            progress(20 + completed as u8);
+        }
+    })?;
+    progress(70);
 
     let mut parameter_discovery = None;
     let mut parameter_result = None;
@@ -765,6 +800,7 @@ fn build_prepared_patient(
         write_parameter_rejections(build_root, discovery, result, &vital_signs.rejections)?;
     }
 
+    progress(80);
     let render_warnings = prepare_consultation_documents(&person, &catalog_documents)?;
     let counts = BuildCounts {
         documents: documents.len(),
@@ -813,6 +849,7 @@ fn build_prepared_patient(
             .flat_map(|preview| preview.warnings.iter().cloned()),
     );
 
+    progress(95);
     let manifest = write_manifest(
         &person,
         options.mode,
@@ -821,6 +858,7 @@ fn build_prepared_patient(
     )?;
     let report = write_report(&person, &counts, duplicates.len(), &warning_messages)?;
     let checksums = write_checksums(build_root)?;
+    progress(100);
     Ok(PatientBuildResult {
         patient_id: person.id,
         build_root: build_root.to_path_buf(),
@@ -1138,10 +1176,20 @@ pub fn load_cached_extracted_text(
     )
 }
 
+#[cfg(test)]
 fn extract_documents(
     person: &PersonConfig,
     documents: &[DocumentRecord],
     options: BuildOptions,
+) -> Result<ExtractionResult, OperationError> {
+    extract_documents_with_progress(person, documents, options, &mut |_, _| {})
+}
+
+fn extract_documents_with_progress(
+    person: &PersonConfig,
+    documents: &[DocumentRecord],
+    options: BuildOptions,
+    progress: &mut dyn FnMut(usize, usize),
 ) -> Result<ExtractionResult, OperationError> {
     trace_build_operation_call!(
         "build::extract_documents",
@@ -1159,7 +1207,7 @@ fn extract_documents(
     let mut items = Vec::with_capacity(documents.len());
     let mut extracted = 0;
     let mut cached = 0;
-    for document in documents {
+    for (index, document) in documents.iter().enumerate() {
         let cached_item = cache
             .get(&document.document_id)
             .and_then(|entry| cached_extracted_text(entry, document));
@@ -1180,6 +1228,7 @@ fn extract_documents(
             extraction_cache_entry(document, &item),
         );
         items.push(item);
+        progress(index + 1, documents.len());
     }
     write_extraction_cache(&cache_path, &next_cache)?;
     Ok(ExtractionResult {

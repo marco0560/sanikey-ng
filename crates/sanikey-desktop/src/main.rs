@@ -36,9 +36,7 @@ use sanikey_core::aifa::{
 };
 #[cfg(test)]
 use sanikey_core::build::build_patient;
-use sanikey_core::build::{
-    BuildOptions, PatientBuildResult, build_patient_with_observation_exclusions,
-};
+use sanikey_core::build::{BuildOptions, PatientBuildResult, build_patient_with_progress};
 use sanikey_core::config::{AccountsConfig, AccountsProfile, PersonConfig};
 use sanikey_core::inventory::{find_duplicate_documents, scan_document_inventory_with_progress};
 #[cfg(target_os = "linux")]
@@ -1241,6 +1239,7 @@ struct DesktopApp {
     settings_draft: settings::Settings,
     settings_error: Option<LocalizedMessage>,
     show_settings: bool,
+    show_logging: bool,
     show_about: bool,
     show_guide: bool,
     guide: guide::GuideState,
@@ -1316,6 +1315,7 @@ impl Default for DesktopApp {
             settings_draft: settings::Settings::default(),
             settings_error: None,
             show_settings: false,
+            show_logging: false,
             show_about: false,
             show_guide: false,
             guide: guide::GuideState::default(),
@@ -1772,10 +1772,10 @@ impl DesktopApp {
                 .to_owned();
         let excluded = self.excluded_duplicates.clone();
         let observation_exclusions = self.observation_review.exclusions();
-        self.launch_session_worker(move || build_selected_people_with(selected, cancellation, sender, |person| {
+        self.launch_session_worker(move || build_selected_people_progress(selected, cancellation, sender, |person, progress| {
             let paths = excluded.iter().filter(|(id, _)| id == &person.id).map(|(_, path)| path.clone()).collect::<Vec<_>>();
             let conflicts = observation_exclusions.get(&person.id).map_or(&[][..], Vec::as_slice);
-            build_patient_with_observation_exclusions(person, BuildOptions::default(), &paths, conflicts)
+            build_patient_with_progress(person, BuildOptions::default(), &paths, conflicts, progress)
         }));
         })
     }
@@ -1788,6 +1788,8 @@ impl DesktopApp {
         let Some(config) = self.effective_config() else {
             return;
         };
+        let Some(profile) = &self.profile else { return; };
+        let root = profile.base_directory().to_path_buf();
         let selected = config.enabled_people().cloned().collect::<Vec<_>>();
         if selected.is_empty() {
             self.status =
@@ -1807,7 +1809,13 @@ impl DesktopApp {
         self.usb_image = None;
         self.status = "Importazione delle osservazioni selezionate…".to_owned();
         self.launch_operation_worker(Activity::Observations, move |_| {
-            let result = import_selected_observations(&selected);
+            let result = sanikey_core::privacy::validate_runtime_privacy(&config, &root)
+                .map_err(|error| ClassifiedStatus {
+                    display: error.message().to_owned(),
+                    trace_projection: error.trace_message_projection().to_json(),
+                    errors: LocalizedOperationErrors::from_operation(String::new(), error),
+                })
+                .and_then(|_| import_selected_observations(&selected));
             let outcome = outcome_from_result(&result, FailureCategory::Other);
             let _ = sender.send(DesktopEvent::ObservationsImported(result));
             outcome
@@ -3452,6 +3460,8 @@ fn show_aifa_candidate(
         ));
     }
     if !candidate.mismatches.is_empty() {
+        let hint = main_i18n::text("Confronta i dati locali con quelli del candidato AIFA; verifica le differenze prima di confermare.");
+        ui.label(PresentedText::new(&hint, Classification::Public).capture(session, log_failure, DisplayControl::indexed("aifa_mismatch_hint", person_index, Some(medication_index))));
         let mismatch_summary = main_i18n::aifa_mismatch_summary(&candidate.mismatches);
         let text = main_i18n::aifa_labeled_value(
             "Campi da verificare",
@@ -3608,12 +3618,25 @@ fn build_selected_people(
     })
 }
 
+#[cfg(test)]
 fn build_selected_people_with(
     people: Vec<PersonConfig>,
     cancellation: CancellationToken,
     sender: Sender<DesktopEvent>,
     mut build: impl FnMut(
         &PersonConfig,
+    ) -> Result<PatientBuildResult, sanikey_core::operation::OperationError>,
+) {
+    build_selected_people_progress(people, cancellation, sender, |person, _| build(person));
+}
+
+fn build_selected_people_progress(
+    people: Vec<PersonConfig>,
+    cancellation: CancellationToken,
+    sender: Sender<DesktopEvent>,
+    mut build: impl FnMut(
+        &PersonConfig,
+        &mut dyn FnMut(u8),
     ) -> Result<PatientBuildResult, sanikey_core::operation::OperationError>,
 ) {
     trace_desktop_call!("desktop::build_selected_people_with", fields [
@@ -3638,24 +3661,35 @@ fn build_selected_people_with(
                 context.report_progress(index as u64, None);
                 let _ = sender.send(DesktopEvent::Progress(OperationEvent::Progress {
                     phase: OperationPhase::Processing,
-                    completed: index as u64,
-                    total: None,
+                    completed: index as u64 * 100,
+                    total: Some(total * 100),
                 }));
-                let result = build(&person)
+                let result = build(&person, &mut |percent| {
+                    let _ = sender.send(DesktopEvent::Progress(OperationEvent::Progress {
+                        phase: OperationPhase::Processing,
+                        completed: (index as u64 * 100 + u64::from(percent)).min(total * 100 - 1),
+                        total: Some(total * 100),
+                    }));
+                })
                     .map_err(|error| contextual_build_error(&person.display_name, error))?;
                 let _ = sender.send(DesktopEvent::PatientBuilt(result));
                 let completed = index as u64 + 1;
                 context.report_progress(completed, Some(total));
                 let _ = sender.send(DesktopEvent::Progress(OperationEvent::Progress {
                     phase: OperationPhase::Processing,
-                    completed,
-                    total: Some(total),
+                    completed: (completed * 100).min(total * 100 - 1),
+                    total: Some(total * 100),
                 }));
             }
             Ok(())
         },
         |_: &()| TraceValue::data(()),
     );
+    if matches!(run.outcome, OperationOutcome::Succeeded(())) && total > 0 {
+        let _ = sender.send(DesktopEvent::Progress(OperationEvent::Progress {
+            phase: OperationPhase::Processing, completed: total * 100, total: Some(total * 100),
+        }));
+    }
     if let Some(event) = run.events.last() {
         let _ = sender.send(DesktopEvent::Terminal(event.clone()));
     }
@@ -4689,24 +4723,50 @@ impl eframe::App for DesktopApp {
             }
             if self.show_settings {
                 let mut open = true;
-                egui::Window::new(main_i18n::text("Configurazione della GUI")).open(&mut open).vscroll(true).show(ui.ctx(), |ui| self.show_gui_settings(ui, font_error.is_some()));
+                egui::Window::new(main_i18n::text("Configurazione della GUI")).id(egui::Id::unique("gui_settings_window")).collapsible(false).open(&mut open).vscroll(true).show(ui.ctx(), |ui| self.show_gui_settings(ui, font_error.is_some()));
                 self.show_settings = open;
             }
-            if self.show_about {
+            if self.show_logging {
                 let mut open = true;
-                egui::Window::new(main_i18n::text("Informazioni")).open(&mut open).show(ui.ctx(), |ui| {
-                    ui.label(main_i18n::about(env!("CARGO_PKG_VERSION")));
-                    ui.collapsing(main_i18n::text("Licenza del carattere incorporato"), |ui| {
-                        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                            ui.label(typography::license());
+                egui::Window::new(main_i18n::text("Registrazione"))
+                    .id(egui::Id::unique("logging_window"))
+                    .collapsible(false)
+                    .open(&mut open)
+                    .vscroll(true)
+                    .show(ui.ctx(), |ui| self.show_logging_controls(ui));
+                self.show_logging = open;
+            }
+            if self.show_about {
+                let viewport_id = egui::ViewportId::from_hash_of("sanikey-about-window");
+                let background = configured_color(&self.settings.background_color, STRAW_BACKGROUND);
+                ui.ctx().show_viewport_immediate(
+                    viewport_id,
+                    egui::ViewportBuilder::default()
+                        .with_decorations(true)
+                        .with_titlebar_buttons_shown(true)
+                        .with_title(main_i18n::text("Informazioni"))
+                        .with_inner_size([700.0, 500.0]),
+                    |ui, _class| {
+                        if ui.input(|input| input.viewport().close_requested()) {
+                            self.show_about = false;
+                            return;
+                        }
+                        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(background).inner_margin(egui::Margin::symmetric(16, 12))).show(ui, |ui| {
+                            ui.label(main_i18n::about(env!("CARGO_PKG_VERSION")));
+                            ui.collapsing(main_i18n::text("Licenza del programma"), |ui| {
+                                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| { ui.label(include_str!("../../../LICENSE")); });
+                            });
+                            ui.collapsing(main_i18n::text("Licenza del carattere incorporato"), |ui| {
+                                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| { ui.label(typography::license()); });
+                            });
                         });
-                    });
-                });
-                self.show_about = open;
+                    },
+                );
             }
             if self.show_guide {
                 let viewport_id = egui::ViewportId::from_hash_of("sanikey-guide-window");
                 let title = presented!(self, DisplayControl::new("guide_window"), Classification::Public, "Guida all'uso");
+                let guide_background = configured_color(&self.settings.background_color, STRAW_BACKGROUND);
                 let guide = &mut self.guide;
                 let guide_language = match self.settings.language {
                     settings::Language::Italian => guide::GuideLanguage::Italian,
@@ -4728,7 +4788,7 @@ impl eframe::App for DesktopApp {
                             return;
                         }
                         egui::CentralPanel::default()
-                            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 12)))
+                            .frame(egui::Frame::NONE.fill(guide_background).inner_margin(egui::Margin::symmetric(16, 12)))
                             .show(ui, |ui| guide.ui_in_language(ui, guide_language, session, log_failure));
                     },
                 );
@@ -4739,11 +4799,12 @@ impl eframe::App for DesktopApp {
                         .fill(configured_color(if self.show_settings { &self.settings_draft.background_color } else { &self.settings.background_color }, STRAW_BACKGROUND))
                         .inner_margin(egui::Margin {
                             left: 16,
+                            right: 16,
                             ..egui::Margin::ZERO
                         }),
                 )
                 .show(ui, |content| {
-                    if self.error_status.as_deref() == Some(self.status.as_str()) {
+                    if active_tab != DesktopTab::Observations && self.error_status.as_deref() == Some(self.status.as_str()) {
                         let display = self.rendered_status_text();
                         let status = self.status_trace.as_ref().filter(|trace| trace.display == self.status).map_or_else(
                             || PresentedText::new(&display, Classification::Unclassified),
@@ -4754,14 +4815,6 @@ impl eframe::App for DesktopApp {
                         content.separator();
                     }
                     egui::ScrollArea::vertical().show(content, |content| {
-                        if active_tab == DesktopTab::Help { egui::CollapsingHeader::new(presented!(
-                            self,
-                            DisplayControl::new("logging_controls_heading"),
-                            Classification::Public,
-                            "Registrazione"
-                        ))
-                        .default_open(false)
-                        .show(content, |content| self.show_logging_controls(content)); }
                         if let Some(error) = &self.log_action_error {
                             content.label(error_text(content, presented!(self, DisplayControl::new("logging_global_error"), Classification::Unclassified, error)));
                         }
@@ -4857,6 +4910,10 @@ impl DesktopApp {
             let accent = ui.visuals().hyperlink_color;
             ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("settings_heading"), Classification::Public, "Configurazione della GUI")).color(accent).strong());
             ui.label(presented!(self, DisplayControl::new("settings_scope"), Classification::Public, "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua."));
+            if let Some(error) = &self.settings_error {
+                let display = main_i18n::render_message(error, self.settings.language);
+                ui.label(error_text(ui, presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display)));
+            }
             egui::ComboBox::from_label(egui::RichText::new(main_i18n::text("Lingua dell'interfaccia")).italics())
                 .selected_text(match self.settings_draft.language { settings::Language::Italian => "Italiano", settings::Language::French => "Français" })
                 .show_ui(ui, |ui| {
@@ -4874,7 +4931,8 @@ impl DesktopApp {
                 let mut rgb = [color.r(), color.g(), color.b()];
                 ui.horizontal(|ui| {
                     let label_response = ui.label(egui::RichText::new(presented!(self, DisplayControl::indexed("settings_color_label", index, None), Classification::Public, label)).italics());
-                    if ui.color_edit_button_srgb(&mut rgb).labelled_by(label_response.id).changed() {
+                    let response = ui.push_id(("settings_color_picker", index), |ui| ui.color_edit_button_srgb(&mut rgb)).inner.labelled_by(label_response.id);
+                    if response.changed() {
                         let value = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
                         match index {
                             0 => self.settings_draft.background_color = value,
@@ -4999,7 +5057,9 @@ impl DesktopApp {
                 editor_configured,
                 !font_error,
             );
-            if ui.add_enabled(can_save, egui::Button::new(presented!(self, DisplayControl::new("save_gui_settings"), Classification::Public, "Salva impostazioni GUI"))).clicked() {
+            ui.separator();
+            ui.label(main_i18n::text(if self.settings_draft == self.settings { "Impostazioni salvate" } else { "Modifiche non salvate" }));
+            if ui.add_enabled(can_save, egui::Button::new(presented!(self, DisplayControl::new("save_gui_settings"), Classification::Public, "Salva impostazioni GUI")).min_size(egui::vec2(220.0, 32.0))).clicked() {
                 match self.settings_draft.save_current() {
                     Ok(()) => { self.settings = self.settings_draft.clone(); self.settings_error = None; }
                     Err(error) => self.settings_error = Some(settings::localized_error(
@@ -5011,7 +5071,7 @@ impl DesktopApp {
                 }
             }
             let reload_hint = presented!(self, DisplayControl::new("reload_gui_settings_hint"), Classification::Public, "Scarta le modifiche non salvate alle impostazioni GUI.");
-            if ui.button(presented!(self, DisplayControl::new("reload_gui_settings"), Classification::Public, "Ricarica impostazioni salvate")).on_hover_text(reload_hint).clicked() {
+            if ui.add(egui::Button::new(presented!(self, DisplayControl::new("reload_gui_settings"), Classification::Public, "Ricarica impostazioni salvate")).min_size(egui::vec2(220.0, 32.0))).on_hover_text(reload_hint).clicked() {
                 match settings::Settings::load_current() {
                     Ok(settings) => { self.settings_draft = settings.clone(); self.settings = settings; self.settings_error = None; }
                     Err(error) => self.settings_error = Some(settings::localized_error(
@@ -5022,10 +5082,7 @@ impl DesktopApp {
                     )),
                 }
             }
-            if let Some(error) = &self.settings_error {
-                let display = main_i18n::render_message(error, self.settings.language);
-                ui.label(error_text(ui, presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display)));
-            }
+
         })
     }
 
@@ -5229,6 +5286,7 @@ impl DesktopApp {
             if ui.button(presented!(self, DisplayControl::new("open_guide"), Classification::Public, "Apri la guida completa")).clicked() { self.show_guide = true; }
             ui.add_space(12.0);
             ui.separator();
+            if ui.button(presented!(self, DisplayControl::new("logging_controls_heading"), Classification::Public, "Registrazione")).clicked() { self.show_logging = true; }
             if ui.button(presented!(self, DisplayControl::new("open_gui_settings"), Classification::Public, "Configurazione")).clicked() { self.show_settings = true; }
             if ui.button(presented!(self, DisplayControl::new("help_about_heading"), Classification::Public, "Informazioni")).clicked() { self.show_about = true; }
         }
@@ -5592,7 +5650,7 @@ impl DesktopApp {
                 if self.observation_import.is_some() && self.build_failure.is_some() {
                     ui.label(presented!(self, DisplayControl::new("observations_build_error_hint"), Classification::Public, "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build."));
                 }
-                let ready = self.review.is_some() && selected && !busy;
+                let ready = self.profile.is_some() && selected && !busy;
                 if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("import_observations"), Classification::Public, "Importa/aggiorna osservazioni"))).clicked() {
                     record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiObservationImportRequested, DisplayControl::new("import_observations"));
                     self.start_observation_import();
@@ -5600,8 +5658,8 @@ impl DesktopApp {
                 if !ready {
                     let reason = if busy {
                         "Attendi la fine dell'operazione in corso."
-                    } else if self.review.is_none() {
-                        "Completa un preflight prima di importare le osservazioni."
+                    } else if self.profile.is_none() {
+                        "Seleziona un profilo prima di importare le osservazioni."
                     } else if !selected {
                         "Seleziona almeno una persona prima di importare."
                     } else {
@@ -5976,6 +6034,7 @@ impl DesktopApp {
                     .show(ui, |ui| {
                         for (medication_index, item) in person.medications.iter_mut().enumerate() {
                             ui.group(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                 let name = PresentedText::new(
                                     &item.medication.name,
                                     Classification::Private,
@@ -5989,8 +6048,73 @@ impl DesktopApp {
                                         Some(medication_index),
                                     ),
                                 ));
+                                    if let Some(candidate) = item.search.as_ref().and_then(|search| item.selected_candidate.and_then(|index| selected_aifa_candidate(search, index)))
+                                        && ui
+                                            .add_enabled(
+                                                !busy,
+                                                egui::Button::new(presented!(
+                                                    self,
+                                                    DisplayControl::indexed(
+                                                        "aifa_confirm_candidate",
+                                                        person_index,
+                                                        Some(medication_index)
+                                                    ),
+                                                    Classification::Public,
+                                                    "Conferma candidato e verifica FI/RCP"
+                                                )),
+                                            )
+                                            .clicked()
+                                        {
+                                            action = Some(AifaUiAction::Confirm(
+                                                person_index,
+                                                medication_index,
+                                                Box::new(candidate.clone()),
+                                            ));
+                                    }
+                                if ui
+                                    .add_enabled(
+                                        !busy,
+                                        egui::Button::new(presented!(
+                                            self,
+                                            DisplayControl::indexed(
+                                                "aifa_confirm_exclusion",
+                                                person_index,
+                                                Some(medication_index)
+                                            ),
+                                            Classification::Public,
+                                            "Conferma stato non AIFA"
+                                        )),
+                                    )
+                                    .clicked()
+                                {
+                                    record_ui_action(
+                                        self.log_session.as_ref(),
+                                        &mut self.log_failure,
+                                        Activity::GuiAifaNotApplicableRequested,
+                                        DisplayControl::indexed(
+                                            "aifa_confirm_exclusion",
+                                            person_index,
+                                            Some(medication_index),
+                                        ),
+                                    );
+                                    action = Some(AifaUiAction::MarkNotApplicable(
+                                        person_index,
+                                        medication_index,
+                                    ));
+                                }
+                                });
+                                ui.label(presented!(self, DisplayControl::indexed("aifa_local_heading", person_index, Some(medication_index)), Classification::Public, "Dati locali del medicinale"));
+                                for (index, (label, value)) in [
+                                    ("Principio attivo", item.medication.active_ingredient.as_deref()),
+                                    ("Forma", item.medication.form.as_deref()),
+                                    ("Dosaggio", item.medication.strength_per_unit.as_deref()),
+                                ].into_iter().enumerate() {
+                                    let text = main_i18n::aifa_optional_value(label, value, "non indicato");
+                                    let text = PresentedText::new(&text, Classification::Private);
+                                    ui.label(text.capture(self.log_session.as_ref(), &mut self.log_failure, DisplayControl::nested("aifa_local_field", person_index, medication_index, index)));
+                                }
                                 let medication_id = main_i18n::aifa_labeled_value(
-                                    "Identificativo AIFA",
+                                    "Identificativo locale",
                                     &item.medication.id,
                                 );
                                 let medication_id =
@@ -6167,10 +6291,10 @@ impl DesktopApp {
                                             true,
                                         ));
                                     }
-                                    if item.query.trim().is_empty() {
-                                        ui.label(presented!(self, DisplayControl::indexed("aifa_query_prerequisite", person_index, Some(medication_index)), Classification::Public, "Inserisci il testo per la ricerca manuale."));
-                                    }
                                 });
+                                if item.query.trim().is_empty() {
+                                    ui.label(presented!(self, DisplayControl::indexed("aifa_query_prerequisite", person_index, Some(medication_index)), Classification::Public, "Inserisci il testo per la ricerca manuale."));
+                                }
                                 if let Some(search) = &item.search {
                                     let candidates = candidates_for_review(search).collect::<Vec<_>>();
                                     if candidates.is_empty() {
@@ -6256,60 +6380,8 @@ impl DesktopApp {
                                             person_index,
                                             medication_index,
                                         );
-                                        if ui
-                                            .add_enabled(
-                                                !busy,
-                                                egui::Button::new(presented!(
-                                                    self,
-                                                    DisplayControl::indexed(
-                                                        "aifa_confirm_candidate",
-                                                        person_index,
-                                                        Some(medication_index)
-                                                    ),
-                                                    Classification::Public,
-                                                    "Conferma candidato e verifica FI/RCP"
-                                                )),
-                                            )
-                                            .clicked()
-                                        {
-                                            action = Some(AifaUiAction::Confirm(
-                                                person_index,
-                                                medication_index,
-                                                Box::new(candidate.clone()),
-                                            ));
-                                        }
+
                                     }
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !busy,
-                                        egui::Button::new(presented!(
-                                            self,
-                                            DisplayControl::indexed(
-                                                "aifa_confirm_exclusion",
-                                                person_index,
-                                                Some(medication_index)
-                                            ),
-                                            Classification::Public,
-                                            "Conferma stato non AIFA"
-                                        )),
-                                    )
-                                    .clicked()
-                                {
-                                    record_ui_action(
-                                        self.log_session.as_ref(),
-                                        &mut self.log_failure,
-                                        Activity::GuiAifaNotApplicableRequested,
-                                        DisplayControl::indexed(
-                                            "aifa_confirm_exclusion",
-                                            person_index,
-                                            Some(medication_index),
-                                        ),
-                                    );
-                                    action = Some(AifaUiAction::MarkNotApplicable(
-                                        person_index,
-                                        medication_index,
-                                    ));
                                 }
                                 let localized_status = item.localized_status.as_ref().map(|message| {
                                     main_i18n::render_message(message, self.settings.language)
@@ -6330,6 +6402,9 @@ impl DesktopApp {
                                 );
                                 if self.aifa_error_statuses.contains(&(person.id.clone(), item.medication.id.clone())) {
                                     let response = ui.label(error_text(ui, status_text));
+                                    if item.status.starts_with("Riferimento AIFA non salvato:") {
+                                        ui.label(presented!(self, DisplayControl::indexed("aifa_retry_hint", person_index, Some(medication_index)), Classification::Public, "Se FI o RCP non sono disponibili, riprova più tardi confermando nuovamente il candidato."));
+                                    }
                                     if self.pending_aifa_error_scroll.as_ref().is_some_and(|(person_id, medication_id)| person_id == &person.id && medication_id == &item.medication.id) {
                                         response.scroll_to_me(Some(egui::Align::Center));
                                         self.pending_aifa_error_scroll = None;
@@ -7744,6 +7819,7 @@ mod tests {
         let mut frame = eframe::Frame::_new_kittest();
         click_text(&mut app, &context, &mut frame, "Registrazione");
 
+        run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
         let first = run_app_frame(&mut app, &context, &mut frame, Vec::new());
         let first_tree = first
             .platform_output
@@ -7756,15 +7832,19 @@ mod tests {
             .flat_map(|(_, node)| [node.label(), node.value()])
             .flatten()
             .collect::<Vec<_>>();
-        assert!(first_text.contains(&"Eventi"));
-        assert!(first_text.contains(&"Diagnostica"));
-        assert!(first_text.contains(&"Traccia completa"));
+        let first_text = first_text
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        first.drop_without_applying_deltas();
+        assert!(first_text.iter().any(|text| text == "Eventi"));
+        assert!(first_text.iter().any(|text| text == "Diagnostica"));
+        assert!(first_text.iter().any(|text| text == "Traccia completa"));
         assert!(
             first_text
                 .iter()
                 .any(|text| text.contains(directory.0.to_string_lossy().as_ref()))
         );
-        first.drop_without_applying_deltas();
         assert!(app.log_session.is_none());
 
         app.selected_log_level = Level::Diagnostic;
@@ -10372,7 +10452,16 @@ enabled = false
         let context = egui::Context::default();
         let mut frame = eframe::Frame::_new_kittest();
         click_text(&mut app, &context, &mut frame, "Help");
-        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 3000.0),
+                )),
+                ..Default::default()
+            },
+            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
         let visible = output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::epaint::Shape::Text(text) if text.galley.text().contains("SETTINGS-SECRET-SYNTHETIC")));
         let french_prefix = output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::epaint::Shape::Text(text) if text.galley.text().contains("Impossible d’enregistrer les paramètres personnels")));
         output.drop_without_applying_deltas();
@@ -10625,13 +10714,17 @@ enabled = false
         let first = collect_events(receiver);
         assert!(first.iter().any(|event| matches!(
             event,
-            DesktopEvent::Progress(OperationEvent::Progress { total: None, .. })
+            DesktopEvent::Progress(OperationEvent::Progress {
+                completed: 0,
+                total: Some(100),
+                ..
+            })
         )));
         assert!(first.iter().any(|event| matches!(
             event,
             DesktopEvent::Progress(OperationEvent::Progress {
-                completed: 1,
-                total: Some(1),
+                completed: 100,
+                total: Some(100),
                 ..
             })
         )));
@@ -10652,6 +10745,71 @@ enabled = false
             resumed
                 .iter()
                 .any(|event| matches!(event, DesktopEvent::Terminal(OperationEvent::Succeeded)))
+        );
+    }
+
+    #[test]
+    fn build_progress_aggregates_people_without_reaching_full_on_cancellation() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let first = profile.accounts().people[0].clone();
+        let mut second = first.clone();
+        second.id = "second".to_owned();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        super::build_selected_people_progress(
+            vec![first.clone(), second.clone()],
+            CancellationToken::default(),
+            sender,
+            |person, progress| {
+                progress(0);
+                progress(50);
+                progress(100);
+                Ok(synthetic_result(&person.id))
+            },
+        );
+        let events = collect_events(receiver);
+        let values: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                DesktopEvent::Progress(OperationEvent::Progress {
+                    completed,
+                    total: Some(200),
+                    ..
+                }) => Some(*completed),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(values.first(), Some(&0));
+        assert_eq!(values.last(), Some(&200));
+        assert!(values.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(values.contains(&50) && values.contains(&100) && values.contains(&150));
+        assert_eq!(values.iter().filter(|value| **value == 200).count(), 1);
+        let token = CancellationToken::default();
+        let cancel = token.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        super::build_selected_people_progress(
+            vec![first, second],
+            token,
+            sender,
+            |person, progress| {
+                progress(100);
+                cancel.cancel();
+                Ok(synthetic_result(&person.id))
+            },
+        );
+        let events = collect_events(receiver);
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            DesktopEvent::Progress(OperationEvent::Progress {
+                completed: 200,
+                total: Some(200),
+                ..
+            })
+        )));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, DesktopEvent::Terminal(OperationEvent::Cancelled)))
         );
     }
 
@@ -12622,8 +12780,8 @@ text_value='nota'
         assert!(events.iter().any(|event| matches!(
             event,
             DesktopEvent::Progress(OperationEvent::Progress {
-                completed: 1,
-                total: Some(2),
+                completed: 100,
+                total: Some(200),
                 ..
             })
         )));
@@ -12742,6 +12900,47 @@ text_value='nota'
             "{labels:?}"
         );
         assert!(status_is_accessible);
+    }
+
+    #[test]
+    fn observation_import_runs_without_preflight_and_checks_privacy() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+        assert!(app.review.is_none());
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        click_text(&mut app, &context, &mut frame, "Osservazioni");
+        click_text(
+            &mut app,
+            &context,
+            &mut frame,
+            "Importa/aggiorna osservazioni",
+        );
+        app.worker_handle
+            .take()
+            .expect("import avviato senza preflight")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.observation_import.is_some(), "{}", app.status);
+
+        let root = profile.base_directory().to_path_buf();
+        fs::rename(&root, root.with_extension("moved")).expect("sposta base sintetica");
+        app.start_observation_import();
+        app.worker_handle
+            .take()
+            .expect("secondo import avviato")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.observation_import.is_none());
+        assert!(
+            app.status.contains("root del repository non risolvibile"),
+            "{}",
+            app.status
+        );
     }
 
     #[test]

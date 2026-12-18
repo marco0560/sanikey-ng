@@ -37,16 +37,11 @@ pub(super) fn validate_curated_metadata(
             ]
         },
         || {
-            let medications = validate_aifa_metadata(metadata, metadata_dir)?;
+            validate_medication_dependencies(metadata, metadata_dir)?;
             validate_unique_ids(
                 "problem",
                 metadata.problems.iter().map(|item| item.id.as_str()),
                 &metadata_dir.join("problems.toml"),
-            )?;
-            validate_unique_ids(
-                "therapy",
-                metadata.therapies.iter().map(|item| item.id.as_str()),
-                &metadata_dir.join("therapies.toml"),
             )?;
             validate_unique_ids(
                 "procedure",
@@ -99,30 +94,43 @@ pub(super) fn validate_curated_metadata(
                 metadata.timeline_events.iter().map(|item| item.id.as_str()),
                 &metadata_dir.join("timeline_events.toml"),
             )?;
-            for therapy in &metadata.therapies {
-                if !medications.contains(therapy.medication_id.as_str()) {
-                    let path = metadata_dir.join("therapies.toml").display().to_string();
-                    let therapy_id = therapy.id.clone();
-                    let medication_id = therapy.medication_id.clone();
-                    return Err(validation_error(
-                        format!(
-                            "{path}: therapy {therapy_id} referenzia medication_id sconosciuto {medication_id}"
-                        ),
-                        "metadata.validation.therapy_unknown_medication",
-                        "{path}: therapy {therapy_id} referenzia medication_id sconosciuto {medication_id}",
-                        "{path} : la thérapie {therapy_id} référence un medication_id inconnu {medication_id}",
-                        &[
-                            ("path", path),
-                            ("therapy_id", therapy_id),
-                            ("medication_id", medication_id),
-                        ],
-                    ));
-                }
-            }
             Ok(())
         },
         trace_metadata_result,
     )
+}
+
+pub(super) fn validate_medication_dependencies(
+    metadata: &CuratedMetadata,
+    metadata_dir: &Path,
+) -> Result<(), OperationError> {
+    let medications = validate_aifa_metadata(metadata, metadata_dir)?;
+    validate_unique_ids(
+        "therapy",
+        metadata.therapies.iter().map(|item| item.id.as_str()),
+        &metadata_dir.join("therapies.toml"),
+    )?;
+    for therapy in &metadata.therapies {
+        if !medications.contains(therapy.medication_id.as_str()) {
+            let path = metadata_dir.join("therapies.toml").display().to_string();
+            let therapy_id = therapy.id.clone();
+            let medication_id = therapy.medication_id.clone();
+            return Err(validation_error(
+                format!(
+                    "{path}: therapy {therapy_id} referenzia medication_id sconosciuto {medication_id}"
+                ),
+                "metadata.validation.therapy_unknown_medication",
+                "{path}: therapy {therapy_id} referenzia medication_id sconosciuto {medication_id}",
+                "{path} : la thérapie {therapy_id} référence un medication_id inconnu {medication_id}",
+                &[
+                    ("path", path),
+                    ("therapy_id", therapy_id),
+                    ("medication_id", medication_id),
+                ],
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn validate_aifa_metadata<'a>(
