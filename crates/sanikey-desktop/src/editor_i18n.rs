@@ -7,7 +7,13 @@ pub(crate) enum Language {
     #[default]
     Italian,
     French,
+    English,
+    German,
+    Spanish,
+    Chinese,
 }
+
+use crate::main_i18n::{chinese_catalog, english_catalog, german_catalog, spanish_catalog};
 
 thread_local! {
     static ACTIVE_LANGUAGE: std::cell::Cell<Language> = const { std::cell::Cell::new(Language::Italian) };
@@ -35,7 +41,22 @@ pub(crate) fn text(italian: &'static str) -> Cow<'static, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(italian),
         Language::French => Cow::Borrowed(french(italian).unwrap_or(italian)),
+        Language::English => editor_catalog(english_catalog::lookup(italian), italian, "en"),
+        Language::German => editor_catalog(german_catalog::lookup(italian), italian, "de"),
+        Language::Spanish => editor_catalog(spanish_catalog::lookup(italian), italian, "es"),
+        Language::Chinese => editor_catalog(chinese_catalog::lookup(italian), italian, "zh-Hans"),
     })
+}
+
+fn editor_catalog(
+    value: Option<&'static str>,
+    source: &'static str,
+    locale: &str,
+) -> Cow<'static, str> {
+    value.map_or_else(
+        || Cow::Owned(format!("[{locale}: missing editor translation] {source}")),
+        Cow::Borrowed,
+    )
 }
 
 pub(crate) fn interpolate(template: &'static str, values: &[(&str, &str)]) -> String {
@@ -66,6 +87,12 @@ pub(crate) fn display(message: &str) -> Cow<'_, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(message),
         Language::French => translate_known_prefix(message),
+        Language::English => catalog_or_marker(english_catalog::lookup(message), message, "en"),
+        Language::German => catalog_or_marker(german_catalog::lookup(message), message, "de"),
+        Language::Spanish => catalog_or_marker(spanish_catalog::lookup(message), message, "es"),
+        Language::Chinese => {
+            catalog_or_marker(chinese_catalog::lookup(message), message, "zh-Hans")
+        }
     })
 }
 
@@ -76,6 +103,12 @@ pub(crate) fn display_catalog_message(message: &str) -> Cow<'_, str> {
         Language::French => french(message)
             .map(Cow::Borrowed)
             .unwrap_or_else(|| translate_known_prefix(message)),
+        Language::English => catalog_or_marker(english_catalog::lookup(message), message, "en"),
+        Language::German => catalog_or_marker(german_catalog::lookup(message), message, "de"),
+        Language::Spanish => catalog_or_marker(spanish_catalog::lookup(message), message, "es"),
+        Language::Chinese => {
+            catalog_or_marker(chinese_catalog::lookup(message), message, "zh-Hans")
+        }
     })
 }
 
@@ -98,59 +131,290 @@ pub(crate) fn display_label(label: &str) -> Cow<'_, str> {
             }
             french(label).map_or(Cow::Borrowed(label), Cow::Borrowed)
         }
+        Language::English => localized_label(
+            label,
+            english_catalog::lookup,
+            "en",
+            ["Metadata · ", "Observation points · ", "Import · "],
+        ),
+        Language::German => localized_label(
+            label,
+            german_catalog::lookup,
+            "de",
+            ["Metadaten · ", "Beobachtungspunkte · ", "Import · "],
+        ),
+        Language::Spanish => localized_label(
+            label,
+            spanish_catalog::lookup,
+            "es",
+            ["Metadatos · ", "Puntos de observación · ", "Importación · "],
+        ),
+        Language::Chinese => localized_label(
+            label,
+            chinese_catalog::lookup,
+            "zh-Hans",
+            ["元数据 · ", "观察点 · ", "导入 · "],
+        ),
     })
 }
 
-fn translate_known_prefix(message: &str) -> Cow<'_, str> {
-    for (prefix, translated_prefix) in [
-        (
-            "Impossibile controllare l'editor esterno: ",
-            "Impossible de vérifier l’éditeur externe : ",
-        ),
-        ("Validazione semantica: ", "Validation sémantique : "),
-        (
-            "Codice di uscita dell'editor: ",
-            "Code de sortie de l’éditeur : ",
-        ),
-        ("Percorso: ", "Chemin : "),
-        (
-            "Impossibile creare la directory privata dell'editor: ",
-            "Impossible de créer le dossier privé de l’éditeur : ",
-        ),
-        (
-            "Impossibile proteggere la directory privata dell'editor: ",
-            "Impossible de protéger le dossier privé de l’éditeur : ",
-        ),
-        (
-            "Impossibile creare la bozza esterna privata: ",
-            "Impossible de créer le brouillon externe privé : ",
-        ),
-        (
-            "Impossibile proteggere la bozza esterna privata: ",
-            "Impossible de protéger le brouillon externe privé : ",
-        ),
-        (
-            "Impossibile preparare la bozza esterna privata: ",
-            "Impossible de préparer le brouillon externe privé : ",
-        ),
-        (
-            "Impossibile avviare l'editor esterno configurato: ",
-            "Impossible de démarrer l’éditeur externe configuré : ",
-        ),
-        (
-            "Impossibile leggere la bozza esterna privata: ",
-            "Impossible de lire le brouillon externe privé : ",
-        ),
-        (
-            "Impossibile leggere la directory osservazioni: ",
-            "Impossible de lire le dossier des observations : ",
-        ),
-    ] {
-        if let Some(suffix) = message.strip_prefix(prefix) {
-            return Cow::Owned(format!("{translated_prefix}{suffix}"));
+fn localized_label<'a>(
+    label: &'a str,
+    lookup: fn(&str) -> Option<&'static str>,
+    locale: &str,
+    prefixes: [&str; 3],
+) -> Cow<'a, str> {
+    for (source, translated) in ["Metadati · ", "Punti osservazioni · ", "Importazione · "]
+        .into_iter()
+        .zip(prefixes)
+    {
+        if let Some(suffix) = label.strip_prefix(source) {
+            return Cow::Owned(format!("{translated}{}", lookup(suffix).unwrap_or(suffix)));
         }
     }
-    Cow::Borrowed(message)
+    catalog_or_marker(lookup(label), label, locale)
+}
+
+fn catalog_or_marker<'a>(
+    translated: Option<&'static str>,
+    source: &'a str,
+    locale: &str,
+) -> Cow<'a, str> {
+    if let Some(value) = translated {
+        return Cow::Borrowed(value);
+    }
+    if let Some(value) = translate_known_prefix_for_locale(source, locale) {
+        return Cow::Owned(value);
+    }
+    Cow::Owned(format!("[{locale}: missing editor translation] {source}"))
+}
+
+fn translate_known_prefix(message: &str) -> Cow<'_, str> {
+    translate_known_prefix_for_locale(message, "fr")
+        .map_or_else(|| Cow::Borrowed(message), Cow::Owned)
+}
+
+fn translate_known_prefix_for_locale(message: &str, locale: &str) -> Option<String> {
+    let pairs: &[(&str, &str)] = match locale {
+        "fr" => &[
+            (
+                "Impossibile controllare l'editor esterno: ",
+                "Impossible de vérifier l’éditeur externe : ",
+            ),
+            ("Validazione semantica: ", "Validation sémantique : "),
+            (
+                "Codice di uscita dell'editor: ",
+                "Code de sortie de l’éditeur : ",
+            ),
+            ("Percorso: ", "Chemin : "),
+            (
+                "Impossibile creare la directory privata dell'editor: ",
+                "Impossible de créer le dossier privé de l’éditeur : ",
+            ),
+            (
+                "Impossibile proteggere la directory privata dell'editor: ",
+                "Impossible de protéger le dossier privé de l’éditeur : ",
+            ),
+            (
+                "Impossibile creare la bozza esterna privata: ",
+                "Impossible de créer le brouillon externe privé : ",
+            ),
+            (
+                "Impossibile proteggere la bozza esterna privata: ",
+                "Impossible de protéger le brouillon externe privé : ",
+            ),
+            (
+                "Impossibile preparare la bozza esterna privata: ",
+                "Impossible de préparer le brouillon externe privé : ",
+            ),
+            (
+                "Impossibile avviare l'editor esterno configurato: ",
+                "Impossible de démarrer l’éditeur externe configuré : ",
+            ),
+            (
+                "Impossibile leggere la bozza esterna privata: ",
+                "Impossible de lire le brouillon externe privé : ",
+            ),
+            (
+                "Impossibile leggere la directory osservazioni: ",
+                "Impossible de lire le dossier des observations : ",
+            ),
+        ],
+        "en" => &[
+            (
+                "Impossibile controllare l'editor esterno: ",
+                "Cannot check the external editor: ",
+            ),
+            (
+                "Impossibile creare la directory privata dell'editor: ",
+                "Cannot create the editor's private directory: ",
+            ),
+            (
+                "Impossibile proteggere la directory privata dell'editor: ",
+                "Cannot protect the editor's private directory: ",
+            ),
+            (
+                "Impossibile creare la bozza esterna privata: ",
+                "Cannot create the private external draft: ",
+            ),
+            (
+                "Impossibile proteggere la bozza esterna privata: ",
+                "Cannot protect the private external draft: ",
+            ),
+            (
+                "Impossibile preparare la bozza esterna privata: ",
+                "Cannot prepare the private external draft: ",
+            ),
+            (
+                "Impossibile avviare l'editor esterno configurato: ",
+                "Cannot start the configured external editor: ",
+            ),
+            (
+                "Impossibile leggere la bozza esterna privata: ",
+                "Cannot read the private external draft: ",
+            ),
+            (
+                "Impossibile leggere la directory osservazioni: ",
+                "Cannot read the observations directory: ",
+            ),
+            ("Validazione semantica: ", "Semantic validation: "),
+            ("Codice di uscita dell'editor: ", "Editor exit code: "),
+            ("Percorso: ", "Path: "),
+        ],
+        "de" => &[
+            (
+                "Impossibile controllare l'editor esterno: ",
+                "Externer Editor kann nicht geprüft werden: ",
+            ),
+            (
+                "Impossibile creare la directory privata dell'editor: ",
+                "Privates Verzeichnis des Editors kann nicht erstellt werden: ",
+            ),
+            (
+                "Impossibile proteggere la directory privata dell'editor: ",
+                "Privates Verzeichnis des Editors kann nicht geschützt werden: ",
+            ),
+            (
+                "Impossibile creare la bozza esterna privata: ",
+                "Privater externer Entwurf kann nicht erstellt werden: ",
+            ),
+            (
+                "Impossibile proteggere la bozza esterna privata: ",
+                "Privater externer Entwurf kann nicht geschützt werden: ",
+            ),
+            (
+                "Impossibile preparare la bozza esterna privata: ",
+                "Privater externer Entwurf kann nicht vorbereitet werden: ",
+            ),
+            (
+                "Impossibile avviare l'editor esterno configurato: ",
+                "Konfigurierter externer Editor kann nicht gestartet werden: ",
+            ),
+            (
+                "Impossibile leggere la bozza esterna privata: ",
+                "Privater externer Entwurf kann nicht gelesen werden: ",
+            ),
+            (
+                "Impossibile leggere la directory osservazioni: ",
+                "Beobachtungsverzeichnis kann nicht gelesen werden: ",
+            ),
+            ("Validazione semantica: ", "Semantische Validierung: "),
+            ("Codice di uscita dell'editor: ", "Exit-Code des Editors: "),
+            ("Percorso: ", "Pfad: "),
+        ],
+        "es" => &[
+            (
+                "Impossibile controllare l'editor esterno: ",
+                "No se puede comprobar el editor externo: ",
+            ),
+            (
+                "Impossibile creare la directory privata dell'editor: ",
+                "No se puede crear el directorio privado del editor: ",
+            ),
+            (
+                "Impossibile proteggere la directory privata dell'editor: ",
+                "No se puede proteger el directorio privado del editor: ",
+            ),
+            (
+                "Impossibile creare la bozza esterna privata: ",
+                "No se puede crear el borrador externo privado: ",
+            ),
+            (
+                "Impossibile proteggere la bozza esterna privata: ",
+                "No se puede proteger el borrador externo privado: ",
+            ),
+            (
+                "Impossibile preparare la bozza esterna privata: ",
+                "No se puede preparar el borrador externo privado: ",
+            ),
+            (
+                "Impossibile avviare l'editor esterno configurato: ",
+                "No se puede iniciar el editor externo configurado: ",
+            ),
+            (
+                "Impossibile leggere la bozza esterna privata: ",
+                "No se puede leer el borrador externo privado: ",
+            ),
+            (
+                "Impossibile leggere la directory osservazioni: ",
+                "No se puede leer el directorio de observaciones: ",
+            ),
+            ("Validazione semantica: ", "Validación semántica: "),
+            (
+                "Codice di uscita dell'editor: ",
+                "Código de salida del editor: ",
+            ),
+            ("Percorso: ", "Ruta: "),
+        ],
+        "zh-Hans" => &[
+            (
+                "Impossibile controllare l'editor esterno: ",
+                "无法检查外部编辑器：",
+            ),
+            (
+                "Impossibile creare la directory privata dell'editor: ",
+                "无法创建编辑器的私有目录：",
+            ),
+            (
+                "Impossibile proteggere la directory privata dell'editor: ",
+                "无法保护编辑器的私有目录：",
+            ),
+            (
+                "Impossibile creare la bozza esterna privata: ",
+                "无法创建私有外部草稿：",
+            ),
+            (
+                "Impossibile proteggere la bozza esterna privata: ",
+                "无法保护私有外部草稿：",
+            ),
+            (
+                "Impossibile preparare la bozza esterna privata: ",
+                "无法准备私有外部草稿：",
+            ),
+            (
+                "Impossibile avviare l'editor esterno configurato: ",
+                "无法启动已配置的外部编辑器：",
+            ),
+            (
+                "Impossibile leggere la bozza esterna privata: ",
+                "无法读取私有外部草稿：",
+            ),
+            (
+                "Impossibile leggere la directory osservazioni: ",
+                "无法读取观察目录：",
+            ),
+            ("Validazione semantica: ", "语义验证："),
+            ("Codice di uscita dell'editor: ", "编辑器退出代码："),
+            ("Percorso: ", "路径："),
+        ],
+        _ => return None,
+    };
+    for (prefix, translated_prefix) in pairs {
+        if let Some(suffix) = message.strip_prefix(prefix) {
+            return Some(format!("{translated_prefix}{suffix}"));
+        }
+    }
+    None
 }
 
 pub(crate) fn french(italian: &str) -> Option<&'static str> {
@@ -166,6 +430,15 @@ pub(crate) fn french(italian: &str) -> Option<&'static str> {
         }
         "Salva tutte le bozze modificate" => "Enregistrer tous les brouillons modifiés",
         "Scelta del file" => "Choix du fichier",
+        "Conferma eliminazione file" => "Confirmer la suppression du fichier",
+        "File selezionato: {name}" => "Fichier sélectionné : {name}",
+        "Il file selezionato sarà eliminato definitivamente. Verifica ambito e percorso prima di confermare." => {
+            "Le fichier sélectionné sera définitivement supprimé. Vérifiez le contexte et le chemin avant de confirmer."
+        }
+        "Elimina il file selezionato" => "Supprimer le fichier sélectionné",
+        "Elimina file selezionato…" => "Supprimer le fichier sélectionné…",
+        "Crea file vuoto selezionato" => "Créer le fichier sélectionné vide",
+        "Annulla" => "Annuler",
         "Nuovo dizionario nella cartella metadata" => {
             "Nouveau dictionnaire dans le dossier des métadonnées"
         }
@@ -727,6 +1000,21 @@ mod tests {
     }
 
     #[test]
+    fn new_languages_never_silently_return_untranslated_editor_text() {
+        for language in [
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::Chinese,
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_ne!(text("Salva"), "Salva");
+            let missing = super::display_catalog_message("__UNKNOWN_EDITOR_FIXTURE__");
+            assert!(missing.starts_with('['), "{missing}");
+        }
+    }
+
+    #[test]
     fn translates_guided_editor_errors_and_dynamic_labels() {
         let _scope = LanguageScope::set(Language::French);
         assert_eq!(
@@ -737,6 +1025,60 @@ mod tests {
             super::display_label("Metadati · Problemi"),
             "Métadonnées · Problèmes"
         );
+    }
+
+    #[test]
+    fn dynamic_filenames_remain_visible_in_new_languages() {
+        for (language, prefix) in [
+            (Language::English, "Observation points · "),
+            (Language::German, "Beobachtungspunkte · "),
+            (Language::Spanish, "Puntos de observación · "),
+            (Language::Chinese, "观察点 · "),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(
+                super::display_label("Punti osservazioni · example.toml"),
+                format!("{prefix}example.toml")
+            );
+        }
+    }
+
+    #[test]
+    fn english_editor_error_preserves_external_details() {
+        let _scope = LanguageScope::set(Language::English);
+        assert_eq!(
+            super::display("Impossibile leggere la directory osservazioni: access denied"),
+            "Cannot read the observations directory: access denied"
+        );
+    }
+
+    #[test]
+    fn dynamic_editor_errors_translate_known_prefixes_and_keep_details() {
+        for (language, expected) in [
+            (
+                Language::French,
+                "Impossible de lire le brouillon externe privé : access denied",
+            ),
+            (
+                Language::English,
+                "Cannot read the private external draft: access denied",
+            ),
+            (
+                Language::German,
+                "Privater externer Entwurf kann nicht gelesen werden: access denied",
+            ),
+            (
+                Language::Spanish,
+                "No se puede leer el borrador externo privado: access denied",
+            ),
+            (Language::Chinese, "无法读取私有外部草稿：access denied"),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(
+                super::display("Impossibile leggere la bozza esterna privata: access denied"),
+                expected
+            );
+        }
     }
 
     #[test]
@@ -802,6 +1144,22 @@ mod tests {
         assert!(
             missing.is_empty(),
             "French catalog missing static editor text: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn every_static_editor_label_has_an_english_entry() {
+        let source = include_str!("config_editor.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let keys = literal_arguments(production, "editor_i18n::text(\"")
+            .into_iter()
+            .chain(literal_arguments(production, "editor_i18n::interpolate(\""));
+        let missing: Vec<_> = keys
+            .filter(|key| super::english_catalog::lookup(key).is_none())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "English editor catalog missing: {missing:?}"
         );
     }
 

@@ -362,6 +362,11 @@ dd {
   vertical-align: top;
 }
 
+.observation-time {
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
 .parameter-chart {
   display: block;
   height: 100% !important;

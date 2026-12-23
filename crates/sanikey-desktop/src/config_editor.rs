@@ -186,11 +186,24 @@ pub(crate) enum ConfigEditorError {
 
 fn render_operation_error(error: &OperationError, language: Language) -> String {
     error
-        .localized_message(match language {
-            Language::Italian => OperationLocale::ITALIAN,
-            Language::French => OperationLocale::FRENCH,
+        .localized_message(operation_locale(language))
+        .unwrap_or_else(|| {
+            format!(
+                "[{}: missing editor operation message]",
+                operation_locale(language).as_str()
+            )
         })
-        .unwrap_or_else(|| error.message().to_owned())
+}
+
+fn operation_locale(language: Language) -> OperationLocale {
+    match language {
+        Language::Italian => OperationLocale::ITALIAN,
+        Language::French => OperationLocale::FRENCH,
+        Language::English => OperationLocale::ENGLISH,
+        Language::German => OperationLocale::GERMAN,
+        Language::Spanish => OperationLocale::SPANISH,
+        Language::Chinese => OperationLocale::CHINESE,
+    }
 }
 
 /// Converte gli errori interni dell'editor in messaggi localizzati per la GUI.
@@ -200,11 +213,17 @@ impl ConfigEditorError {
         match self {
             Self::Operation(error) => render_operation_error(error, language),
             Self::Localized { fallback, message } => message
-                .render_for(match language {
-                    Language::Italian => OperationLocale::ITALIAN,
-                    Language::French => OperationLocale::FRENCH,
-                })
-                .unwrap_or_else(|| fallback.clone()),
+                .render_for(operation_locale(language))
+                .unwrap_or_else(|| {
+                    if language == Language::Italian || language == Language::French {
+                        fallback.clone()
+                    } else {
+                        format!(
+                            "[{}: missing editor operation message]",
+                            operation_locale(language).as_str()
+                        )
+                    }
+                }),
             Self::Plain(message) => editor_i18n::display_catalog_message(message).into_owned(),
         }
     }
@@ -279,6 +298,7 @@ pub struct ConfigEditorState {
     initial_editor_mode_applied: bool,
     external_editor_default: bool,
     language: Language,
+    confirm_delete_selected: bool,
 }
 
 /// Esito della presentazione del pannello.
@@ -292,6 +312,32 @@ pub enum ConfigEditorOutcome {
 }
 
 impl ConfigEditorState {
+    fn delete_selected_document(&mut self) {
+        let Some(document) = self.documents.get(self.selected_document) else {
+            return;
+        };
+        if matches!(
+            document.info.kind,
+            ConfigDocumentKind::Accounts
+                | ConfigDocumentKind::ObservationState
+                | ConfigDocumentKind::ImportedObservations
+        ) {
+            self.save_all_error = Some(ConfigEditorError::Plain("Questo documento è un profilo account o un artefatto generato e non può essere eliminato da qui.".into()));
+            return;
+        }
+        match remove_selected_document_file(&document.info.path) {
+            Ok(()) => {
+                self.documents.remove(self.selected_document);
+                self.selected_document = self
+                    .selected_document
+                    .min(self.documents.len().saturating_sub(1));
+                self.reload_required = true;
+                self.save_all_error = None;
+            }
+            Err(error) => self.save_all_error = Some(ConfigEditorError::Plain(error)),
+        }
+    }
+
     /// Selects the display language for this editor instance.
     pub(crate) fn set_language(&mut self, language: Language) {
         self.language = language;
@@ -372,6 +418,7 @@ impl ConfigEditorState {
                 initial_editor_mode_applied: false,
                 external_editor_default: false,
                 language: Language::Italian,
+                confirm_delete_selected: false,
             })
         })
     }
@@ -434,6 +481,7 @@ impl ConfigEditorState {
                 initial_editor_mode_applied: false,
                 external_editor_default: false,
                 language: Language::Italian,
+                confirm_delete_selected: false,
             })
         })
     }
@@ -574,6 +622,41 @@ impl ConfigEditorState {
             if self.documents.is_empty() {
                 ui.label(editor_i18n::text("Nessun documento di configurazione modificabile è stato trovato."));
                 return self.outcome();
+            }
+            if self.confirm_delete_selected {
+                let mut confirm = false;
+                let mut cancel = false;
+                ui.ctx().show_viewport_immediate(
+                    egui::ViewportId::from_hash_of("sanikey-config-delete-confirmation"),
+                    egui::ViewportBuilder::default()
+                        .with_title(editor_i18n::text("Conferma eliminazione file"))
+                        .with_inner_size([520.0, 200.0]),
+                    |ui, _class| {
+                    if ui.input(|input| input.viewport().close_requested()) {
+                        cancel = true;
+                        return;
+                    }
+                    egui::CentralPanel::default().show(ui, |ui| {
+                    if let Some(document) = self.documents.get(self.selected_document) {
+                        ui.label(editor_i18n::interpolate("File selezionato: {name}", &[("name", &document.info.label)]));
+                        capture_presented(&document.info.path.display().to_string(), Classification::Secret, None, log_session, capture_failed, "config_editor_delete_path");
+                    }
+                    ui.label(editor_i18n::text("Il file selezionato sarà eliminato definitivamente. Verifica ambito e percorso prima di confermare."));
+                    ui.horizontal(|ui| {
+                        confirm = ui.button(editor_i18n::text("Elimina il file selezionato")).clicked();
+                        cancel = ui.button(editor_i18n::text("Annulla")).clicked();
+                    });
+                    });
+                });
+                if cancel { self.confirm_delete_selected = false; }
+                if confirm {
+                    self.confirm_delete_selected = false;
+                    if self.has_unsaved_drafts() {
+                        self.save_all_error = Some(ConfigEditorError::Plain("Salva o scarta tutte le bozze prima di eliminare un file.".into()));
+                    } else {
+                        self.delete_selected_document();
+                    }
+                }
             }
             let external_editor_active = self.documents.iter().any(|item| item.external_edit.is_some());
             if ui.add_enabled(!external_editor_active, egui::Button::new(editor_i18n::text("Salva tutte le bozze modificate"))).clicked() {
@@ -742,11 +825,46 @@ impl ConfigEditorState {
                         Err(error) => document.action_error = Some(error.into()),
                     }
                 }
+                if matches!(document.info.kind, ConfigDocumentKind::SearchDictionary | ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters | ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest)
+                    && document.info.path.parent().is_some_and(Path::is_dir)
+                    && ui.add_enabled(!operation_active && !context_stale && !self.context_stale && !any_external_change, egui::Button::new(editor_i18n::text("Crea file vuoto selezionato"))).clicked()
+                {
+                    match create_empty_selected_config(&document.info.path) {
+                        Ok(()) => match EditorSession::open(&document.info.path, document.patient_identity.clone().map(PatientIdentity::new)) {
+                            Ok(session) => {
+                                document.initial_draft = Some(session.draft().to_owned());
+                                document.session = Some(session);
+                                document.open_error = None;
+                                document.action_error = None;
+                            }
+                            Err(error) => document.action_error = Some(error.into()),
+                        },
+                        Err(error) => document.action_error = Some(ConfigEditorError::Plain(error)),
+                    }
+                }
                 if let Some(action_error) = &document.action_error {
                     let rendered = action_error.render(self.language);
                     show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_open_error"));
                 }
                 return self.outcome();
+            }
+            if matches!(document.info.kind, ConfigDocumentKind::SearchDictionary | ConfigDocumentKind::CommonParameters | ConfigDocumentKind::PatientParameters | ConfigDocumentKind::PatientMetadata | ConfigDocumentKind::ObservationManifest)
+                && !document.info.path.exists()
+                && document.info.path.parent().is_some_and(Path::is_dir)
+                && ui.add_enabled(!operation_active && !context_stale && !self.context_stale && !any_external_change, egui::Button::new(editor_i18n::text("Crea file vuoto selezionato"))).clicked()
+            {
+                match create_empty_selected_config(&document.info.path) {
+                    Ok(()) => match EditorSession::open(&document.info.path, document.patient_identity.clone().map(PatientIdentity::new)) {
+                        Ok(session) => {
+                            document.initial_draft = Some(session.draft().to_owned());
+                            document.session = Some(session);
+                            document.open_error = None;
+                            document.action_error = None;
+                        }
+                        Err(error) => document.action_error = Some(error.into()),
+                    },
+                    Err(error) => document.action_error = Some(ConfigEditorError::Plain(error)),
+                }
             }
             let Some(session) = document.session.as_mut() else { return self.outcome(); };
             capture_presented(session.draft(), Classification::Secret, None, log_session, capture_failed, "config_editor_draft");
@@ -770,6 +888,8 @@ impl ConfigEditorState {
                 if ui.add_enabled(document.initial_draft.as_deref() != Some(session.draft()) || pending_form_input, egui::Button::new(editor_i18n::text("Scarta modifiche in memoria"))).clicked() { action = UiAction::ResetDraft; }
                 if ui.add_enabled(!pending_form_input && !operation_active && !context_stale && !self.context_stale && !any_external_change && !other_unsaved_drafts && document.syntax.valid && document.semantic_error.is_none(), egui::Button::new(editor_i18n::text("Applica"))).clicked() { action = UiAction::Apply; }
                 if ui.add_enabled(saved_draft_available, egui::Button::new(editor_i18n::text("Scarta bozza salvata"))).clicked() { action = UiAction::Discard; }
+                if !matches!(document.info.kind, ConfigDocumentKind::Accounts | ConfigDocumentKind::ObservationState | ConfigDocumentKind::ImportedObservations)
+                    && ui.add_enabled(!operation_active && !current_unsaved && !pending_form_input && !any_external_change && !self.context_stale, egui::Button::new(editor_i18n::text("Elimina file selezionato…"))).clicked() { action = UiAction::RequestDelete; }
                 if external_change && ui.add_enabled(!pending_form_input, egui::Button::new(editor_i18n::text("Ricarica base mantenendo la bozza"))).clicked() { action = UiAction::Rebase; }
             });
             if operation_active {
@@ -824,11 +944,14 @@ impl ConfigEditorState {
                 if let Some(message) = &document.syntax.message { show_presented(ui, message, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_syntax_error")); }
             } else if let Some(message) = &document.semantic_error {
                 let rendered = message
-                    .localized_message(match self.language {
-                        Language::Italian => OperationLocale::ITALIAN,
-                        Language::French => OperationLocale::FRENCH,
-                    })
-                    .unwrap_or_else(|| message.message().to_owned());
+                    .localized_message(operation_locale(self.language))
+                    .unwrap_or_else(|| {
+                        if self.language == Language::Italian || self.language == Language::French {
+                            message.message().to_owned()
+                        } else {
+                            format!("[{}: missing editor operation message]", operation_locale(self.language).as_str())
+                        }
+                    });
                 let semantic_error = editor_i18n::interpolate(
                     "Validazione semantica: {message}",
                     &[("message", &rendered)],
@@ -988,6 +1111,7 @@ impl ConfigEditorState {
                         }
                     }
                 }
+                UiAction::RequestDelete => self.confirm_delete_selected = true,
                 UiAction::None => {}
             }
             if let Some(rebased) = rebased_session {
@@ -1008,6 +1132,7 @@ enum UiAction {
     Apply,
     Discard,
     Rebase,
+    RequestDelete,
 }
 
 fn begin_external_editor(document: &mut ConfigDocument, settings: &Settings) -> Result<(), String> {
@@ -1132,6 +1257,40 @@ fn create_empty_dictionary(path: &Path) -> Result<(), String> {
         }
         options.open(path).map_err(|error| error.to_string())?;
         Ok(())
+    })
+}
+
+fn remove_selected_document_file(path: &Path) -> Result<(), String> {
+    let metadata =
+        fs::symlink_metadata(path).map_err(|error| format!("file non accessibile: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(
+            "si può eliminare soltanto un file regolare, non un collegamento simbolico".into(),
+        );
+    }
+    let candidate = fs::canonicalize(path)
+        .map_err(|error| format!("percorso file non verificabile: {error}"))?;
+    fs::remove_file(candidate).map_err(|error| format!("eliminazione file fallita: {error}"))
+}
+
+fn create_empty_selected_config(path: &Path) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "il file selezionato non ha una directory padre".to_owned())?;
+    let metadata = fs::symlink_metadata(parent)
+        .map_err(|error| format!("directory padre non accessibile: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("la directory padre del file selezionato non è una directory regolare".into());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(|_| ()).map_err(|error| {
+        format!("creazione del file vuoto fallita senza sovrascrivere dati: {error}")
     })
 }
 
@@ -3203,6 +3362,42 @@ mod tests {
             assert!(super::create_empty_dictionary(&link).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), "existing content");
         }
+    }
+
+    #[test]
+    fn selected_file_deletion_requires_regular_non_symlink_file() {
+        let fixture = Fixture::new();
+        let owned = fixture.0.join("metadata/synthetic.toml");
+        fs::create_dir_all(owned.parent().unwrap()).unwrap();
+        fs::write(&owned, "synthetic = true").unwrap();
+        super::remove_selected_document_file(&owned).expect("selected file removed");
+        assert!(!owned.exists());
+
+        let directory = fixture.0.join("metadata/nested");
+        fs::create_dir(&directory).unwrap();
+        assert!(super::remove_selected_document_file(&directory).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let target = fixture.0.join("outside.toml");
+            fs::write(&target, "preserve = true").unwrap();
+            let link = fixture.0.join("metadata/link.toml");
+            symlink(&target, &link).unwrap();
+            assert!(super::remove_selected_document_file(&link).is_err());
+            assert_eq!(fs::read_to_string(target).unwrap(), "preserve = true");
+        }
+    }
+
+    #[test]
+    fn selected_config_creation_never_overwrites_existing_content() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("metadata/parameters.toml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        super::create_empty_selected_config(&path).expect("file vuoto creato");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        fs::write(&path, "preserve = true").unwrap();
+        assert!(super::create_empty_selected_config(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "preserve = true");
     }
 
     #[test]

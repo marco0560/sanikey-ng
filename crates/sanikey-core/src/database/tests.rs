@@ -137,6 +137,8 @@ fn metadata() -> CuratedMetadata {
             id: "point-a".into(),
             series_id: "hemoglobin".into(),
             observation_date: "2026-01-02".into(),
+            local_time: None,
+            time_of_day: None,
             source_type: "document-line".into(),
             source_reference: "doc-a:1".into(),
             numeric_value: Some(13.7),
@@ -470,7 +472,9 @@ fn builds_complete_archive_with_curated_rows_dicom_and_fts() {
     let directory = TestDirectory::new();
     let person = person(directory.path());
     let document = document(directory.path());
-    let metadata = metadata();
+    let mut metadata = metadata();
+    metadata.observation_points[0].local_time = Some("08:15:00".into());
+    metadata.observation_points[0].time_of_day = Some("morning".into());
     let extracted = ExtractedText {
         document_id: document.document_id.clone(),
         text: "Synthetic extracted hemoglobin content".into(),
@@ -508,9 +512,11 @@ fn builds_complete_archive_with_curated_rows_dicom_and_fts() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .expect("terapia");
-    let point: (String, i64, String, String) = connection
-        .query_row("SELECT document_href, line_number, normalized_unit, reason_code FROM observation_points WHERE id='point-a'", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+    let point: (String, i64, String, String, String, String) = connection
+        .query_row("SELECT document_href, line_number, normalized_unit, reason_code, local_time, time_of_day FROM observation_points WHERE id='point-a'", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)))
         .expect("provenienza osservazione");
+    assert_eq!(point.4, "08:15:00");
+    assert_eq!(point.5, "morning");
     let dicom: (String, String, i64) = connection
         .query_row(
             "SELECT support_kind, study_instance_uid, instance_count FROM dicom_studies",
@@ -540,7 +546,9 @@ fn builds_complete_archive_with_curated_rows_dicom_and_fts() {
             "../documents/report.txt".into(),
             1,
             "g/dL".into(),
-            "ACCEPTED_CONFIGURED_SYNONYM".into()
+            "ACCEPTED_CONFIGURED_SYNONYM".into(),
+            "08:15:00".into(),
+            "morning".into()
         )
     );
     assert_eq!(

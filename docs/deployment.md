@@ -7,19 +7,40 @@ piattaforma. OS minimi e architetture saranno fissati con le prove P04 e P12.
 P03.04 ha provato la sola CLI minima su Linux in un'installazione temporanea;
 nessun pacchetto di prodotto è disponibile.
 
-## Proposta per versioni scaricabili
+## Eseguibili scaricabili
 
-Un workflow GitHub Actions potrebbe compilare su runner ospitati Linux,
-Windows e macOS, raccogliere i pacchetti e le rispettive impronte SHA-256 e
-allegarli a una release associata a un tag. La compilazione userebbe la
-toolchain installata sui runner, senza richiederla sui computer degli utenti.
-Le release preliminari potrebbero essere distinte dalle versioni stabili.
-Prima dell'attivazione occorre scegliere architetture e sistemi minimi,
-contenuto e dipendenze dei pacchetti, firma e notarizzazione, e verificare
-installazione e funzionamento su sistemi puliti. Una build riuscita non
-qualifica le funzionalità sulle piattaforme interessate. Questa è una
-proposta: il workflow di pubblicazione non è ancora implementato né attivato.
-GitHub documenta i [runner ospitati](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+`.github/workflows/release.yml` costruisce gli eseguibili CLI e desktop su
+runner GitHub nativi quando viene pubblicato un tag `v*`. Il tag deve
+corrispondere esattamente alla versione workspace in `Cargo.toml`; un suffisso
+prerelease deve quindi essere presente anche nella versione workspace. I tag
+con trattino creano una prerelease, gli altri una release stabile. La release
+contiene un archivio per ciascun target e
+`SHA256SUMS`:
+
+| Target compilato | Runner | Asset |
+| --- | --- | --- |
+| Linux x86_64 | Ubuntu 24.04 | `sanikey` e `sanikey-desktop` in `.tar.gz` |
+| Windows x86_64 | Windows Server 2022 | `sanikey.exe` e `sanikey-desktop.exe` in `.zip` |
+| macOS aarch64 (Apple Silicon) | macOS 15 | `sanikey` e `sanikey-desktop` in `.tar.gz` |
+
+Gli archivi contengono solo i due eseguibili; non sono installer e non
+includono configurazioni, dati o dipendenze di sistema. La toolchain Rust è
+necessaria solo nei runner di build. Il workflow non esegue test funzionali
+né prove d'installazione: una compilazione nativa riuscita non qualifica il
+comportamento su una piattaforma o su supporti USB reali. Linux x86_64,
+Windows x86_64 e macOS Apple Silicon sono i soli target inclusi; non sono
+definiti sistemi operativi minimi né ABI di runtime qualificati. Il runner
+Linux è Ubuntu 24.04 e l'eventuale requisito glibc va ancora verificato su
+sistemi puliti. Non è incluso macOS Intel.
+
+Gli eseguibili non sono firmati; per macOS non vengono eseguite notarizzazione
+o verifica Gatekeeper e per Windows non viene applicata firma Authenticode.
+Le checksum SHA-256 rilevano differenze accidentali, ma non attestano
+provenienza o autenticità. Le release si creano solo al push futuro di un tag
+coerente; non è stata eseguita né pubblicata alcuna release in questa modifica.
+Dettagli correnti sui [runner ospitati GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
+sulla [sintassi dei workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+e sugli [artifact](https://github.com/actions/upload-artifact).
 
 ## Integrazione desktop KDE su Wayland
 
@@ -93,6 +114,31 @@ Usare dati sintetici anche in screenshot, documenti dimostrativi e CI.
 - config/: impostazioni locali; nessun percorso personale negli esempi pubblici.
 
 ## Modificare configurazione e metadati dal desktop
+
+### Percorso GUI
+
+La navigazione separa preparazione dei dati e configurazione dagli interventi
+che producono risultati. Il percorso è:
+
+1. **Configurazione** — aprire o creare il profilo, scegliere le persone e
+   selezionare, creare o modificare i file di configurazione e i metadati.
+   Questa sezione prepara gli input senza avviare l'elaborazione.
+2. **Elaborazione** — aggiornare le osservazioni e rilevare i conflitti,
+   registrare le eventuali esclusioni, completare il preflight obbligatorio,
+   rivedere facoltativamente i riferimenti AIFA e avviare la build incrementale.
+   La schermata evidenzia il preflight come prerequisito della build e indica
+   i prerequisiti non soddisfatti.
+3. **Chiavetta** — preparare e validare l'immagine, scegliere la strategia di
+   copia, selezionare il volume e copiare/verificare il risultato.
+4. **Aiuto** — consultare la guida e configurare le preferenze GUI e la
+   registrazione della sessione.
+
+Le sezioni costituiscono un percorso riconoscibile dall'impostazione degli
+input alla copia verificata; le azioni successive indicano i prerequisiti
+mancanti e permettono di tornare alla sezione che li soddisfa. La verifica
+visiva nativa e il gate finale restano da completare.
+
+## Comportamento GUI attuale
 
 Nella scheda Aiuto, la configurazione della GUI permette di scegliere lingua,
 colori, carattere, dimensioni e editor iniziale. Le preferenze sono personali e
@@ -174,6 +220,24 @@ attualità richieste. Se mancano cartelle, il pannello offre la creazione delle
 directory necessarie. Le protezioni dei permessi e i limiti di concorrenza
 sono descritti nel registro di migrazione.
 
+La ripresa della seduta conserva uno snapshot locale privato solo su sistemi
+Unix, con directory e file riservati all'utente. Su Windows il salvataggio e la
+ripresa della seduta sono disabilitati finché non sarà verificata una ACL
+privata: la protezione Unix non si applica su Windows. La funzione non è stata
+qualificata su sistemi operativi diversi da Linux.
+
+La copia USB richiede accesso cooperativo: durante l'operazione nessun altro
+processo deve modificare il volume. I controlli e la sostituzione atomica non
+garantiscono la conservazione dei file estranei contro sostituzioni concorrenti
+non cooperative. Interrompere l'uso del volume da parte di altri programmi
+prima di avviare la copia.
+
+Anche la build richiede accesso cooperativo ai propri input. Durante
+l'operazione non modificare il profilo, i documenti, i dizionari, i parametri o
+l'immagine di sfondo configurata. SaniKey controlla le impronte prima e dopo
+ogni build e scarta il risultato quando rileva una modifica; questi controlli
+non rilevano una modifica ripristinata prima del controllo finale.
+
 ## Log diagnostici in corso di implementazione
 
 Il logging è disattivato per default. La CLI accetta opzioni prima del
@@ -244,16 +308,18 @@ sessione scrive un record `coverage` con questo stato; l'inventario sintattico
 è ottenibile con `cargo xtask log-inventory` dal checkout di sviluppo. Le
 invocazioni di macro e le chiamate esterne richiedono verifiche separate.
 
-Per migliorare la reattività con Traccia completa si propone prima una misura
-con dati sintetici, confrontando latenza della GUI, volume di record e tempo
-di scrittura con registrazione disattivata, diagnostica e traccia. La scrittura
-attuale serializza e scarica ogni record sotto un lock; un possibile intervento
-è un writer dedicato con buffer limitato, mantenendo ordine, protezione dei
-dati, rilevazione degli errori e chiusura esplicita. Saturazione del buffer,
-arresto improvviso e perdita di record richiedono una politica esplicita e
-test prima dell'adozione. Non è ancora dimostrato che questa modifica risolva
-il problema né che il costo dipenda soltanto dall'I/O: anche la produzione dei
-record e il rendering devono essere misurati.
+La registrazione usa un writer dedicato e una coda limitata a 256 record.
+Quando la coda è piena il produttore attende, senza scartare silenziosamente
+record. Il writer scarica il buffer periodicamente e durante la chiusura;
+gli errori di scrittura vengono segnalati come registrazione incompleta.
+La chiusura esplicita attende il drenaggio e restituisce gli errori; l'abbandono
+senza chiusura non può garantire la segnalazione del flush finale. Un arresto
+improvviso può perdere record in coda o nella cache del sistema operativo:
+il flush non equivale a una sincronizzazione fisica del supporto.
+
+Non è ancora dimostrato che il writer risolva il problema di reattività né che
+il costo dipenda soltanto dall'I/O: latenza della GUI, produzione dei record e
+rendering richiedono misure comparative con dati sintetici.
 
 Ogni riga JSON contiene un numero `sequence` crescente assegnato alla scrittura;
 con thread concorrenti i timestamp di creazione possono risultare fuori ordine.

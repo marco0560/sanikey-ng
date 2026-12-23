@@ -3,7 +3,7 @@
 use super::{
     Cell, ObservationImportLayout, current_observation_import_layout,
     ensure_observation_imports_current, import_observations, parse_manifest, required_string,
-    sha256, slug, validate_import_draft, validate_import_draft_for_apply,
+    sha256, slug, split_explicit_date_time, validate_import_draft, validate_import_draft_for_apply,
 };
 use crate::logging::{Component, Level, Session};
 use crate::metadata::load_curated_metadata_with_current_imports;
@@ -12,6 +12,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use toml::{Table, Value as TomlValue};
+
+#[test]
+fn explicit_datetime_cell_preserves_only_valid_local_time() {
+    assert_eq!(
+        split_explicit_date_time("2026-03-04 08:15:00"),
+        Some(("2026-03-04".into(), "08:15:00".into()))
+    );
+    assert_eq!(split_explicit_date_time("2026-03-04"), None);
+    assert_eq!(split_explicit_date_time("2026-03-04 24:00"), None);
+}
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -252,6 +262,52 @@ fn imports_normalized_points_without_overwriting_curated_metadata() {
         .expect("loader include l'importazione Rust");
     assert_eq!(loaded.observation_series.len(), 1);
     assert_eq!(loaded.observation_points.len(), 1);
+    drop(directory);
+}
+
+#[test]
+fn imported_time_and_period_survive_file_reload_and_export() {
+    let (directory, metadata, documents) = setup(
+        "Data,Ora,Fascia,Peso\n2026-03-04,08:15:00,mattina,70.5\n",
+        "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nlocal_time='Ora'\ntime_of_day='Fascia'\nnumeric_value='Peso'\n",
+    );
+    let imported = import_observations(&metadata, &documents).expect("import sintetico");
+    assert_eq!(imported.points[0].local_time.as_deref(), Some("08:15:00"));
+    assert_eq!(imported.points[0].time_of_day.as_deref(), Some("morning"));
+
+    let saved: toml::Value = toml::from_str(
+        &fs::read_to_string(metadata.join("observations/imported/points.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["point"][0]["local_time"].as_str(), Some("08:15:00"));
+    assert_eq!(saved["point"][0]["time_of_day"].as_str(), Some("morning"));
+
+    let loaded = load_curated_metadata_with_current_imports(&metadata, &documents)
+        .expect("reload importato");
+    assert_eq!(
+        loaded.observation_points[0].local_time.as_deref(),
+        Some("08:15:00")
+    );
+    assert_eq!(
+        loaded.observation_points[0].time_of_day.as_deref(),
+        Some("morning")
+    );
+    drop(directory);
+}
+
+#[test]
+fn equivalent_date_and_time_columns_are_accepted_but_real_conflicts_are_rejected() {
+    let manifest = "[[series]]\nid='peso'\nname='Peso'\nvalue_type='numeric'\n\n[[source]]\npath='input.csv'\nseries_id='peso'\n[source.columns]\ndate='Data'\nlocal_time='Ora'\nnumeric_value='Peso'\n";
+    let (directory, metadata, documents) =
+        setup("Data,Ora,Peso\n2026-03-04 08:15:00,08:15,70.5\n", manifest);
+    let imported = import_observations(&metadata, &documents).expect("orari equivalenti");
+    assert_eq!(imported.points[0].local_time.as_deref(), Some("08:15"));
+    drop(directory);
+
+    let (directory, metadata, documents) =
+        setup("Data,Ora,Peso\n2026-03-04 08:15:00,08:16,70.5\n", manifest);
+    let error = import_observations(&metadata, &documents).expect_err("orari discordanti");
+    assert!(error.message().contains("orari discordanti"));
     drop(directory);
 }
 

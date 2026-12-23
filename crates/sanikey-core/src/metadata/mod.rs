@@ -153,7 +153,7 @@ pub use load::{
 pub use models::{
     ClinicalProblem, CuratedMetadata, DocumentRecord, Medication, MedicationLeaflet,
     MedicationLeafletExclusion, Observation, ObservationPoint, ObservationSeries, Procedure,
-    Provenance, TherapyEpisode, TimelineEvent,
+    Provenance, TherapyEpisode, TimelineEvent, validate_observation_time,
 };
 pub(crate) use preflight::prepare_people_metadata_for_build;
 pub use preflight::{

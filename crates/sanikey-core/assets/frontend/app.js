@@ -38,6 +38,30 @@ function formatDate(value) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : rendered;
 }
 
+function observationTimeLabel(point) {
+  if (point.local_time) { return point.local_time; }
+  const labels = {morning: "Mattina (fascia convenzionale)", midday: "Mezzogiorno (fascia convenzionale)", evening: "Sera (fascia convenzionale)"};
+  return labels[point.time_of_day] || "";
+}
+
+function observationDateLabel(point) {
+  const date = formatDate(point.date);
+  return text(point.note).includes("data approssimata:") ? `${date} (data approssimata)` : date;
+}
+
+function observationSortKey(point) {
+  const date = text(point.date);
+  if (point.local_time) { return `${date}T${point.local_time.padEnd(8, ":00")}`; }
+  const slots = {morning: "08:00:00", midday: "13:00:00", evening: "19:00:00"};
+  return point.time_of_day ? `${date}T${slots[point.time_of_day]}` : `${date}T99:99:99`;
+}
+
+function observationChartX(point) {
+  if (point.local_time) { return Date.parse(`${point.date}T${point.local_time.length === 5 ? point.local_time + ":00" : point.local_time}`); }
+  const slots = {morning: "08:00:00", midday: "13:00:00", evening: "19:00:00"};
+  return slots[point.time_of_day] ? Date.parse(`${point.date}T${slots[point.time_of_day]}`) : Date.parse(`${point.date}T00:00:00`);
+}
+
 function formatDateRange(startDate, endDate) {
   const start = formatDate(startDate);
   const end = formatDate(endDate);
@@ -66,7 +90,7 @@ function renderUsbInfo() {
   const fields = [
     ["UUID USB", text(info.usb_uuid) || "Non disponibile"],
     ["Ultimo export SaniKey", info.exported_at ? formatTechnicalTimestamp(info.exported_at) : "Anteprima locale non esportata"],
-    ["Versione SaniKey", text(info.sanikey_version) || "Non disponibile"],
+    ["Versione SaniKey NG", text(info.sanikey_version) || "Non disponibile"],
     ["Schema manifest", text(info.schema_version) || "Non disponibile"],
     ["Copia USB", text(info.copy_strategy) || "Non disponibile"],
   ];
@@ -272,7 +296,7 @@ function renderObservationSections(clinical) {
 
 function renderObservationSection(section, items) {
   const target = document.querySelector(`#${section}`);
-  const sorted = [...items].sort((left, right) => text(right.point.date).localeCompare(text(left.point.date)));
+  const sorted = [...items].sort((left, right) => observationSortKey(right.point).localeCompare(observationSortKey(left.point)) || text(left.point.id).localeCompare(text(right.point.id)));
   if (section === "parameters") {
     renderParameterSection(target, sorted);
     return;
@@ -280,7 +304,7 @@ function renderObservationSection(section, items) {
   target.innerHTML = `<h2>${escapeHtml(SECTION_LABELS[section])}</h2>` + (
     sorted.length
       ? `<table class="observation-table"><thead><tr><th>Data</th><th>Serie</th><th>Valore</th><th>Fonte</th></tr></thead><tbody>${sorted.map(({series, point}) =>
-          `<tr id="entity-${attr(point.id)}"><td>${escapeHtml(formatDate(point.date))}</td><td>${escapeHtml(series.name || series.id)}</td><td>${escapeHtml(observationDisplayValue(point))}</td><td>${renderObservationSource(point)}</td></tr>`
+          `<tr id="entity-${attr(point.id)}"><td>${escapeHtml(observationDateLabel(point))}${observationTimeLabel(point) ? `<br><span class="observation-time">${escapeHtml(observationTimeLabel(point))}</span>` : ""}</td><td>${escapeHtml(series.name || series.id)}</td><td>${escapeHtml(observationDisplayValue(point))}</td><td>${renderObservationSource(point)}</td></tr>`
         ).join("")}</tbody></table>`
       : '<p class="muted">Nessuna misurazione disponibile.</p>'
   );
@@ -396,8 +420,8 @@ function renderSelectedParameter(target, items, seriesId, filters) {
     && (!filters.category || point.document_category === filters.category)
     && (filters.qualified === "all" || (filters.qualified === "only") === Boolean(point.qualifier)))
     .sort((left, right) => filters.order === "asc"
-      ? text(left.point.date).localeCompare(text(right.point.date))
-      : text(right.point.date).localeCompare(text(left.point.date)));
+      ? observationSortKey(left.point).localeCompare(observationSortKey(right.point)) || text(left.point.id).localeCompare(text(right.point.id))
+      : observationSortKey(right.point).localeCompare(observationSortKey(left.point)) || text(left.point.id).localeCompare(text(right.point.id)));
   if (!selected.length) {
     target.innerHTML = seriesId
       ? '<p class="muted">Nessuna misurazione corrisponde ai filtri selezionati.</p>'
@@ -409,7 +433,7 @@ function renderSelectedParameter(target, items, seriesId, filters) {
     ${series.synonyms && series.synonyms.length ? `<p class="muted">Sinonimi: ${escapeHtml(series.synonyms.join(", "))}</p>` : ""}
     <div class="parameter-chart-host"></div><div class="parameter-detail" aria-live="polite"></div>
     <div class="parameter-table-scroll"><table class="observation-table"><thead><tr><th>Data</th><th>Valore originale</th><th>Unita'</th><th>Documento</th><th>Etichetta trovata</th><th>Provenienza</th></tr></thead><tbody>${selected.map(({point}) =>
-      `<tr id="entity-${attr(point.id)}" tabindex="0" data-parameter-point="${attr(point.id)}"><td>${escapeHtml(formatDate(point.date))}</td><td>${escapeHtml((point.qualifier || "") + (point.raw_value || point.value || ""))}</td><td>${escapeHtml(point.raw_unit || point.normalized_unit || series.unit || "")}</td><td>${point.document_href ? `<a href="${attr(point.document_href)}" target="_blank" rel="noopener">Apri documento</a>` : escapeHtml(point.document_title || "")}</td><td>${escapeHtml(point.matched_label || "")}</td><td>${escapeHtml(point.source_reference || "")}</td></tr>`
+      `<tr id="entity-${attr(point.id)}" tabindex="0" data-parameter-point="${attr(point.id)}"><td>${escapeHtml(observationDateLabel(point))}${observationTimeLabel(point) ? `<br><span class="observation-time">${escapeHtml(observationTimeLabel(point))}</span>` : ""}</td><td>${escapeHtml((point.qualifier || "") + (point.raw_value || point.value || ""))}</td><td>${escapeHtml(point.raw_unit || point.normalized_unit || series.unit || "")}</td><td>${point.document_href ? `<a href="${attr(point.document_href)}" target="_blank" rel="noopener">Apri documento</a>` : escapeHtml(point.document_title || "")}</td><td>${escapeHtml(point.matched_label || "")}</td><td>${escapeHtml(point.source_reference || "")}</td></tr>`
     ).join("")}</tbody></table></div>`;
   const detail = target.querySelector(".parameter-detail");
   const showPoint = (point) => {
@@ -501,16 +525,16 @@ function renderParameterChart(target, items, onPointSelected) {
           ticks: {callback: (value) => new Date(Number(value)).toLocaleDateString("it-IT")},
         },
         ...(bloodPressure ? {
-          y: {type: "linear", position: "left", title: {display: true, text: items[0].series.unit || "mmHg"}},
+          y: chartYScale(datasets, "y", items[0].series.unit || "mmHg"),
           ...(datasets.some((dataset) => dataset.yAxisID === "y1") ? {
-            y1: {type: "linear", position: "right", title: {display: true, text: "bpm"}, grid: {drawOnChartArea: false}},
+            y1: {...chartYScale(datasets, "y1", "bpm"), position: "right", grid: {drawOnChartArea: false}},
           } : {}),
         } : {}),
       },
       plugins: {
         tooltip: {
           callbacks: {
-            title: (contexts) => contexts.length ? formatDate(contexts[0].raw.point.date) : "",
+            title: (contexts) => contexts.length ? [observationDateLabel(contexts[0].raw.point), observationTimeLabel(contexts[0].raw.point)].filter(Boolean).join(" · ") : "",
             label: (context) => chartPointLabel(context.raw),
             afterLabel: (context) => pointOrigin(context.raw.point),
           },
@@ -529,6 +553,15 @@ function renderParameterChart(target, items, onPointSelected) {
       },
     },
   }, bloodPressure ? 31 : 92);
+}
+
+function chartYScale(datasets, axis, title) {
+  const values = datasets.filter((dataset) => (dataset.yAxisID || "y") === axis)
+    .flatMap((dataset) => dataset.data.map((point) => point.y).filter(Number.isFinite));
+  if (!values.length) { return {type: "linear", position: "left", title: {display: true, text: title}}; }
+  const low = Math.min(...values), high = Math.max(...values);
+  const padding = low === high ? Math.max(Math.abs(low) * 0.05, 1) : (high - low) * 0.05;
+  return {type: "linear", position: "left", min: low - padding, max: high + padding, title: {display: true, text: title}};
 }
 
 function numericDatasets(numeric) {
@@ -551,7 +584,7 @@ function numericDatasets(numeric) {
     if (regular.length) {
       datasets.push({
         label: entry.label,
-        data: regular.map((point) => ({x: Date.parse(point.date + "T00:00:00"), y: Number(point.numeric_value), point, series: entry.series})),
+        data: regular.map((point) => ({x: observationChartX(point), y: Number(point.numeric_value), point, series: entry.series})).sort((a, b) => a.x - b.x || String(a.point.id).localeCompare(String(b.point.id))),
         borderColor: color,
         backgroundColor: color,
         pointBackgroundColor: color,
@@ -567,7 +600,7 @@ function numericDatasets(numeric) {
     if (qualified.length) {
       datasets.push({
         label: entry.label + " (qualificati)",
-        data: qualified.map((point) => ({x: Date.parse(point.date + "T00:00:00"), y: Number(point.numeric_value), point, series: entry.series})),
+        data: qualified.map((point) => ({x: observationChartX(point), y: Number(point.numeric_value), point, series: entry.series})).sort((a, b) => a.x - b.x || String(a.point.id).localeCompare(String(b.point.id))),
         borderColor: color,
         backgroundColor: color,
         pointBackgroundColor: color,
@@ -590,7 +623,7 @@ function bloodPressureDatasets(items) {
   ];
   return components.map((component) => {
     const data = items.filter(({point}) => hasNumericValue(point[component.field]))
-      .map(({series, point}) => ({x: Date.parse(point.date + "T00:00:00"), y: Number(point[component.field]), point, series, component}));
+      .map(({series, point}) => ({x: observationChartX(point), y: Number(point[component.field]), point, series, component})).sort((a, b) => a.x - b.x || String(a.point.id).localeCompare(String(b.point.id)));
     return data.length ? {
       label: component.label,
       yAxisID: component.field === "pulse" ? "y1" : "y",

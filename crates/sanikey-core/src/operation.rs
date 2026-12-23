@@ -70,6 +70,14 @@ impl OperationLocale {
     pub const ITALIAN: Self = Self("it");
     /// French language tag.
     pub const FRENCH: Self = Self("fr");
+    /// English language tag.
+    pub const ENGLISH: Self = Self("en");
+    /// German language tag.
+    pub const GERMAN: Self = Self("de");
+    /// Spanish language tag.
+    pub const SPANISH: Self = Self("es");
+    /// Simplified Chinese language tag.
+    pub const CHINESE: Self = Self("zh-Hans");
 
     /// Creates a locale from an exact, normalized language tag such as `fr` or `fr-CA`.
     #[must_use]
@@ -642,12 +650,24 @@ pub struct OperationRun<T> {
     pub events: Vec<OperationEvent>,
 }
 
+/// Progresso live di un'operazione, inoltrato ai consumer prima del completamento.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OperationProgress {
+    /// Fase corrente.
+    pub phase: OperationPhase,
+    /// Unità completate nella fase.
+    pub completed: u64,
+    /// Unità totali, se note.
+    pub total: Option<u64>,
+}
+
 /// Context available to an operation while it reports progress.
 pub struct OperationContext<'a> {
     cancellation: &'a CancellationToken,
     phase: OperationPhase,
     events: Vec<OperationEvent>,
     logging_operation: Option<&'a Operation>,
+    progress_callback: Option<Arc<dyn Fn(OperationProgress) + Send + Sync>>,
 }
 
 /// Gestisce fase, progresso e controlli di annullamento dell'operazione.
@@ -713,6 +733,13 @@ impl OperationContext<'_> {
             completed,
             total,
         });
+        if let Some(callback) = &self.progress_callback {
+            callback(OperationProgress {
+                phase: self.phase,
+                completed,
+                total,
+            });
+        }
         if let Some(operation) = self.logging_operation {
             let _ = operation.progress(logging_phase(self.phase), completed, total);
         }
@@ -824,6 +851,17 @@ pub fn run_operation_with_trace_result<T>(
     action: impl FnOnce(&mut OperationContext<'_>) -> Result<T, OperationError>,
     project_result: impl FnOnce(&T) -> TraceValue,
 ) -> OperationRun<T> {
+    run_operation_with_live_progress(operation, cancellation, action, project_result, None)
+}
+
+/// Variante di [`run_operation_with_trace_result`] che inoltra ogni progresso live.
+pub fn run_operation_with_live_progress<T>(
+    operation: &'static str,
+    cancellation: &CancellationToken,
+    action: impl FnOnce(&mut OperationContext<'_>) -> Result<T, OperationError>,
+    project_result: impl FnOnce(&T) -> TraceValue,
+    progress_callback: Option<Arc<dyn Fn(OperationProgress) + Send + Sync>>,
+) -> OperationRun<T> {
     let trace = trace_current(
         Component::Core,
         "operation::run_operation_with_trace_result",
@@ -854,6 +892,7 @@ pub fn run_operation_with_trace_result<T>(
         phase: OperationPhase::Preparing,
         events: vec![OperationEvent::Started { operation }],
         logging_operation: logging_operation.as_ref(),
+        progress_callback,
     };
     let action_result = match &logging_operation {
         Some(operation) => operation.scoped(|| action(&mut context)),

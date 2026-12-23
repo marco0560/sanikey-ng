@@ -16,6 +16,7 @@ function create(canvas, config, windowDays = DEFAULT_WINDOW_DAYS) {
   const windowSpan = Math.max(1, windowDays) * DAY;
   const span = Math.min(windowSpan, bounds.max - bounds.min);
   const travel = bounds.max - bounds.min - span;
+  const hasPoints = value => original.some(dataset => dataset.data.some(point => point.x >= value && point.x <= value + span));
   let start = bounds.max - span;
   let chart, frame = 0, disposed = false;
   const controls = document.createElement("div");
@@ -49,6 +50,14 @@ function create(canvas, config, windowDays = DEFAULT_WINDOW_DAYS) {
     start = Math.max(bounds.min, Math.min(bounds.max - span, value));
     draw(); position();
   }
+  function moveToPopulatedPeriod(direction) {
+    let candidate = start + direction * span;
+    while (candidate >= bounds.min && candidate <= bounds.max - span) {
+      if (hasPoints(candidate)) { move(candidate); return; }
+      candidate += direction * span;
+    }
+    move(direction < 0 ? bounds.min : bounds.max - span);
+  }
   function onScroll() {
     if (disposed || !scroll.clientWidth || !travel) { return; }
     cancelAnimationFrame(frame);
@@ -65,7 +74,11 @@ function create(canvas, config, windowDays = DEFAULT_WINDOW_DAYS) {
       move(event.key === "Home" ? bounds.min : event.key === "End" ? bounds.max : start + steps[event.key]);
     }
   }
-  buttons.forEach(button => button.addEventListener("click", () => move({first: bounds.min, previous: start - span, next: start + span, last: bounds.max}[button.dataset.pan])));
+  buttons.forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.pan === "previous") { moveToPopulatedPeriod(-1); }
+    else if (button.dataset.pan === "next") { moveToPopulatedPeriod(1); }
+    else { move(button.dataset.pan === "first" ? bounds.min : bounds.max); }
+  }));
   scroll.addEventListener("scroll", onScroll);
   scroll.addEventListener("keydown", onKey);
   const observer = new ResizeObserver(position);

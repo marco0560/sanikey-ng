@@ -860,6 +860,8 @@ fn exports_longitudinal_observation_series_and_missing_values_without_zeroes() {
         id: "pressure-2026-01-02".to_owned(),
         series_id: "pressure".to_owned(),
         observation_date: "2026-01-02".to_owned(),
+        local_time: Some("08:15:00".to_owned()),
+        time_of_day: Some("morning".to_owned()),
         source_type: "csv".to_owned(),
         source_reference: "pressure.csv:2".to_owned(),
         numeric_value: None,
@@ -910,6 +912,8 @@ fn exports_longitudinal_observation_series_and_missing_values_without_zeroes() {
 
     let point = &payload["clinical"]["observation_points"][0];
     assert_eq!(point["title"], "Pressione arteriosa");
+    assert_eq!(point["local_time"], "08:15:00");
+    assert_eq!(point["time_of_day"], "morning");
     assert_eq!(point["value"], "120/80 FC 60");
     assert!(point["numeric_value"].is_null());
     assert!(

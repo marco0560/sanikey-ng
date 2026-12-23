@@ -4240,7 +4240,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-core"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -4267,12 +4267,13 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "xz2",
+ "zbus",
  "zip",
 ]
 
 [[package]]
 name = "sanikey-macos-volume"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "libc",
  "quick-xml",
@@ -4297,7 +4298,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-windows-volume"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]

@@ -540,6 +540,8 @@ fn assembles_and_validates_a_multi_person_usb_image() {
     );
     let index = fs::read_to_string(target.join("index.html")).expect("indice USB");
     assert!(index.contains("Persona A &amp; B"));
+    assert!(index.contains("href=\"https://github.com/marco0560/sanikey-ng\""));
+    assert!(index.contains("<title>SaniKey NG</title>"));
     validate_usb_image(&target).expect("immagine USB valida");
 
     let unlisted = target.join("patients/patient-a/unlisted.txt");
@@ -564,8 +566,7 @@ fn assembles_and_validates_a_multi_person_usb_image() {
             &CancellationToken::default(),
         );
         assert!(matches!(copy.outcome, OperationOutcome::Succeeded(_)));
-        validate_usb_image(linux_volume.join("SaniKey"))
-            .expect("immagine validata nella cartella applicativa del volume");
+        validate_usb_image(&linux_volume).expect("immagine validata nella radice del volume");
     }
 
     fs::write(
@@ -574,6 +575,67 @@ fn assembles_and_validates_a_multi_person_usb_image() {
     )
     .expect("alterazione sintetica");
     assert!(validate_usb_image(&target).is_err());
+}
+
+#[test]
+fn live_progress_reaches_completion_only_after_image_validation_and_publish() {
+    let directory = TestDirectory::new();
+    let profile = profile(&directory);
+    let builds = build_people(&profile);
+    let target = directory.path().join("exports/progress-image");
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = progress.clone();
+    super::assemble_usb_image_with_progress(profile.accounts(), &builds, &target, move |item| {
+        captured.lock().unwrap().push(item)
+    })
+    .expect("immagine assemblata");
+    assert!(target.is_dir());
+    let progress = progress.lock().unwrap();
+    assert!(
+        progress
+            .iter()
+            .any(|item| item.completed > 0 && item.completed < item.total.unwrap())
+    );
+    assert_eq!(
+        progress.last().unwrap().completed,
+        progress.last().unwrap().total.unwrap()
+    );
+    assert_eq!(
+        progress.last().unwrap().phase,
+        crate::operation::OperationPhase::Finalizing
+    );
+}
+
+#[test]
+fn live_copy_progress_reaches_completion_only_after_target_validation() {
+    let directory = TestDirectory::new();
+    let profile = profile(&directory);
+    let builds = build_people(&profile);
+    let source = directory.path().join("exports/progress-source");
+    assemble_usb_image(profile.accounts(), &builds, &source).expect("immagine sorgente sintetica");
+    let target = directory.path().join("exports/progress-target");
+    let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = progress.clone();
+    let run = super::super::usb_copy::mirror_validated_usb_image_with_progress(
+        &source,
+        &target,
+        &crate::operation::CancellationToken::default(),
+        move |item| captured.lock().unwrap().push(item),
+    );
+    assert!(matches!(
+        run.outcome,
+        crate::operation::OperationOutcome::Succeeded(_)
+    ));
+    assert!(validate_usb_image(&target).is_ok());
+    let progress = progress.lock().unwrap();
+    assert_eq!(
+        progress.last().unwrap().completed,
+        progress.last().unwrap().total.unwrap()
+    );
+    assert_eq!(
+        progress.last().unwrap().phase,
+        crate::operation::OperationPhase::Finalizing
+    );
 }
 
 #[test]

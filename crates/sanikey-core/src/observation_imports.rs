@@ -4,7 +4,7 @@ use crate::logging::{
     Component, TraceField, TraceValue, redact_secret_assignments, trace_current, trace_json_value,
     trace_sensitive_text, trace_toml_table, trace_toml_value,
 };
-use crate::metadata::{ObservationPoint, ObservationSeries};
+use crate::metadata::{ObservationPoint, ObservationSeries, validate_observation_time};
 use crate::operation::{
     ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
 };
@@ -1812,6 +1812,8 @@ fn parse_candidate_points(
                     id: required_string(item, "id", path, index)?,
                     series_id: required_string(item, "series_id", path, index)?,
                     observation_date: required_string(item, "observation_date", path, index)?,
+                    local_time: optional_string(item, "local_time", path)?,
+                    time_of_day: optional_string(item, "time_of_day", path)?,
                     source_type: required_string(item, "source_type", path, index)?,
                     source_reference: required_string(item, "source_reference", path, index)?,
                     numeric_value: candidate_optional_float(item, "numeric_value", path)?,
@@ -1842,6 +1844,18 @@ fn parse_candidate_points(
                     rule_digest: None,
                     reason_code: None,
                 };
+                if !validate_observation_time(
+                    point.local_time.as_deref(),
+                    point.time_of_day.as_deref(),
+                ) {
+                    return Err(OperationError::new(
+                        ErrorCode::Configuration,
+                        format!(
+                            "orario o fascia del punto importato non valido in {}",
+                            path.display()
+                        ),
+                    ));
+                }
                 point.source_type = point.source_type.trim().to_owned();
                 points.push(point);
             }
@@ -3463,13 +3477,25 @@ fn points_from_rows(
                     extract_index,
                     &mut previous_values,
                 );
+                let date_column_time = raw_date
+                    .as_ref()
+                    .and_then(|cell| {
+                        cell_text(cell, extract.columns.get("date").map(String::as_str))
+                    })
+                    .and_then(|value| split_explicit_date_time(&value));
+                let date_for_normalization = date_column_time
+                    .as_ref()
+                    .map(|(date, _)| Cell::Date(date.clone()));
                 let date_source = extract.columns.get("date").map(String::as_str);
-                let (date, date_note) =
-                    match normalize_date(raw_date.as_ref(), &extract.date_policy, date_source) {
-                        Ok(value) => value,
-                        Err(_) if extract.skip_invalid_dates => continue,
-                        Err(error) => return Err(error),
-                    };
+                let (date, date_note) = match normalize_date(
+                    date_for_normalization.as_ref().or(raw_date.as_ref()),
+                    &extract.date_policy,
+                    date_source,
+                ) {
+                    Ok(value) => value,
+                    Err(_) if extract.skip_invalid_dates => continue,
+                    Err(error) => return Err(error),
+                };
                 let Some(observation_date) = date else {
                     continue;
                 };
@@ -3604,10 +3630,49 @@ fn points_from_rows(
                     extract_index + 1,
                     row_index + 2
                 );
+                let local_time = extract
+                    .columns
+                    .get("local_time")
+                    .and_then(|column| row.get(column))
+                    .and_then(|cell| cell_text(cell, Some("local_time")))
+                    .filter(|value| !value.trim().is_empty());
+                if let (Some(separate_time), Some((_, date_time))) =
+                    (local_time.as_deref(), date_column_time.as_ref())
+                    && canonical_local_time(separate_time) != canonical_local_time(date_time)
+                {
+                    return Err(OperationError::new(
+                        ErrorCode::Configuration,
+                        "orari discordanti tra le colonne date e local_time",
+                    ));
+                }
+                let local_time = local_time.or_else(|| date_column_time.map(|(_, time)| time));
+                let time_of_day = extract
+                    .columns
+                    .get("time_of_day")
+                    .and_then(|column| row.get(column))
+                    .and_then(|cell| cell_text(cell, Some("time_of_day")))
+                    .filter(|value| !value.trim().is_empty())
+                    .map(|value| {
+                        normalize_time_of_day(&value).ok_or_else(|| {
+                            OperationError::new(
+                                ErrorCode::Configuration,
+                                "fascia oraria non riconosciuta nella colonna time_of_day",
+                            )
+                        })
+                    })
+                    .transpose()?;
+                if !validate_observation_time(local_time.as_deref(), time_of_day.as_deref()) {
+                    return Err(OperationError::new(
+                        ErrorCode::Configuration,
+                        "orario locale non valido nella colonna local_time",
+                    ));
+                }
                 let point = ObservationPoint {
                     id,
                     series_id: extract.series_id.clone(),
                     observation_date,
+                    local_time,
+                    time_of_day,
                     source_type: "spreadsheet".into(),
                     source_reference: extract.source_reference.clone(),
                     numeric_value,
@@ -3658,6 +3723,29 @@ fn points_from_rows(
         let _ = trace.finish(trace_points_result(&result, &point_trace));
     }
     result.map(|points| (points, point_trace))
+}
+
+fn normalize_time_of_day(value: &str) -> Option<String> {
+    match value.trim().to_lowercase().as_str() {
+        "morning" | "mattina" => Some("morning".to_owned()),
+        "midday" | "mezzogiorno" => Some("midday".to_owned()),
+        "evening" | "sera" => Some("evening".to_owned()),
+        _ => None,
+    }
+}
+
+fn split_explicit_date_time(value: &str) -> Option<(String, String)> {
+    let (date, time) = value.split_once(' ')?;
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    validate_observation_time(Some(time), None).then(|| (date.to_owned(), time.to_owned()))
+}
+
+fn canonical_local_time(value: &str) -> String {
+    if value.len() == 5 {
+        format!("{value}:00")
+    } else {
+        value.to_owned()
+    }
 }
 
 fn mapped_value(
@@ -4675,6 +4763,12 @@ fn points_value_inner(points: &[ObservationPoint]) -> Value {
                     }
                     if let Some(value) = &point.note {
                         table.insert("note".into(), Value::String(value.clone()));
+                    }
+                    if let Some(value) = &point.local_time {
+                        table.insert("local_time".into(), Value::String(value.clone()));
+                    }
+                    if let Some(value) = &point.time_of_day {
+                        table.insert("time_of_day".into(), Value::String(value.clone()));
                     }
                     Value::Table(table)
                 })

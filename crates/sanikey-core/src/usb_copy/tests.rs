@@ -29,6 +29,7 @@ use crate::operation::{
 };
 use crate::simulated_export::{export_txt_simulation, validate_txt_simulation};
 use serde_json::{Value, json};
+use sha2::Digest;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1989,6 +1990,442 @@ fn linux_usb_api_rejects_metadata_target_before_mount_preflight_or_writes() {
     assert!(error.message().contains("percorso protetto"));
     assert_eq!(fs::read(&protected).unwrap(), b"curated sentinel");
     assert!(image.join("SANIKEY-MANIFEST.json").is_file());
+}
+
+#[test]
+fn root_usb_mirror_preserves_extras_and_rejects_unproven_collisions() {
+    use crate::build::{BuildOptions, build_patient};
+    use crate::usb_image::assemble_usb_image;
+
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0);
+    fs::create_dir_all(&patient.source_documents).unwrap();
+    fs::create_dir_all(&patient.metadata_directory).unwrap();
+    fs::write(
+        patient.source_documents.join("report.txt"),
+        b"synthetic report",
+    )
+    .unwrap();
+    let config = AccountsConfig {
+        config_version: 1,
+        people: vec![patient.clone()],
+        path: temp.0.join("accounts.toml"),
+        ui: UiConfig::default(),
+        search: SearchConfig::default(),
+        ingestion: IngestionConfig::default(),
+        usb: UsbConfig::default(),
+    };
+    let build = build_patient(&patient, BuildOptions::default()).expect("build sintetica");
+    let image = temp.0.join("image");
+    assemble_usb_image(&config, &[build], &image).expect("immagine USB sintetica valida");
+
+    let volume = temp.0.join("volume");
+    fs::create_dir_all(&volume).unwrap();
+    fs::write(volume.join("keep.txt"), b"unrelated sentinel").unwrap();
+    let copied = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(copied.outcome, OperationOutcome::Succeeded(_)));
+    assert_eq!(
+        fs::read(volume.join("keep.txt")).unwrap(),
+        b"unrelated sentinel"
+    );
+    assert_eq!(
+        fs::read(volume.join("SANIKEY-MANIFEST.json")).unwrap(),
+        fs::read(image.join("SANIKEY-MANIFEST.json")).unwrap()
+    );
+    let updated = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    let OperationOutcome::Succeeded(updated_copy) = updated.outcome else {
+        panic!("manifest USB root sintetico verificabile atteso");
+    };
+    assert!(
+        updated_copy.copied_files > 0,
+        "i file SaniKey vengono riscritti"
+    );
+    assert_eq!(
+        fs::read(volume.join("keep.txt")).unwrap(),
+        b"unrelated sentinel"
+    );
+    let tracked = volume
+        .join("patients")
+        .join(&patient.id)
+        .join("medical_archive.db");
+    fs::write(&tracked, b"synthetic interrupted write").unwrap();
+    let recovered = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(recovered.outcome, OperationOutcome::Succeeded(_)));
+    assert_eq!(
+        fs::read(volume.join("keep.txt")).unwrap(),
+        b"unrelated sentinel"
+    );
+    let manifest_path = volume.join("SANIKEY-MANIFEST.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    let stale = b"synthetic obsolete owned payload";
+    let stale_path = volume.join("assets/obsolete-synthetic.txt");
+    fs::write(&stale_path, stale).unwrap();
+    let digest = format!("{:x}", sha2::Sha256::digest(stale));
+    manifest["checksums"]["assets/obsolete-synthetic.txt"] = json!(digest);
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs::remove_file(&stale_path).unwrap(); // interruzione simulata dopo il cleanup, prima del nuovo manifest
+    let cleanup_recovery = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(
+        cleanup_recovery.outcome,
+        OperationOutcome::Succeeded(_)
+    ));
+    assert!(!stale_path.exists());
+
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["checksums"]["keep.txt"] =
+        json!(format!("{:x}", sha2::Sha256::digest(b"unrelated sentinel")));
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let foreign_claim = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(foreign_claim.outcome, OperationOutcome::Failed(_)));
+    assert_eq!(
+        fs::read(volume.join("keep.txt")).unwrap(),
+        b"unrelated sentinel"
+    );
+    fs::copy(image.join("SANIKEY-MANIFEST.json"), &manifest_path).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = temp.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let sentinel = outside.join("sentinel.txt");
+        fs::write(&sentinel, b"outside sentinel").unwrap();
+        symlink(&outside, volume.join("assets/redirect")).unwrap();
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        let digest = format!("{:x}", sha2::Sha256::digest(b"outside sentinel"));
+        manifest["checksums"]["assets/redirect/sentinel.txt"] = json!(digest);
+        fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let escaped = run_operation_with_trace_result(
+            "test.usb.root",
+            &CancellationToken::default(),
+            |context| {
+                super::mirror_usb_image_at_volume_root(
+                    &image,
+                    &volume,
+                    context,
+                    CopyMode::AlwaysCopy,
+                    None,
+                )
+            },
+            trace_usb_copy_value,
+        );
+        assert!(matches!(escaped.outcome, OperationOutcome::Failed(_)));
+        assert_eq!(fs::read(sentinel).unwrap(), b"outside sentinel");
+    }
+
+    let collision_volume = temp.0.join("collision-volume");
+    fs::create_dir_all(&collision_volume).unwrap();
+    fs::write(collision_volume.join("assets"), b"foreign collision").unwrap();
+    let collision = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &collision_volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(collision.outcome, OperationOutcome::Failed(_)));
+    assert_eq!(
+        fs::read(collision_volume.join("assets")).unwrap(),
+        b"foreign collision"
+    );
+
+    let old_folder_volume = temp.0.join("old-folder-volume");
+    fs::create_dir_all(&old_folder_volume).unwrap();
+    let old = mirror_directory(
+        &image,
+        old_folder_volume.join("SaniKey"),
+        &CancellationToken::default(),
+    );
+    assert!(matches!(old.outcome, OperationOutcome::Succeeded(_)));
+    let replaced = run_operation_with_trace_result(
+        "test.usb.root",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &old_folder_volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(replaced.outcome, OperationOutcome::Succeeded(_)));
+    // L'immagine valida contiene directory vuote senza ownership dimostrabile;
+    // la copia root le preserva invece di cancellare ricorsivamente la cartella.
+    assert!(old_folder_volume.join("SaniKey").is_dir());
+}
+
+#[test]
+fn root_usb_mirror_adopts_only_complete_unmanifested_files_after_interruption() {
+    use crate::build::{BuildOptions, build_patient};
+    use crate::usb_image::assemble_usb_image;
+
+    let temp = TestDirectory::new();
+    let patient = person(&temp.0);
+    fs::create_dir_all(&patient.source_documents).unwrap();
+    fs::create_dir_all(&patient.metadata_directory).unwrap();
+    fs::write(
+        patient.source_documents.join("report.txt"),
+        b"synthetic report",
+    )
+    .unwrap();
+    let config = AccountsConfig {
+        config_version: 1,
+        people: vec![patient.clone()],
+        path: temp.0.join("accounts.toml"),
+        ui: UiConfig::default(),
+        search: SearchConfig::default(),
+        ingestion: IngestionConfig::default(),
+        usb: UsbConfig::default(),
+    };
+    let build = build_patient(&patient, BuildOptions::default()).expect("build sintetica");
+    let image = temp.0.join("image");
+    assemble_usb_image(&config, &[build], &image).expect("immagine USB sintetica valida");
+
+    let volume = temp.0.join("volume");
+    fs::create_dir_all(&volume).unwrap();
+    // Simula un file copiato atomicamente prima del crash, ma non ancora
+    // registrato nel manifest root.
+    fs::copy(image.join("index.html"), volume.join("index.html")).unwrap();
+    let expected = super::sha256_file(&image.join("index.html")).unwrap();
+    super::write_root_copy_journal(
+        &volume.join(".SANIKEY-COPY-JOURNAL.json"),
+        &[(PathBuf::from("index.html"), expected)]
+            .into_iter()
+            .collect(),
+    )
+    .unwrap();
+    let adopted = run_operation_with_trace_result(
+        "test.usb.root.recovery",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(adopted.outcome, OperationOutcome::Succeeded(_)));
+    assert_eq!(
+        fs::read(volume.join("index.html")).unwrap(),
+        fs::read(image.join("index.html")).unwrap()
+    );
+
+    let unjournaled_volume = temp.0.join("unjournaled-volume");
+    fs::create_dir_all(&unjournaled_volume).unwrap();
+    fs::copy(
+        image.join("index.html"),
+        unjournaled_volume.join("index.html"),
+    )
+    .unwrap();
+    let unjournaled = run_operation_with_trace_result(
+        "test.usb.root.recovery",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &unjournaled_volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(unjournaled.outcome, OperationOutcome::Failed(_)));
+
+    let foreign_volume = temp.0.join("foreign-volume");
+    fs::create_dir_all(&foreign_volume).unwrap();
+    fs::write(foreign_volume.join("index.html"), b"foreign sentinel").unwrap();
+    let rejected = run_operation_with_trace_result(
+        "test.usb.root.recovery",
+        &CancellationToken::default(),
+        |context| {
+            super::mirror_usb_image_at_volume_root(
+                &image,
+                &foreign_volume,
+                context,
+                CopyMode::AlwaysCopy,
+                None,
+            )
+        },
+        trace_usb_copy_value,
+    );
+    assert!(matches!(rejected.outcome, OperationOutcome::Failed(_)));
+    assert_eq!(
+        fs::read(foreign_volume.join("index.html")).unwrap(),
+        b"foreign sentinel"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn root_usb_atomic_copy_refuses_symlinked_parent_directories() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TestDirectory::new();
+    let volume = temp.0.join("volume");
+    let outside = temp.0.join("outside");
+    fs::create_dir_all(&volume).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let sentinel = outside.join("payload.bin");
+    fs::write(&sentinel, b"foreign sentinel").unwrap();
+    symlink(&outside, volume.join("patients")).unwrap();
+    let source = temp.0.join("source.bin");
+    fs::write(&source, b"sanikey payload").unwrap();
+    let digest = super::sha256_file(&source).unwrap();
+
+    let result = super::copy_file_atomically_at_root(
+        &source,
+        &volume,
+        Path::new("patients/synthetic/payload.bin"),
+        &digest,
+        None,
+    );
+
+    assert!(result.is_err());
+    assert_eq!(fs::read(&sentinel).unwrap(), b"foreign sentinel");
+    assert!(!outside.join("synthetic/payload.bin").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn root_usb_rsync_stages_single_files_and_falls_back_atomically() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let volume = temp.0.join("volume");
+    fs::create_dir_all(&volume).unwrap();
+    let source = temp.0.join("source.bin");
+    fs::write(&source, b"synthetic rsync payload").unwrap();
+    fs::write(volume.join("keep.txt"), b"foreign sentinel").unwrap();
+
+    let fake_rsync = temp.0.join("fake-rsync-copy");
+    fs::write(
+        &fake_rsync,
+        "#!/bin/sh\n[ \"$1\" = \"--archive\" ] || exit 31\n[ \"$2\" = \"--ignore-times\" ] || exit 32\n[ \"$3\" = \"--\" ] || exit 33\ncp \"$4\" \"$5\"\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&fake_rsync).unwrap().permissions();
+    permissions.set_mode(0o700);
+    fs::set_permissions(&fake_rsync, permissions).unwrap();
+    let digest = super::sha256_file(&source).unwrap();
+    let bytes = super::copy_file_atomically_at_root(
+        &source,
+        &volume,
+        Path::new("payload.bin"),
+        &digest,
+        Some(&fake_rsync),
+    )
+    .expect("rsync sintetico verificato");
+    assert_eq!(bytes, b"synthetic rsync payload".len() as u64);
+    assert_eq!(
+        fs::read(volume.join("payload.bin")).unwrap(),
+        b"synthetic rsync payload"
+    );
+
+    let failed_rsync = temp.0.join("fake-rsync-fail");
+    fs::write(&failed_rsync, "#!/bin/sh\nrm -f \"$5\"\nexit 23\n").unwrap();
+    let mut permissions = fs::metadata(&failed_rsync).unwrap().permissions();
+    permissions.set_mode(0o700);
+    fs::set_permissions(&failed_rsync, permissions).unwrap();
+    fs::write(&source, b"synthetic fallback payload").unwrap();
+    let digest = super::sha256_file(&source).unwrap();
+    super::copy_file_atomically_at_root(
+        &source,
+        &volume,
+        Path::new("payload.bin"),
+        &digest,
+        Some(&failed_rsync),
+    )
+    .expect("fallback portabile atomico");
+    assert_eq!(
+        fs::read(volume.join("payload.bin")).unwrap(),
+        b"synthetic fallback payload"
+    );
+    assert_eq!(
+        fs::read(volume.join("keep.txt")).unwrap(),
+        b"foreign sentinel"
+    );
 }
 
 #[test]

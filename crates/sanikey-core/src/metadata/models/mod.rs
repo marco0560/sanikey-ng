@@ -11,4 +11,4 @@ pub use entities::{
     ClinicalProblem, Medication, MedicationLeaflet, MedicationLeafletExclusion, Observation,
     Procedure, TherapyEpisode, TimelineEvent,
 };
-pub use observations::{ObservationPoint, ObservationSeries};
+pub use observations::{ObservationPoint, ObservationSeries, validate_observation_time};

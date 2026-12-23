@@ -4,6 +4,15 @@ use super::settings::Language;
 use sanikey_core::operation::{LocalizedMessage, OperationLocale, OperationMessageId};
 use std::borrow::Cow;
 
+#[path = "chinese_catalog.rs"]
+pub(super) mod chinese_catalog;
+#[path = "english_catalog.rs"]
+pub(super) mod english_catalog;
+#[path = "german_catalog.rs"]
+pub(super) mod german_catalog;
+#[path = "spanish_catalog.rs"]
+pub(super) mod spanish_catalog;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProgressLabel {
     Started,
@@ -41,6 +50,46 @@ pub(crate) fn progress_status(
         (Language::French, ProgressLabel::Finalizing) => {
             "Finalisation de la génération…".to_owned()
         }
+        (Language::English, ProgressLabel::Started) => "Build started…".to_owned(),
+        (Language::English, ProgressLabel::Preparing) => format!(
+            "Preflight: examined {completed} of {} identified units (estimate).",
+            total.unwrap_or(0)
+        ),
+        (Language::English, ProgressLabel::Processing) => format!(
+            "Progress: {completed}{}",
+            total.map_or(String::new(), |total| format!("/{total}"))
+        ),
+        (Language::English, ProgressLabel::Finalizing) => "Finalizing build…".to_owned(),
+        (Language::German, ProgressLabel::Started) => "Build gestartet…".to_owned(),
+        (Language::German, ProgressLabel::Preparing) => format!(
+            "Vorprüfung: {completed} von {} ermittelten Einheiten geprüft (Schätzung).",
+            total.unwrap_or(0)
+        ),
+        (Language::German, ProgressLabel::Processing) => format!(
+            "Fortschritt: {completed}{}",
+            total.map_or(String::new(), |total| format!("/{total}"))
+        ),
+        (Language::German, ProgressLabel::Finalizing) => "Build wird abgeschlossen…".to_owned(),
+        (Language::Spanish, ProgressLabel::Started) => "Compilación iniciada…".to_owned(),
+        (Language::Spanish, ProgressLabel::Preparing) => format!(
+            "Comprobación previa: {completed} de {} unidades identificadas examinadas (estimación).",
+            total.unwrap_or(0)
+        ),
+        (Language::Spanish, ProgressLabel::Processing) => format!(
+            "Progreso: {completed}{}",
+            total.map_or(String::new(), |total| format!("/{total}"))
+        ),
+        (Language::Spanish, ProgressLabel::Finalizing) => "Finalizando compilación…".to_owned(),
+        (Language::Chinese, ProgressLabel::Started) => "构建已开始…".to_owned(),
+        (Language::Chinese, ProgressLabel::Preparing) => format!(
+            "预检：已检查 {completed}/{} 个已识别单元（估计）。",
+            total.unwrap_or(0)
+        ),
+        (Language::Chinese, ProgressLabel::Processing) => format!(
+            "进度：{completed}{}",
+            total.map_or(String::new(), |total| format!("/{total}"))
+        ),
+        (Language::Chinese, ProgressLabel::Finalizing) => "正在完成构建…".to_owned(),
     }
 }
 
@@ -69,7 +118,212 @@ pub(crate) fn text(italian: &'static str) -> Cow<'static, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(italian),
         Language::French => Cow::Borrowed(french(italian).unwrap_or(italian)),
+        Language::English => catalog_text(english_catalog::lookup(italian), italian, "en"),
+        Language::German => catalog_text(german_catalog::lookup(italian), italian, "de"),
+        Language::Spanish => catalog_text(spanish_catalog::lookup(italian), italian, "es"),
+        Language::Chinese => catalog_text(chinese_catalog::lookup(italian), italian, "zh-Hans"),
     })
+}
+
+fn catalog_text(
+    value: Option<&'static str>,
+    source: &'static str,
+    locale: &str,
+) -> Cow<'static, str> {
+    value.map_or_else(
+        || Cow::Owned(format!("[{locale}: missing translation] {source}")),
+        Cow::Borrowed,
+    )
+}
+
+pub(super) fn operation_template(
+    language: Language,
+    italian: &'static str,
+) -> Option<&'static str> {
+    match language {
+        Language::Italian => Some(italian),
+        Language::French => french(italian),
+        Language::English => english_catalog::lookup(italian),
+        Language::German => german_catalog::lookup(italian),
+        Language::Spanish => spanish_catalog::lookup(italian),
+        Language::Chinese => chinese_catalog::lookup(italian),
+    }
+}
+
+pub(crate) const fn operation_locale(language: Language) -> OperationLocale {
+    match language {
+        Language::Italian => OperationLocale::ITALIAN,
+        Language::French => OperationLocale::FRENCH,
+        Language::English => OperationLocale::ENGLISH,
+        Language::German => OperationLocale::GERMAN,
+        Language::Spanish => OperationLocale::SPANISH,
+        Language::Chinese => OperationLocale::CHINESE,
+    }
+}
+
+#[cfg(test)]
+mod english_catalog_coverage_tests {
+    use super::english_catalog;
+
+    #[test]
+    fn english_catalog_reports_known_and_unknown_keys_explicitly() {
+        assert_eq!(
+            english_catalog::lookup("Registrazione log per questa sessione"),
+            Some("Session logging")
+        );
+        assert_eq!(
+            english_catalog::lookup("Stato: attiva"),
+            Some("Status: active")
+        );
+        assert_eq!(english_catalog::lookup("__MISSING_SYNTHETIC_KEY__"), None);
+    }
+
+    #[test]
+    fn english_catalog_static_gui_inventory_is_complete() {
+        use super::tests::{static_call_texts, static_presented_texts};
+        let source = include_str!("main.rs");
+        let mut keys = static_presented_texts(source);
+        keys.extend(static_call_texts(source, "main_i18n::text("));
+        for assignment in source.split("self.status =").skip(1) {
+            let Some(literal) = assignment.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            if let Some((text, _)) = literal.split_once('"') {
+                keys.push(text.to_owned());
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        let missing = keys
+            .iter()
+            .filter(|key| english_catalog::lookup(key).is_none())
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "English GUI catalog missing {} of {} keys:\n{}",
+            missing.len(),
+            keys.len(),
+            missing
+                .iter()
+                .map(|key| format!("- {key}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
+#[cfg(test)]
+mod spanish_catalog_coverage_tests {
+    use super::spanish_catalog;
+
+    #[test]
+    fn spanish_catalog_covers_static_gui_inventory() {
+        use super::tests::{static_call_texts, static_presented_texts};
+        let source = include_str!("main.rs");
+        let mut keys = static_presented_texts(source);
+        keys.extend(static_call_texts(source, "main_i18n::text("));
+        for assignment in source.split("self.status =").skip(1) {
+            let Some(literal) = assignment.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            if let Some((text, _)) = literal.split_once('"') {
+                keys.push(text.to_owned());
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        let missing = keys
+            .iter()
+            .filter(|key| spanish_catalog::lookup(key).is_none())
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "Spanish GUI catalog missing {} of {} keys:\n{}",
+            missing.len(),
+            keys.len(),
+            missing
+                .iter()
+                .map(|key| format!("- {key}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
+#[cfg(test)]
+mod german_catalog_coverage_tests {
+    use super::german_catalog;
+
+    #[test]
+    fn german_catalog_covers_static_gui_inventory() {
+        use super::tests::{static_call_texts, static_presented_texts};
+        let source = include_str!("main.rs");
+        let mut keys = static_presented_texts(source);
+        keys.extend(static_call_texts(source, "main_i18n::text("));
+        for assignment in source.split("self.status =").skip(1) {
+            let Some(literal) = assignment.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            if let Some((text, _)) = literal.split_once('"') {
+                keys.push(text.to_owned());
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        let missing = keys
+            .iter()
+            .filter(|key| german_catalog::lookup(key).is_none())
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "German GUI catalog missing {} of {} keys:\n{}",
+            missing.len(),
+            keys.len(),
+            missing
+                .iter()
+                .map(|key| format!("- {key}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
+#[cfg(test)]
+mod chinese_catalog_coverage_tests {
+    use super::chinese_catalog;
+
+    #[test]
+    fn chinese_catalog_covers_static_gui_inventory() {
+        use super::tests::{static_call_texts, static_presented_texts};
+        let source = include_str!("main.rs");
+        let mut keys = static_presented_texts(source);
+        keys.extend(static_call_texts(source, "main_i18n::text("));
+        for assignment in source.split("self.status =").skip(1) {
+            let Some(literal) = assignment.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            if let Some((text, _)) = literal.split_once('"') {
+                keys.push(text.to_owned());
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        let missing = keys
+            .iter()
+            .filter(|key| chinese_catalog::lookup(key).is_none())
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "Chinese GUI catalog missing {} of {} keys:\n{}",
+            missing.len(),
+            keys.len(),
+            missing
+                .iter()
+                .map(|key| format!("- {key}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
 }
 
 pub(crate) fn localized_message<const N: usize>(
@@ -78,56 +332,56 @@ pub(crate) fn localized_message<const N: usize>(
     french: &'static str,
     arguments: [(&'static str, String); N],
 ) -> LocalizedMessage {
-    arguments.into_iter().fold(
-        LocalizedMessage::new(OperationMessageId::new(id))
-            .with_template(OperationLocale::ITALIAN, italian)
-            .with_template(OperationLocale::FRENCH, french),
-        |message, (name, value)| message.with_argument(name, value),
-    )
+    let message = LocalizedMessage::new(OperationMessageId::new(id))
+        .with_template(OperationLocale::ITALIAN, italian)
+        .with_template(OperationLocale::FRENCH, french);
+    let message = [
+        (OperationLocale::ENGLISH, english_catalog::lookup(italian)),
+        (OperationLocale::GERMAN, german_catalog::lookup(italian)),
+        (OperationLocale::SPANISH, spanish_catalog::lookup(italian)),
+        (OperationLocale::CHINESE, chinese_catalog::lookup(italian)),
+    ]
+    .into_iter()
+    .fold(message, |message, (locale, template)| {
+        if let Some(template) = template {
+            message.with_template(locale, template)
+        } else {
+            message
+        }
+    });
+    arguments
+        .into_iter()
+        .fold(message, |message, (name, value)| {
+            message.with_argument(name, value)
+        })
 }
 
 pub(crate) fn render_message(message: &LocalizedMessage, language: Language) -> String {
     let locale = match language {
         Language::Italian => OperationLocale::ITALIAN,
         Language::French => OperationLocale::FRENCH,
+        Language::English => OperationLocale::ENGLISH,
+        Language::German => OperationLocale::GERMAN,
+        Language::Spanish => OperationLocale::SPANISH,
+        Language::Chinese => OperationLocale::CHINESE,
     };
-    message
-        .render_for(locale)
-        .or_else(|| message.render_for(OperationLocale::ITALIAN))
-        .unwrap_or_default()
-}
-
-pub(crate) fn preflight_counts_summary(
-    language: Language,
-    people: usize,
-    documents: usize,
-    duplicate_groups: usize,
-) -> String {
-    match language {
-        Language::Italian => format!(
-            "Persone: {people} · Documenti: {documents} · Gruppi duplicati: {duplicate_groups}"
-        ),
-        Language::French => format!(
-            "Personnes : {people} · Documents : {documents} · Groupes de doublons : {duplicate_groups}"
-        ),
-    }
-}
-
-pub(crate) fn preflight_person_document_count(
-    language: Language,
-    name: &str,
-    count: usize,
-) -> String {
-    match language {
-        Language::Italian => format!("{name}: {count} documenti esaminati"),
-        Language::French => format!("{name} : {count} documents examinés"),
-    }
+    message.render_for(locale).unwrap_or_else(|| {
+        format!(
+            "[{}: missing message {}]",
+            locale.as_str(),
+            message.id().as_str()
+        )
+    })
 }
 
 pub(crate) fn duplicate_group_label(language: Language, person_name: &str, group: usize) -> String {
     match language {
         Language::Italian => format!("{person_name} · gruppo {group}"),
         Language::French => format!("{person_name} · groupe {group}"),
+        Language::English => format!("{person_name} · group {group}"),
+        Language::German => format!("{person_name} · Gruppe {group}"),
+        Language::Spanish => format!("{person_name} · grupo {group}"),
+        Language::Chinese => format!("{person_name} · 第 {group} 组"),
     }
 }
 
@@ -135,6 +389,10 @@ pub(crate) fn completed_builds_summary(language: Language, people: &str) -> Stri
     match language {
         Language::Italian => format!("Build completate: {people}"),
         Language::French => format!("Générations terminées : {people}"),
+        Language::English => format!("Builds complete: {people}"),
+        Language::German => format!("Builds abgeschlossen: {people}"),
+        Language::Spanish => format!("Compilaciones completadas: {people}"),
+        Language::Chinese => format!("构建已完成：{people}"),
     }
 }
 
@@ -147,6 +405,8 @@ fn label_separator() -> &'static str {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => ": ",
         Language::French => " : ",
+        Language::English | Language::German | Language::Spanish => ": ",
+        Language::Chinese => "：",
     })
 }
 
@@ -175,6 +435,41 @@ pub(crate) fn aifa_labeled_value(label: &'static str, value: &str) -> String {
         text(label),
         separator = label_separator()
     )
+}
+
+pub(crate) fn aifa_local_documents(
+    has_leaflet: bool,
+    has_rcp: bool,
+    downloaded_at: Option<&str>,
+) -> [String; 2] {
+    let documents = format!(
+        "{}{}{} · {}{}{}",
+        text("FI locale"),
+        label_separator(),
+        text(if has_leaflet {
+            "disponibile"
+        } else {
+            "assente"
+        }),
+        text("RCP locale"),
+        label_separator(),
+        text(if has_rcp { "disponibile" } else { "assente" }),
+    );
+    let date = match downloaded_at {
+        Some(value) => aifa_labeled_value("Data download", value),
+        None if has_leaflet || has_rcp => {
+            aifa_labeled_value("Data download", text("non registrata").as_ref())
+        }
+        None => aifa_labeled_value("Data download", text("nessun documento locale").as_ref()),
+    };
+    [documents, date]
+}
+
+pub(crate) fn aifa_download_date(
+    local_index: Option<&str>,
+    metadata: Option<&str>,
+) -> Option<String> {
+    local_index.or(metadata).map(str::to_owned)
 }
 
 /// Localizes only the controlled mismatch names returned by core.
@@ -230,6 +525,10 @@ pub(crate) fn aifa_category_label(exact: bool) -> Cow<'static, str> {
 pub(crate) fn display(message: &str) -> Cow<'_, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(message),
+        Language::English => catalog_or_dynamic_prefix(english_catalog::lookup(message), message, "en"),
+        Language::German => catalog_or_dynamic_prefix(german_catalog::lookup(message), message, "de"),
+        Language::Spanish => catalog_or_dynamic_prefix(spanish_catalog::lookup(message), message, "es"),
+        Language::Chinese => catalog_or_dynamic_prefix(chinese_catalog::lookup(message), message, "zh-Hans"),
         Language::French => {
             if let Some(value) = french(message) {
                 return Cow::Borrowed(value);
@@ -281,6 +580,9 @@ pub(crate) fn display(message: &str) -> Cow<'_, str> {
                     "Échec de la préparation de l’image : ",
                 ),
                 ("Copia USB fallita: ", "Échec de la copie USB : "),
+                ("Ricerca USB fallita: ", "Échec de la recherche des périphériques USB : "),
+                ("Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: ", "Formatage USB interrompu. Le support peut avoir été partiellement modifié ; les étapes terminées sont indiquées dans l’erreur : "),
+                ("Formattazione completata e verificata: GPT, una partizione exFAT. Fasi: ", "Formatage terminé et vérifié : GPT, une partition exFAT. Étapes : "),
                 ("Copia USB fallita (", "Échec de la copie USB ("),
                 ("Build fallita (", "Échec de la génération ("),
                 ("Target USB non disponibile: ", "Cible USB indisponible : "),
@@ -342,6 +644,75 @@ pub(crate) fn display(message: &str) -> Cow<'_, str> {
     })
 }
 
+fn catalog_or_dynamic_prefix<'a>(
+    translated: Option<&'static str>,
+    message: &'a str,
+    locale: &str,
+) -> Cow<'a, str> {
+    if let Some(value) = translated {
+        return Cow::Borrowed(value);
+    }
+    let pairs: &[(&str, &str)] = match locale {
+        "en" => &[
+            ("Ricerca USB fallita: ", "USB device search failed: "),
+            (
+                "Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: ",
+                "USB formatting interrupted. The device may be partially modified; completed stages are listed in the error: ",
+            ),
+            (
+                "Formattazione completata e verificata: GPT, una partizione exFAT. Fasi: ",
+                "Formatting completed and verified: GPT, one exFAT partition. Stages: ",
+            ),
+        ],
+        "de" => &[
+            (
+                "Ricerca USB fallita: ",
+                "Suche nach USB-Geräten fehlgeschlagen: ",
+            ),
+            (
+                "Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: ",
+                "USB-Formatierung unterbrochen. Das Medium kann teilweise verändert sein; abgeschlossene Schritte stehen in der Fehlermeldung: ",
+            ),
+            (
+                "Formattazione completata e verificata: GPT, una partizione exFAT. Fasi: ",
+                "Formatierung abgeschlossen und geprüft: GPT, eine exFAT-Partition. Schritte: ",
+            ),
+        ],
+        "es" => &[
+            (
+                "Ricerca USB fallita: ",
+                "Error al buscar dispositivos USB: ",
+            ),
+            (
+                "Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: ",
+                "Formateo USB interrumpido. El dispositivo puede haberse modificado parcialmente; las etapas completadas se indican en el error: ",
+            ),
+            (
+                "Formattazione completata e verificata: GPT, una partizione exFAT. Fasi: ",
+                "Formateo completado y verificado: GPT, una partición exFAT. Etapas: ",
+            ),
+        ],
+        "zh-Hans" => &[
+            ("Ricerca USB fallita: ", "搜索 USB 设备失败："),
+            (
+                "Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: ",
+                "USB 格式化已中断。设备可能已被部分修改；错误详情中列出了已完成的阶段：",
+            ),
+            (
+                "Formattazione completata e verificata: GPT, una partizione exFAT. Fasi: ",
+                "格式化已完成并通过验证：GPT，单个 exFAT 分区。阶段：",
+            ),
+        ],
+        _ => return Cow::Owned(format!("[{locale}: missing translation] {message}")),
+    };
+    for (prefix, translated_prefix) in pairs {
+        if let Some(detail) = message.strip_prefix(prefix) {
+            return Cow::Owned(format!("{translated_prefix}{detail}"));
+        }
+    }
+    Cow::Owned(format!("[{locale}: missing translation] {message}"))
+}
+
 pub(crate) fn presented_value(message: &str, public: bool) -> Cow<'_, str> {
     if public {
         display(message)
@@ -378,6 +749,18 @@ pub(crate) fn about(version: &str) -> String {
         }
         Language::French => {
             format!("SaniKey {version} · Copyright © 2026 Marco Coppola · Licence MIT")
+        }
+        Language::English => {
+            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · MIT License")
+        }
+        Language::German => {
+            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · MIT-Lizenz")
+        }
+        Language::Spanish => {
+            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · Licencia MIT")
+        }
+        Language::Chinese => {
+            format!("SaniKey {version} · 版权所有 © 2026 Marco Coppola · MIT 许可证")
         }
     })
 }
@@ -463,6 +846,79 @@ fn french(italian: &str) -> Option<&'static str> {
         }
         "Finalizzazione build…" => "Finalisation de la génération…",
         "Registrazione log per questa sessione" => "Journalisation de cette session",
+        "Apri un profilo prima di salvare la seduta." => {
+            "Ouvrez un profil avant d’enregistrer la session."
+        }
+        "Attendi la conclusione dell’operazione attiva prima di salvare la seduta." => {
+            "Attendez la fin de l’opération active avant d’enregistrer la session."
+        }
+        "Esci" => "Quitter",
+        "Esci da SaniKey" => "Quitter SaniKey",
+        "Il salvataggio della seduta non supera la verifica; risultati e selezioni non sono stati ripristinati." => {
+            "La session enregistrée n’a pas passé la validation ; les résultats et sélections n’ont pas été restaurés."
+        }
+        "Il worker del salvataggio si è interrotto; nessuno stato è stato dichiarato salvato." => {
+            "Le processus d’enregistrement s’est interrompu ; aucun état n’a été déclaré enregistré."
+        }
+        "Salva o scarta le bozze nella scheda Configurazione prima di salvare la seduta; il testo non salvato non viene incluso." => {
+            "Enregistrez ou abandonnez les brouillons dans l’onglet Configuration avant d’enregistrer la session ; le texte non enregistré ne sera pas inclus."
+        }
+        "Salvataggio privato della seduta in corso…" => {
+            "Enregistrement privé de la session en cours…"
+        }
+        "Seduta salvata in modo privato; puoi riprenderla al prossimo avvio." => {
+            "Session enregistrée de manière privée ; vous pourrez la reprendre au prochain démarrage."
+        }
+        "Verifica del salvataggio della seduta in corso…" => {
+            "Vérification de la session enregistrée…"
+        }
+        "Conflitti rilevati: {conflicts}" => "Conflits détectés : {conflicts}",
+        "Importa/aggiorna osservazioni e rileva conflitti" => {
+            "Importer/mettre à jour les observations et détecter les conflits"
+        }
+        "Importazione delle osservazioni e rilevamento dei conflitti…" => {
+            "Importation des observations et détection des conflits…"
+        }
+        "Strategia di copia USB" => "Stratégie de copie USB",
+        "Conferma l'avviso e digita l'identificatore completo del dispositivo." => {
+            "Confirmez l’avertissement et saisissez l’identifiant complet du périphérique."
+        }
+        "Formattazione USB in corso; le fasi completate saranno indicate in caso di errore…" => {
+            "Formatage USB en cours ; les étapes terminées seront indiquées en cas d’erreur…"
+        }
+        "La guida è disponibile solo in italiano e francese." => {
+            "Le guide est disponible uniquement en italien et en français."
+        }
+        "Ricerca dei dispositivi USB…" => "Recherche de périphériques USB…",
+        "Su Windows la ripresa della seduta è disabilitata perché le ACL della directory di stato non sono verificate da SaniKey." => {
+            "Sous Windows, la reprise de la session est désactivée car SaniKey ne vérifie pas les ACL du dossier d’état."
+        }
+        "Durante la copia, nessun altro processo deve modificare il volume." => {
+            "Pendant la copie, aucun autre processus ne doit modifier le volume."
+        }
+        "Durante la build, non modificare il profilo, i documenti o i file di configurazione e sfondo; le modifiche rilevate fanno scartare il risultato." => {
+            "Pendant la génération, ne modifiez pas le profil, les documents, les fichiers de configuration ni l’image d’arrière-plan ; toute modification détectée entraîne l’abandon du résultat."
+        }
+        "Ricarica il profilo prima di avviare la build." => {
+            "Rechargez le profil avant de lancer la génération."
+        }
+        "Salva seduta e chiudi" => "Enregistrer la session et quitter",
+        "Con rsync-preferred si usa rsync se disponibile e la verifica riesce; altrimenti si usa il metodo portabile." => {
+            "Avec rsync-preferred, rsync est utilisé s’il est disponible et si la vérification réussit ; sinon, la méthode portable est utilisée."
+        }
+        "Nessun dispositivo USB idoneo trovato." => "Aucun périphérique USB compatible trouvé.",
+        "Dispositivi USB rilevati; verifica seriale e capacità prima di procedere." => {
+            "Périphériques USB détectés ; vérifiez le numéro de série et la capacité avant de continuer."
+        }
+        "Salva o scarta le bozze prima di chiudere l'editor di configurazione." => {
+            "Enregistrez ou abandonnez les brouillons avant de fermer l’éditeur de configuration."
+        }
+        "Stato: attiva" => "État : active",
+        "Stato: non attiva" => "État : inactive",
+        "Confermo l'avvio di una nuova registrazione e la creazione di un nuovo file." => {
+            "Je confirme le démarrage d’un nouvel enregistrement et la création d’un nouveau fichier."
+        }
+        "Avvia una nuova registrazione" => "Démarrer un nouvel enregistrement",
         "Cartella log: {directory_text}" => "Dossier des journaux : {directory_text}",
         "File della sessione: {}" => "Fichier de session : {}",
         "Registra eventi operativi senza testo privato della GUI." => {
@@ -494,6 +950,15 @@ fn french(italian: &str) -> Option<&'static str> {
         "File della sessione" => "Fichier de session",
         "cartella utente non disponibile" => "dossier utilisateur indisponible",
         "Configurazione" => "Configuration",
+        "Aiuto" => "Aide",
+        "Guida" => "Guide",
+        "Elaborazione" => "Traitement",
+        "Chiavetta" => "Clé USB",
+        "Preflight" => "Contrôle préalable",
+        "Preflight obbligatorio" => "Contrôle préalable obligatoire",
+        "Completa questo controllo prima di avviare AIFA o Build." => {
+            "Effectuez ce contrôle avant de lancer AIFA ou la génération."
+        }
         "Profilo" => "Profil",
         "Carica un profilo per scegliere le cartelle e avviare i flussi." => {
             "Chargez un profil pour choisir les dossiers et démarrer les opérations."
@@ -530,8 +995,8 @@ fn french(italian: &str) -> Option<&'static str> {
         "Filesystem: {} · UUID: {} · liberi: {} byte" => {
             "Système de fichiers : {} · UUID : {} · espace libre : {} octets"
         }
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della cartella SaniKey." => {
-            "Je confirme que le volume affiché est le bon et j’autorise la mise à jour du dossier SaniKey."
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
+            "Je confirme que le volume affiché est le bon et j’autorise la mise à jour des fichiers SaniKey à sa racine."
         }
         "Copia, verifica e mostra il risultato" => "Copier, vérifier et afficher le résultat",
         "USB" => "USB",
@@ -546,6 +1011,13 @@ fn french(italian: &str) -> Option<&'static str> {
         "Nessun duplicato rilevato." => "Aucun doublon détecté.",
         "{person} · gruppo {}" => "{person} · groupe {}",
         "Riferimenti farmaceutici AIFA" => "Références pharmaceutiques AIFA",
+        "FI locale" => "Notice locale",
+        "RCP locale" => "RCP local",
+        "disponibile" => "disponible",
+        "assente" => "absent",
+        "Data download" => "Date de téléchargement",
+        "non registrata" => "non enregistrée",
+        "nessun documento locale" => "aucun document local",
         "farmaci" => "médicaments",
         "Terapia curata" => "Traitement documenté",
         "ruolo non indicato" => "rôle non indiqué",
@@ -767,7 +1239,7 @@ fn french(italian: &str) -> Option<&'static str> {
         "Scegli…" => "Choisir…",
         "Percorso immagine:" => "Chemin de l’image :",
         "Volume selezionato:" => "Volume sélectionné :",
-        "Cartella di export:" => "Dossier d’export :",
+        "Radice di export:" => "Racine d’export :",
         "Mount del volume:" => "Point de montage du volume :",
         "Nuova sessione" => "Nouvelle session",
         "Le scelte e i risultati della sessione saranno azzerati. I file salvati non saranno cancellati; eventuali bozze non salvate andranno perse." => {
@@ -808,8 +1280,8 @@ fn french(italian: &str) -> Option<&'static str> {
         "Rivedi riferimenti AIFA" => "Examiner les références AIFA",
         "Avvia build incrementale" => "Lancer la génération incrémentale",
         "Prepara e valida immagine USB" => "Préparer et vérifier l’image USB",
-        "La copia aggiorna la cartella SaniKey nel volume e rimuove da quella cartella i file che non appartengono all'immagine. Gli altri file del volume restano intatti." => {
-            "La copie met à jour le dossier SaniKey sur le volume et supprime de ce dossier les fichiers absents de l’image. Les autres fichiers du volume restent intacts."
+        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
+            "La copie remplace les fichiers SaniKey à la racine du volume et supprime les artefacts SaniKey obsolètes. Les autres fichiers du volume restent intacts."
         }
         "Osservazioni" => "Observations",
         "Rileva conflitti osservazioni" => "Détecter les conflits d’observations",
@@ -891,7 +1363,7 @@ mod tests {
         logging_session_file, presented_value, progress_status, text,
     };
 
-    fn static_presented_texts(source: &str) -> Vec<String> {
+    pub(super) fn static_presented_texts(source: &str) -> Vec<String> {
         let mut texts = Vec::new();
         let mut search_from = 0;
         while let Some(relative_start) = source[search_from..].find("presented!(") {
@@ -932,7 +1404,7 @@ mod tests {
         texts
     }
 
-    fn static_call_texts(source: &str, function: &str) -> Vec<String> {
+    pub(super) fn static_call_texts(source: &str, function: &str) -> Vec<String> {
         let mut texts = Vec::new();
         let mut search_from = 0;
         while let Some(relative_start) = source[search_from..].find(function) {
@@ -1166,6 +1638,40 @@ mod tests {
     }
 
     #[test]
+    fn aifa_local_document_status_distinguishes_files_and_unknown_dates() {
+        use super::aifa_local_documents;
+        let _scope = LanguageScope::set(Language::French);
+        assert_eq!(
+            aifa_local_documents(true, false, Some("DATE-SYNTHETIC")),
+            [
+                "Notice locale : disponible · RCP local : absent".to_owned(),
+                "Date de téléchargement : DATE-SYNTHETIC".to_owned(),
+            ]
+        );
+        assert_eq!(
+            aifa_local_documents(true, true, None)[1],
+            "Date de téléchargement : non enregistrée"
+        );
+        assert_eq!(
+            aifa_local_documents(false, false, None)[1],
+            "Date de téléchargement : aucun document local"
+        );
+    }
+
+    #[test]
+    fn aifa_download_index_date_overrides_stale_metadata_date() {
+        use super::aifa_download_date;
+        assert_eq!(
+            aifa_download_date(Some("INDEX-DATE"), Some("STALE-METADATA-DATE")),
+            Some("INDEX-DATE".to_owned())
+        );
+        assert_eq!(
+            aifa_download_date(None, Some("METADATA-DATE")),
+            Some("METADATA-DATE".to_owned())
+        );
+    }
+
+    #[test]
     fn aifa_templates_keep_italian_labels_and_private_values_unchanged() {
         let _scope = LanguageScope::set(Language::Italian);
         let schedule = vec!["SCHEDULE/RAW".to_owned()];
@@ -1242,6 +1748,220 @@ mod tests {
     }
 
     #[test]
+    fn usb_detection_and_formatting_errors_localize_and_keep_details() {
+        for (language, expected) in [
+            (
+                Language::French,
+                "Échec de la recherche des périphériques USB : synthetic search error",
+            ),
+            (
+                Language::English,
+                "USB device search failed: synthetic search error",
+            ),
+            (
+                Language::German,
+                "Suche nach USB-Geräten fehlgeschlagen: synthetic search error",
+            ),
+            (
+                Language::Spanish,
+                "Error al buscar dispositivos USB: synthetic search error",
+            ),
+            (
+                Language::Chinese,
+                "搜索 USB 设备失败：synthetic search error",
+            ),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(
+                display("Ricerca USB fallita: synthetic search error"),
+                expected
+            );
+            assert!(
+                !display("Nessun dispositivo USB idoneo trovato.").contains("missing translation")
+            );
+        }
+        for (language, expected) in [
+            (
+                Language::French,
+                "Formatage USB interrompu. Le support peut avoir été partiellement modifié ; les étapes terminées sont indiquées dans l’erreur : synthetic phase error",
+            ),
+            (
+                Language::English,
+                "USB formatting interrupted. The device may be partially modified; completed stages are listed in the error: synthetic phase error",
+            ),
+            (
+                Language::German,
+                "USB-Formatierung unterbrochen. Das Medium kann teilweise verändert sein; abgeschlossene Schritte stehen in der Fehlermeldung: synthetic phase error",
+            ),
+            (
+                Language::Spanish,
+                "Formateo USB interrumpido. El dispositivo puede haberse modificado parcialmente; las etapas completadas se indican en el error: synthetic phase error",
+            ),
+            (
+                Language::Chinese,
+                "USB 格式化已中断。设备可能已被部分修改；错误详情中列出了已完成的阶段：synthetic phase error",
+            ),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(
+                display(
+                    "Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: synthetic phase error"
+                ),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn windows_resume_disabled_explains_unverified_state_directory_acls() {
+        let source = "Su Windows la ripresa della seduta è disabilitata perché le ACL della directory di stato non sono verificate da SaniKey.";
+        for (language, expected) in [
+            (Language::Italian, source),
+            (
+                Language::French,
+                "Sous Windows, la reprise de la session est désactivée car SaniKey ne vérifie pas les ACL du dossier d’état.",
+            ),
+            (
+                Language::English,
+                "On Windows, session resume is disabled because SaniKey does not verify the ACLs of the state directory.",
+            ),
+            (
+                Language::German,
+                "Unter Windows ist das Fortsetzen der Sitzung deaktiviert, da SaniKey die ACLs des Statusverzeichnisses nicht überprüft.",
+            ),
+            (
+                Language::Spanish,
+                "En Windows, la reanudación de la sesión está deshabilitada porque SaniKey no verifica las ACL del directorio de estado.",
+            ),
+            (
+                Language::Chinese,
+                "在 Windows 上，因 SaniKey 不会验证状态目录的 ACL，会话恢复功能已禁用。",
+            ),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(display(source), expected);
+        }
+    }
+
+    #[test]
+    fn usb_copy_cooperative_access_warning_is_localized() {
+        let source = "Durante la copia, nessun altro processo deve modificare il volume.";
+        for (language, expected) in [
+            (Language::Italian, source),
+            (
+                Language::French,
+                "Pendant la copie, aucun autre processus ne doit modifier le volume.",
+            ),
+            (
+                Language::English,
+                "While copying, no other process must modify the volume.",
+            ),
+            (
+                Language::German,
+                "Während des Kopiervorgangs darf kein anderer Prozess das Volume verändern.",
+            ),
+            (
+                Language::Spanish,
+                "Durante la copia, ningún otro proceso debe modificar el volumen.",
+            ),
+            (Language::Chinese, "复制期间，其他进程不得修改该卷。"),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(display(source), expected);
+        }
+    }
+
+    #[test]
+    fn build_cooperative_access_warning_is_localized() {
+        let source = "Durante la build, non modificare il profilo, i documenti o i file di configurazione e sfondo; le modifiche rilevate fanno scartare il risultato.";
+        for (language, expected) in [
+            (Language::Italian, source),
+            (
+                Language::French,
+                "Pendant la génération, ne modifiez pas le profil, les documents, les fichiers de configuration ni l’image d’arrière-plan ; toute modification détectée entraîne l’abandon du résultat.",
+            ),
+            (
+                Language::English,
+                "During the build, do not modify the profile, documents, configuration files, or background image; detected changes cause the result to be discarded.",
+            ),
+            (
+                Language::German,
+                "Ändern Sie während des Builds weder das Profil noch Dokumente, Konfigurationsdateien oder das Hintergrundbild; erkannte Änderungen führen dazu, dass das Ergebnis verworfen wird.",
+            ),
+            (
+                Language::Spanish,
+                "Durante la compilación, no modifique el perfil, los documentos, los archivos de configuración ni la imagen de fondo; los cambios detectados hacen que se descarte el resultado.",
+            ),
+            (
+                Language::Chinese,
+                "构建期间请勿修改配置文件、文档、参数文件或背景图像；检测到更改时，构建结果将被丢弃。",
+            ),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(display(source), expected);
+        }
+    }
+
+    #[test]
+    fn profile_reload_build_error_is_localized_in_every_catalog() {
+        let source = "Ricarica il profilo prima di avviare la build.";
+        for (language, expected) in [
+            (Language::Italian, source),
+            (
+                Language::French,
+                "Rechargez le profil avant de lancer la génération.",
+            ),
+            (
+                Language::English,
+                "Reload the profile before starting the build.",
+            ),
+            (
+                Language::German,
+                "Laden Sie das Profil neu, bevor Sie den Build starten.",
+            ),
+            (
+                Language::Spanish,
+                "Vuelva a cargar el perfil antes de iniciar la compilación.",
+            ),
+            (Language::Chinese, "开始构建前请重新加载配置文件。"),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(display(source), expected);
+        }
+    }
+
+    #[test]
+    fn linux_root_copy_method_note_is_localized() {
+        let source = "Con rsync-preferred si usa rsync se disponibile e la verifica riesce; altrimenti si usa il metodo portabile.";
+        for (language, expected) in [
+            (Language::Italian, source),
+            (
+                Language::French,
+                "Avec rsync-preferred, rsync est utilisé s’il est disponible et si la vérification réussit ; sinon, la méthode portable est utilisée.",
+            ),
+            (
+                Language::English,
+                "With rsync-preferred, rsync is used when available and verification succeeds; otherwise, the portable method is used.",
+            ),
+            (
+                Language::German,
+                "Bei rsync-preferred wird rsync verwendet, wenn es verfügbar ist und die Prüfung erfolgreich ist; andernfalls wird die portable Methode verwendet.",
+            ),
+            (
+                Language::Spanish,
+                "Con rsync-preferred se usa rsync si está disponible y la verificación tiene éxito; en caso contrario, se usa el método portátil.",
+            ),
+            (
+                Language::Chinese,
+                "选择 rsync-preferred 时，如果 rsync 可用且验证成功，则使用 rsync；否则使用便携式方法。",
+            ),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(display(source), expected);
+        }
+    }
+
+    #[test]
     fn structured_messages_keep_dynamic_values_opaque_and_preflight_templates_localized() {
         let value = "synthetic {catalog_key}";
         let message = super::localized_message(
@@ -1259,20 +1979,51 @@ mod tests {
             "Détail : synthetic {catalog_key}"
         );
         assert_eq!(
-            super::preflight_counts_summary(Language::Italian, 2, 7, 1),
-            "Persone: 2 · Documenti: 7 · Gruppi duplicati: 1"
-        );
-        assert_eq!(
-            super::preflight_counts_summary(Language::French, 2, 7, 1),
-            "Personnes : 2 · Documents : 7 · Groupes de doublons : 1"
-        );
-        assert_eq!(
-            super::preflight_person_document_count(Language::French, "Nom {exact}", 3,),
-            "Nom {exact} : 3 documents examinés"
-        );
-        assert_eq!(
             super::completed_builds_summary(Language::French, "Persona {private}"),
             "Générations terminées : Persona {private}"
+        );
+    }
+
+    #[test]
+    fn new_languages_render_catalogs_and_report_missing_dynamic_text() {
+        for (language, expected, marker) in [
+            (Language::English, "Save", "[en: missing translation]"),
+            (Language::German, "Speichern", "[de: missing translation]"),
+            (Language::Spanish, "Guardar", "[es: missing translation]"),
+            (Language::Chinese, "保存", "[zh-Hans: missing translation]"),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(text("Salva"), expected);
+            assert_eq!(
+                display("__UNKNOWN_DYNAMIC_FIXTURE__"),
+                format!("{marker} __UNKNOWN_DYNAMIC_FIXTURE__")
+            );
+        }
+    }
+
+    #[test]
+    fn localized_operation_messages_have_exact_language_templates() {
+        let message = super::localized_message(
+            "test.catalog.complete",
+            "Conflitti rilevati: {conflicts}",
+            "Conflits détectés : {conflicts}",
+            [("conflicts", "3".to_owned())],
+        );
+        assert_eq!(
+            super::render_message(&message, Language::English),
+            "Conflicts found: 3"
+        );
+        assert_eq!(
+            super::render_message(&message, Language::German),
+            "Erkannte Konflikte: 3"
+        );
+        assert_eq!(
+            super::render_message(&message, Language::Spanish),
+            "Conflictos detectados: 3"
+        );
+        assert_eq!(
+            super::render_message(&message, Language::Chinese),
+            "发现冲突：3"
         );
     }
 
@@ -1289,9 +2040,12 @@ mod tests {
                 texts.push(text.to_owned());
             }
         }
+        texts.sort();
+        texts.dedup();
         assert!(
             texts.len() > 100,
-            "la scansione copre i testi statici della GUI"
+            "inventario deterministico dei testi GUI statici: {} chiavi uniche",
+            texts.len()
         );
         let missing = texts
             .into_iter()

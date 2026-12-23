@@ -60,9 +60,23 @@ pub(crate) fn localized_error(
             (detail.clone(), detail)
         }
     };
-    LocalizedMessage::new(OperationMessageId::new(id))
+    let message = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french)
+        .with_template(OperationLocale::FRENCH, french);
+    let message = [
+        (Language::English, OperationLocale::ENGLISH),
+        (Language::German, OperationLocale::GERMAN),
+        (Language::Spanish, OperationLocale::SPANISH),
+        (Language::Chinese, OperationLocale::CHINESE),
+    ]
+    .into_iter()
+    .fold(message, |message, (language, locale)| {
+        super::main_i18n::operation_template(language, italian)
+            .map_or(message.clone(), |template| {
+                message.with_template(locale, template)
+            })
+    });
+    message
         .with_argument("detail_it", detail_it)
         .with_argument("detail_fr", detail_fr)
 }
@@ -367,6 +381,10 @@ pub enum Language {
     #[default]
     Italian,
     French,
+    English,
+    German,
+    Spanish,
+    Chinese,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -611,6 +629,10 @@ impl Settings {
             language: match table.get("language").and_then(Item::as_str) {
                 None | Some("it") => Language::Italian,
                 Some("fr") => Language::French,
+                Some("en") => Language::English,
+                Some("de") => Language::German,
+                Some("es") => Language::Spanish,
+                Some("zh-Hans") => Language::Chinese,
                 _ => return Err(invalid("language")),
             },
             background_color: color("background_color", &defaults.background_color)?,
@@ -676,6 +698,10 @@ impl Settings {
         desktop["language"] = value(match self.language {
             Language::Italian => "it",
             Language::French => "fr",
+            Language::English => "en",
+            Language::German => "de",
+            Language::Spanish => "es",
+            Language::Chinese => "zh-Hans",
         });
         desktop["field_background_color"] = value(&self.field_background_color);
         if let Some(path) = &self.font_path {
@@ -988,6 +1014,32 @@ mod tests {
         assert_eq!(Settings::load(&path).expect("reload settings"), settings);
         let saved = fs::read_to_string(path).expect("saved settings");
         assert!(saved.contains("font_index = 2"));
+    }
+
+    #[test]
+    fn supported_languages_round_trip_in_settings_toml() {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let path = directory.path().join(SETTINGS_FILE);
+        for language in [
+            Language::Italian,
+            Language::French,
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::Chinese,
+        ] {
+            let mut settings = if path.exists() {
+                Settings::load(&path).expect("reload settings before editing language")
+            } else {
+                Settings::default()
+            };
+            settings.language = language;
+            settings.save(&path).expect("save language setting");
+            assert_eq!(
+                Settings::load(&path).expect("reload language setting"),
+                settings
+            );
+        }
     }
 
     #[test]

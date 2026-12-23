@@ -1,5 +1,44 @@
 # Registro di avanzamento
 
+## Prove GUI del 20 dicembre — correzioni
+
+La navigazione approvata separa Configurazione, Elaborazione (osservazioni,
+preflight obbligatorio, AIFA e build), Chiavetta e Aiuto. La seduta può essere
+salvata e ripresa con verifica degli input e degli artefatti; su Windows la
+funzione è disabilitata finché le ACL private non saranno verificate. Durante
+la build gli input devono rimanere invariati: il confronto prima/dopo non rileva
+modifiche temporanee ripristinate prima del controllo. Il manutentore ha
+approvato l'accesso cooperativo agli input.
+
+La copia USB sostituisce gli artefatti gestiti alla radice e preserva gli altri
+file. Il manutentore ha approvato l'accesso cooperativo al volume durante la
+copia: la sostituzione atomica non protegge da sostituzioni concorrenti non
+cooperative. La formattazione esplicita prepara una sola partizione GPT exFAT;
+non sono state eseguite scritture o formattazioni sul dispositivo reale.
+L'ispezione precedente in sola lettura ha trovato un vecchio export alla radice
+e uno recente nella sottocartella: il documento segnalato si trovava nel
+secondo e la terapia differiva tra i due. La traccia privata non è inclusa nel
+repository.
+
+Le osservazioni conservano ora e fascia solo se esplicite. Per i pesi contestati
+la sorgente usava `date_policy = "period_start"`: quattro valori diversi hanno
+ricevuto una data convenzionale approssimata, ora segnalata nel frontend. Sono
+state aggiornate guida, traduzioni e registrazione, e predisposto il workflow
+per gli eseguibili; non è stata pubblicata alcuna release. Il requisito per
+l'arabo è stato eliminato dal manutentore.
+
+La verifica indipendente ha censito i messaggi applicativi statici, distinguendo
+le cause esterne dinamiche non enumerabili; la guida integra il riferimento
+italiano anche come fallback nelle altre lingue. I test confrontano gli ID
+letterali censiti, senza dimostrare formalmente tutte le stringhe dinamiche.
+Il gate `cargo xtask check` è passato dopo l'integrazione; sono passati anche
+la prova sintetica Chromium delle pagine offline e dei grafici, i test mirati
+USB, snapshot e writer. Un precedente test Chromium in sandbox non riusciva a
+creare il profilo temporaneo; la riesecuzione fuori sandbox è passata. I gate
+intermedi avevano segnalato cataloghi incompleti, test GUI e rustdoc; le cause
+sono state corrette e i controlli ripetuti. Le prove sintetiche non qualificano
+la GUI nativa, le piattaforme non provate o il supporto fisico.
+
 ## Correzioni dopo prova desktop — 2026-12-18
 
 La versione del workspace è 0.7.2. La revisione riguarda configurazione,

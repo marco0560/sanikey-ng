@@ -77,7 +77,7 @@
     <section id="parameter-detail" data-section-panel="parameter-detail" aria-label="Dettaglio parametro" hidden></section>
     <section id="dicom" data-section-panel="dicom" aria-label="Studi DICOM"></section>
   </main>
-  <footer class="app-footer"><a class="footer-repository" href="https://github.com/marco0560/sanikey" target="_blank" rel="noopener"><img class="footer-logo" src="assets/sanikey-logo-horizontal-transparent.svg" alt="Apri il repository SaniKey su GitHub"></a></footer>
+  <footer class="app-footer"><a class="footer-repository" href="https://github.com/marco0560/sanikey-ng" target="_blank" rel="noopener"><img class="footer-logo" src="assets/sanikey-logo-horizontal-transparent.svg" alt="Apri il repository SaniKey NG su GitHub"></a></footer>
   <dialog id="basic-help-dialog" class="help-dialog">
     <article>
       <h2>Aiuto ricerca base</h2>

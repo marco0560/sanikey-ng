@@ -23,7 +23,11 @@ della matrice iniziale di parità è già verificato in Rust.
 - Ogni paziente mantiene isolamento logico, archivio e frontend indipendenti.
 - I metadati curati prevalgono sulle informazioni derivate.
 - Valori, unità, date e provenienza non si alterano nelle normalizzazioni.
+- Le osservazioni possono conservare un'ora locale o una fascia della giornata
+  quando esplicitamente presenti; un'informazione mancante non viene inventata.
 - La build e la distribuzione sono operazioni distinte e verificabili.
+- L'export USB usa la radice del volume e sostituisce gli artefatti SaniKey;
+  i file non attribuiti a SaniKey non vengono rimossi dalla normale copia.
 - Il frontend esportato funziona offline da file:// senza servizi locali.
 - La chiavetta non richiede installazioni sul computer di consultazione.
 - `usb_uuid` identifica il filesystem o volume del target secondo la baseline;
@@ -55,5 +59,10 @@ differenze capaci di cambiare la ricerca o l'estrazione dei parametri.
 
 Cloud, AI clinica, mobile/PWA, FHIR/HL7 e un viewer DICOM generale non entrano
 nel contratto solo perché compaiono in documenti storici.
-La formattazione dei dispositivi resta fuori dalla prima GUI.
+La formattazione dei dispositivi era esclusa dalla prima GUI. La decisione G2
+successiva approva una funzione esplicita per preparare l'intera chiavetta con
+una sola partizione GPT exFAT e un nome scelto dall'operatore. L'operazione
+cancella tutti i dati e richiede identificazione del dispositivo e conferma
+esplicita; è distinta dalla copia, che preserva i file non SaniKey. La decisione
+non attesta che la funzione sia già implementata o qualificata.
 La consultazione clinica statica non viene riprogettata insieme al generatore.

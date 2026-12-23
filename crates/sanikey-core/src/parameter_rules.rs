@@ -379,6 +379,8 @@ pub fn build_parameter_slices(
             id: point_id,
             series_id: series_id.clone(),
             observation_date: date.into(),
+            local_time: None,
+            time_of_day: None,
             source_type: "document-extraction".into(),
             source_reference: candidate
                 .document_href

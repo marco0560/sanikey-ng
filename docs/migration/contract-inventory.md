@@ -148,7 +148,9 @@ prodotto e non richiedono modifica materiale né apertura di G2.
 Non emerge una differenza materiale tra il contratto prodotto, il codice e le
 ADR attive. La federazione descritta dall’ADR riguarda dati e sezioni locali
 nel frontend statico: non introduce cloud o sincronizzazione tra repository.
-Le funzioni nominate in documenti storici ma escluse dal contratto (AI clinica,
-FHIR/HL7, mobile/PWA, viewer DICOM generale e formattazione USB) restano fuori
-dal perimetro. GUI desktop e packaging multipiattaforma appartengono al piano
+Le funzioni nominate in documenti storici ma escluse dal contratto iniziale
+(AI clinica, FHIR/HL7, mobile/PWA, viewer DICOM generale e formattazione USB)
+restano fuori dal perimetro della baseline. Una successiva decisione G2 ha
+approvato la formattazione esplicita per SaniKey NG, come precisato nel
+contratto prodotto; non modifica la baseline Python. GUI desktop e packaging multipiattaforma appartengono al piano
 Rust, non sono capacità da dichiarare già presenti nel campione.

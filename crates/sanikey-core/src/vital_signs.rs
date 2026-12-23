@@ -301,6 +301,8 @@ fn build_point(
                 id: format!("vital-{}", &id_digest[..24]),
                 series_id: series_id.into(),
                 observation_date: date.into(),
+                local_time: None,
+                time_of_day: None,
                 source_type: "document-text".into(),
                 source_reference: format!("{}: riga {line_number}", document.title),
                 numeric_value: diastolic.is_none().then_some(value),

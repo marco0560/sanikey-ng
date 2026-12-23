@@ -1,0 +1,110 @@
+name: Release executables
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: windows-x86_64
+            runner: windows-2022
+          - platform: macos-aarch64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+
+      - name: Check release tag against workspace version
+        shell: bash
+        run: |
+          package_id="$(cargo pkgid -p sanikey-desktop)"
+          version="${package_id##*#}"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag must be v$version; got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+
+      - name: Build CLI and desktop executables
+        run: cargo build --locked --release -p sanikey-cli -p sanikey-desktop
+
+      - name: Package Linux executables
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage="dist/sanikey-ng-${GITHUB_REF_NAME}-${{ matrix.platform }}"
+          mkdir -p "$stage"
+          cp target/release/sanikey target/release/sanikey-desktop "$stage/"
+          tar -C dist -czf "$stage.tar.gz" "${stage#dist/}"
+
+      - name: Package macOS executables
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          stage="dist/sanikey-ng-${GITHUB_REF_NAME}-${{ matrix.platform }}"
+          mkdir -p "$stage"
+          cp target/release/sanikey target/release/sanikey-desktop "$stage/"
+          tar -C dist -czf "$stage.tar.gz" "${stage#dist/}"
+
+      - name: Package Windows executables
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "dist/sanikey-ng-$env:GITHUB_REF_NAME-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/sanikey.exe, target/release/sanikey-desktop.exe -Destination $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/sanikey-ng-${{ github.ref_name }}-${{ matrix.platform }}.*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum sanikey-ng-* > SHA256SUMS
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          prerelease=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes \
+            "${prerelease[@]}" \
+            dist/sanikey-ng-* dist/SHA256SUMS

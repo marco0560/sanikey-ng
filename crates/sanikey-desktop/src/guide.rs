@@ -22,14 +22,27 @@ pub enum GuideLanguage {
     #[default]
     Italian,
     French,
+    English,
+    German,
+    Spanish,
+    Chinese,
 }
+
+#[path = "guide_chinese.rs"]
+mod guide_chinese;
+#[path = "guide_english.rs"]
+mod guide_english;
+#[path = "guide_german.rs"]
+mod guide_german;
+#[path = "guide_spanish.rs"]
+mod guide_spanish;
 
 const CHAPTERS: &[Chapter] = &[
     Chapter {
         title: "1. A cosa serve SaniKey",
         body: r#"SaniKey prepara una consultazione locale dei documenti e delle informazioni configurate per ciascuna persona. Il generatore lavora sui file sorgente e sui metadati curati, produce un archivio consultabile e una pagina web statica. La consultazione è progettata per funzionare senza rete e senza installare SaniKey sul computer che apre la chiavetta.
 
-La build e la distribuzione sono attività diverse. La build prepara gli artefatti nel percorso locale configurato per la persona. Nel pannello «Export USB Linux» puoi assemblare e validare un'immagine multi-persona dopo aver completato le build delle persone abilitate. Poi scegli una directory esistente sul volume Linux, controlli le informazioni lette del filesystem e dello spazio, confermi esplicitamente la destinazione e avvii copia e verifica. Il riepilogo finale distingue file copiati, riutilizzati, rimossi e byte scritti.
+La build e la distribuzione sono attività diverse. La build prepara gli artefatti nel percorso locale configurato per la persona. Nel pannello «Export USB Linux» puoi assemblare e validare un'immagine multi-persona dopo aver completato le build delle persone abilitate. Poi selezioni la radice del volume Linux, controlli le informazioni lette del filesystem e dello spazio, confermi esplicitamente la destinazione e avvii copia e verifica. Il contenuto SaniKey gestito nella radice viene sostituito completamente; gli altri file del volume restano preservati. Il riepilogo finale distingue file copiati, riutilizzati, rimossi e byte scritti.
 
 SaniKey non sostituisce la valutazione clinica né trasforma le copie in originali autorevoli. I documenti sorgente e i metadati curati restano la base; estrazioni, anteprime e report sono derivati. Le anteprime DICOM non sono diagnostiche e gli originali DICOM restano disponibili. Il flusso USB integrato è disponibile solo su Linux; il supporto fisico e gli altri sistemi operativi richiedono qualifica separata."#,
     },
@@ -75,9 +88,13 @@ I metadati curati prevalgono sui valori derivati dall'estrazione. Una correzione
 
 Per creare un dizionario non ancora configurato, nella scheda «Configurazione» scegli un nome che inizi con `dizionario-` e termini con `.toml`, poi premi «Crea dizionario vuoto». Il file viene creato nella cartella metadata della persona solo se il nome non esiste già. Copia il percorso mostrato nel campo del dizionario del file Account, applica e ricarica il profilo; poi seleziona il dizionario per modificarlo. Per aggiungere punti di osservazione, inserisci un nome `.toml` in «Nuovo file punti osservazioni», aggiungilo e modifica e applica la bozza.
 
-Se una build segnala un conflitto fra un punto curato e uno importato, apri «Osservazioni» e premi «Rileva conflitti osservazioni». Puoi selezionare esplicitamente «Escludi il punto» per la persona interessata e ripetere il preflight prima della build. La scelta vale solo per la sessione: il punto scelto è escluso dalle serie di osservazioni generate, mentre la misura può restare in punti derivati, documenti originali e report di estrazione. I file curati e importati restano invariati. Se i dati o il contesto cambiano, riesamina i conflitti e ripeti la scelta.
+In «Osservazioni», «Importa/aggiorna osservazioni» importa i dati e controlla i conflitti con i punti curati. Puoi selezionare esplicitamente «Escludi il punto» per la persona interessata e ripetere il preflight prima della build. La scelta vale solo per la sessione: il punto scelto è escluso dalle serie di osservazioni generate, mentre la misura può restare in punti derivati, documenti originali e report di estrazione. I file curati e importati restano invariati. Se i dati o il contesto cambiano, riesamina i conflitti e ripeti la scelta.
 
-La correzione della conversione temporale XLS e XLSX agisce sulle nuove importazioni: per sostituire un output generato prima della correzione occorre importare di nuovo le osservazioni. La GUI richiede un preflight riuscito per importare e azzera le scelte di esclusione. Una nuova importazione può sovrascrivere gli output generati e non garantisce da sola la risoluzione di ogni conflitto."#,
+Per un punto importato da foglio, l'identificatore è composto da nome normalizzato della serie, data, indice della sorgente, indice dell'estrazione e indice della riga. Gli indici di sorgente ed estrazione partono da 1; quello della riga è l'indice interno più 2. Per esempio, `peso-2020-03-01-2-1-4` indica serie `peso`, data interpretata `2020-03-01`, seconda sorgente, prima estrazione e indice riga 4. La data nell'identificatore è quella interpretata durante l'importazione: se è inattesa, verifica il valore e il formato della cella sorgente e la configurazione prima di attribuirle un significato clinico.
+
+In `observation_imports.toml`, le colonne facoltative `local_time` e `time_of_day` possono essere associate a colonne della sorgente. L'ora locale usa `HH:MM` o `HH:MM:SS`; la fascia accetta `morning`, `midday`, `evening` oppure `mattina`, `mezzogiorno`, `sera`. Un'ora esplicita nella cella data viene conservata. Se la stessa riga specifica due orari diversi l'importazione segnala l'errore. I grafici mostrano le fasce su posizioni convenzionali, non come orari misurati; nessun orario viene dedotto dalle note libere.
+
+La correzione della conversione temporale XLS e XLSX agisce sulle nuove importazioni: per sostituire un output generato prima della correzione occorre importare di nuovo le osservazioni. L'importazione azzera le scelte di esclusione precedenti. Una nuova importazione può sovrascrivere gli output generati e non garantisce da sola la risoluzione di ogni conflitto."#,
     },
     Chapter {
         title: "4. Sorgenti e preparazione",
@@ -163,7 +180,7 @@ Il pannello USB Linux assembla i risultati delle build delle persone abilitate i
 
 Ogni persona riceve anche `web/usb-info.js` con informazioni della copia, versione e strategia. La validazione controlla l'indice radice, il manifest e i checksum, oltre agli artefatti obbligatori e ai link interni.
 
-La copia Linux aggiorna la directory `SaniKey` dentro il volume scelto. Il volume deve essere montato e la directory di destinazione selezionata deve esistere. Prima di copiare, il codice legge mount, filesystem, UUID e spazio disponibile, quindi applica gli UUID configurati, il requisito exFAT e il margine minimo di spazio. La sincronizzazione rifiuta alberi sovrapposti e link simbolici, verifica i file scritti e rimuove i file obsoleti solo dentro `SaniKey`; gli altri contenuti del volume restano intatti. L'interfaccia richiede conferma esplicita e mostra il risultato della verifica.
+La copia Linux aggiorna i contenuti gestiti nella radice del volume scelto, sostituendo completamente l'export precedente e preservando i file estranei. Il volume deve essere montato e la radice selezionata deve esistere. Prima di copiare, il codice legge mount, filesystem, UUID e spazio disponibile, quindi applica gli UUID configurati, il requisito exFAT e il margine minimo di spazio. La sincronizzazione rifiuta alberi sovrapposti e link simbolici e verifica i file scritti; gli altri contenuti del volume restano intatti. L'interfaccia richiede conferma esplicita e mostra il risultato della verifica.
 
 L'immagine contiene documenti e informazioni sanitarie. Il manifest include ID e nome visualizzato delle persone, UUID configurati e checksum; `usb-info.js` include l'UUID della persona e dettagli della generazione. Proteggi il supporto e l'immagine temporanea come dati privati, verifica la destinazione prima di autorizzare la copia e non condividere questi file nei log o nelle segnalazioni pubbliche.
 
@@ -174,6 +191,8 @@ L'applicazione e la build USB sono specifiche Linux in questa GUI. Restano da qu
         body: r#"La build può terminare con avvisi non bloccanti, per esempio quando un convertitore esterno non è disponibile o non riesce a produrre un derivato valido. Leggere `reports/build_report.json` e il riepilogo mostrato dall'applicazione; il numero degli avvisi non basta per stabilire se il contenuto atteso è completo.
 
 Se una persona fallisce durante `build_all`, gli output delle persone già completate vengono conservati per una ripresa incrementale. Non cancellare manualmente gli output per “ripartire da zero” senza sapere quali file sono generati e quali sono autorevoli. La cache può essere invalidata o esclusa secondo la modalità di build; le sorgenti restano separate.
+
+Per interrompere il lavoro e riprenderlo, scegli «Esci» e poi «Salva seduta e chiudi». Prima salva o scarta le bozze dell'editor e attendi la fine delle operazioni: il testo non salvato non viene incluso. Alla successiva apertura dello stesso profilo puoi scegliere di riprendere lo stato ancora valido; se input o risultati sono cambiati, le elaborazioni interessate vanno ripetute. La copia USB deve essere nuovamente verificata. Lo snapshot è privato; su Windows salvataggio e ripresa sono disabilitati finché non sarà verificata una ACL privata.
 
 Per un errore, annotare la persona selezionata, la fase, il codice e il messaggio diagnostico senza copiare contenuti clinici in ticket o log condivisi. Il logging diagnostico e la traccia possono contenere dati privati e richiedono attivazione consapevole; sono disattivati all'avvio. Usare soltanto fixture sintetiche nelle segnalazioni pubbliche."#,
     },
@@ -202,6 +221,63 @@ La preferenza «Editor iniziale» offre modalità guidata, TOML avanzato ed este
 Per la registrazione apri la finestra «Registrazione» dal pannello Aiuto. Scegli «Eventi», «Diagnostica» o «Traccia completa», poi «Attiva / applica livello». Diagnostica e Traccia possono registrare dati sanitari, percorsi e altro testo privato mostrato nella GUI: spunta prima la conferma esplicita per questa sessione. Eventi non registra il testo privato della GUI. Per terminare la registrazione premi «Disattiva»; l'operazione non può essere cambiata mentre un'attività è in corso.
 
 La registrazione è disattivata all'avvio, limitata alla sessione e non ricostruisce le azioni precedenti. Traccia e diagnostica sono soggette a copertura progressiva e possono omettere informazioni. Tratta i file di log come dati privati e condividili solo dopo aver verificato il contenuto."#,
+    },
+    Chapter {
+        title: "10. File di configurazione ed errori",
+        body: concat!(
+            r#"## File e formati
+
+`accounts.toml` è il profilo principale, con root `[global]` e voci `[[person]]`. La versione dello schema è `global.config_version`; `global.repository_version` è accettato come alias compatibile. Le persone sono mantenute nell'ordine del file. Ogni persona definisce `id`, `display_name`, `source_documents`, `metadata_directory`, `local_build`, `enabled` e facoltativamente `usb_uuid`. Gli ID sono stabili e univoci. I percorsi relativi sono ancorati alla directory del profilo, oppure alla radice del repository quando il file è sotto `config/`; devono restare distinti tra sorgenti, metadati e output.
+
+Le sezioni globali `[global.ui]`, `[global.search]`, `[global.ingestion]` e `[global.usb]` forniscono i valori predefiniti. Le sezioni `ui` e `search` dentro una persona fanno override dei valori globali; i filtri `ingestion.exclude_patterns` e `include_patterns` della persona si aggiungono alle liste globali. UI accetta `accent_color` `#rrggbb`, densità `compact`/`comfortable`, `default_tab` `advanced`/`documents`/`timeline`/`summary`, `timeline_order` `asc`/`desc`, `document_link_mode` `usb-relative`, `subtitle`, `background_image` e `background_opacity` da 0 a 1. I default sono colore `#2563eb`, densità `comfortable`, scheda `documents`, cronologia `desc`, link `usb-relative`, sottotitolo «Archivio sanitario personale», opacità `0.1`. Search usa un `dictionary` facoltativo e `advanced_index_warning_mb` positivo (default 25). USB usa `usb_uuid`, `require_exfat` (default falso), `min_free_space_mb` positivo (default 256) e `copy_strategy` (`portable` o `rsync-preferred`, default `rsync-preferred`). Le chiavi sconosciute vengono rifiutate.
+
+Il dizionario indicato da `search.dictionary` è TOML con mappe `terms` e `months`; ogni chiave canonica ha una lista di espansioni. È facoltativo. I filtri sono pattern di percorso, non espressioni regolari.
+
+I file di metadati curati sono TOML nella directory persona. Gli schemi caricati comprendono `clinical_summary.toml`, `document_tags.toml`, `medication_leaflets.toml`, `medications.toml`, `observations.toml`, `procedures.toml`, `problems.toml`, `therapies.toml` e `timeline_events.toml`; `medication_leaflets.toml` può contenere sia voci `leaflet` sia `unavailable`. Il layout d'importazione delle osservazioni associa le sorgenti e le colonne ai campi importati, incluse `local_time` (`HH:MM` o `HH:MM:SS`) e `time_of_day` (`morning`, `midday`, `evening` o equivalenti italiani). Gli output delle osservazioni possono includere `observations/series.toml`, punti sotto `observations/` e `observations/imported/series.toml`, `points.toml` e `import_state.toml`: sono artefatti generati, non dati curati da modificare per correggere una sorgente. `parameters.toml` contiene regole condivise e il file parametri della persona può aggiungere regole locali; dizionari/alias hanno schema distinto. Non inventare chiavi: usa l'editor guidato o un modello vuoto creato dal programma. I dati importati e i file in output sono derivati; i file curati sono input autorevoli. Il JSON è usato negli artefatti esportati, non come sostituto dei TOML sorgente.
+
+Campi dei metadati curati: `clinical_summary.toml` ammette `summary` stringa facoltativa. `document_tags.toml` usa `[tags]` con chiave ID documento e lista di tag stringa. Ogni `[[problem]]` richiede `id`, `title` e può avere `status` (default `unknown`). `[[medication]]` richiede `id`, `name`; `active_ingredient`, `form`, `strength_per_unit` sono facoltativi. `[[leaflet]]` richiede `medication_id`, `codice_sis`, `aic6`; `downloaded_at` e `source_fingerprint` sono facoltativi e indicano data di download e impronta sorgente. `[[unavailable]]` richiede `medication_id`; `reason` ammette solo `non_aifa` (default). `[[therapy]]` richiede `medication_id`; `id` è facoltativo e generato se assente; `start_date`, `end_date`, `dosage`, `role`, lista `schedule` e `instructions` sono facoltativi. `[[procedure]]` richiede `id`, `title`, con `date` facoltativa e `status` predefinito `unknown`. `[[observation]]` richiede `id`, `kind`, `value`, con `date` facoltativa. `[[event]]` richiede `id`, `title`; `start_date`, `end_date`, lista `links` sono facoltativi e `source` predefinito `manual`. I tag e gli altri array sono liste di stringhe; le date sono testo secondo lo schema applicativo e vanno scritte nel formato data documentato, non dedotte da note libere.
+
+Per `observations/series.toml`, ogni `[[series]]` richiede `id`, `name`, `value_type`; `unit`, `description`, `synonyms` sono facoltativi e `warn_duplicate_same_day` è vero per default. Ogni punto richiede `id`, `series_id`, `observation_date`, `source_type` e `source_reference`; può includere `local_time`, `time_of_day`, `numeric_value`, `text_value`, `systolic`, `diastolic`, `pulse` e `note`. Ora e fascia devono rispettare le forme sopra indicate. Non mischiare import output e dati curati: l'importatore mantiene i risultati sotto `observations/imported/` e lo stato sotto directory `imported`.
+
+`observation_imports.toml` richiede un array `series`; ciascuna `[[series]]` richiede `id`, `name`, `value_type`, con `unit`, `description` e `warn_duplicate_same_day` (default vero) facoltativi. Richiede anche `source`; ciascuna `[[source]]` richiede `path` e almeno un'estrazione con `series_id` e `[source.columns]` (ruoli → nomi colonna). `source_reference` è facoltativo e defaulta al percorso; `extract` può contenere più estrazioni. Opzioni sorgente facoltative: `sheet`, `header_row` oppure `header_rows`, `data_start_row`, `fill_down`, `layout`, `matrix`. Opzioni estrazione: `note_columns`, `note_join` (default `; `), `static_note`, `date_policy` (default `exact`), `skip_invalid_dates`; `compound_value` può indicare `column` e regex `pattern`. La mappa columns usa ruoli supportati come `date`, `numeric_value`, `text_value`, `systolic`, `diastolic`, `pulse`, `local_time` e `time_of_day`; valori extra o tipo errato sono rifiutati. I percorsi relativi sono risolti rispetto a `source_documents` e devono puntare a file CSV o fogli di calcolo supportati. Per `parameters.toml`, i valori in `number_formats` ammessi sono `integer`, `decimal-comma`, `decimal-point`, `grouped-comma-decimal-point`, `grouped-point-decimal-comma`; `conversions` è una lista di tabelle con `from_unit`, `to_unit`, `multiplier` e `offset`. Il validatore rifiuta chiavi sconosciute, campi obbligatori assenti, enum non supportati e intervalli invertiti.
+
+Il TOML delle regole parametri (nel corpus `parameters.toml`; il nome è scelto dal profilo) può essere comune e per persona. Il file comune è richiesto quando si usa la combinazione, il file persona è facoltativo e sostituisce le regole omonime; `[discovery]` della persona sostituisce la sezione comune solo se presente. `discovery` accetta soglie positive `min_label_length`, `max_label_length`, `max_label_words`, `min_occurrences`, `min_distinct_documents`, `min_distinct_dates` e `excluded_labels`. `[parameters.<id>]` richiede `display_name`, `term`, `version`, `value_type` (`scalar`/`qualified-scalar`), `number_formats`, `unit_policy` (`required`, `allowed-but-unknown`, `assume-configured-unit`) ed `enabled`. `term` deve esistere nel dizionario di ricerca. I campi facoltativi sono `series_id`, `units`, `canonical_unit`, `assumed_unit`, `minimum`, `maximum`, `document_categories`, `required_context`, `excluded_context`, `conversions`, `specimen` e `default_specimen_labels`; i limiti devono essere coerenti e `assumed_unit` è richiesto dalla relativa unit policy. I formati numerici ammessi sono `integer`, `decimal-comma`, `decimal-point`, `grouped-comma-decimal-point`, `grouped-point-decimal-comma`; ogni conversione ha `from_unit`, `to_unit`, `multiplier` e `offset`. Alias e dizionari estendono i nomi riconosciuti, non cambiano l'identità delle fonti. Le directory metadata e i riferimenti effettivi vengono dal profilo: gli esempi del corpus sono illustrativi e non sono percorsi predefiniti.
+
+Per `layout = "repeating_matrix"`, `matrix.year`, `matrix.start_month` e `matrix.date_column_start` sono numeri obbligatori; quest'ultimo indica la prima colonna delle date, numerata da 1. `matrix.value_rows` è una lista non vuota di etichette delle righe di valori. `matrix.block_height` indica l'altezza del blocco (default: numero di etichette più uno); `matrix.date_column`, `matrix.label_column` e `matrix.value_column` sono i nomi delle colonne virtuali (default `Data`, `label`, `value`) usati dalle estrazioni. Il mese avanza quando il giorno diminuisce nell'intestazione. Con `date_policy = "year_start"` o `"period_start"` la data assegnata è convenzionale e approssimata, non prova del giorno della misura; `exact` richiede invece una data riconoscibile.
+
+Le preferenze desktop sono private dell'utente, separate dal profilo e non necessarie per il generatore. Le bozze dell'editor sono TOML testuale: salva pure una bozza incompleta, ma applica solo dopo validazione. Controlla intestazioni, ID e riferimenti prima di applicare; se il file attivo cambia dall'esterno, ricarica e confronta invece di sovrascriverlo.
+
+## Messaggi ed errori
+
+Il pannello classifica gli esiti come configurazione, privacy o USB. «Annullata» indica una richiesta cooperativa; può lasciare file di destinazione parzialmente aggiornati, perciò ripeti la stessa operazione dopo aver verificato il volume. Gli avvisi della build non sono errori bloccanti: consulta il report della persona e verifica quali derivati mancano.
+
+## Famiglie di messaggi e diagnosi
+
+Le voci seguenti sono famiglie di triage, non un elenco completo di messaggi o ID applicativi. Il codice stabile è la famiglia prima del punto; il testo visibile può contenere valori e dettagli variabili. Applica questo rimedio in base alla famiglia:
+
+- `config.*`, `profile.*`, `accounts.*`, `dictionary.*`: profilo, percorso, chiave o valore non leggibile/valido. Correggi TOML, ID/riferimenti o percorso; non eliminare la sorgente.
+- `metadata.*`, `clinical_summary.*`, `document_tags.*`, `problems.*`, `medications.*`, `medication_leaflets.*`, `therapies.*`, `procedures.*`, `timeline_events.*`: record curato o riferimento incompleto/incoerente. Correggi i campi richiesti nel file della persona, poi ricarica e valida.
+- `observations.*`, `observation_imports.*`, `import_state.*`, `series.*`, `points.*`: sorgente, mappatura, data/ora, layout o output importato non valido/non aggiornato. Controlla percorso, colonne, foglio e formato; correggi il manifest e ripeti l'importazione. Se gli output non corrispondono al manifest, riconciliali prima di build.
+- `parameter_rules.*`, `parameters.*`, `parameter_slices.*`: regola, unità, conversione, intervallo o contesto non valido. Correggi ID/termine e campi richiesti; verifica unità canonica, soglie e precedenza comune/persona.
+- `build.*`, `container_staging.*`, `containers.*`, `inventory.*`, `document.*`, `documents.*`, `frontend.*`, `database.*`: input/derivato mancante, non supportato o non validabile. Leggi il report tecnico, verifica l'originale e il convertitore, poi ripeti la build; conserva report e originali.
+- `usb.*`, `usb_copy.*`, `usb_image.*`, `linux_volume.*`: immagine, spazio, mount, identità, destinazione o verifica USB non valida. Ferma l'operazione se l'identità cambia; riseleziona il volume, libera spazio o ripeti la copia sul volume confermato. Una copia interrotta può essere parziale; la ripresa usa la stessa destinazione.
+- `aifa.*`: ricerca, conferma, download, coppia FI/RCP o scrittura locale non riuscita. Controlla connessione, risposta e farmaco confermato; non associare manualmente un foglietto a un farmaco diverso.
+- `dicom.*`, `dicom_media.*`, `dicom_previews.*`, `viewer.*`: media o anteprima non leggibile/producibile. Conserva l'originale, verifica la serie e annota che l'anteprima non è diagnostica.
+- `export.*`, `exports.*`, `report.*`, `manifest.*`: export/report/manifest non serializzabile o non valido. Verifica input e destinazione, quindi rigenera e valida l'artefatto.
+- `privacy.*`: preflight privacy o permessi non soddisfatti. Rivedi il percorso e i permessi indicati; non copiare il dato in directory condivise.
+- `desktop.*`, `config_editor.*`, `editor.*`, `settings.*`, `session.*`: stato UI, bozza, preferenza o sessione non applicabile. Salva/esporta la bozza, ricarica il profilo e riprova; una bozza non valida non va applicata.
+- `cli.*`, `operation.*`: argomento/operazione o annullamento non completato. Correggi il parametro indicato o ripeti l'operazione dopo aver verificato gli effetti parziali.
+
+Le famiglie sono orientamenti di triage. Il supplemento italiano `guide_error_reference_it.md` raccoglie gli errori con ID stabile censiti e i rimedi verificati, oltre a messaggi senza ID e classi di dettaglio dinamico esaminate. I test confrontano ID letterali noti tra sorgente e guida, ma non attestano completezza formale né provano ogni rimedio. Percorsi, cause OS e dettagli di servizi, UDisks/polkit, convertitori e librerie restano variabili e non enumerati in modo esaustivo. Leggi il testo completo nel contesto; annota fase, ID e rimedio tentato. Non condividere percorsi personali, log diagnostici o dati sanitari.
+
+Per `accounts.toml` o TOML di metadati: sintassi, chiave sconosciuta, campo obbligatorio, enum o tipo non valido significano che il parser non può costruire la configurazione; correggi la riga indicata e valida di nuovo. ID duplicato o riferimento mancante richiede di rendere univoci gli ID e aggiornare i riferimenti. Percorso mancante/non leggibile, percorso sovrapposto o destinazione esistente richiede di correggere il percorso e i permessi, senza spostare o cancellare sorgenti. Per importazioni, controlla nomi di colonna, formati data/ora e conflitti con punti curati; non attribuire significato clinico a date interpretate in modo inatteso.
+
+Per build: errori di lettura, conversione o database indicano un file non accessibile, un convertitore assente/non riuscito o un artefatto invalido; consulta il report tecnico, verifica l'originale e ripeti la build dopo aver corretto la causa. Per USB: sorgente o manifest non validi richiedono una nuova validazione/assemblaggio; spazio insufficiente richiede spazio libero oltre al margine configurato; UUID, filesystem, mount o identità cambiati richiedono di interrompere e riselezionare il volume; errore di copia o verifica richiede di controllare il riepilogo e ripetere sullo stesso volume. Non rimuovere manualmente file estranei: la copia alla radice conserva i contenuti non gestiti.
+
+I codici localizzati interni identificano famiglie (per esempio `config.*`, `usb.*`, `privacy.*` e `operation.*`), non una lista finita di testi. Permessi del sistema, errori I/O, UDisks/polkit, convertitori e altre librerie possono restituire dettagli dinamici che cambiano con piattaforma e versione. Leggi il testo completo nel contesto dell'operazione; annota fase, codice e rimedio tentato. Non condividere percorsi personali, log diagnostici o dati sanitari. Se il messaggio esterno non è chiaro, verifica prima permessi, spazio e file sorgente; poi conserva il dettaglio localmente per l'assistenza."#,
+            "\n\n",
+            include_str!("guide_error_reference_it.md")
+        ),
     },
 ];
 
@@ -254,9 +330,13 @@ Ne copiez pas cet exemple comme profil prêt à l'emploi : la valeur de `usb_uui
 
 Les métadonnées gérées prévalent sur les valeurs dérivées de l'extraction. Une correction manuelle ne doit pas être remplacée automatiquement par un résultat extrait. Dans l'application de bureau, les modifications peuvent être enregistrées comme brouillon privé même si le texte est incomplet ; seul un brouillon valide met à jour le fichier actif. Les fichiers d'état et les sorties importées sont générés et peuvent être écrasés par une importation ultérieure.
 
-Si une génération signale un conflit entre un point géré et un point importé, ouvrez « Observations » et cliquez sur « Détecter les conflits d’observations ». Vous pouvez sélectionner explicitement « Exclure le point » pour la personne concernée, puis relancer le contrôle préalable avant la génération. Le choix ne vaut que pour la session : le point choisi est exclu des séries d’observations générées, mais la mesure peut rester dans des points dérivés, les documents originaux et les rapports d’extraction. Les fichiers gérés et importés restent inchangés. Si les données ou le contexte changent, réexaminez les conflits et renouvelez votre choix.
+Dans « Observations », « Importer/actualiser les observations » importe les données et recherche les conflits avec les points gérés. Vous pouvez sélectionner explicitement « Exclure le point » pour la personne concernée, puis relancer le contrôle préalable avant la génération. Le choix ne vaut que pour la session : le point choisi est exclu des séries d’observations générées, mais la mesure peut rester dans des points dérivés, les documents originaux et les rapports d’extraction. Les fichiers gérés et importés restent inchangés. Si les données ou le contexte changent, réexaminez les conflits et renouvelez votre choix.
 
-La correction de conversion des cellules temporelles XLS et XLSX s'applique aux nouvelles importations : pour remplacer une sortie générée avant la correction, il faut importer à nouveau les observations. Dans l'interface, l'importation exige un contrôle préalable réussi et efface les choix d'exclusion. Une nouvelle importation peut écraser les sorties générées et ne garantit pas à elle seule la résolution de tous les conflits."#,
+Pour un point importé d'un tableur, l'identifiant associe le nom normalisé de la série, la date interprétée, l'indice de la source, celui de l'extraction et celui de la ligne. Les indices de source et d'extraction commencent à 1 ; celui de la ligne est l'indice interne augmenté de 2. Une date inattendue doit être vérifiée dans la cellule source et dans la configuration avant toute interprétation clinique.
+
+Dans `observation_imports.toml`, les colonnes facultatives `local_time` et `time_of_day` peuvent être associées aux colonnes de la source. L'heure locale utilise `HH:MM` ou `HH:MM:SS` ; la période accepte `morning`, `midday`, `evening` ou les termes italiens correspondants. Une heure explicite dans la cellule de date est conservée. Deux heures différentes dans la même ligne provoquent une erreur. Les graphiques placent les périodes à des positions conventionnelles, sans les présenter comme des heures mesurées ; aucune heure n'est déduite des notes libres.
+
+La correction de conversion des cellules temporelles XLS et XLSX s'applique aux nouvelles importations : pour remplacer une sortie générée avant la correction, il faut importer à nouveau les observations. L'importation efface les choix d'exclusion précédents. Une nouvelle importation peut écraser les sorties générées et ne garantit pas à elle seule la résolution de tous les conflits."#,
     },
     Chapter {
         title: "4. Sources et préparation",
@@ -342,7 +422,7 @@ Le panneau USB Linux assemble les résultats des générations des personnes act
 
 Chaque personne reçoit aussi `web/usb-info.js`, qui contient des informations sur la copie, la version et la stratégie. La validation contrôle l'index racine, le manifeste et les sommes de contrôle, ainsi que les artefacts obligatoires et les liens internes.
 
-La copie Linux met à jour le répertoire `SaniKey` sur le volume choisi. Le volume doit être monté et le répertoire de destination sélectionné doit déjà exister. Avant la copie, le programme lit le point de montage, le système de fichiers, l'UUID et l'espace disponible, puis vérifie les UUID configurés, l'exigence exFAT et la marge minimale d'espace. La synchronisation refuse les arborescences qui se chevauchent et les liens symboliques, vérifie les fichiers écrits et supprime les fichiers obsolètes uniquement dans `SaniKey` ; les autres contenus du volume restent intacts. L'interface exige une confirmation explicite et affiche le résultat de la vérification.
+La copie Linux met à jour les contenus gérés à la racine du volume choisi, en remplaçant entièrement l'export précédent tout en préservant les fichiers étrangers. Le volume doit être monté et la racine sélectionnée doit déjà exister. Avant la copie, le programme lit le point de montage, le système de fichiers, l'UUID et l'espace disponible, puis vérifie les UUID configurés, l'exigence exFAT et la marge minimale d'espace. La synchronisation refuse les arborescences qui se chevauchent et les liens symboliques et vérifie les fichiers écrits ; les autres contenus du volume restent intacts. L'interface exige une confirmation explicite et affiche le résultat de la vérification.
 
 L'image contient des documents et des informations de santé. Le manifeste comprend les ID et les noms affichés des personnes, les UUID configurés et les sommes de contrôle ; `usb-info.js` comprend l'UUID de la personne et des détails de génération. Protégez le support et l'image temporaire comme des données privées, vérifiez la destination avant d'autoriser la copie et ne partagez pas ces fichiers dans des journaux ou signalements publics.
 
@@ -353,6 +433,8 @@ Dans cette interface, l'application et la génération USB sont spécifiques à 
         body: r#"La génération peut se terminer avec des avertissements non bloquants, par exemple lorsqu'un convertisseur externe est indisponible ou ne parvient pas à produire un élément dérivé valide. Consultez `reports/build_report.json` et le récapitulatif affiché par l'application ; le nombre d'avertissements ne suffit pas à déterminer si le contenu attendu est complet.
 
 Si le traitement d'une personne échoue pendant `build_all`, les sorties des personnes déjà terminées sont conservées pour permettre une reprise incrémentale. Ne supprimez pas manuellement les sorties pour « repartir de zéro » sans savoir quels fichiers sont générés et lesquels font autorité. Le cache peut être invalidé ou exclu selon le mode de génération ; les sources restent séparées.
+
+Pour reprendre plus tard, choisissez « Quitter » puis « Enregistrer la session et quitter ». Attendez la fin des opérations et enregistrez ou abandonnez les brouillons : le texte non enregistré n'est pas inclus. À la réouverture du même profil, vous pouvez reprendre l'état encore valide ; les résultats dont les entrées ont changé doivent être régénérés et la copie USB doit être vérifiée à nouveau. Sous Windows, l'enregistrement et la reprise sont désactivés tant qu'une ACL privée n'a pas été vérifiée.
 
 En cas d'erreur, notez la personne sélectionnée, l'étape, le code et le message de diagnostic, sans copier de contenu clinique dans des tickets ou journaux partagés. Les journaux de diagnostic et la trace peuvent contenir des données privées et nécessitent une activation explicite ; ils sont désactivés au démarrage. N'utilisez que des données de test synthétiques dans les signalements publics."#,
     },
@@ -382,12 +464,54 @@ Pour la journalisation, ouvrez le panneau « Journalisation » en haut de l'écr
 
 La journalisation est désactivée au démarrage, limitée à la session et ne reconstitue pas les actions antérieures. La couverture du diagnostic et de la trace progresse et certaines informations peuvent manquer. Traitez les fichiers journaux comme des données privées et vérifiez leur contenu avant de les partager."#,
     },
+    Chapter {
+        title: "10. Fichiers de configuration et erreurs",
+        body: concat!(
+            r#"## Fichiers et formats
+
+`accounts.toml` est le profil principal, avec la table racine `[global]` et des entrées `[[person]]`. `global.config_version` indique le schéma ; `global.repository_version` est accepté comme alias compatible. Il faut au moins une personne. Chaque entrée exige `id`, `display_name`, `source_documents`, `metadata_directory` et `local_build` ; `enabled` (vrai par défaut), `usb_uuid` et les sections `ui`, `search`, `ingestion` sont facultatifs. Les identifiants sont stables et uniques. Les chemins relatifs sont ancrés au dossier du profil, ou à la racine du dépôt si le fichier se trouve sous `config/` ; ils doivent séparer sources, métadonnées et sorties.
+
+Les sections globales `[ui]`, `[search]`, `[ingestion]` et `[usb]` fournissent les valeurs par défaut. Les sections correspondantes d'une personne remplacent les valeurs UI et recherche ; ses filtres d'ingestion s'ajoutent aux filtres globaux. UI utilise une couleur `#rrggbb`, une densité `compact`/`comfortable`, l'ordre `asc`/`desc`, l'onglet initial et un mode de liens pris en charge ; `subtitle`, `background_image` et `background_opacity` règlent le texte et l'arrière-plan. Search utilise `dictionary` et `advanced_index_warning_mb`. USB utilise `usb_uuid`, `require_exfat`, `min_free_space_mb` et `copy_strategy` (`portable` ou `rsync-preferred`). Dans ingestion, `exclude_patterns` filtre avant le traitement et `include_patterns` peut réinclure un chemin exclu. Le parseur et le validateur fixent les valeurs admises et les défauts.
+
+Le dictionnaire désigné par `search.dictionary` est un TOML avec les cartes `terms` et `months` ; chaque clé canonique possède une liste d'expansions. Il est facultatif. Les filtres sont des motifs de chemin, pas des expressions régulières.
+
+Les métadonnées d'une personne sont en TOML. Les schémas actuels comprennent `clinical_summary.toml`, `document_tags.toml`, `medication_leaflets.toml`, `medications.toml`, `observations.toml`, `observation_imports.toml`, `procedures.toml`, `problems.toml`, `therapies.toml` et `timeline_events.toml`. Ils décrivent respectivement le résumé clinique, les étiquettes des documents, l'état/liens des notices, les médicaments, les points curés, les correspondances d'importation, les procédures, problèmes, thérapies et événements chronologiques. `observation_imports.toml` associe les colonnes source aux champs importés, dont `local_time` (`HH:MM` ou `HH:MM:SS`) et `time_of_day` (`morning`, `midday`, `evening` ou équivalents italiens). Les dictionnaires et alias ainsi que les règles partagées ont leurs propres schémas TOML. N'inventez pas de clés : utilisez l'éditeur guidé ou un modèle vierge. Les imports et sorties sont dérivés ; les fichiers curés sont les entrées de référence. Le JSON est utilisé dans les artefacts exportés, pas comme remplacement des TOML source.
+
+Dans les métadonnées curées, `clinical_summary.toml` accepte `summary` (chaîne facultative) ; `document_tags.toml` utilise `[tags]` (ID de document → liste de chaînes). Chaque `[[problem]]` exige `id` et `title`, avec `status` facultatif (`unknown` par défaut). `[[medication]]` exige `id` et `name`; `active_ingredient`, `form` et `strength_per_unit` sont facultatifs. `[[leaflet]]` exige `medication_id`, `codice_sis`, `aic6`; `downloaded_at` et `source_fingerprint` sont facultatifs. `[[unavailable]]` exige `medication_id`; `reason` accepte uniquement `non_aifa` (défaut). `[[therapy]]` exige `medication_id`; `id` peut être généré, `start_date`, `end_date`, `dosage`, `role`, `schedule` (liste de chaînes) et `instructions` sont facultatifs. `[[procedure]]` exige `id`, `title`; `date` est facultative et `status` vaut `unknown` par défaut. `[[observation]]` exige `id`, `kind`, `value`, avec `date` facultative. `[[event]]` exige `id`, `title`; `start_date`, `end_date`, `links` (liste de chaînes) sont facultatifs et `source` vaut `manual` par défaut.
+
+`observations/series.toml` contient des `[[series]]` exigeant `id`, `name`, `value_type`; `unit`, `description`, `synonyms` sont facultatifs et `warn_duplicate_same_day` vaut vrai par défaut. Chaque point exige `id`, `series_id`, `observation_date`, `source_type`, `source_reference`; il peut contenir `local_time`, `time_of_day`, `numeric_value`, `text_value`, `systolic`, `diastolic`, `pulse` et `note`.
+
+`observation_imports.toml` exige `series` (`id`, `name`, `value_type`; `unit`, `description`, `warn_duplicate_same_day` facultatifs) et `source`. Chaque `[[source]]` exige `path` et une extraction qui exige `series_id` et `[source.columns]` (rôle → nom de colonne). Options source : `sheet`, `header_row`/`header_rows`, `data_start_row`, `fill_down`, `layout`, `matrix`; `source_reference` est facultatif et utilise le chemin par défaut. `extract` peut contenir plusieurs extractions. Options d'extraction : `note_columns`, `note_join` (défaut `; `), `static_note`, `date_policy` (défaut `exact`), `skip_invalid_dates`; `compound_value` peut préciser `column` et une regex `pattern`. Rôles pris en charge incluent `date`, `numeric_value`, `text_value`, `systolic`, `diastolic`, `pulse`, `local_time`, `time_of_day`. Les chemins relatifs sont résolus depuis `source_documents`; les fichiers CSV et feuilles de calcul pris en charge peuvent être importés.
+
+Pour `layout = "repeating_matrix"`, `matrix.year`, `matrix.start_month` et `matrix.date_column_start` sont obligatoires ; la première colonne des dates est numérotée à partir de 1. `matrix.value_rows` est une liste non vide d'étiquettes de lignes. `matrix.block_height` est la hauteur du bloc (par défaut le nombre d'étiquettes plus un). `matrix.date_column`, `matrix.label_column` et `matrix.value_column` nomment les colonnes virtuelles utilisées par les extractions (défaut `Data`, `label`, `value`). Le mois avance lorsque le jour diminue dans l'en-tête. Les politiques `year_start` et `period_start` produisent une date conventionnelle approximative, pas une preuve du jour de mesure ; `exact` exige une date reconnue.
+
+Le TOML des règles de paramètres (nommé `parameters.toml` dans le corpus ; le nom effectif est choisi par le profil) peut être commun et propre à une personne. Le fichier commun est requis pour la combinaison ; le fichier personne est facultatif et remplace les règles de même ID. Le `[discovery]` de la personne remplace la section commune seulement s'il est présent. `discovery` accepte les seuils positifs `min_label_length`, `max_label_length`, `max_label_words`, `min_occurrences`, `min_distinct_documents`, `min_distinct_dates` et `excluded_labels`. `[parameters.<id>]` exige `display_name`, `term`, `version`, `value_type` (`scalar`/`qualified-scalar`), `number_formats`, `unit_policy` (`required`, `allowed-but-unknown`, `assume-configured-unit`) et `enabled`. `term` doit exister dans le dictionnaire de recherche. Les champs facultatifs sont `series_id`, `units`, `canonical_unit`, `assumed_unit`, `minimum`, `maximum`, `document_categories`, `required_context`, `excluded_context`, `conversions`, `specimen` et `default_specimen_labels`; les limites doivent être cohérentes et `assumed_unit` est requis par la politique correspondante. Les formats admis sont `integer`, `decimal-comma`, `decimal-point`, `grouped-comma-decimal-point`, `grouped-point-decimal-comma`; chaque conversion contient `from_unit`, `to_unit`, `multiplier` et `offset`. Les alias et dictionnaires étendent les noms reconnus, sans modifier l'identité des sources. Les répertoires metadata et références effectifs proviennent du profil ; les exemples du corpus ne sont pas des chemins par défaut.
+
+Les préférences du bureau sont privées, indépendantes du profil et non requises par le générateur. Les brouillons sont du TOML texte ; ils peuvent rester incomplets, mais ne s'appliquent qu'après validation. Vérifiez en-têtes, identifiants et références. Si le fichier actif a changé à l'extérieur, rechargez et comparez avant toute application.
+
+## Messages et erreurs
+
+Le panneau classe les résultats en configuration, confidentialité ou USB. « Annulée » indique une demande coopérative ; la destination peut être partiellement mise à jour. Vérifiez le volume et relancez la même opération. Les avertissements de génération ne bloquent pas le résultat : consultez le rapport de la personne et vérifiez les sorties manquantes.
+
+Pour un TOML de profil ou de métadonnées, une syntaxe, clé, valeur ou champ invalide empêche l'analyse : corrigez la ligne indiquée et validez de nouveau. Un identifiant en double ou une référence absente demande des identifiants uniques et des références mises à jour. Un chemin absent, illisible, chevauchant ou une destination déjà présente demande de corriger chemin et permissions sans déplacer les sources. Pour un import, vérifiez colonnes, formats de date/heure et conflits avec les points curés ; ne donnez pas de sens clinique à une date interprétée de façon inattendue.
+
+Pour une génération, les erreurs de lecture, conversion ou base de données indiquent un fichier inaccessible, un convertisseur absent/en échec ou un artefact invalide ; consultez le rapport technique, vérifiez l'original puis relancez après correction. Pour USB, une source ou un manifeste invalide demande une nouvelle validation/génération ; un espace insuffisant demande de libérer l'espace et respecter la marge ; un UUID, système de fichiers, montage ou identité modifiés demande d'arrêter et de sélectionner de nouveau le volume. Après une erreur de copie ou de vérification, consultez le résumé et relancez sur le même volume. La copie à la racine conserve les fichiers non gérés.
+
+Le supplément italien `guide_error_reference_it.md` rassemble les erreurs à ID stable recensées et les remèdes vérifiés, notamment pour `config.*` et `usb.*`, ainsi que des messages sans ID et des catégories de détails dynamiques examinées. Les tests comparent les ID littéraux connus entre le code et le guide ; ils ne prouvent ni l'exhaustivité formelle ni chaque remède. Les chemins, causes du système et détails des services, d'UDisks/polkit, des convertisseurs et bibliothèques restent variables et ne sont pas énumérés de façon exhaustive. Lisez le message complet dans son contexte ; notez phase, code et remède essayé. Ne partagez pas de chemins personnels, journaux de diagnostic ou données de santé. Si le détail externe reste obscur, vérifiez permissions, espace et fichiers source, puis conservez localement le message complet pour l'assistance."#,
+            "\n\n",
+            include_str!("guide_error_reference_it.md")
+        ),
+    },
 ];
 
 fn chapters(language: GuideLanguage) -> &'static [Chapter] {
     match language {
         GuideLanguage::Italian => CHAPTERS,
         GuideLanguage::French => CHAPTERS_FR,
+        GuideLanguage::English => guide_english::CHAPTERS_EN,
+        GuideLanguage::German => guide_german::CHAPTERS_DE,
+        GuideLanguage::Spanish => guide_spanish::CHAPTERS_ES,
+        GuideLanguage::Chinese => guide_chinese::CHAPTERS_ZH,
     }
 }
 
@@ -425,6 +549,10 @@ impl GuideState {
                 match language {
                     GuideLanguage::Italian => "Guida SaniKey",
                     GuideLanguage::French => "Guide SaniKey",
+                    GuideLanguage::English => "SaniKey Guide",
+                    GuideLanguage::German => "SaniKey-Anleitung",
+                    GuideLanguage::Spanish => "Guía de SaniKey",
+                    GuideLanguage::Chinese => "SaniKey 指南",
                 },
                 Classification::Public,
             )
@@ -437,6 +565,16 @@ impl GuideState {
                         "Manuale operativo integrato · disponibile senza connessione"
                     }
                     GuideLanguage::French => "Guide opérationnel intégré · disponible hors ligne",
+                    GuideLanguage::English => {
+                        "Integrated guide · complete text available in Italian and French"
+                    }
+                    GuideLanguage::German => {
+                        "Integrierte Anleitung · vollständiger Text auf Italienisch und Französisch"
+                    }
+                    GuideLanguage::Spanish => {
+                        "Guía integrada · texto completo disponible en italiano y francés"
+                    }
+                    GuideLanguage::Chinese => "集成指南 · 完整文本提供意大利语和法语版本",
                 },
                 Classification::Public,
             )
@@ -479,6 +617,10 @@ impl GuideState {
                                     match language {
                                         GuideLanguage::Italian => "Indice",
                                         GuideLanguage::French => "Sommaire",
+                                        GuideLanguage::English => "Contents",
+                                        GuideLanguage::German => "Inhalt",
+                                        GuideLanguage::Spanish => "Índice",
+                                        GuideLanguage::Chinese => "目录",
                                     },
                                     Classification::Public,
                                 )
@@ -600,6 +742,9 @@ impl GuideState {
 
 #[cfg(test)]
 mod tests {
+    use super::guide_chinese::CHAPTERS_ZH;
+    use super::guide_english::CHAPTERS_EN;
+    use super::guide_german::CHAPTERS_DE;
     use super::{CHAPTERS, CHAPTERS_FR, GuideLanguage, GuideState, column_widths};
     use crate::presentation::{Classification, PresentedText};
     use eframe::egui;
@@ -667,6 +812,373 @@ mod tests {
     }
 
     #[test]
+    fn guida_copre_file_configurazione_formati_e_rimedi_errori() {
+        let chapter = CHAPTERS.last().expect("capitolo configurazione");
+        for expected in [
+            "accounts.toml",
+            "repository_version",
+            "source_documents",
+            "metadata_directory",
+            "local_build",
+            "default_tab",
+            "advanced_index_warning_mb",
+            "min_free_space_mb",
+            "#2563eb",
+            "rsync-preferred",
+            "advanced_index_warning_mb",
+            "exclude_patterns",
+            "clinical_summary.toml",
+            "document_tags.toml",
+            "medication_leaflets.toml",
+            "medications.toml",
+            "observations.toml",
+            "observation_imports.toml",
+            "procedures.toml",
+            "problems.toml",
+            "therapies.toml",
+            "timeline_events.toml",
+            "parameters.toml",
+            "strength_per_unit",
+            "codice_sis",
+            "aic6",
+            "source_fingerprint",
+            "warn_duplicate_same_day",
+            "source_type",
+            "note_join",
+            "pattern",
+            "medication_id",
+            "start_date",
+            "source_reference",
+            "numeric_value",
+            "document_tags.toml",
+            "grouped-comma-decimal-point",
+            "excluded_labels",
+            "assume-configured-unit",
+            "header_rows",
+            "data_start_row",
+            "fill_down",
+            "date_policy",
+            "skip_invalid_dates",
+            "compound_value",
+            "note_columns",
+            "clinical_summary.toml",
+            "document_tags.toml",
+            "observation_date",
+            "warn_duplicate_same_day",
+            "canonical_unit",
+            "required_context",
+            "document_categories",
+            "default_specimen_labels",
+            "search.dictionary",
+            "copy_strategy",
+            "#rrggbb",
+            "config.*",
+            "usb.*",
+            "permessi",
+            "spazio insufficiente",
+        ] {
+            assert!(chapter.body.contains(expected), "guida senza {expected}");
+        }
+        let french = CHAPTERS_FR.last().expect("chapitre configuration");
+        for expected in [
+            "accounts.toml",
+            "observation_imports.toml",
+            "problems.toml",
+            "config.*",
+            "usb.*",
+        ] {
+            assert!(
+                french.body.contains(expected),
+                "guide française sans {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn catalogo_errori_copre_tutte_le_famiglie_stabili_inventariate() {
+        const FAMILIES: &[&str] = &[
+            "config",
+            "profile",
+            "accounts",
+            "dictionary",
+            "metadata",
+            "clinical_summary",
+            "document_tags",
+            "problems",
+            "medications",
+            "medication_leaflets",
+            "therapies",
+            "procedures",
+            "timeline_events",
+            "observations",
+            "observation_imports",
+            "import_state",
+            "series",
+            "points",
+            "parameter_rules",
+            "parameters",
+            "parameter_slices",
+            "build",
+            "container_staging",
+            "containers",
+            "inventory",
+            "document",
+            "documents",
+            "frontend",
+            "database",
+            "usb",
+            "usb_copy",
+            "usb_image",
+            "linux_volume",
+            "aifa",
+            "dicom",
+            "dicom_media",
+            "dicom_previews",
+            "viewer",
+            "export",
+            "exports",
+            "report",
+            "manifest",
+            "privacy",
+            "desktop",
+            "config_editor",
+            "editor",
+            "settings",
+            "session",
+            "cli",
+            "operation",
+        ];
+        let guide = CHAPTERS.last().unwrap().body;
+        for family in FAMILIES {
+            assert!(
+                guide.contains(&format!("`{family}.*`")),
+                "famiglia non documentata: {family}"
+            );
+        }
+        fn rust_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    rust_files(&path, files);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let desktop = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sanikey-core/src");
+        let mut files = Vec::new();
+        rust_files(&desktop, &mut files);
+        rust_files(&core, &mut files);
+        let mut ids = std::collections::BTreeSet::new();
+        for path in files {
+            let source = std::fs::read_to_string(path).unwrap();
+            for literal in source.split('"').skip(1).step_by(2) {
+                let Some((family, suffix)) = literal.split_once('.') else {
+                    continue;
+                };
+                if FAMILIES.contains(&family)
+                    && !suffix.is_empty()
+                    && suffix.chars().all(|character| {
+                        character.is_ascii_lowercase()
+                            || character.is_ascii_digit()
+                            || matches!(character, '.' | '_' | '-')
+                    })
+                {
+                    ids.insert((family.to_owned(), literal.to_owned()));
+                }
+            }
+        }
+        assert!(
+            ids.len() > 250,
+            "inventario ID applicativi incompleto: {}",
+            ids.len()
+        );
+        for (family, id) in ids {
+            assert!(
+                guide.contains(&format!("`{family}.*`")),
+                "ID senza rimedio catalogato: {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn guida_integrata_contiene_riferimenti_usb_statici_verificati_e_casi_dinamici() {
+        for language in [
+            GuideLanguage::Italian,
+            GuideLanguage::French,
+            GuideLanguage::English,
+            GuideLanguage::German,
+            GuideLanguage::Spanish,
+            GuideLanguage::Chinese,
+        ] {
+            let guide = super::chapters(language)
+                .last()
+                .expect("capitolo errori")
+                .body;
+            for (source, operation_labels) in [
+                (
+                    include_str!("../../sanikey-core/src/usb_copy.rs"),
+                    [
+                        "usb.copy.validate",
+                        "usb.copy.validate_image",
+                        "usb.copy.validate_image_linux_volume",
+                        "usb.copy.validate_linux_volume",
+                    ]
+                    .as_slice(),
+                ),
+                (
+                    include_str!("../../sanikey-core/src/usb_image.rs"),
+                    [].as_slice(),
+                ),
+                (
+                    include_str!("../../sanikey-core/src/linux_volume.rs"),
+                    [].as_slice(),
+                ),
+            ] {
+                for id in source.split('"').skip(1).step_by(2) {
+                    if (id.starts_with("usb.copy.")
+                        || id.starts_with("usb.image.")
+                        || id.starts_with("usb.linux."))
+                        && !operation_labels.contains(&id)
+                    {
+                        assert!(guide.contains(&format!("`{id}`")), "guida senza {id}");
+                    }
+                }
+            }
+            assert!(guide.contains("Errori senza ID statico"));
+            assert!(guide.contains("dati sanitari o percorsi personali"));
+        }
+    }
+
+    #[test]
+    fn guida_integrata_contiene_id_statici_delle_altre_famiglie_verificate() {
+        const FAMILIES: &[&str] = &[
+            "aifa",
+            "build",
+            "config",
+            "config_editor",
+            "containers",
+            "database",
+            "desktop",
+            "dicom",
+            "editor",
+            "exports",
+            "frontend",
+            "inventory",
+            "metadata",
+            "observation_imports",
+            "office",
+            "parameter_rules",
+            "parameter_slices",
+            "parameters",
+            "privacy",
+            "report",
+            "txt",
+        ];
+        const OPERATION_LABELS: &[&str] = &[
+            "aifa.download",
+            "aifa.search",
+            "build.patient",
+            "build.all",
+            "cli.info",
+            "config.apply",
+            "config.edit",
+            "config.export",
+            "config.import",
+            "config.reload",
+            "config.save",
+            "database.build",
+            "desktop.build",
+            "document.build",
+            "export.markdown",
+            "export.report",
+            "frontend.build",
+            "metadata.load",
+            "observations.import",
+            "parameters.report",
+            "build.generate",
+            "config.validate",
+            "aifa.metadata.loaded",
+            "aifa.reference.saved",
+            "aifa.search.candidate_counts",
+            "aifa.search.no_candidates",
+            "aifa.status.non_applicable_saved",
+            "desktop.profile.loaded",
+            "desktop.settings.test",
+            "aifa.test.probe",
+            "config_editor.rs",
+            "metadata.dcm",
+            "parameters.common.toml",
+            "report.docx",
+            "report.html",
+            "report.json",
+            "report.pdf",
+            "report.txt",
+        ];
+        let guides = [
+            GuideLanguage::Italian,
+            GuideLanguage::French,
+            GuideLanguage::English,
+            GuideLanguage::German,
+            GuideLanguage::Spanish,
+            GuideLanguage::Chinese,
+        ]
+        .map(|language| {
+            super::chapters(language)
+                .last()
+                .expect("capitolo errori")
+                .body
+        });
+        let mut files = Vec::new();
+        fn rust_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    rust_files(&path, files);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let desktop = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sanikey-core/src");
+        rust_files(&desktop, &mut files);
+        rust_files(&core, &mut files);
+        let mut ids = std::collections::BTreeSet::new();
+        for path in files {
+            let source = std::fs::read_to_string(path).unwrap();
+            for literal in source.split('"').skip(1).step_by(2) {
+                let Some((family, suffix)) = literal.split_once('.') else {
+                    continue;
+                };
+                if FAMILIES.contains(&family)
+                    && !suffix.is_empty()
+                    && !literal.starts_with("test.")
+                    && !OPERATION_LABELS.contains(&literal)
+                    && suffix.chars().all(|character| {
+                        character.is_ascii_lowercase()
+                            || character.is_ascii_digit()
+                            || matches!(character, '.' | '_' | '-')
+                    })
+                {
+                    ids.insert(literal.to_owned());
+                }
+            }
+        }
+        for guide in guides {
+            let missing: Vec<_> = ids
+                .iter()
+                .filter(|id| !guide.contains(&format!("`{id}`")))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "ID statici senza rimedio nel supplemento guida: {missing:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn guida_francese_contient_tous_les_chapitres_sans_reprendre_le_texte_italien() {
         assert_eq!(CHAPTERS_FR.len(), CHAPTERS.len());
         for (italian, french) in CHAPTERS.iter().zip(CHAPTERS_FR) {
@@ -677,6 +1189,92 @@ mod tests {
             assert!(!french.body.contains("Questa guida descrive"));
             assert!(!french.body.contains("Apri «Aiuto»"));
         }
+    }
+
+    #[test]
+    fn guida_inglese_contiene_tutti_i_capitoli_e_conserva_i_riferimenti_tecnici() {
+        assert_eq!(CHAPTERS_EN.len(), CHAPTERS.len());
+        for (italian, english) in CHAPTERS.iter().zip(CHAPTERS_EN) {
+            assert_ne!(english.title, italian.title);
+            assert_ne!(english.body, italian.body);
+            assert!(!english.title.trim().is_empty());
+            assert!(!english.body.trim().is_empty());
+        }
+        for token in [
+            "accounts.toml",
+            "observation_imports.toml",
+            "medical_archive.db",
+            "SANIKEY-MANIFEST.json",
+            "source_fingerprint",
+            "local_time",
+            "time_of_day",
+            "non_aifa",
+        ] {
+            assert!(
+                CHAPTERS_EN
+                    .iter()
+                    .any(|chapter| chapter.body.contains(token)),
+                "English guide lost technical token {token}"
+            );
+        }
+    }
+
+    #[test]
+    fn guida_tedesca_enthaelt_alle_kapitel_und_bewahrt_technische_verweise() {
+        assert_eq!(CHAPTERS_DE.len(), CHAPTERS.len());
+        for (italian, german) in CHAPTERS.iter().zip(CHAPTERS_DE) {
+            assert_ne!(german.title, italian.title);
+            assert_ne!(german.body, italian.body);
+            assert!(!german.title.trim().is_empty());
+            assert!(!german.body.trim().is_empty());
+        }
+        for token in [
+            "accounts.toml",
+            "observation_imports.toml",
+            "medical_archive.db",
+            "SANIKEY-MANIFEST.json",
+            "source_fingerprint",
+            "local_time",
+            "time_of_day",
+            "non_aifa",
+        ] {
+            assert!(
+                CHAPTERS_DE
+                    .iter()
+                    .any(|chapter| chapter.body.contains(token)),
+                "German guide lost technical token {token}"
+            );
+        }
+    }
+
+    #[test]
+    fn la_guida_cinese_contiene_tutti_i_capitoli_e_i_riferimenti_tecnici() {
+        assert_eq!(CHAPTERS_ZH.len(), CHAPTERS.len());
+        for (italian, chinese) in CHAPTERS.iter().zip(CHAPTERS_ZH) {
+            assert_ne!(chinese.title, italian.title);
+            assert_ne!(chinese.body, italian.body);
+            assert!(!chinese.title.trim().is_empty());
+            assert!(!chinese.body.trim().is_empty());
+        }
+        for token in [
+            "accounts.toml",
+            "observation_imports.toml",
+            "medical_archive.db",
+            "SANIKEY-MANIFEST.json",
+            "source_fingerprint",
+            "local_time",
+            "time_of_day",
+            "non_aifa",
+        ] {
+            assert!(
+                CHAPTERS_ZH
+                    .iter()
+                    .any(|chapter| chapter.body.contains(token)),
+                "中文指南缺少技术引用 {token}"
+            );
+        }
+        assert!(CHAPTERS_ZH[5].body.contains("卷的根目录"));
+        assert!(CHAPTERS_ZH[5].body.contains("其他文件保持不变"));
     }
 
     #[test]
@@ -701,6 +1299,98 @@ mod tests {
                 .any(|text| text.contains("À quoi sert SaniKey"))
         );
         assert!(visible.iter().any(|text| text.contains("générateur")));
+    }
+
+    #[test]
+    fn la_vue_anglaise_affiche_son_titre_son_sommaire_et_son_contenu() {
+        let context = egui::Context::default();
+        let mut state = GuideState::default();
+        let output = frame_in_language(&mut state, &context, GuideLanguage::English, Vec::new());
+        let visible = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        output.drop_without_applying_deltas();
+        assert!(visible.iter().any(|text| text == "SaniKey Guide"));
+        assert!(visible.iter().any(|text| text == "Contents"));
+        assert!(
+            visible
+                .iter()
+                .any(|text| text.contains("What SaniKey is for"))
+        );
+        assert!(visible.iter().any(|text| text.contains("generator")));
+    }
+
+    #[test]
+    fn die_deutsche_ansicht_zeigt_titel_inhaltsverzeichnis_und_inhalt() {
+        let context = egui::Context::default();
+        let mut state = GuideState::default();
+        let output = frame_in_language(&mut state, &context, GuideLanguage::German, Vec::new());
+        let visible = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        output.drop_without_applying_deltas();
+        assert!(visible.iter().any(|text| text == "SaniKey-Anleitung"));
+        assert!(visible.iter().any(|text| text == "Inhalt"));
+        assert!(
+            visible
+                .iter()
+                .any(|text| text.contains("Wofür SaniKey gedacht ist"))
+        );
+        assert!(visible.iter().any(|text| text.contains("Generator")));
+    }
+
+    #[test]
+    fn la_vue_espanola_muestra_su_titulo_indice_y_contenido() {
+        let context = egui::Context::default();
+        let mut state = GuideState::default();
+        let output = frame_in_language(&mut state, &context, GuideLanguage::Spanish, Vec::new());
+        let visible = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        output.drop_without_applying_deltas();
+        assert!(visible.iter().any(|text| text == "Guía de SaniKey"));
+        assert!(visible.iter().any(|text| text == "Índice"));
+        assert!(
+            visible
+                .iter()
+                .any(|text| text.contains("Para qué sirve SaniKey"))
+        );
+        assert!(visible.iter().any(|text| text.contains("generador")));
+    }
+
+    #[test]
+    fn la_vue_cinese_mostra_titolo_indice_e_contenuto() {
+        let context = egui::Context::default();
+        let mut state = GuideState::default();
+        let output = frame_in_language(&mut state, &context, GuideLanguage::Chinese, Vec::new());
+        let visible = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        output.drop_without_applying_deltas();
+        assert!(visible.iter().any(|text| text == "SaniKey 指南"));
+        assert!(visible.iter().any(|text| text == "目录"));
+        assert!(visible.iter().any(|text| text.contains("SaniKey 的用途")));
+        assert!(visible.iter().any(|text| text.contains("生成器")));
     }
 
     #[test]

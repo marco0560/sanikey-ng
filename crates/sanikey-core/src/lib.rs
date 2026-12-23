@@ -14,6 +14,8 @@ pub mod frontend;
 pub mod integrity;
 pub mod inventory;
 #[cfg(target_os = "linux")]
+pub mod linux_format;
+#[cfg(target_os = "linux")]
 pub mod linux_volume;
 pub mod logging;
 pub mod macos_volume;
@@ -41,7 +43,7 @@ use operation::{CancellationToken, OperationRun, run_operation_with_trace_result
 /// # Examples
 ///
 /// ```
-/// assert_eq!(sanikey_core::version(), "0.7.2");
+/// assert_eq!(sanikey_core::version(), "0.8.0");
 /// ```
 #[must_use]
 pub const fn version() -> &'static str {

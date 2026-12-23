@@ -161,6 +161,7 @@ fn frontend_generator_writes_offline_pages_assets_and_vendor_license() {
     assert!(index.contains("<h1>&lt;Paziente&gt; &amp; &quot;sintetico&quot;</h1>"));
     assert!(index.contains("Con &lt;cura&gt; &amp; attenzione"));
     assert!(index.contains("data-default-section=\"timeline\""));
+    assert!(index.contains("href=\"https://github.com/marco0560/sanikey-ng\""));
     let extended = fs::read_to_string(&result.extended_chart).expect("pagina grafici");
     for page in [&index, &extended] {
         assert!(page.find("chart.umd.min.js") < page.find("chart-navigation.js"));
@@ -176,7 +177,7 @@ fn frontend_generator_writes_offline_pages_assets_and_vendor_license() {
         fs::read_to_string(&result.material_stylesheet).expect("CSS Material"),
     ]
     .join("\n")
-    .replace("https://github.com/marco0560/sanikey", "");
+    .replace("https://github.com/marco0560/sanikey-ng", "");
     for forbidden in [
         "telemetry",
         "document.cookie",
@@ -965,7 +966,7 @@ fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
         (
             "index.html.template",
             INDEX_TEMPLATE.as_bytes(),
-            "17a8c12c29af6daabe5ab23c5fabc0d2851a2dac231aa3010f756cffb6a8559c",
+            "b735be71fbe0a98164e8f93df7afe635ad718c4ad665aa30db194c9c96c5e57d",
         ),
         (
             "parameter-chart.html.template",
@@ -975,22 +976,22 @@ fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
         (
             "app.js",
             APP_JS.as_bytes(),
-            "5b23e16e8f6dc6a3e50ca48abebe0db0835a4f02ac9de999552ce02586096324",
+            "fc81d9e181a0c79ce80f27884273c3b5e47df175e3670a0c9264b9aa21450a7a",
         ),
         (
             "parameter-chart.js",
             PARAMETER_CHART_JS.as_bytes(),
-            "b355183dd51f814ec2e437a3957ebff1684861b984d18edf4072bd37d2e14d01",
+            "aa2a906291bea1d80b2a0e6c2f080d7d543bcab02cdceda3b2bf4f88a3fe306e",
         ),
         (
             "style.css",
             STYLE_CSS.as_bytes(),
-            "1a13922eb8aa90b8b373bcd04c32e6d16f4f413cc2ee22470fc373cf88bf1e72",
+            "973b350730657d86fa97d4ecedfbeacc1cac17f7b9669ed9b55cdc3e29e75f79",
         ),
         (
             "chart-navigation.js",
             CHART_NAVIGATION_JS.as_bytes(),
-            "549a15c51273c5b8f89c713fd70ef3da914fbe9cdbd95af2540847850ad865a3",
+            "299d5c6f648784c530e8f3ad25011171e2921f83638b14d0d908c222bfd536bc",
         ),
         (
             "material-web.js",
@@ -1043,8 +1044,9 @@ fn chromium_opens_offline_pages_and_exercises_chart_flows() {
       ], clinical: {
         observation_series: [{id: "pressure", name: "Pressione", value_type: "blood_pressure", unit: "mmHg"}],
         observation_points: [
-          {id: "point-2020", series_id: "pressure", date: "2020-01-01", systolic: 120, diastolic: 80, pulse: 65, raw_value: "120/80", numeric_value: null},
-          {id: "point-2025", series_id: "pressure", date: "2025-01-01", systolic: 122, diastolic: 82, pulse: null, raw_value: "122/82", numeric_value: null}
+          {id: "point-2025-evening", series_id: "pressure", date: "2025-01-01", local_time: "18:20", time_of_day: "evening", systolic: 122, diastolic: 82, pulse: null, raw_value: "122/82", numeric_value: null},
+          {id: "point-2025-morning", series_id: "pressure", date: "2025-01-01", local_time: null, time_of_day: "morning", systolic: 118, diastolic: 78, pulse: null, raw_value: "118/78", numeric_value: null},
+          {id: "point-2020", series_id: "pressure", date: "2020-01-01", note: "data approssimata: inizio periodo nel foglio (2020)", systolic: 120, diastolic: 80, pulse: 65, raw_value: "120/80", numeric_value: null}
         ]
       }
     };
@@ -1059,12 +1061,24 @@ fn chromium_opens_offline_pages_and_exercises_chart_flows() {
       const check = (condition, message) => { if (!condition) throw new Error(message); };
       try {
         check(location.protocol === "file:", "la pagina deve funzionare da file://");
+        check(document.querySelector("#usb-info-details").textContent.includes("Versione SaniKey NG"), "versione del generatore NG non identificata");
         const canvas = document.querySelector("#parameters canvas");
         const chart = Chart.getChart(canvas);
         check(chart, "grafico standard assente");
         check(chart.data.datasets.map(dataset => dataset.label).join(",") === "Sistolica,Diastolica,Polso", "serie pressione/polso inattese");
         check(chart.data.datasets[2].yAxisID === "y1", "il polso deve usare la scala secondaria");
         check(chart.data.datasets[2].data.length === 1, "il valore polso mancante è stato tracciato");
+        check(chart.data.datasets[0].data[0].point.id === "point-2020", "i punti pressione non sono ordinati temporalmente");
+        check(chart.data.datasets[0].data.map(item => item.point.id).join(",") === "point-2020,point-2025-morning,point-2025-evening", "punti del grafico non ordinati per ora esplicita e fascia");
+        check(chart.data.datasets[0].data[1].x < chart.data.datasets[0].data[2].x, "posizione del grafico non rispetta la fascia e l'ora locale");
+        const eveningRow = document.querySelector("#parameters [data-parameter-point='point-2025-evening']");
+        const morningRow = document.querySelector("#parameters [data-parameter-point='point-2025-morning']");
+        check(eveningRow && morningRow && (eveningRow.compareDocumentPosition(morningRow) & Node.DOCUMENT_POSITION_FOLLOWING), "tabella non ordinata per ora/fascia");
+        check(eveningRow.textContent.includes("18:20"), "ora locale esplicita assente dalla tabella");
+        check(morningRow.textContent.includes("Mattina (fascia convenzionale)"), "fascia convenzionale non dichiarata");
+        check(!document.querySelector("#parameters [data-parameter-point='point-2020']").textContent.match(/00:00|\b\d{2}:\d{2}\b/), "inventata un'ora per una data senza ora");
+        check(document.querySelector("#parameters [data-parameter-point='point-2020']").textContent.includes("data approssimata"), "data approssimata non dichiarata in tabella");
+        check(chart.options.plugins.tooltip.callbacks.title([{raw: chart.data.datasets[0].data[0]}]).includes("data approssimata"), "data approssimata non dichiarata nel grafico");
         const extendedLink = document.querySelector("#parameter-detail a[href^='parameter-chart.html']");
         check(extendedLink && extendedLink.href.includes("series=pressure"), "link al grafico esteso assente");
         const search = document.querySelector("#search");
@@ -1102,7 +1116,13 @@ fn chromium_opens_offline_pages_and_exercises_chart_flows() {
         check(!chart.data.datasets.some(dataset => dataset.label === "Polso" && dataset.data.some(point => point.y == null)), "valore mancante presente nel grafico");
         const previous = document.querySelector(".chart-navigation [data-pan='previous']");
         previous.click();
-        check(document.querySelector(".chart-navigation-empty").textContent.includes("Nessuna misurazione"), "intervallo temporale vuoto non segnalato");
+        check(!document.querySelector(".chart-navigation-empty").textContent.includes("Nessuna misurazione"), "il periodo precedente non ha raggiunto il periodo popolato");
+        const approximate = chart.data.datasets[0].data.find(item => item.point.id === "point-2020");
+        check(approximate && chart.options.plugins.tooltip.callbacks.title([{raw: approximate}]).includes("data approssimata"), "data approssimata non dichiarata nel grafico esteso");
+        check(chart.options.scales.y.min < 120 && chart.options.scales.y.max > 122, "la scala Y non copre il periodo intero");
+        const fixedMin = chart.options.scales.y.min, fixedMax = chart.options.scales.y.max;
+        document.querySelector(".chart-navigation [data-pan='last']").click();
+        check(chart.options.scales.y.min === fixedMin && chart.options.scales.y.max === fixedMax, "la scala Y cambia navigando nel tempo");
         const filter = document.querySelector("[data-extended-filter='from']");
         filter.value = "2099-01-01";
         filter.dispatchEvent(new Event("input", {bubbles: true}));

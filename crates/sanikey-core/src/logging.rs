@@ -15,11 +15,13 @@ pub use trace::{
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs::{DirBuilder, File};
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 macro_rules! trace_logging_call {
     ($function:literal, $fields:expr, $body:expr, $project:expr) => {{
@@ -640,7 +642,7 @@ impl Session {
     fn from_file(file: File, component: Component, level: Level) -> io::Result<Self> {
         let session = Self {
             state: Arc::new(SessionState {
-                file: EventFile::from_file(file),
+                file: EventFile::from_file(file)?,
                 next_operation: AtomicU64::new(1),
                 failed: AtomicBool::new(false),
                 started: Instant::now(),
@@ -990,7 +992,7 @@ impl Session {
     /// Indicates a write failure or an operation or call without an outcome.
     #[must_use]
     pub fn has_failed(&self) -> bool {
-        self.state.failed.load(Ordering::Relaxed)
+        self.state.failed.load(Ordering::Relaxed) || self.state.file.has_failed()
     }
 
     /// Marks an application shutdown that still has active worker threads.
@@ -1392,13 +1394,32 @@ impl Drop for Operation {
 /// A single session's event file, shared safely between worker threads.
 ///
 /// This sink only accepts [`Event`] values; richer records require a separate
-/// reviewed interface. A caller must surface creation and write failures.
+/// reviewed interface. Ordinary records enter a bounded queue and are flushed
+/// by the writer at least every 25 ms; a full queue applies blocking
+/// backpressure. A successful enqueue does not mean the bytes are durable:
+/// process termination can lose records still in the queue or OS cache, and
+/// this writer does not call `sync_all`. I/O failures are exposed by
+/// [`Session::has_failed`] and synchronous state transitions/finish while the
+/// session remains alive. Rust drop cannot return an error; callers that need
+/// to observe the final flush result must call [`Session::finish`]. A session
+/// dropped without finish remains visibly incomplete in its log.
 struct EventFile {
-    state: Mutex<FileState>,
+    sender: Option<SyncSender<WriterMessage>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    failure: Arc<Mutex<Option<String>>>,
+    admission_closed: Mutex<bool>,
+    #[cfg(test)]
+    close_admission_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+struct WriterMessage {
+    value: Value,
+    transition: ActiveTransition,
+    result: Option<mpsc::SyncSender<io::Result<()>>>,
 }
 
 struct FileState {
-    file: File,
+    file: BufWriter<File>,
     failed: bool,
     closed: bool,
     next_sequence: u64,
@@ -1415,28 +1436,98 @@ enum ActiveTransition {
 
 /// Serializes session records and remembers write failures.
 impl EventFile {
-    fn from_file(file: File) -> Self {
+    fn from_file(file: File) -> io::Result<Self> {
         trace_logging_call!(
             "logging::EventFile::from_file",
             Vec::new(),
-            Self {
-                state: Mutex::new(FileState {
-                    file,
-                    failed: false,
-                    closed: false,
-                    next_sequence: 0,
-                    active: HashSet::new(),
-                }),
+            {
+                let (sender, receiver) = mpsc::sync_channel::<WriterMessage>(256);
+                let failure = Arc::new(Mutex::new(None));
+                let writer_failure = Arc::clone(&failure);
+                let worker = std::thread::Builder::new()
+                    .name("sanikey-log-writer".to_owned())
+                    .spawn(move || {
+                        let mut state = FileState {
+                            file: BufWriter::new(file),
+                            failed: false,
+                            closed: false,
+                            next_sequence: 0,
+                            active: HashSet::new(),
+                        };
+                        let flush_interval = Duration::from_millis(25);
+                        let mut next_flush = Instant::now() + flush_interval;
+                        loop {
+                            let message = match receiver
+                                .recv_timeout(next_flush.saturating_duration_since(Instant::now()))
+                            {
+                                Ok(message) => message,
+                                Err(mpsc::RecvTimeoutError::Timeout) => {
+                                    if let Err(error) = state.file.flush() {
+                                        state.failed = true;
+                                        remember_writer_failure(&writer_failure, &error);
+                                    }
+                                    next_flush = Instant::now() + flush_interval;
+                                    continue;
+                                }
+                                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                    if let Err(error) = state.file.flush() {
+                                        state.failed = true;
+                                        remember_writer_failure(&writer_failure, &error);
+                                    }
+                                    break;
+                                }
+                            };
+                            let close = matches!(message.transition, ActiveTransition::Close);
+                            let result =
+                                write_file_state(&mut state, &message.value, message.transition);
+                            let succeeded = result.is_ok();
+                            if state.failed {
+                                let error = result.as_ref().err().map_or_else(
+                                    || "writer failed".to_owned(),
+                                    ToString::to_string,
+                                );
+                                remember_writer_failure(&writer_failure, error);
+                            }
+                            if let Some(reply) = message.result {
+                                let _ = reply.send(result);
+                            }
+                            if close && succeeded {
+                                break;
+                            }
+                            if Instant::now() >= next_flush {
+                                if let Err(error) = state.file.flush() {
+                                    state.failed = true;
+                                    remember_writer_failure(&writer_failure, &error);
+                                }
+                                next_flush = Instant::now() + flush_interval;
+                            }
+                        }
+                    })?;
+                Ok(Self {
+                    sender: Some(sender),
+                    worker: Mutex::new(Some(worker)),
+                    failure,
+                    admission_closed: Mutex::new(false),
+                    #[cfg(test)]
+                    close_admission_hook: Mutex::new(None),
+                })
             },
-            |_| TraceValue::data("initialized")
+            |result: &io::Result<Self>| TraceValue::data(if result.is_ok() {
+                "initialized"
+            } else {
+                "error"
+            })
         )
     }
 
-    /// Writes and flushes one complete JSON line.
+    /// Enqueues one complete JSON record for the dedicated writer.
     ///
     /// # Errors
     ///
-    /// Returns an error if the lock is poisoned or writing or flushing fails.
+    /// Returns an error when the bounded queue cannot accept the record or a
+    /// prior asynchronous writer failure is known. File I/O failures are
+    /// reflected by [`Session::has_failed`] and by a later synchronous
+    /// transition or session finish.
     pub fn write_event(&self, event: Event) -> io::Result<()> {
         trace_logging_call!(
             "logging::EventFile::write_event",
@@ -1468,70 +1559,166 @@ impl EventFile {
     }
 
     fn write_json_inner(&self, value: &Value, transition: ActiveTransition) -> io::Result<()> {
-        let mut state = self
-            .state
+        let mut admission_closed = self
+            .admission_closed
             .lock()
-            .map_err(|_| io::Error::other("log lock poisoned"))?;
-        if state.failed {
-            return Err(io::Error::other(
-                "log incomplete after previous write failure",
-            ));
+            .map_err(|_| io::Error::other("log writer admission lock poisoned"))?;
+        if *admission_closed {
+            return Err(io::Error::other("log writer is closed"));
         }
-        if state.closed {
-            return Err(io::Error::other("log session already closed"));
+        if let Some(error) = self
+            .failure
+            .lock()
+            .map_err(|_| io::Error::other("log writer status lock poisoned"))?
+            .as_ref()
+        {
+            return Err(io::Error::other(format!(
+                "log incomplete after writer failure: {error}"
+            )));
         }
-        match transition {
-            ActiveTransition::Close if !state.active.is_empty() => {
-                return Err(io::Error::other("log has active operations or calls"));
-            }
-            ActiveTransition::Start(id) if state.active.contains(&id) => {
-                return Err(io::Error::other("duplicate log activity"));
-            }
-            ActiveTransition::End(id) if !state.active.contains(&id) => {
-                return Err(io::Error::other("unknown log activity"));
-            }
-            _ => {}
+        #[cfg(test)]
+        if matches!(transition, ActiveTransition::Close) {
+            self.run_close_admission_hook();
         }
-        let Some(object) = value.as_object() else {
-            return Err(io::Error::other("log record must be an object"));
-        };
-        if object.contains_key("sequence") {
-            return Err(io::Error::other("reserved log sequence field"));
+        let synchronous = !matches!(transition, ActiveTransition::None);
+        let (result_sender, result_receiver) = mpsc::sync_channel(0);
+        self.sender
+            .as_ref()
+            .ok_or_else(|| io::Error::other("log writer is closed"))?
+            .send(WriterMessage {
+                value: value.clone(),
+                transition,
+                result: synchronous.then_some(result_sender),
+            })
+            .map_err(|_| io::Error::other("log writer stopped before accepting record"))?;
+        if !synchronous {
+            return Ok(());
         }
-        let sequence = state.next_sequence;
-        let next = sequence
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("log sequence exhausted"))?;
-        let result = (|| {
-            write!(state.file, "{{\"sequence\":{sequence}")?;
-            for (key, value) in object {
-                write!(state.file, ",")?;
-                serde_json::to_writer(&mut state.file, key).map_err(io::Error::other)?;
-                write!(state.file, ":")?;
-                serde_json::to_writer(&mut state.file, value).map_err(io::Error::other)?;
+        let result = result_receiver
+            .recv()
+            .map_err(|_| io::Error::other("log writer stopped before confirming record"))?;
+        if matches!(transition, ActiveTransition::Close) && result.is_ok() {
+            let worker = self
+                .worker
+                .lock()
+                .map_err(|_| io::Error::other("log writer handle lock poisoned"))?
+                .take();
+            if let Some(worker) = worker {
+                worker
+                    .join()
+                    .map_err(|_| io::Error::other("log writer thread panicked"))?;
             }
-            writeln!(state.file, "}}")?;
-            state.file.flush()
-        })();
-        if result.is_err() {
-            state.failed = true;
-        } else {
-            state.next_sequence = next;
-        }
-        if result.is_ok() {
-            match transition {
-                ActiveTransition::Start(id) => {
-                    state.active.insert(id);
-                }
-                ActiveTransition::End(id) => {
-                    state.active.remove(&id);
-                }
-                ActiveTransition::Close => state.closed = true,
-                ActiveTransition::None => {}
-            }
+            *admission_closed = true;
         }
         result
     }
+
+    #[cfg(test)]
+    fn run_close_admission_hook(&self) {
+        let hook = self
+            .close_admission_hook
+            .lock()
+            .ok()
+            .and_then(|mut hook| hook.take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    fn has_failed(&self) -> bool {
+        self.failure
+            .lock()
+            .map(|failure| failure.is_some())
+            .unwrap_or(true)
+    }
+}
+
+fn remember_writer_failure(failure: &Mutex<Option<String>>, error: impl std::fmt::Display) {
+    if let Ok(mut stored) = failure.lock()
+        && stored.is_none()
+    {
+        *stored = Some(error.to_string());
+    }
+}
+
+impl Drop for EventFile {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Ok(worker) = self.worker.get_mut()
+            && let Some(worker) = worker.take()
+        {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn write_file_state(
+    state: &mut FileState,
+    value: &Value,
+    transition: ActiveTransition,
+) -> io::Result<()> {
+    if state.failed {
+        return Err(io::Error::other(
+            "log incomplete after previous write failure",
+        ));
+    }
+    if state.closed {
+        return Err(io::Error::other("log session already closed"));
+    }
+    match transition {
+        ActiveTransition::Close if !state.active.is_empty() => {
+            return Err(io::Error::other("log has active operations or calls"));
+        }
+        ActiveTransition::Start(id) if state.active.contains(&id) => {
+            return Err(io::Error::other("duplicate log activity"));
+        }
+        ActiveTransition::End(id) if !state.active.contains(&id) => {
+            return Err(io::Error::other("unknown log activity"));
+        }
+        _ => {}
+    }
+    let Some(object) = value.as_object() else {
+        return Err(io::Error::other("log record must be an object"));
+    };
+    if object.contains_key("sequence") {
+        return Err(io::Error::other("reserved log sequence field"));
+    }
+    let sequence = state.next_sequence;
+    let next = sequence
+        .checked_add(1)
+        .ok_or_else(|| io::Error::other("log sequence exhausted"))?;
+    let result = (|| {
+        write!(state.file, "{{\"sequence\":{sequence}")?;
+        for (key, value) in object {
+            write!(state.file, ",")?;
+            serde_json::to_writer(&mut state.file, key).map_err(io::Error::other)?;
+            write!(state.file, ":")?;
+            serde_json::to_writer(&mut state.file, value).map_err(io::Error::other)?;
+        }
+        writeln!(state.file, "}}")?;
+        if !matches!(transition, ActiveTransition::None) {
+            state.file.flush()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        state.failed = true;
+    } else {
+        state.next_sequence = next;
+    }
+    if result.is_ok() {
+        match transition {
+            ActiveTransition::Start(id) => {
+                state.active.insert(id);
+            }
+            ActiveTransition::End(id) => {
+                state.active.remove(&id);
+            }
+            ActiveTransition::Close => state.closed = true,
+            ActiveTransition::None => {}
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -1544,6 +1731,7 @@ mod tests {
     use super::{create_session_file_at, open_verified_log_directory};
     use serde_json::{Value, json};
     use std::fs;
+    use std::io;
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -1685,7 +1873,7 @@ mod tests {
                 );
             }
             let file = fs::File::create(&auxiliary_path).expect("create synthetic sink file");
-            drop(EventFile::from_file(file));
+            drop(EventFile::from_file(file).expect("start synthetic writer"));
             assert!(!session.has_failed());
         });
         operation
@@ -1906,7 +2094,7 @@ mod tests {
                 }
                 let auxiliary_path = helper_directory.join("auxiliary-private-file");
                 let file = fs::File::create(&auxiliary_path).expect("create synthetic sink file");
-                drop(EventFile::from_file(file));
+                drop(EventFile::from_file(file).expect("start synthetic writer"));
                 fs::remove_file(helper_directory.join("session-private-name"))
                     .expect("remove synthetic helper file");
                 fs::remove_file(auxiliary_path).expect("remove synthetic sink file");
@@ -2122,6 +2310,65 @@ mod tests {
                 .count(),
             1
         );
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn finish_serializes_admission_against_concurrent_session_events() {
+        use std::sync::mpsc;
+
+        let directory = std::env::temp_dir().join(format!(
+            "sanikey-close-race-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let (session, path) = Session::create_in_directory(&directory, Component::Core).unwrap();
+        let (close_admitted_sender, close_admitted_receiver) = mpsc::sync_channel(0);
+        let (resume_close_sender, resume_close_receiver) = mpsc::sync_channel(0);
+        *session.state.file.close_admission_hook.lock().unwrap() = Some(Box::new(move || {
+            close_admitted_sender
+                .send(())
+                .expect("test observes close admission");
+            resume_close_receiver
+                .recv()
+                .expect("test releases close admission");
+        }));
+
+        let closing_session = session.clone();
+        let closer = std::thread::spawn(move || closing_session.finish(Component::Core));
+        close_admitted_receiver
+            .recv()
+            .expect("close owns admission before event producer starts");
+
+        let (producer_ready_sender, producer_ready_receiver) = mpsc::sync_channel(0);
+        let event_session = session.clone();
+        let producer = std::thread::spawn(move || {
+            producer_ready_sender
+                .send(())
+                .expect("test observes event producer start");
+            event_session.shutdown_pending(Component::Core)
+        });
+        producer_ready_receiver
+            .recv()
+            .expect("producer starts while close owns admission");
+        resume_close_sender.send(()).expect("allow close to finish");
+
+        closer
+            .join()
+            .expect("close thread does not panic")
+            .expect("close succeeds");
+        assert!(
+            producer
+                .join()
+                .expect("event producer does not panic")
+                .is_err()
+        );
+
+        drop(session);
+        let content = fs::read_to_string(&path).unwrap();
+        assert_eq!(content.matches("\"event\":\"finished\"").count(), 1);
+        assert!(!content.contains("shutdown_pending"));
         fs::remove_file(path).unwrap();
         fs::remove_dir(directory).unwrap();
     }
@@ -2372,10 +2619,48 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn drop_records_final_flush_failure_in_shared_status() {
+        let event_file = EventFile::from_file(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .expect("open synthetic failing sink"),
+        )
+        .expect("start synthetic writer");
+        let failure = Arc::clone(&event_file.failure);
+        event_file
+            .write_json(&serde_json::json!({"type": "synthetic_queued_record"}))
+            .expect("enqueue synthetic record");
+        drop(event_file);
+        let failure = failure
+            .lock()
+            .expect("read writer failure state")
+            .clone()
+            .expect("final flush failure is retained");
+        assert!(!failure.contains("previous write failure"));
+        assert!(!failure.contains("writer failed"));
+    }
+
+    #[test]
+    fn writer_failure_keeps_the_first_io_cause() {
+        let failure = std::sync::Mutex::new(None);
+        super::remember_writer_failure(&failure, io::Error::other("synthetic disk full"));
+        super::remember_writer_failure(
+            &failure,
+            io::Error::other("log incomplete after previous write failure"),
+        );
+        assert_eq!(
+            failure.lock().unwrap().as_deref(),
+            Some("synthetic disk full")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn write_failure_is_remembered_for_the_session() {
         use std::sync::Mutex;
         use std::sync::atomic::{AtomicBool, AtomicU64};
-        use std::time::Instant;
+        use std::time::{Duration, Instant};
 
         let session = Session {
             state: Arc::new(super::SessionState {
@@ -2384,7 +2669,8 @@ mod tests {
                         .write(true)
                         .open("/dev/full")
                         .unwrap(),
-                ),
+                )
+                .expect("start synthetic writer"),
                 next_operation: AtomicU64::new(1),
                 failed: AtomicBool::new(false),
                 started: Instant::now(),
@@ -2392,6 +2678,30 @@ mod tests {
                 displayed: Mutex::new(super::DisplayState::default()),
             }),
         };
+        let producer_session = session.clone();
+        let producer = std::thread::spawn(move || {
+            for index in 0..100_000 {
+                if producer_session
+                    .write_record(&serde_json::json!({
+                        "type": "synthetic_async_record",
+                        "index": index
+                    }))
+                    .is_err()
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !session.has_failed() && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        producer.join().expect("continuous producer");
+        assert!(
+            session.has_failed(),
+            "asynchronous flush failure is visible"
+        );
         assert!(
             session
                 .start_operation(Component::Cli, Activity::Command)

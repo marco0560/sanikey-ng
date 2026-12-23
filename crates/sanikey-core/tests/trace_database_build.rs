@@ -207,6 +207,8 @@ const EXPECTED_SCHEMA: &str = r#"
             rule_version INTEGER,
             rule_digest TEXT,
             reason_code TEXT,
+            local_time TEXT,
+            time_of_day TEXT,
             FOREIGN KEY (series_id) REFERENCES observation_series(id)
         );
 

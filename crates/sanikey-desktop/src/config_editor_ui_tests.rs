@@ -108,14 +108,15 @@ fn click_text(editor: &mut ConfigEditorState, context: &egui::Context, label: &s
                 Some(text.visual_bounding_rect().center())
             }
             _ => None,
-        })
-        .unwrap_or_else(|| {
-            panic!(
-                "testo UI non renderizzato: {label}; visibili: {:?}",
-                visible_text(&output)
-            )
         });
+    let visible = position.is_none().then(|| visible_text(&output));
     output.drop_without_applying_deltas();
+    let position = position.unwrap_or_else(|| {
+        panic!(
+            "testo UI non renderizzato: {label}; visibili: {:?}",
+            visible.unwrap_or_default()
+        )
+    });
     click_position(editor, context, position);
 }
 
@@ -333,6 +334,32 @@ fn replace_placeholder_below(
         rendered.iter().any(|visible| visible.contains(text)),
         "il valore {text:?} non è comparso sotto {anchor}: {rendered:?}"
     );
+}
+
+fn replace_text_below(
+    editor: &mut ConfigEditorState,
+    context: &egui::Context,
+    anchor: &str,
+    text: &str,
+) {
+    let output = frame(editor, context, Vec::new());
+    let anchor_y = text_y(&output, anchor);
+    let node_id = output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .and_then(|tree| {
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| node.role() == accesskit::Role::TextInput)
+                .filter_map(|(id, node)| node.bounds().map(|bounds| (*id, bounds.y0 as f32)))
+                .filter(|(_, y)| *y >= anchor_y - 16.0)
+                .min_by(|left, right| left.1.total_cmp(&right.1))
+                .map(|(id, _)| id)
+        })
+        .expect("campo sintetico dopo la label");
+    output.drop_without_applying_deltas();
+    replace_node_text(editor, context, node_id, text);
 }
 
 #[test]
@@ -737,6 +764,110 @@ fn patient_search_dictionary_alias_draft_blocks_invalid_values_and_applies_corre
         fs::read_to_string(&patient_a_dictionary).expect("dizionario A non modificato"),
         patient_a_original
     );
+}
+
+#[test]
+fn file_picker_creation_and_explicit_deletion_use_the_selected_synthetic_person() {
+    let fixture = Fixture::new();
+    let accounts_path = fixture.accounts_path();
+    let global_dictionary = fixture.0.join("global-dictionary.toml");
+    fs::write(&global_dictionary, "[terms]\nrx = ['radiografia']\n").expect("dizionario globale");
+    let basic_accounts = fixture.accounts_text("Synthetic patient");
+    let (accounts_header, accounts_person) = basic_accounts
+        .split_once("[[person]]")
+        .expect("persona sintetica");
+    let accounts_text = format!(
+        "{accounts_header}[[person]]{}\n[person.search]\ndictionary = '{}'\n",
+        accounts_person,
+        global_dictionary.display(),
+    );
+    fs::write(&accounts_path, &accounts_text).expect("profilo sintetico");
+    let accounts =
+        sanikey_core::config::validate_accounts_draft(&accounts_text, &accounts_path, None)
+            .expect("profilo valido");
+    let parameters = fixture.0.join("metadata/parameters.toml");
+    let context = egui::Context::default();
+    context.enable_accesskit();
+    let mut editor =
+        ConfigEditorState::open(&accounts, "synthetic-patient").expect("editor sintetico");
+
+    replace_text_below(
+        &mut editor,
+        &context,
+        "Nuovo dizionario nella cartella metadata",
+        "dizionario-sintetico.toml",
+    );
+    let entered = frame(&mut editor, &context, Vec::new());
+    assert!(
+        visible_text(&entered)
+            .iter()
+            .any(|text| text.contains("dizionario-sintetico.toml")),
+        "filename shown after entry: {:?}",
+        visible_text(&entered)
+    );
+    entered.drop_without_applying_deltas();
+    click_text(&mut editor, &context, "Crea dizionario vuoto");
+    let dictionary = fixture.0.join("metadata/dizionario-sintetico.toml");
+    let created_frame = frame(&mut editor, &context, Vec::new());
+    let created_text = visible_text(&created_frame);
+    created_frame.drop_without_applying_deltas();
+    assert!(
+        created_text
+            .iter()
+            .any(|text| text.contains("Dizionario creato")),
+        "creation response: {created_text:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&dictionary).expect("dizionario creato"),
+        ""
+    );
+
+    click_text(&mut editor, &context, "Account globali e override persona");
+    click_text(
+        &mut editor,
+        &context,
+        "Dizionario della persona selezionata",
+    );
+    click_text(&mut editor, &context, "Elimina file selezionato…");
+    frame(&mut editor, &context, Vec::new()).drop_without_applying_deltas();
+    click_text(&mut editor, &context, "Elimina il file selezionato");
+    assert!(
+        !global_dictionary.exists(),
+        "la cancellazione confermata supporta anche il dizionario globale attivo"
+    );
+
+    click_text(&mut editor, &context, "Regole parametri condivise");
+    click_text(&mut editor, &context, "Regole parametri della persona");
+    let picker_frame = frame(&mut editor, &context, Vec::new());
+    assert!(
+        visible_text(&picker_frame)
+            .iter()
+            .any(|text| text.contains("parameters.toml")),
+        "selected config file: {:?}",
+        visible_text(&picker_frame)
+    );
+    picker_frame.drop_without_applying_deltas();
+    click_text(&mut editor, &context, "Crea file vuoto selezionato");
+    assert_eq!(
+        fs::read_to_string(&parameters).expect("file di regole creato"),
+        ""
+    );
+    let selected = frame(&mut editor, &context, Vec::new());
+    assert!(
+        visible_text(&selected)
+            .iter()
+            .any(|text| text.contains("parameters.toml"))
+    );
+    selected.drop_without_applying_deltas();
+
+    click_text(&mut editor, &context, "Elimina file selezionato…");
+    frame(&mut editor, &context, Vec::new()).drop_without_applying_deltas();
+    click_text(&mut editor, &context, "Elimina il file selezionato");
+    assert!(
+        !parameters.exists(),
+        "la cancellazione confermata rimuove il file selezionato"
+    );
+    assert!(dictionary.exists(), "la cancellazione non tocca altri file");
 }
 
 #[test]

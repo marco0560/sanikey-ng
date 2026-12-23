@@ -121,6 +121,8 @@ note = "misura sintetica"
         id: "weight-point-1".to_owned(),
         series_id: "weight-series".to_owned(),
         observation_date: "2026-10-05".to_owned(),
+        local_time: None,
+        time_of_day: None,
         source_type: "manual".to_owned(),
         source_reference: "diario sintetico".to_owned(),
         numeric_value: Some(75.5),

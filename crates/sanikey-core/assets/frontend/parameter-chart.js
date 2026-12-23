@@ -11,6 +11,26 @@ function extendedDate(value) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : extendedText(value);
 }
 
+function extendedTimeLabel(point) {
+  if (point.local_time) { return point.local_time; }
+  const labels = {morning: "Mattina (fascia convenzionale)", midday: "Mezzogiorno (fascia convenzionale)", evening: "Sera (fascia convenzionale)"};
+  return labels[point.time_of_day] || "";
+}
+
+function extendedDateLabel(point) {
+  const date = extendedDate(point.date);
+  return extendedText(point.note).includes("data approssimata:") ? `${date} (data approssimata)` : date;
+}
+
+function extendedChartX(point) {
+  if (point.local_time) {
+    const time = point.local_time.length === 5 ? point.local_time + ":00" : point.local_time;
+    return Date.parse(`${point.date}T${time}`);
+  }
+  const slots = {morning: "08:00:00", midday: "13:00:00", evening: "19:00:00"};
+  return Date.parse(`${point.date}T${slots[point.time_of_day] || "00:00:00"}`);
+}
+
 function hasNumericValue(value) {
   return value !== null && value !== undefined && extendedText(value).trim() !== "" && Number.isFinite(Number(value));
 }
@@ -49,7 +69,7 @@ function extendedChartOptions(units) {
     maintainAspectRatio: false,
     scales,
     plugins: {tooltip: {callbacks: {
-      title: (contexts) => contexts.length ? extendedDate(contexts[0].raw.point.date) : "",
+      title: (contexts) => contexts.length ? [extendedDateLabel(contexts[0].raw.point), extendedTimeLabel(contexts[0].raw.point)].filter(Boolean).join(" · ") : "",
       label: (context) => extendedPointLabel(context.raw),
       afterLabel: (context) => extendedOrigin(context.raw.point),
     }}},
@@ -76,7 +96,16 @@ function appendExtendedChart(target, title, datasets, units, windowDays = 92) {
   plot.appendChild(canvas);
   card.appendChild(plot);
   target.appendChild(card);
-  window.SaniKeyCharts.create(canvas, {type: "line", data: {datasets}, options: extendedChartOptions(units)}, windowDays);
+  const options = extendedChartOptions(units);
+  for (const [axis, unit, position] of [["y", units[0] || "Valore", "left"], ["y1", units[1], "right"]]) {
+    if (!unit) { continue; }
+    const values = datasets.filter((dataset) => (dataset.yAxisID || "y") === axis)
+      .flatMap((dataset) => dataset.data.map((point) => point.y).filter(Number.isFinite));
+    const low = Math.min(...values), high = Math.max(...values);
+    const padding = low === high ? Math.max(Math.abs(low) * 0.05, 1) : (high - low) * 0.05;
+    options.scales[axis] = {...options.scales[axis], min: low - padding, max: high + padding, position};
+  }
+  window.SaniKeyCharts.create(canvas, {type: "line", data: {datasets}, options}, windowDays);
 }
 
 function renderPressureChart(target, series, points) {
@@ -87,7 +116,8 @@ function renderPressureChart(target, series, points) {
   ];
   const datasets = components.map((component) => {
     const data = points.filter((point) => hasNumericValue(point[component.field]))
-      .map((point) => ({x: Date.parse(point.date + "T00:00:00"), y: Number(point[component.field]), point, series, component}));
+      .map((point) => ({x: extendedChartX(point), y: Number(point[component.field]), point, series, component}))
+      .sort((a, b) => a.x - b.x || extendedText(a.point.id).localeCompare(extendedText(b.point.id)));
     return data.length ? {label: component.label, data, yAxisID: component.field === "pulse" ? "y1" : "y", borderColor: component.color, backgroundColor: component.color, pointBackgroundColor: component.color, pointBorderColor: "#ffffff", pointBorderWidth: 1.5, pointRadius: 4, pointHoverRadius: 7, pointHitRadius: 8, borderWidth: 2, tension: 0} : null;
   }).filter(Boolean);
   if (datasets.length) {
@@ -117,7 +147,8 @@ function renderNumericCharts(target, entries) {
       return {
       label: entry.series.name || entry.series.id,
       yAxisID: unitIndex ? "y1" : "y",
-      data: entry.points.map((point) => ({x: Date.parse(point.date + "T00:00:00"), y: Number(point.numeric_value), point, series: entry.series})),
+      data: entry.points.map((point) => ({x: extendedChartX(point), y: Number(point.numeric_value), point, series: entry.series}))
+        .sort((a, b) => a.x - b.x || extendedText(a.point.id).localeCompare(extendedText(b.point.id))),
       borderColor: color,
       backgroundColor: color,
       pointBackgroundColor: color,

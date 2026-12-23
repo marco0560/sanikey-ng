@@ -1353,10 +1353,10 @@ fn insert_metadata_impl(
                 document_category, source_text_digest, original_line, line_number,
                 page_number, character_start, character_end, matched_label, raw_value,
                 parsed_value, raw_unit, normalized_unit, qualifier, rule_id,
-                rule_version, rule_digest, reason_code
+                rule_version, rule_digest, reason_code, local_time, time_of_day
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32
+                ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34
              )",
                     params![
                         item.id,
@@ -1390,7 +1390,9 @@ fn insert_metadata_impl(
                         item.rule_id,
                         item.rule_version,
                         item.rule_digest,
-                        item.reason_code
+                        item.reason_code,
+                        item.local_time,
+                        item.time_of_day
                     ],
                     || {
                         TraceValue::Data(json!([
@@ -1689,6 +1691,8 @@ const SCHEMA: &str = r#"
             rule_version INTEGER,
             rule_digest TEXT,
             reason_code TEXT,
+            local_time TEXT,
+            time_of_day TEXT,
             FOREIGN KEY (series_id) REFERENCES observation_series(id)
         );
 

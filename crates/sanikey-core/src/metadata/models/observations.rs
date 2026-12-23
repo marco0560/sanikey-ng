@@ -36,6 +36,10 @@ pub struct ObservationPoint {
     pub series_id: String,
     /// Data ISO dell'osservazione.
     pub observation_date: String,
+    /// Orario locale esplicito, nel formato `HH:MM[:SS]`.
+    pub local_time: Option<String>,
+    /// Fascia esplicita: morning, noon o evening.
+    pub time_of_day: Option<String>,
     /// Tipo della fonte.
     pub source_type: String,
     /// Riferimento leggibile alla fonte.
@@ -94,4 +98,41 @@ pub struct ObservationPoint {
     pub rule_digest: Option<String>,
     /// Codice deterministico di accettazione o conflitto.
     pub reason_code: Option<String>,
+}
+
+/// Valida l'orario locale e la fascia dichiarata senza inferire valori mancanti.
+pub fn validate_observation_time(local_time: Option<&str>, time_of_day: Option<&str>) -> bool {
+    let valid_time = local_time.is_none_or(|value| {
+        let parts: Vec<_> = value.split(':').collect();
+        (parts.len() == 2 || parts.len() == 3)
+            && parts
+                .iter()
+                .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()))
+            && parts[0].parse::<u8>().is_ok_and(|hour| hour < 24)
+            && parts[1].parse::<u8>().is_ok_and(|minute| minute < 60)
+            && (parts.len() == 2 || parts[2].parse::<u8>().is_ok_and(|second| second < 60))
+    });
+    valid_time && time_of_day.is_none_or(|value| matches!(value, "morning" | "midday" | "evening"))
+}
+
+#[cfg(test)]
+mod observation_time_tests {
+    use super::validate_observation_time;
+
+    #[test]
+    fn accepts_valid_explicit_local_times_and_canonical_periods() {
+        assert!(validate_observation_time(Some("08:05"), Some("morning")));
+        assert!(validate_observation_time(Some("12:00:59"), Some("midday")));
+        assert!(validate_observation_time(None, Some("evening")));
+        assert!(validate_observation_time(None, None));
+    }
+
+    #[test]
+    fn rejects_invalid_times_and_noncanonical_periods() {
+        for value in ["8:05", "24:00", "12:60", "12:00:60", "12:00:00:00", "12:0x"] {
+            assert!(!validate_observation_time(Some(value), None), "{value}");
+        }
+        assert!(!validate_observation_time(None, Some("mattina")));
+        assert!(!validate_observation_time(None, Some("night")));
+    }
 }

@@ -11,6 +11,7 @@ use crate::logging::{
 };
 use crate::operation::{
     ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
+    OperationPhase, OperationProgress,
 };
 use crate::{build::PatientBuildResult, version};
 use chrono::Utc;
@@ -569,7 +570,31 @@ pub fn assemble_usb_image(
     builds: &[PatientBuildResult],
     destination: impl AsRef<Path>,
 ) -> Result<UsbImageResult, OperationError> {
-    let destination = destination.as_ref();
+    assemble_usb_image_impl(config, builds, destination.as_ref(), None)
+}
+
+/// Assembla un'immagine e inoltra progresso per persona completata e validazione.
+/// Il callback raggiunge 100% solo dopo validazione e pubblicazione dell'immagine.
+pub fn assemble_usb_image_with_progress(
+    config: &AccountsConfig,
+    builds: &[PatientBuildResult],
+    destination: impl AsRef<Path>,
+    progress: impl Fn(OperationProgress) + Send + Sync + 'static,
+) -> Result<UsbImageResult, OperationError> {
+    assemble_usb_image_impl(
+        config,
+        builds,
+        destination.as_ref(),
+        Some(std::sync::Arc::new(progress)),
+    )
+}
+
+fn assemble_usb_image_impl(
+    config: &AccountsConfig,
+    builds: &[PatientBuildResult],
+    destination: &Path,
+    progress: Option<std::sync::Arc<dyn Fn(OperationProgress) + Send + Sync>>,
+) -> Result<UsbImageResult, OperationError> {
     trace_usb_call!(
         "usb_image::assemble_usb_image",
         ["config" => config, "builds" => builds],
@@ -688,7 +713,7 @@ pub fn assemble_usb_image(
     }
     fs::create_dir(&staging)
         .map_err(|error| filesystem_error("impossibile creare lo staging USB", &staging, error))?;
-    let assembled = assemble_staging(config, &people, &build_by_person, &staging);
+    let assembled = assemble_staging(config, &people, &build_by_person, &staging, progress.as_ref());
     if assembled.is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
@@ -704,6 +729,9 @@ pub fn assemble_usb_image(
             destination,
             error,
         ));
+    }
+    if let Some(callback) = &progress {
+        callback(OperationProgress { phase: OperationPhase::Finalizing, completed: 1, total: Some(1) });
     }
     Ok(UsbImageResult {
         root: destination.to_path_buf(),
@@ -861,6 +889,7 @@ fn assemble_staging(
     people: &[&PersonConfig],
     builds: &BTreeMap<&str, &PatientBuildResult>,
     staging: &Path,
+    progress: Option<&std::sync::Arc<dyn Fn(OperationProgress) + Send + Sync>>,
 ) -> Result<(PathBuf, usize, u64), OperationError> {
     trace_usb_call!(
         "usb_image::assemble_staging",
@@ -871,7 +900,7 @@ fn assemble_staging(
         classified_result,
         || {
     let exported_at = Utc::now().to_rfc3339();
-    for person in people {
+    for (index, person) in people.iter().enumerate() {
         let patient_root = staging.join("patients").join(&person.id);
         fs::create_dir_all(&patient_root).map_err(|error| {
             filesystem_error(
@@ -898,6 +927,13 @@ fn assemble_staging(
         copy_source_documents(person, &patient_root.join("documents"))?;
         copy_dicom_viewers(&build.build_root, &patient_root.join("dicom-viewers"))?;
         write_usb_info(config, person, &patient_root, &exported_at)?;
+        if let Some(callback) = progress {
+            callback(OperationProgress {
+                phase: OperationPhase::Processing,
+                completed: (index + 1) as u64,
+                total: Some(people.len() as u64 + 1),
+            });
+        }
     }
     write_root_index(people, staging)?;
     let mut checksums = BTreeMap::new();
@@ -1183,7 +1219,7 @@ fn write_root_index(people: &[&PersonConfig], root: &Path) -> Result<(), Operati
         .collect::<String>();
     let index = root.join("index.html");
     let html = format!(
-        "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>SaniKey</title></head><body><main><h1>SaniKey</h1><ul>{links}</ul><a href=\"https://github.com/marco0560/sanikey\"><img src=\"assets/sanikey-logo.svg\" alt=\"SaniKey\"></a></main></body></html>\n"
+        "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>SaniKey NG</title></head><body><main><h1>SaniKey NG</h1><ul>{links}</ul><a href=\"https://github.com/marco0560/sanikey-ng\"><img src=\"assets/sanikey-logo.svg\" alt=\"SaniKey NG\"></a></main></body></html>\n"
     );
     fs::write(&index, html)
         .map_err(|error| filesystem_error("impossibile scrivere l'indice USB", &index, error))
@@ -1302,7 +1338,12 @@ fn validate_root_links(root: &Path) -> Result<(), OperationError> {
     let content = fs::read_to_string(&index)
         .map_err(|error| filesystem_error("indice USB non leggibile", &index, error))?;
     for href in quoted_attribute_values(&content, "href=\"") {
-        if href == "https://github.com/marco0560/sanikey" {
+        if [
+            "https://github.com/marco0560/sanikey",
+            "https://github.com/marco0560/sanikey-ng",
+        ]
+        .contains(&href)
+        {
             continue;
         }
         validate_local_href(root, root, href)?;

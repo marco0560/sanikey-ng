@@ -227,6 +227,7 @@ fn calculate_available_bytes(statistics: &StatVfs) -> Result<u64, OperationError
         || {
             vec![
                 TraceField::new("f_bfree", TraceValue::Data(json!(statistics.f_bfree))),
+                TraceField::new("f_bavail", TraceValue::Data(json!(statistics.f_bavail))),
                 TraceField::new("f_frsize", TraceValue::Data(json!(statistics.f_frsize))),
                 TraceField::new("f_bsize", TraceValue::Data(json!(statistics.f_bsize))),
             ]
@@ -237,7 +238,7 @@ fn calculate_available_bytes(statistics: &StatVfs) -> Result<u64, OperationError
     } else {
         statistics.f_frsize
     };
-    let result = statistics.f_bfree.checked_mul(block_size).ok_or_else(|| {
+    let result = statistics.f_bavail.checked_mul(block_size).ok_or_else(|| {
         localized_usb_error(
             "spazio disponibile Linux fuori intervallo",
             "usb.linux.available_space_out_of_range",
@@ -1115,12 +1116,12 @@ mod tests {
         );
         assert_eq!(complete_info.filesystem.as_deref(), Some("exfat"));
         assert_eq!(complete_info.uuid.as_deref(), Some("FIXTURE-UUID"));
-        assert_eq!(complete_info.available_bytes, 5 * 1024);
+        assert_eq!(complete_info.available_bytes, 4 * 1024);
         let missing_info = missing.0.expect("statvfs riuscito con metadati assenti");
         assert_eq!(missing_info.mount_target, None);
         assert_eq!(missing_info.filesystem, None);
         assert_eq!(missing_info.uuid, None);
-        assert_eq!(missing_info.available_bytes, 5 * 1024);
+        assert_eq!(missing_info.available_bytes, 4 * 1024);
         assert_eq!(
             complete.1.as_ref().expect("proiezione statvfs")["outcome"],
             "succeeded"
@@ -1185,7 +1186,7 @@ mod tests {
                 })
                 .expect("uscita seam correlata");
             assert_eq!(exit["result"]["value"]["outcome"], "succeeded");
-            assert_eq!(exit["result"]["value"]["available_bytes"], 5 * 1024);
+            assert_eq!(exit["result"]["value"]["available_bytes"], 4 * 1024);
             assert_eq!(exit["result"]["value"]["statvfs_result"]["outcome"], "succeeded");
             assert_eq!(
                 exit["result"]["value"]["mount_target"],
@@ -1693,6 +1694,7 @@ mod tests {
         let fragment_result: rustix::io::Result<StatVfs> = Ok(fragment_stats);
         let projected = trace_statvfs_result(&fragment_result);
         assert_eq!(projected["f_bfree"], 5);
+        assert_eq!(projected["f_bavail"], 4);
         assert_eq!(projected["f_frsize"], 1024);
         assert_eq!(projected["f_bsize"], 4096);
         assert_eq!(projected["f_blocks"], 100);
@@ -1717,8 +1719,8 @@ mod tests {
         });
         drop(session);
 
-        assert_eq!(available_frag, 5 * 1024);
-        assert_eq!(available_fallback, 3 * 4096);
+        assert_eq!(available_frag, 4 * 1024);
+        assert_eq!(available_fallback, 2 * 4096);
         assert!(inspected.available_bytes > 0);
         let contents = fs::read_to_string(&log_path).expect("log statvfs sintetico");
         let records: Vec<Value> = contents
@@ -1732,9 +1734,9 @@ mod tests {
         assert_correlated_spans(&records, "linux_volume::findmnt_command", 1);
         assert!(contents.contains("\"name\":\"f_frsize\""));
         assert!(contents.contains("\"value\":1024"));
-        assert!(contents.contains("\"available_bytes\":5120"));
+        assert!(contents.contains("\"available_bytes\":4096"));
         assert!(contents.contains("\"value\":0"));
-        assert!(contents.contains("\"available_bytes\":12288"));
+        assert!(contents.contains("\"available_bytes\":8192"));
         let inspect_entry = records
             .iter()
             .find(|record| {

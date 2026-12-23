@@ -265,6 +265,8 @@ fn merge_preserves_same_day_curated_points_and_deduplicates_series() {
         id: "curated-weight".into(),
         series_id: "peso".into(),
         observation_date: "2026-01-02".into(),
+        local_time: None,
+        time_of_day: None,
         source_type: "csv".into(),
         source_reference: "peso.csv:2".into(),
         numeric_value: Some(72.0),
