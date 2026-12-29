@@ -864,36 +864,6 @@ impl ConfigEditorState {
                 });
                 ui.label(editor_i18n::text("Usa un nome .toml con lettere, numeri, trattini o underscore."));
             }
-            ui.heading(editor_i18n::text("Scelta del file"));
-            let selected_label = self.documents.get(self.selected_document).map_or_else(|| editor_i18n::text("Seleziona un file").into_owned(), |document| {
-                let label = editor_i18n::display_label(&document.info.label);
-                let filename = document.info.path.file_name().unwrap_or_default().to_string_lossy();
-                format!("{label} · {filename}")
-            });
-            ui.add_enabled_ui(!current_pending_form_input && !external_editor_active, |ui| {
-                egui::ComboBox::from_label(egui::RichText::new(editor_i18n::text("File da modificare")).italics())
-                    .selected_text(selected_label)
-                    .show_ui(ui, |ui| {
-                        for (scope, heading) in [
-                            (ConfigDocumentScope::Global, editor_i18n::text("File globali")),
-                            (ConfigDocumentScope::Person, editor_i18n::text("File della persona")),
-                            (ConfigDocumentScope::Shared, editor_i18n::text("File condivisi o misti")),
-                        ] {
-                            let mut group = self.documents.iter().enumerate().filter(|(_, document)| document.info.scope == scope).peekable();
-                            if group.peek().is_some() {
-                                ui.label(egui::RichText::new(heading.as_ref()).strong());
-                                for (index, document) in group {
-                                    let label = editor_i18n::display_label(&document.info.label);
-                                    let filename = document.info.path.file_name().unwrap_or_default().to_string_lossy();
-                                    ui.selectable_value(&mut self.selected_document, index, format!("{label} · {filename}"));
-                                }
-                            }
-                        }
-                    });
-            });
-            if current_pending_form_input {
-                ui.label(editor_i18n::text("Salva la bozza o scarta le modifiche prima di scegliere un altro file."));
-            }
             let index = self.selected_document.min(self.documents.len() - 1);
             let other_unsaved_drafts = self.documents.iter().enumerate().any(|(other_index, item)| {
                 other_index != index && match (&item.session, &item.initial_draft) {
@@ -1535,19 +1505,14 @@ fn linked_configuration_documents(
     if let Some(path) = accounts.search.dictionary.as_ref() {
         let scopes = dictionaries.entry(path.clone()).or_default();
         scopes.global = true;
-        scopes.labels.push("Dizionario globale".to_owned());
     }
     for person in &accounts.people {
         if let Some(path) = person.search.dictionary.as_ref() {
             let scopes = dictionaries.entry(path.clone()).or_default();
             if person.id == person_id {
                 scopes.selected_person = true;
-                scopes
-                    .labels
-                    .push("Dizionario della persona selezionata".to_owned());
             } else {
                 scopes.other_people = true;
-                scopes.labels.push("Dizionario condiviso".to_owned());
             }
         }
     }
@@ -1559,7 +1524,14 @@ fn linked_configuration_documents(
             kind: ConfigDocumentKind::SearchDictionary,
             path,
             scope: dictionary_scope(&scopes),
-            label: scopes.labels.join(" · "),
+            label: if scopes.global {
+                "Dizionario globale"
+            } else if scopes.other_people {
+                "Dizionario condiviso"
+            } else {
+                "Dizionario della persona selezionata"
+            }
+            .to_owned(),
         });
     }
     let common_path = common_parameters_path(selected_dictionary.as_deref(), metadata_directory);
@@ -1603,7 +1575,6 @@ fn common_parameters_path(dictionary: Option<&Path>, metadata_directory: &Path) 
 
 #[derive(Default)]
 struct DictionaryScopes {
-    labels: Vec<String>,
     global: bool,
     selected_person: bool,
     other_people: bool,
@@ -4209,6 +4180,22 @@ mod tests {
         assert!(options.iter().any(|option| {
             option.path == person_dictionary && option.scope == super::ConfigDocumentScope::Person
         }));
+        accounts.people[0].search.dictionary = Some(global_dictionary.clone());
+        for index in 1..=4 {
+            let mut person = accounts.people[0].clone();
+            person.id = format!("synthetic-patient-{index}");
+            accounts.people.push(person);
+        }
+        let shared_options = ConfigEditorState::document_options(&accounts, "synthetic-patient")
+            .expect("catalogo con dizionario condiviso");
+        let matching = shared_options
+            .iter()
+            .filter(|option| option.path == global_dictionary)
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].label, "Dizionario globale");
+        accounts.people.truncate(1);
+        accounts.people[0].search.dictionary = Some(person_dictionary.clone());
         assert!(
             options
                 .iter()

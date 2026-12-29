@@ -1,5 +1,24 @@
 # Registro di avanzamento
 
+## Correzioni alla GUI e alla guida — 29 dicembre
+
+Il selettore Configurazione mostra prima il nome del file e una descrizione
+unica; le persone selezionate rendono disponibili i rispettivi metadati,
+compreso `therapies.toml`. La guida spiega come trovarlo e crearlo. L'editor
+apre il file già scelto senza proporre un secondo selettore. Tutte le finestre
+usano lo stesso identificativo dell'applicazione e la stessa icona.
+
+La barra di avanzamento scompare a operazione conclusa. I pulsanti AIFA restano
+visibili e sono grigi e disabilitati quando non utilizzabili. La guida numera
+gerarchicamente le sezioni, usa un grassetto dedicato e dimensioni distinte,
+interpreta anche i titoli Markdown più annidati e registra i titoli visualizzati.
+La versione del workspace passa a 0.8.4. I controlli sintetici non sostituiscono
+la verifica visiva delle finestre native dopo l'installazione.
+
+Verifica: `cargo xtask check` superato; 331 test desktop, 674 core con 3
+ignorati dal gate, 64 CLI e 19 del renderer. I test coprono anche numerazione
+e stile dei titoli nelle lingue disponibili e gli stati dei controlli AIFA.
+
 ## Correzione della chiusura senza salvataggio — 29 dicembre
 
 La conferma «Esci senza salvare» invia ora la richiesta di chiusura alla

@@ -43,7 +43,7 @@ use operation::{CancellationToken, OperationRun, run_operation_with_trace_result
 /// # Examples
 ///
 /// ```
-/// assert_eq!(sanikey_core::version(), "0.8.3");
+/// assert_eq!(sanikey_core::version(), "0.8.4");
 /// ```
 #[must_use]
 pub const fn version() -> &'static str {

@@ -650,6 +650,37 @@ fn reset_discards_pending_integer_buffer_and_restores_active_value() {
 }
 
 #[test]
+fn selected_medications_file_opens_without_a_second_file_selector() {
+    let fixture = Fixture::new();
+    let account_path = fixture.accounts_path();
+    fs::write(&account_path, fixture.accounts_text("Synthetic patient"))
+        .expect("profilo sintetico");
+    let medication_path = fixture.0.join("metadata/medications.toml");
+    fs::write(
+        &medication_path,
+        "[[medication]]\nid = 'synthetic'\nname = 'Farmaco sintetico'\n",
+    )
+    .expect("farmaco sintetico");
+    let accounts = sanikey_core::config::load_accounts(&account_path).expect("profilo sintetico");
+    let mut editor = ConfigEditorState::open(&accounts, "synthetic-patient").expect("editor");
+    assert!(editor.select_document_path(&medication_path));
+    let context = egui::Context::default();
+    let output = frame(&mut editor, &context, Vec::new());
+    let text = visible_text(&output);
+    assert!(text.iter().any(|value| value.contains("medications.toml")));
+    assert!(
+        !text
+            .iter()
+            .any(|value| value == "Scelta del file" || value == "File da modificare")
+    );
+    assert_eq!(
+        editor.selected_document_path(),
+        Some(medication_path.as_path())
+    );
+    output.drop_without_applying_deltas();
+}
+
+#[test]
 fn patient_problem_file_is_selected_validated_and_applied_for_the_right_person() {
     let fixture = Fixture::new();
     let path = fixture.accounts_path();
@@ -674,8 +705,7 @@ fn patient_problem_file_is_selected_validated_and_applied_for_the_right_person()
     let context = egui::Context::default();
     context.enable_accesskit();
     let mut editor = ConfigEditorState::open(&accounts, "synthetic-patient-b").expect("editor");
-    click_text(&mut editor, &context, "Account globali e override persona");
-    click_text(&mut editor, &context, "Metadati · Problemi");
+    assert!(editor.select_document_path(&metadata_path));
     click_text(&mut editor, &context, "TOML avanzato");
     let invalid = "[[problem]]\nid = 'synthetic-problem'\n";
     replace_text(
@@ -763,7 +793,7 @@ fn configuration_selectors_open_the_disambiguated_file_and_lock_with_unsaved_dra
     click_app_text(
         &mut app,
         &context,
-        "Account globali e override persona · accounts.toml",
+        "accounts.toml · Account globali e override persona",
     );
     let all_people_menu = app_frame(&mut app, &context, Vec::new());
     let all_people_rows = visible_text(&all_people_menu);
@@ -771,12 +801,12 @@ fn configuration_selectors_open_the_disambiguated_file_and_lock_with_unsaved_dra
     assert!(
         all_people_rows
             .iter()
-            .any(|text| text == "Account globali e override persona · accounts.toml")
+            .any(|text| text == "accounts.toml · Account globali e override persona")
     );
     assert!(
         !all_people_rows
             .iter()
-            .any(|text| text.contains("Metadati · Problemi"))
+            .any(|text| text.contains("problems.toml") || text.contains("therapies.toml"))
     );
 
     click_app_text(&mut app, &context, "Tutti");
@@ -788,9 +818,23 @@ fn configuration_selectors_open_the_disambiguated_file_and_lock_with_unsaved_dra
     click_app_text(
         &mut app,
         &context,
-        "Account globali e override persona · accounts.toml",
+        "accounts.toml · Account globali e override persona",
     );
-    click_app_text(&mut app, &context, "Metadati · Problemi · problems.toml");
+    let patient_menu = app_frame(&mut app, &context, Vec::new());
+    let patient_rows = visible_text(&patient_menu);
+    assert!(
+        patient_rows
+            .iter()
+            .any(|text| text == "therapies.toml · Terapie")
+    );
+    patient_menu.drop_without_applying_deltas();
+    click_app_text(&mut app, &context, "therapies.toml · Terapie");
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(fixture.0.join("metadata-b/therapies.toml").as_path())
+    );
+    click_app_text(&mut app, &context, "therapies.toml · Terapie");
+    click_app_text(&mut app, &context, "problems.toml · Problemi");
     assert_eq!(
         app.config_editor_selected_file.as_deref(),
         Some(patient_b_problem.as_path())
@@ -884,11 +928,11 @@ fn all_people_opens_shared_dictionary_in_its_actual_person_context() {
         .iter()
         .find(|document| document.path == shared_dictionary)
         .expect("file condiviso da b e c disponibile in Tutti");
-    let shared_row = format!("{} · dictionary-shared.toml", shared_option.label);
+    let shared_row = format!("dictionary-shared.toml · {}", shared_option.label);
     click_app_text(
         &mut app,
         &context,
-        "Account globali e override persona · accounts.toml",
+        "accounts.toml · Account globali e override persona",
     );
     click_app_text(&mut app, &context, &shared_row);
     click_app_text(&mut app, &context, "Apri file selezionato");
@@ -1001,12 +1045,7 @@ fn patient_search_dictionary_alias_draft_blocks_invalid_values_and_applies_corre
     context.enable_accesskit();
     let mut editor =
         ConfigEditorState::open(&accounts, "synthetic-patient-b").expect("editor persona B");
-    click_text(&mut editor, &context, "Account globali e override persona");
-    click_text(
-        &mut editor,
-        &context,
-        "Dizionario della persona selezionata",
-    );
+    assert!(editor.select_document_path(&patient_b_dictionary));
     click_text(&mut editor, &context, "TOML avanzato");
 
     let invalid = "[terms]\nct = []\n";
@@ -1120,12 +1159,7 @@ fn file_picker_creation_and_explicit_deletion_use_the_selected_synthetic_person(
         ""
     );
 
-    click_text(&mut editor, &context, "Account globali e override persona");
-    click_text(
-        &mut editor,
-        &context,
-        "Dizionario della persona selezionata",
-    );
+    assert!(editor.select_document_path(&global_dictionary));
     click_text(&mut editor, &context, "Elimina file selezionato…");
     frame(&mut editor, &context, Vec::new()).drop_without_applying_deltas();
     click_text(&mut editor, &context, "Elimina il file selezionato");
@@ -1134,8 +1168,7 @@ fn file_picker_creation_and_explicit_deletion_use_the_selected_synthetic_person(
         "la cancellazione confermata supporta anche il dizionario globale attivo"
     );
 
-    click_text(&mut editor, &context, "Regole parametri condivise");
-    click_text(&mut editor, &context, "Regole parametri della persona");
+    assert!(editor.select_document_path(&parameters));
     let picker_frame = frame(&mut editor, &context, Vec::new());
     assert!(
         visible_text(&picker_frame)

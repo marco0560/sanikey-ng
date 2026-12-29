@@ -950,17 +950,20 @@ const SIDEBAR_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(24, 62, 70);
 const SIDEBAR_TEXT: egui::Color32 = egui::Color32::from_rgb(248, 250, 249);
 const MIN_PATH_FIELD_WIDTH: f32 = 64.0;
 const WINDOW_TITLE: &str = "SaniKey-ng";
+const APPLICATION_ID: &str = "org.sanikey.SaniKeyNG";
 const DESKTOP_TAB_ID: &str = "sanikey-desktop-active-tab";
 
 fn desktop_viewport() -> egui::ViewportBuilder {
     static ICON: std::sync::OnceLock<egui::IconData> = std::sync::OnceLock::new();
-    egui::ViewportBuilder::default().with_icon(
-        ICON.get_or_init(|| {
-            eframe::icon_data::from_png_bytes(include_bytes!("../assets/sanikey-icon.png"))
-                .expect("l'icona incorporata deve essere un PNG valido")
-        })
-        .clone(),
-    )
+    egui::ViewportBuilder::default()
+        .with_app_id(APPLICATION_ID)
+        .with_icon(
+            ICON.get_or_init(|| {
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/sanikey-icon.png"))
+                    .expect("l'icona incorporata deve essere un PNG valido")
+            })
+            .clone(),
+        )
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1295,6 +1298,21 @@ enum AifaUiAction {
     Search(usize, usize, bool),
     Confirm(usize, usize, Box<AifaCandidate>),
     MarkNotApplicable(usize, usize),
+}
+
+fn aifa_action_button(label: String, enabled: bool, dark: bool) -> egui::Button<'static> {
+    if enabled {
+        egui::Button::new(label)
+    } else {
+        let (foreground, background) = if dark {
+            (egui::Color32::from_gray(230), egui::Color32::from_gray(80))
+        } else {
+            (egui::Color32::from_gray(65), egui::Color32::from_gray(220))
+        };
+        egui::Button::new(egui::RichText::new(label).color(foreground))
+            .fill(background)
+            .stroke(egui::Stroke::new(1.0, foreground))
+    }
 }
 
 struct DesktopApp {
@@ -5696,6 +5714,27 @@ impl DesktopApp {
     }
 }
 
+fn configuration_file_choice(document: &config_editor::ConfigDocumentInfo) -> String {
+    let localized = config_editor::editor_i18n::display_label(&document.label);
+    let description = if document.label.starts_with("Metadati · ") {
+        localized
+            .split_once(" · ")
+            .map_or(localized.as_ref(), |(_, suffix)| suffix)
+    } else if document.label.starts_with("Punti osservazioni · ") {
+        localized
+            .split_once(" · ")
+            .map_or(localized.as_ref(), |(prefix, _)| prefix)
+    } else {
+        localized.as_ref()
+    };
+    let filename = document
+        .path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    format!("{filename} · {}", description.replace(" · ", " "))
+}
+
 /// Collega gli eventi del core ai controlli e allo stato visuale.
 impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -6546,28 +6585,14 @@ impl DesktopApp {
             })
             .map_or_else(
                 || main_i18n::text("Seleziona un file").into_owned(),
-                |document| {
-                    let label = config_editor::editor_i18n::display_label(&document.label);
-                    let filename = document
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy();
-                    format!("{label} · {filename}")
-                },
+                configuration_file_choice,
             );
         ui.add_enabled_ui(!selection_locked, |ui| {
             egui::ComboBox::from_label(main_i18n::text("File da modificare"))
                 .selected_text(selected_file_label)
                 .show_ui(ui, |ui| {
                     for document in &file_options {
-                        let label = config_editor::editor_i18n::display_label(&document.label);
-                        let filename = document
-                            .path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy();
-                        let row = format!("{label} · {filename}");
+                        let row = configuration_file_choice(document);
                         ui.selectable_value(
                             &mut self.config_editor_selected_file,
                             Some(document.path.clone()),
@@ -7319,7 +7344,8 @@ impl DesktopApp {
                 ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("aifa_heading"), Classification::Public, "AIFA")).color(accent).strong());
                 ui.separator();
                 let ready = self.review.is_some() && selected && !busy;
-                if ui.add_enabled(ready, egui::Button::new(presented!(self, DisplayControl::new("review_aifa"), Classification::Public, "Rivedi riferimenti AIFA"))).clicked() {
+                let button = aifa_action_button(presented!(self, DisplayControl::new("review_aifa"), Classification::Public, "Rivedi riferimenti AIFA"), ready, ui.visuals().dark_mode);
+                if ui.add_enabled(ready, button).clicked() {
                     record_ui_action(self.log_session.as_ref(), &mut self.log_failure, Activity::GuiAifaReviewRequested, DisplayControl::new("review_aifa"));
                     self.start_aifa_review();
                 }
@@ -7751,42 +7777,35 @@ impl DesktopApp {
                                         Some(medication_index),
                                     ),
                                 ));
-                                    if let Some(candidate) = item.search.as_ref().and_then(|search| item.selected_candidate.and_then(|index| selected_aifa_candidate(search, index)))
-                                        && ui
-                                            .add_enabled(
-                                                !busy,
-                                                egui::Button::new(presented!(
-                                                    self,
-                                                    DisplayControl::indexed(
-                                                        "aifa_confirm_candidate",
-                                                        person_index,
-                                                        Some(medication_index)
-                                                    ),
-                                                    Classification::Public,
-                                                    "Conferma candidato e verifica FI/RCP"
-                                                )),
-                                            )
+                                    let candidate = item.search.as_ref().and_then(|search| item.selected_candidate.and_then(|index| selected_aifa_candidate(search, index)));
+                                    let confirm_enabled = !busy && candidate.is_some();
+                                    let confirm_button = aifa_action_button(presented!(
+                                        self,
+                                        DisplayControl::indexed("aifa_confirm_candidate", person_index, Some(medication_index)),
+                                        Classification::Public,
+                                        "Conferma candidato e verifica FI/RCP"
+                                    ), confirm_enabled, ui.visuals().dark_mode);
+                                    if ui
+                                            .add_enabled(confirm_enabled, confirm_button)
                                             .clicked()
-                                        {
+                                        && let Some(candidate) = candidate
+                                    {
                                             action = Some(AifaUiAction::Confirm(
                                                 person_index,
                                                 medication_index,
                                                 Box::new(candidate.clone()),
                                             ));
                                     }
+                                let exclusion_button = aifa_action_button(presented!(
+                                    self,
+                                    DisplayControl::indexed("aifa_confirm_exclusion", person_index, Some(medication_index)),
+                                    Classification::Public,
+                                    "Conferma stato non AIFA"
+                                ), !busy, ui.visuals().dark_mode);
                                 if ui
                                     .add_enabled(
                                         !busy,
-                                        egui::Button::new(presented!(
-                                            self,
-                                            DisplayControl::indexed(
-                                                "aifa_confirm_exclusion",
-                                                person_index,
-                                                Some(medication_index)
-                                            ),
-                                            Classification::Public,
-                                            "Conferma stato non AIFA"
-                                        )),
+                                        exclusion_button,
                                     )
                                     .clicked()
                                 {
@@ -7946,19 +7965,16 @@ impl DesktopApp {
                                                 Some(medication_index),
                                             ),
                                         );
+                                    let auto_button = aifa_action_button(presented!(
+                                        self,
+                                        DisplayControl::indexed("aifa_search_auto", person_index, Some(medication_index)),
+                                        Classification::Public,
+                                        "Cerca nome e principio attivo"
+                                    ), !busy, ui.visuals().dark_mode);
                                     if ui
                                         .add_enabled(
                                             !busy,
-                                            egui::Button::new(presented!(
-                                                self,
-                                                DisplayControl::indexed(
-                                                    "aifa_search_auto",
-                                                    person_index,
-                                                    Some(medication_index)
-                                                ),
-                                                Classification::Public,
-                                                "Cerca nome e principio attivo"
-                                            )),
+                                            auto_button,
                                         )
                                         .clicked()
                                     {
@@ -7968,19 +7984,17 @@ impl DesktopApp {
                                             false,
                                         ));
                                     }
+                                    let manual_enabled = !busy && !item.query.trim().is_empty();
+                                    let manual_button = aifa_action_button(presented!(
+                                        self,
+                                        DisplayControl::indexed("aifa_search_manual", person_index, Some(medication_index)),
+                                        Classification::Public,
+                                        "Cerca testo"
+                                    ), manual_enabled, ui.visuals().dark_mode);
                                     if ui
                                         .add_enabled(
-                                            !busy && !item.query.trim().is_empty(),
-                                            egui::Button::new(presented!(
-                                                self,
-                                                DisplayControl::indexed(
-                                                    "aifa_search_manual",
-                                                    person_index,
-                                                    Some(medication_index)
-                                                ),
-                                                Classification::Public,
-                                                "Cerca testo"
-                                            )),
+                                            manual_enabled,
+                                            manual_button,
                                         )
                                         .clicked()
                                     {
@@ -8321,6 +8335,9 @@ impl DesktopApp {
 
     fn show_status(&mut self, ui: &mut egui::Ui) {
         ui.separator();
+        if self.receiver.is_none() && self.cancellation.is_none() {
+            self.progress = None;
+        }
         if let Some(progress) = self.progress {
             let percentage = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0) as usize);
             let displayed_percentage = PresentedText::new(&percentage, Classification::Public)
@@ -8451,14 +8468,7 @@ fn main() -> eframe::Result {
         eframe::run_native(
             WINDOW_TITLE,
             eframe::NativeOptions {
-                viewport: eframe::egui::ViewportBuilder::default()
-                    .with_app_id("org.sanikey.SaniKeyNG")
-                    .with_icon(
-                        eframe::icon_data::from_png_bytes(include_bytes!(
-                            "../assets/sanikey-icon.png"
-                        ))
-                        .expect("l'icona SaniKey incorporata deve essere un PNG valido"),
-                    ),
+                viewport: desktop_viewport(),
                 ..eframe::NativeOptions::default()
             },
             Box::new(move |creation_context| {
@@ -8489,6 +8499,21 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_window_identity_matches_the_packaged_icon() {
+        let viewport = super::desktop_viewport();
+        assert_eq!(viewport.app_id.as_deref(), Some("org.sanikey.SaniKeyNG"));
+        let icon = viewport.icon.expect("icona incorporata");
+        assert!(icon.width > 0 && icon.height > 0);
+        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+        let entry = include_str!("../../../packaging/linux/org.sanikey.SaniKeyNG.desktop");
+        assert!(
+            entry
+                .lines()
+                .any(|line| line == "Icon=org.sanikey.SaniKeyNG")
+        );
+    }
+
     #[test]
     fn live_progress_never_claims_completion_before_success_event() {
         assert_eq!(super::bounded_live_progress(0, Some(100)), Some(0.0));
@@ -12145,6 +12170,54 @@ enabled = false
 
         assert!(app.receiver.is_none());
         assert!(app.status.contains("Completa tutti i percorsi"));
+    }
+
+    #[test]
+    fn changing_tabs_hides_finished_progress_but_keeps_live_progress() {
+        for operation_active in [false, true] {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let mut app = DesktopApp {
+                progress: Some(if operation_active { 0.42 } else { 1.0 }),
+                receiver: operation_active.then_some(receiver),
+                status: "Stato sintetico".to_owned(),
+                ..DesktopApp::default()
+            };
+            let context = egui::Context::default();
+            let mut frame = eframe::Frame::_new_kittest();
+            context.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique(super::DESKTOP_TAB_ID),
+                    super::DesktopTab::Preflight,
+                )
+            });
+            click_text(&mut app, &context, &mut frame, "AIFA");
+            let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+            let percentage = if operation_active { "42%" } else { "100%" };
+            let visible = output.shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text() == percentage));
+            assert_eq!(visible, operation_active);
+            assert_eq!(app.progress, operation_active.then_some(0.42));
+            assert_eq!(app.status, "Stato sintetico");
+            output.drop_without_applying_deltas();
+            if operation_active {
+                sender
+                    .send(DesktopEvent::Preflight(Ok(ReviewSummary {
+                        document_count: 0,
+                        duplicate_groups: Vec::new(),
+                        selected_people: vec!["persona-sintetica".into()],
+                        person_document_counts: Vec::new(),
+                        duplicate_person_ids: Vec::new(),
+                    })))
+                    .expect("preflight sintetico completato");
+                app.receive_worker_events();
+                assert_eq!(app.progress, Some(1.0));
+                let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+                assert!(app.progress.is_none());
+                assert!(app.status.starts_with("Controlli completati"));
+                assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text() == "100%")));
+                output.drop_without_applying_deltas();
+            }
+            drop(sender);
+        }
     }
 
     #[test]
@@ -16369,6 +16442,184 @@ text_value='nota'
         ] {
             assert!(super::color_contrast(warning_text_color(background), background) >= 4.5);
         }
+    }
+
+    #[test]
+    fn aifa_buttons_remain_visible_and_follow_availability() {
+        let candidate = AifaCandidate {
+            title: "Farmaco sintetico".into(),
+            codice_sis: "123".into(),
+            aic6: "456".into(),
+            active_ingredients: Vec::new(),
+            form: None,
+            strength: None,
+            company: None,
+            atc: Vec::new(),
+            routes: Vec::new(),
+            packages: Vec::new(),
+            mismatches: Vec::new(),
+        };
+        let mut app = DesktopApp {
+            aifa_people: Some(vec![AifaPersonReview {
+                id: "persona-sintetica".into(),
+                display_name: "Persona sintetica".into(),
+                metadata_directory: PathBuf::from("metadata"),
+                metadata: CuratedMetadata::default(),
+                medications: vec![AifaMedicationReview {
+                    medication: Medication {
+                        id: "farmaco".into(),
+                        name: "Farmaco sintetico".into(),
+                        active_ingredient: None,
+                        form: None,
+                        strength_per_unit: None,
+                    },
+                    local_leaflet_available: false,
+                    local_rcp_available: false,
+                    local_downloaded_at: None,
+                    query: String::new(),
+                    search: None,
+                    selected_candidate: None,
+                    status: String::new(),
+                    localized_status: None,
+                }],
+            }]),
+            ..DesktopApp::default()
+        };
+        let (sender, receiver) = mpsc::channel();
+        let mut receiver = Some(receiver);
+        let mut confirmation_position = None;
+        for state in 0..5 {
+            let item = &mut app.aifa_people.as_mut().unwrap()[0].medications[0];
+            match state {
+                1 => item.search = Some(AifaCandidateSearch::default()),
+                2 => {
+                    item.search = Some(AifaCandidateSearch {
+                        exact: vec![candidate.clone()],
+                        ..AifaCandidateSearch::default()
+                    });
+                    item.selected_candidate = Some(99);
+                }
+                3 => {
+                    item.selected_candidate = Some(0);
+                    item.query = "ricerca".into();
+                }
+                4 => app.receiver = receiver.take(),
+                _ => {}
+            }
+            let context = egui::Context::default();
+            context.enable_accesskit();
+            context.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique(super::DESKTOP_TAB_ID),
+                    super::DesktopTab::Aifa,
+                )
+            });
+            let mut frame = eframe::Frame::_new_kittest();
+            let output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 3000.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| eframe::App::ui(&mut app, ui, &mut frame),
+            );
+            let tree = output
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .expect("albero AIFA");
+            for (label, disabled) in [
+                ("Conferma candidato e verifica FI/RCP", state != 3),
+                ("Conferma stato non AIFA", state == 4),
+                ("Cerca nome e principio attivo", state == 4),
+                ("Cerca testo", state != 3),
+            ] {
+                let button = tree
+                    .nodes
+                    .iter()
+                    .find_map(|(_, node)| (node.label() == Some(label)).then_some(node))
+                    .unwrap_or_else(|| panic!("pulsante assente: {label}, stato {state}"));
+                assert_eq!(
+                    button.is_disabled(),
+                    disabled,
+                    "pulsante {label}, stato {state}"
+                );
+            }
+            let (position, color) = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::epaint::Shape::Text(text)
+                        if text.galley.text() == "Conferma candidato e verifica FI/RCP" =>
+                    {
+                        Some((
+                            text.visual_bounding_rect().center(),
+                            text.galley.job.sections[0].format.color,
+                        ))
+                    }
+                    _ => None,
+                })
+                .expect("pulsante conferma visibile");
+            if state != 3 {
+                assert_eq!(
+                    color.r(),
+                    color.g(),
+                    "il testo disabilitato deve essere grigio"
+                );
+                assert_eq!(
+                    color.g(),
+                    color.b(),
+                    "il testo disabilitato deve essere grigio"
+                );
+            }
+            if let Some(previous) = confirmation_position {
+                assert!(
+                    position.distance(previous) <= 2.0,
+                    "il pulsante deve restare nella stessa posizione"
+                );
+            }
+            confirmation_position = Some(position);
+            output.drop_without_applying_deltas();
+            if state == 0 {
+                for event in [
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ] {
+                    context
+                        .run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1600.0, 3000.0),
+                                )),
+                                events: vec![event],
+                                ..Default::default()
+                            },
+                            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+                        )
+                        .drop_without_applying_deltas();
+                }
+                assert!(
+                    app.worker_handle.is_none(),
+                    "il pulsante disabilitato non deve avviare operazioni"
+                );
+                assert!(app.receiver.is_none());
+            }
+        }
+        drop(sender);
     }
 
     #[test]

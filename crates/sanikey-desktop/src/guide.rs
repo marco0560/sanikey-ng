@@ -258,7 +258,7 @@ Contiene i farmaci curati e gli ID usati da terapie e foglietti illustrativi.
 Collega i farmaci ai file FI/RCP locali e registra i casi dichiarati non AIFA; `medication_id` deve riferirsi a `medications.toml`.
 
 ### `therapies.toml`
-Descrive terapie e riferimenti ai farmaci; controlla ID e date insieme a `medications.toml`.
+Descrive terapie e riferimenti ai farmaci; controlla ID e date insieme a `medications.toml`. Nella scheda «Configurazione» seleziona la persona interessata e poi `therapies.toml · Terapie`: «Tutti» elenca solo file globali o condivisi. Il file si trova nella directory metadata della persona. Se non esiste ancora, apri la voce e usa «Crea file vuoto selezionato», poi compila e applica i dati.
 
 ### `procedures.toml`
 Contiene procedure curate con ID univoci e date eventuali.
@@ -660,29 +660,76 @@ fn column_widths(available_width: f32, gap: f32, widest_index_label: f32) -> (f3
     (index_width, columns_width - index_width)
 }
 
-fn render_markdown(ui: &mut egui::Ui, paragraph: &str, body_font_size: f32, code_font_size: f32) {
+struct HeadingNumbering {
+    chapter: usize,
+    sections: [usize; 5],
+}
+
+impl HeadingNumbering {
+    fn new(chapter: usize) -> Self {
+        Self {
+            chapter,
+            sections: [0; 5],
+        }
+    }
+
+    fn next(&mut self, level: usize) -> String {
+        let mut depth = level.saturating_sub(2).min(self.sections.len() - 1);
+        while depth > 0 && self.sections[depth - 1] == 0 {
+            depth -= 1;
+        }
+        self.sections[depth] += 1;
+        self.sections[depth + 1..].fill(0);
+        let mut number = self.chapter.to_string();
+        for section in &self.sections[..=depth] {
+            number.push('.');
+            number.push_str(&section.to_string());
+        }
+        number
+    }
+}
+
+fn markdown_heading(line: &str) -> Option<(usize, &str)> {
+    let trimmed = line.trim();
+    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+    ((2..=6).contains(&level) && trimmed.as_bytes().get(level) == Some(&b' '))
+        .then(|| (level, &trimmed[level + 1..]))
+}
+
+fn render_markdown(
+    ui: &mut egui::Ui,
+    paragraph: &str,
+    body_font_size: f32,
+    code_font_size: f32,
+    numbering: &mut HeadingNumbering,
+    capture_heading: &mut dyn FnMut(&str),
+) {
     if paragraph.lines().count() > 1 {
         for line in paragraph.lines() {
-            render_markdown(ui, line, body_font_size, code_font_size);
+            render_markdown(
+                ui,
+                line,
+                body_font_size,
+                code_font_size,
+                numbering,
+                capture_heading,
+            );
         }
         return;
     }
     let trimmed = paragraph.trim();
-    if let Some(heading) = trimmed.strip_prefix("## ") {
-        ui.add_space(8.0);
-        ui.label(
-            egui::RichText::new(heading.replace('`', "").replace("**", ""))
-                .size(body_font_size + 4.0)
-                .strong(),
-        );
-        return;
-    }
-    if let Some(heading) = trimmed.strip_prefix("### ") {
-        ui.label(
-            egui::RichText::new(heading.replace('`', "").replace("**", ""))
-                .size(body_font_size + 2.0)
-                .strong(),
-        );
+    if let Some((level, heading)) = markdown_heading(trimmed) {
+        let heading = heading.replace('`', "").replace("**", "");
+        let number = numbering.next(level);
+        let increment = match level {
+            2 => 6.0,
+            3 => 4.0,
+            _ => 2.0,
+        };
+        ui.add_space(if level == 2 { 10.0 } else { 6.0 });
+        let heading = format!("{number} {heading}");
+        capture_heading(&heading);
+        ui.label(crate::typography::bold(heading).size(body_font_size + increment));
         return;
     }
     let (bullet, text) = trimmed
@@ -866,13 +913,19 @@ impl GuideState {
                     egui::ScrollArea::vertical()
                         .id_salt("sanikey-guide-content")
                         .show(ui, |ui| {
-                            let chapter = &chapters[self.selected_chapter.min(chapters.len() - 1)];
-                            ui.heading(
-                                PresentedText::new(chapter.title, Classification::Public).capture(
-                                    session,
-                                    log_failure,
-                                    DisplayControl::new("guide_chapter_heading"),
-                                ),
+                            let chapter_index = self.selected_chapter.min(chapters.len() - 1);
+                            let chapter = &chapters[chapter_index];
+                            let mut numbering = HeadingNumbering::new(chapter_index + 1);
+                            ui.label(
+                                crate::typography::bold(
+                                    PresentedText::new(chapter.title, Classification::Public)
+                                        .capture(
+                                            session,
+                                            log_failure,
+                                            DisplayControl::new("guide_chapter_heading"),
+                                        ),
+                                )
+                                .size(guide_body_size + 8.0),
                             );
                             ui.add_space(8.0);
                             for (paragraph_index, paragraph) in
@@ -903,7 +956,11 @@ impl GuideState {
                                         )
                                         .wrap(),
                                     );
-                                } else if self.selected_chapter == 7 {
+                                } else if self.selected_chapter == 7
+                                    && !paragraph
+                                        .lines()
+                                        .any(|line| markdown_heading(line).is_some())
+                                {
                                     let presented =
                                         PresentedText::new(paragraph, Classification::Public)
                                             .capture(
@@ -933,6 +990,9 @@ impl GuideState {
                                     }
                                 } else if self.selected_chapter >= 9
                                     || self.selected_chapter == 3
+                                    || paragraph
+                                        .lines()
+                                        .any(|line| markdown_heading(line).is_some())
                                     || paragraph.contains('`')
                                     || paragraph.contains("**")
                                 {
@@ -947,7 +1007,29 @@ impl GuideState {
                                                     Some(paragraph_index),
                                                 ),
                                             );
-                                    render_markdown(ui, content, guide_body_size, code_font_size);
+                                    let mut heading_index = 0;
+                                    let mut capture_heading = |heading: &str| {
+                                        PresentedText::new(heading, Classification::Public)
+                                            .capture(
+                                                session,
+                                                log_failure,
+                                                DisplayControl::nested(
+                                                    "guide_subheading",
+                                                    chapter_index,
+                                                    paragraph_index,
+                                                    heading_index,
+                                                ),
+                                            );
+                                        heading_index += 1;
+                                    };
+                                    render_markdown(
+                                        ui,
+                                        content,
+                                        guide_body_size,
+                                        code_font_size,
+                                        &mut numbering,
+                                        &mut capture_heading,
+                                    );
                                 } else {
                                     ui.label(
                                         egui::RichText::new(
@@ -1840,11 +1922,119 @@ mod tests {
     }
 
     #[test]
+    fn headings_have_hierarchical_numbers_and_distinct_bold_sizes() {
+        let context = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        crate::typography::register_bold_font(&mut fonts);
+        context.set_fonts(fonts);
+        let mut captured = Vec::new();
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            let mut numbering = super::HeadingNumbering::new(10);
+            for text in [
+                "## File",
+                "### `accounts.toml`",
+                "#### Dettagli",
+                "### `medications.toml`",
+                "## Dipendenze",
+            ] {
+                super::render_markdown(ui, text, 20.0, 27.0, &mut numbering, &mut |heading| {
+                    captured.push(heading.to_owned())
+                });
+            }
+        });
+        let headings = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => {
+                    text.galley.job.sections.first().map(|section| {
+                        (
+                            text.galley.text().to_owned(),
+                            section.format.font_id.clone(),
+                        )
+                    })
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for (text, size) in [
+            ("10.1 File", 26.0),
+            ("10.1.1 accounts.toml", 24.0),
+            ("10.1.1.1 Dettagli", 22.0),
+            ("10.1.2 medications.toml", 24.0),
+            ("10.2 Dipendenze", 26.0),
+        ] {
+            let font = &headings
+                .iter()
+                .find(|(actual, _)| actual == text)
+                .unwrap_or_else(|| panic!("titolo assente: {text}"))
+                .1;
+            assert_eq!(font.size, size);
+            assert_eq!(font.family, egui::FontFamily::Name("sanikey-bold".into()));
+        }
+        assert_eq!(
+            captured,
+            [
+                "10.1 File",
+                "10.1.1 accounts.toml",
+                "10.1.1.1 Dettagli",
+                "10.1.2 medications.toml",
+                "10.2 Dipendenze"
+            ]
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn guide_numbers_headings_in_every_language_and_resets_per_chapter() {
+        for language in [
+            GuideLanguage::Italian,
+            GuideLanguage::French,
+            GuideLanguage::English,
+            GuideLanguage::German,
+            GuideLanguage::Spanish,
+            GuideLanguage::Chinese,
+            GuideLanguage::Arabic,
+        ] {
+            let context = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            crate::typography::register_bold_font(&mut fonts);
+            context.set_fonts(fonts);
+            for (chapter, prefix) in [(3, "4.1 "), (9, "10.1 "), (10, "11.1 ")] {
+                let mut state = GuideState {
+                    selected_chapter: chapter,
+                };
+                let output = frame_in_language(&mut state, &context, language, Vec::new());
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::epaint::Shape::Text(text) if text.galley.text().starts_with(prefix))), "lingua {language:?}, capitolo {chapter}");
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
     fn markdown_uses_guide_size_for_prose_and_editor_size_for_code() {
         let context = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        crate::typography::register_bold_font(&mut fonts);
+        context.set_fonts(fonts);
         let output = context.run_ui(egui::RawInput::default(), |ui| {
-            super::render_markdown(ui, "Testo normale `accounts.toml`", 20.0, 27.0);
-            super::render_markdown(ui, "### `accounts.toml`", 20.0, 27.0);
+            let mut numbering = super::HeadingNumbering::new(10);
+            super::render_markdown(
+                ui,
+                "Testo normale `accounts.toml`",
+                20.0,
+                27.0,
+                &mut numbering,
+                &mut |_| {},
+            );
+            super::render_markdown(
+                ui,
+                "### `accounts.toml`",
+                20.0,
+                27.0,
+                &mut numbering,
+                &mut |_| {},
+            );
         });
         let sizes = output
             .shapes
@@ -1872,7 +2062,7 @@ mod tests {
         assert!(
             sizes
                 .iter()
-                .any(|(text, size)| text == "accounts.toml" && *size == 22.0)
+                .any(|(text, size)| text == "10.1 accounts.toml" && *size == 24.0)
         );
         output.drop_without_applying_deltas();
     }
