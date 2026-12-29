@@ -1,5 +1,7 @@
 //! Tests against the actual fork's shaped glyphs, geometry and editor painter.
 #[cfg(test)]
+mod bitmap_color_tests;
+#[cfg(test)]
 mod geometry;
 #[cfg(test)]
 mod tests {

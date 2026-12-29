@@ -12408,6 +12408,74 @@ enabled = false
     }
 
     #[test]
+    fn chinese_status_fallback_glyph_is_tinted_after_color_changes() {
+        use eframe::egui::epaint::text::{
+            FallbackRequest, FontData, FontInsert, FontPriority, InsertFontFamily,
+        };
+
+        let mut app = DesktopApp::default();
+        app.settings.language = super::settings::Language::Chinese;
+        app.status = "Configura prima un editor esterno nelle preferenze.".to_owned();
+        let context = egui::Context::default();
+        context.add_font_provider(std::sync::Arc::new(|request: &FallbackRequest<'_>| {
+            (request.cluster == "中").then(|| FontInsert {
+                name: "synthetic-han-ebdt".to_owned(),
+                data: FontData::from_static(include_bytes!(
+                    "../../sanikey-bidi-tests/fixtures/synthetic-han-ebdt.ttf"
+                )),
+                families: vec![InsertFontFamily {
+                    family: request.family.clone(),
+                    priority: FontPriority::Lowest,
+                }],
+            })
+        }));
+        let mut frame = eframe::Frame::_new_kittest();
+
+        for expected in [
+            egui::Color32::from_rgb(15, 24, 175),
+            egui::Color32::from_rgb(160, 32, 48),
+        ] {
+            app.settings.text_color = format!(
+                "#{:02X}{:02X}{:02X}",
+                expected.r(),
+                expected.g(),
+                expected.b()
+            );
+            run_app_frame(&mut app, &context, &mut frame, Vec::new())
+                .drop_without_applying_deltas();
+            let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+            let (shape, first_vertex, is_color) = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text)
+                        if text.galley.text() == "请先在偏好设置中配置外部编辑器。" =>
+                    {
+                        let glyph = text.galley.rows[0]
+                            .glyphs
+                            .iter()
+                            .find(|glyph| glyph.chr == '中')?;
+                        Some((clipped.clone(), glyph.first_vertex as usize, glyph.is_color))
+                    }
+                    _ => None,
+                })
+                .expect("rendered Chinese status");
+            let primitives = context.tessellate(vec![shape], output.pixels_per_point);
+            let color = primitives
+                .iter()
+                .find_map(|clipped| match &clipped.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) => {
+                        mesh.vertices.get(first_vertex).map(|vertex| vertex.color)
+                    }
+                    _ => None,
+                });
+            output.drop_without_applying_deltas();
+            assert!(!is_color, "monochrome glyph must be tinted");
+            assert_eq!(color, Some(expected));
+        }
+    }
+
+    #[test]
     fn gui_settings_require_legible_screen_and_field_palettes_to_save() {
         let mut settings = super::settings::Settings::default();
         assert!(super::gui_settings_can_save(&settings, true, true));

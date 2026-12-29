@@ -184,7 +184,12 @@ impl FontCell {
                     .skrifa
                     .bitmap_strikes()
                     .glyph_for_size(size, glyph_id)
-                    .is_some())
+                    .is_some_and(|bitmap| {
+                        // Vello renders PNG strikes as intrinsically colored.
+                        // Monochrome EBDT masks and unsupported BGRA strikes
+                        // fall back to the outline, which must be text-tinted.
+                        matches!(bitmap.data, skrifa::bitmap::BitmapData::Png(_))
+                    }))
     }
 
     /// Rasterize a bitmap (`sbix`, `CBDT`) or `COLR` glyph, e.g. a color emoji.

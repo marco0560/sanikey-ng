@@ -9,4 +9,4 @@ publish = false
 [dev-dependencies]
 accesskit = "=0.25.2"
 egui = "=0.37.0"
-epaint = { version = "=0.37.0", features = ["default_fonts", "serde"] }
+epaint = { version = "=0.37.0", features = ["color_fonts", "default_fonts", "serde"] }

@@ -1,5 +1,25 @@
 # Registro di avanzamento
 
+## Correzione del colore del testo cinese — 29 dicembre
+
+Il font cinese di fallback rilevato sul sistema contiene bitmap EBDT
+monocromatiche. Il renderer le classificava come glifi a colori e inviava
+vertici bianchi, ignorando il colore del testo. Il fork distingue le bitmap
+monocromatiche dai glifi COLR e PNG a colori e usa il contorno colorabile del
+font quando necessario. La versione del workspace passa a 0.8.2.
+
+La regressione usa due font sintetici: uno con bitmap EBDT monocromatica e uno
+con bitmap PNG a colori. Verifica i vertici effettivi per due colori scelti,
+anche nella GUI, e la conservazione dei pixel colorati dell'emoji. Una prova
+separata con il font di fallback installato ha confermato il colore richiesto
+a sei dimensioni. Le prove visive native sui diversi sistemi restano distinte
+dai controlli automatici.
+
+Verifiche: `cargo xtask check` superato (674 test core, 3 ignorati dal gate;
+322 desktop; 19 test del renderer; 64 CLI), insieme ai controlli dei tre
+prototipi GUI. Il test esegue due cambi di colore anche sul testo della GUI e
+verifica i vertici tessellati e la conservazione del glifo a colori.
+
 ## Prova GUI successiva — correzioni in corso
 
 La revisione delle due tracce private ha individuato un'attesa di circa 24–26
@@ -40,7 +60,7 @@ coprono anche righe arabe, troncamento e regressioni LTR; non qualificano IME
 e screen reader nativi. Provenienza e manutenzione sono documentate in
 [vendor](../../vendor/README.md); la [proposta](../process/proposta-supporto-bidi-egui.md)
 conserva diagnosi e criteri iniziali. L'aspetto nativo sui tre sistemi e il caso
-del testo cinese bianco non sono stati verificati con una prova visiva nativa.
+del testo cinese non sono stati verificati con una prova visiva nativa.
 Una prova del gate ha individuato un ciclo senza progresso nel ritorno a capo
 di una riga araba rientrata: la versione precedente non terminava entro 15
 secondi nella riproduzione isolata. La correzione verifica che ogni nuova riga
