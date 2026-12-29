@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests;
 
+mod localization;
+
 use crate::config::{IngestionConfig, PersonConfig};
 use crate::inventory::{is_ingestion_excluded, staged_document_record};
 use crate::logging::{
@@ -10,9 +12,7 @@ use crate::logging::{
     trace_current, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{
-    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
-};
+use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -2061,17 +2061,12 @@ fn write_manifest(
                 filesystem_error(ContainerFilesystemError::CreateManifests, parent, cause)
             })?;
             let mut bytes = serde_json::to_vec_pretty(&payload).map_err(|cause| {
-                let localized =
-                    LocalizedMessage::new(OperationMessageId::new("containers.manifest.serialize"))
-                        .with_template(
-                            OperationLocale::ITALIAN,
-                            "manifest contenitori non valido: {cause}",
-                        )
-                        .with_template(
-                            OperationLocale::FRENCH,
-                            "manifeste des conteneurs invalide : {cause}",
-                        )
-                        .with_argument("cause", cause.to_string());
+                let localized = localization::message(
+                    "containers.manifest.serialize",
+                    "manifest contenitori non valido: {cause}",
+                    "manifeste des conteneurs invalide : {cause}",
+                )
+                .with_argument("cause", cause.to_string());
                 let message = localized
                     .render_for(OperationLocale::ITALIAN)
                     .expect("le template italien est présent");
@@ -2250,9 +2245,7 @@ fn filesystem_error(
     cause: io::Error,
 ) -> OperationError {
     let (id, italian_action, italian_template, french_template) = action.templates();
-    let localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian_template)
-        .with_template(OperationLocale::FRENCH, french_template)
+    let localized = localization::message(id, italian_template, french_template)
         .with_argument("path", path.display().to_string())
         .with_argument("cause", cause.to_string());
     let message = localized

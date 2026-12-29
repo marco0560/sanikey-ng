@@ -15,6 +15,7 @@ mod presentation;
 mod session_snapshot;
 mod settings;
 mod typography;
+mod visual_style;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
@@ -586,6 +587,7 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
             DesktopEvent::AifaSearchFinished { .. } => "aifa_search_finished",
             DesktopEvent::AifaDecisionSaved { .. } => "aifa_decision_saved",
             DesktopEvent::PatientBuilt(_) => "patient_built",
+            DesktopEvent::BuildInputsFingerprinted(_) => "build_inputs_fingerprinted",
             DesktopEvent::ImagePrepared(_) => "image_prepared",
             #[cfg(target_os = "linux")]
             DesktopEvent::TargetInspected(_) => "target_inspected",
@@ -678,6 +680,9 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
             ]),
         },
         DesktopEvent::PatientBuilt(result) => trace_build_result(result),
+        DesktopEvent::BuildInputsFingerprinted(fingerprints) => TraceValue::record(&[
+            TraceField::new("count", TraceValue::data(fingerprints.len())),
+        ]),
         DesktopEvent::ImagePrepared(Ok(image)) => TraceValue::record(&[
             TraceField::new("state", TraceValue::data("complete")),
             TraceField::new("root", trace_desktop_path(&image.root)),
@@ -756,6 +761,7 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
                 DesktopEvent::AifaSearchFinished { .. } => "aifa_search_finished",
                 DesktopEvent::AifaDecisionSaved { .. } => "aifa_decision_saved",
                 DesktopEvent::PatientBuilt(_) => "patient_built",
+                DesktopEvent::BuildInputsFingerprinted(_) => "build_inputs_fingerprinted",
                 DesktopEvent::ImagePrepared(_) => "image_prepared",
                 #[cfg(target_os = "linux")]
                 DesktopEvent::TargetInspected(_) => "target_inspected",
@@ -943,8 +949,19 @@ const BLUE_TEXT: egui::Color32 = egui::Color32::from_rgb(0, 51, 204);
 const SIDEBAR_BACKGROUND: egui::Color32 = egui::Color32::from_rgb(24, 62, 70);
 const SIDEBAR_TEXT: egui::Color32 = egui::Color32::from_rgb(248, 250, 249);
 const MIN_PATH_FIELD_WIDTH: f32 = 64.0;
-const WINDOW_TITLE: &str = "SaniKey";
+const WINDOW_TITLE: &str = "SaniKey-ng";
 const DESKTOP_TAB_ID: &str = "sanikey-desktop-active-tab";
+
+fn desktop_viewport() -> egui::ViewportBuilder {
+    static ICON: std::sync::OnceLock<egui::IconData> = std::sync::OnceLock::new();
+    egui::ViewportBuilder::default().with_icon(
+        ICON.get_or_init(|| {
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/sanikey-icon.png"))
+                .expect("l'icona incorporata deve essere un PNG valido")
+        })
+        .clone(),
+    )
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DesktopTab {
@@ -958,6 +975,9 @@ enum DesktopTab {
     Build,
     Usb,
     Help,
+    Trace,
+    Preferences,
+    About,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1201,6 +1221,7 @@ enum DesktopEvent {
         result: Box<Result<AifaDecisionSaved, LocalizedOperationErrors>>,
     },
     PatientBuilt(PatientBuildResult),
+    BuildInputsFingerprinted(BTreeMap<String, String>),
     ImagePrepared(Result<UsbImageResult, OperationError>),
     #[cfg(target_os = "linux")]
     TargetInspected(Result<LinuxVolumeInfo, OperationError>),
@@ -1279,6 +1300,7 @@ enum AifaUiAction {
 struct DesktopApp {
     settings: settings::Settings,
     settings_draft: settings::Settings,
+    settings_pending_save: bool,
     settings_error: Option<LocalizedMessage>,
     show_settings: bool,
     show_logging: bool,
@@ -1313,10 +1335,15 @@ struct DesktopApp {
     loaded_profile_context_fingerprint: Option<String>,
     config_editor: Option<config_editor::ConfigEditorState>,
     config_editor_person: Option<String>,
+    config_editor_all_people: bool,
+    config_editor_selected_file: Option<PathBuf>,
+    config_editor_options: Option<Vec<config_editor::ConfigDocumentInfo>>,
     show_config_editor: bool,
     selections: Vec<PersonSelection>,
     status: String,
     error_status: Option<String>,
+    warning_status: Option<String>,
+    result_status: Option<String>,
     status_trace: Option<ClassifiedStatus>,
     status_localization: Option<LocalizedStatus>,
     config_editor_status: Option<String>,
@@ -1384,6 +1411,7 @@ impl Default for DesktopApp {
         Self {
             settings: settings::Settings::default(),
             settings_draft: settings::Settings::default(),
+            settings_pending_save: false,
             settings_error: None,
             show_settings: false,
             show_logging: false,
@@ -1418,10 +1446,15 @@ impl Default for DesktopApp {
             loaded_profile_context_fingerprint: None,
             config_editor: None,
             config_editor_person: None,
+            config_editor_all_people: false,
+            config_editor_selected_file: None,
+            config_editor_options: None,
             show_config_editor: false,
             selections: Vec::new(),
             status: "Aprire un profilo account per iniziare".to_owned(),
             error_status: None,
+            warning_status: None,
+            result_status: None,
             status_trace: None,
             status_localization: None,
             config_editor_status: None,
@@ -1440,7 +1473,7 @@ impl Default for DesktopApp {
             aifa_people: None,
             pending_aifa_error_scroll: None,
             aifa_error_statuses: HashSet::new(),
-            progress: Some(0.0),
+            progress: None,
             completed_people: Vec::new(),
             completed_builds: Vec::new(),
             completed_build_input_fingerprints: BTreeMap::new(),
@@ -1527,6 +1560,21 @@ impl DesktopApp {
     }
 
     fn rendered_status_text(&self) -> String {
+        if self.status.starts_with("Controlli completati per ")
+            && let Some(review) = &self.review
+        {
+            let totals = preflight_document_totals(
+                review,
+                &self.excluded_duplicates,
+                self.settings.language,
+            );
+            let source = format!(
+                "Controlli completati per {} persone. {totals}.",
+                review.selected_people.len()
+            );
+            let _language_scope = main_i18n::LanguageScope::set(self.settings.language);
+            return main_i18n::display(&source).into_owned();
+        }
         if let Some(localized) = self
             .status_localization
             .as_ref()
@@ -1537,6 +1585,7 @@ impl DesktopApp {
         } else if self.config_editor_status.as_deref() == Some(self.status.as_str()) {
             let language = match self.settings.language {
                 settings::Language::Italian => config_editor::editor_i18n::Language::Italian,
+                settings::Language::Arabic => config_editor::editor_i18n::Language::Arabic,
                 settings::Language::French => config_editor::editor_i18n::Language::French,
                 settings::Language::English => config_editor::editor_i18n::Language::English,
                 settings::Language::German => config_editor::editor_i18n::Language::German,
@@ -1644,6 +1693,9 @@ impl DesktopApp {
         self.observation_review.clear();
         self.config_editor = None;
         self.config_editor_person = None;
+        self.config_editor_all_people = false;
+        self.config_editor_selected_file = None;
+        self.config_editor_options = None;
         self.profile_path = path.display().to_string();
         let operation = self.log_session.as_ref().and_then(|session| {
             match session.start_operation(Component::Desktop, Activity::Profile) {
@@ -1971,11 +2023,13 @@ impl DesktopApp {
             self.observation_review_needs_rediscovery = true;
             self.start_observation_conflict_discovery(true);
             self.confirm_resume = false;
-            self.status = if restored.snapshot.drafts.iter().any(|draft| draft.dirty) {
+            let has_unsaved_drafts = restored.snapshot.drafts.iter().any(|draft| draft.dirty);
+            self.status = if has_unsaved_drafts {
                 "Seduta ripresa; una bozza non salvata richiede riapertura manuale.".into()
             } else {
                 "Seduta ripresa; scelte conflitti osservazioni da ricontrollare.".into()
             };
+            self.warning_status = has_unsaved_drafts.then(|| self.status.clone());
         }
     }
 
@@ -1986,6 +2040,7 @@ impl DesktopApp {
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.snapshot_job = None;
                 self.status = "Il worker del salvataggio si è interrotto; nessuno stato è stato dichiarato salvato.".into();
+                self.mark_status_error();
                 return;
             }
         };
@@ -1993,22 +2048,30 @@ impl DesktopApp {
         match result {
             SnapshotJob::Saved(result) => match *result {
                 Ok(()) => {
-                    self.status = "Seduta salvata in modo privato; puoi riprenderla al prossimo avvio.".into();
+                    self.status =
+                        "Seduta salvata in modo privato; puoi riprenderla al prossimo avvio."
+                            .into();
                     self.exit_authorized = true;
                     context.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Err(error) => {
                     self.status = format!("Salvataggio seduta fallito: {error}");
+                    self.mark_status_error();
                 }
             },
             SnapshotJob::Loaded(result) => match *result {
                 Ok(snapshot) => {
-                    if self.profile.as_ref().is_some_and(|profile| profile.source_path() == snapshot.snapshot.profile_path) {
+                    if self.profile.as_ref().is_some_and(|profile| {
+                        profile.source_path() == snapshot.snapshot.profile_path
+                    }) {
                         self.resume_snapshot = Some(snapshot);
                         self.confirm_resume = true;
                     }
                 }
-                Err(_) => self.status = "Il salvataggio della seduta non supera la verifica; risultati e selezioni non sono stati ripristinati.".into(),
+                Err(_) => {
+                    self.status = "Il salvataggio della seduta non supera la verifica; risultati e selezioni non sono stati ripristinati.".into();
+                    self.mark_status_error();
+                }
             },
         }
     }
@@ -2093,7 +2156,7 @@ impl DesktopApp {
                     total: Some(total.max(1)),
                 }));
             });
-            let outcome = outcome_from_result(&result, FailureCategory::Other);
+            let outcome = outcome_from_operation_result(&result);
             let _ = sender.send(DesktopEvent::Preflight(result));
             outcome
         });
@@ -2123,22 +2186,6 @@ impl DesktopApp {
             self.status = "Ricarica il profilo prima di avviare la build.".to_owned();
             return;
         };
-        let build_input_fingerprints = selected
-            .iter()
-            .map(|person| {
-                session_snapshot::input_fingerprint(
-                    &person.source_documents,
-                    &person.metadata_directory,
-                    &external_config_inputs(person),
-                )
-                .map(|fingerprint| (person.id.clone(), fingerprint))
-                .map_err(|error| error.to_string())
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>();
-        let Ok(build_input_fingerprints) = build_input_fingerprints else {
-            self.status = "Completa tutti i percorsi delle persone selezionate prima del preflight.".into();
-            return;
-        };
         let (sender, receiver) = mpsc::channel();
         let cancellation = CancellationToken::default();
         self.receiver = Some(receiver);
@@ -2146,7 +2193,7 @@ impl DesktopApp {
         self.progress = Some(0.0);
         self.completed_people.clear();
         self.completed_builds.clear();
-        self.completed_build_input_fingerprints = build_input_fingerprints.clone();
+        self.completed_build_input_fingerprints.clear();
         self.build_failure = None;
         self.usb_image = None;
         #[cfg(target_os = "linux")]
@@ -2161,7 +2208,29 @@ impl DesktopApp {
                 .to_owned();
         let excluded = self.excluded_duplicates.clone();
         let observation_exclusions = self.observation_review.exclusions();
-        self.launch_session_worker(move || build_selected_people_progress(selected, cancellation, sender, |person, progress| {
+        self.launch_session_worker(move || {
+            let build_input_fingerprints = fingerprint_selected_inputs(&selected, &cancellation, |person| {
+                session_snapshot::input_fingerprint(
+                    &person.source_documents,
+                    &person.metadata_directory,
+                    &external_config_inputs(person),
+                )
+            });
+            let build_input_fingerprints = match build_input_fingerprints {
+                Ok(Some(fingerprints)) => fingerprints,
+                Ok(None) => {
+                    let _ = sender.send(DesktopEvent::Terminal(OperationEvent::Cancelled));
+                    return;
+                }
+                Err(error) => {
+                    let _ = sender.send(DesktopEvent::Terminal(OperationEvent::Failed(
+                        build_input_fingerprint_error(&error),
+                    )));
+                    return;
+                }
+            };
+            let _ = sender.send(DesktopEvent::BuildInputsFingerprinted(build_input_fingerprints.clone()));
+            build_selected_people_progress(selected, cancellation, sender, |person, progress| {
             let paths = excluded.iter().filter(|(id, _)| id == &person.id).map(|(_, path)| path.clone()).collect::<Vec<_>>();
             let conflicts = observation_exclusions.get(&person.id).map_or(&[][..], Vec::as_slice);
             let expected = build_input_fingerprints.get(&person.id).ok_or_else(|| {
@@ -2179,7 +2248,7 @@ impl DesktopApp {
                 build_patient_with_progress(person, BuildOptions::default(), &paths, conflicts, progress)
                 },
             )
-        }));
+        })});
         })
     }
 
@@ -2783,6 +2852,7 @@ impl DesktopApp {
                         )
                     );
                     self.review = Some(review);
+                    self.result_status = Some(self.status.clone());
                     self.progress = Some(1.0);
                     self.receiver = None;
                 }
@@ -2797,6 +2867,7 @@ impl DesktopApp {
                     self.review = None;
                 }
                 DesktopEvent::ObservationsImported(Ok(summary)) => {
+                    let has_warnings = !summary.warnings.is_empty() || summary.conflicts.is_none();
                     self.status = format!(
                         "Importazione completata: {} persone, {} serie, {} osservazioni, {} avvisi; conflitti rilevati: {}.",
                         summary.people,
@@ -2808,6 +2879,11 @@ impl DesktopApp {
                             |count| count.to_string()
                         )
                     );
+                    if has_warnings {
+                        self.warning_status = Some(self.status.clone());
+                    } else {
+                        self.result_status = Some(self.status.clone());
+                    }
                     self.observation_import = Some(summary);
                     self.receiver = None;
                 }
@@ -3103,12 +3179,16 @@ impl DesktopApp {
                     self.completed_people.push(result.patient_id.clone());
                     self.completed_builds.push(result);
                 }
+                DesktopEvent::BuildInputsFingerprinted(fingerprints) => {
+                    self.completed_build_input_fingerprints = fingerprints;
+                }
                 DesktopEvent::ImagePrepared(Ok(image)) => {
                     self.progress = Some(1.0);
                     self.status = format!(
                         "Immagine pronta e validata: {} persone, {} file, {} byte.",
                         image.patients, image.files, image.bytes
                     );
+                    self.result_status = Some(self.status.clone());
                     self.usb_image = Some(image);
                     self.receiver = None;
                 }
@@ -3153,12 +3233,14 @@ impl DesktopApp {
                 DesktopEvent::UsbCopied(OperationOutcome::Succeeded(result)) => {
                     self.progress = Some(1.0);
                     self.status = "Copia completata e immagine USB validata sul volume.".to_owned();
+                    self.result_status = Some(self.status.clone());
                     self.usb_copy = Some(result);
                     self.receiver = None;
                 }
                 #[cfg(target_os = "linux")]
                 DesktopEvent::UsbCopied(OperationOutcome::Cancelled) => {
                     self.status = "Copia annullata; il target può essere parziale e può essere riallineato ripetendo la copia.".to_owned();
+                    self.warning_status = Some(self.status.clone());
                     self.receiver = None;
                 }
                 #[cfg(target_os = "linux")]
@@ -3186,6 +3268,7 @@ impl DesktopApp {
                 #[cfg(target_os = "linux")]
                 DesktopEvent::FormatDevices(Err(error)) => {
                     self.status = format!("Ricerca USB fallita: {error}");
+                    self.mark_status_error();
                     self.receiver = None;
                 }
                 #[cfg(target_os = "linux")]
@@ -3221,7 +3304,10 @@ impl DesktopApp {
                         completed,
                         total,
                     } => {
-                        self.progress = bounded_live_progress(completed, total);
+                        if let Some(next) = bounded_live_progress(completed, total) {
+                            self.progress =
+                                Some(self.progress.map_or(next, |previous| previous.max(next)));
+                        }
                         let label = match phase {
                             OperationPhase::Preparing => main_i18n::ProgressLabel::Preparing,
                             OperationPhase::Processing => main_i18n::ProgressLabel::Processing,
@@ -3240,6 +3326,8 @@ impl DesktopApp {
                     match event {
                         OperationEvent::Succeeded => {
                             self.status = "Build completata.".to_owned();
+                            self.result_status = Some(self.status.clone());
+                            self.progress = Some(1.0);
                         }
                         OperationEvent::Cancelled => {
                             self.status = "Build annullata al punto sicuro.".to_owned();
@@ -3419,6 +3507,77 @@ enum ProfilePathIssue {
 /// Fornisce messaggi distinti per gli esiti di controllo dei percorsi del profilo.
 impl ProfilePathIssue {
     fn text(self, language: settings::Language) -> &'static str {
+        let index = match self {
+            Self::EmptyFolderPath => 0,
+            Self::NotDirectory => 1,
+            Self::FolderNotWritable => 2,
+            Self::FolderMissing => 3,
+            Self::DestinationAncestorIsFile => 4,
+            Self::AncestorNotWritable => 5,
+            Self::AncestorCannotBeChecked => 6,
+            Self::PathCannotBeAccessed => 7,
+            Self::ProfileNotRegularFile => 8,
+            Self::ProfileMissing => 9,
+            Self::ProfileCannotBeAccessed => 10,
+        };
+        let translations = match language {
+            settings::Language::German => Some([
+                "Geben Sie den Ordnerpfad an.",
+                "Der angegebene Pfad ist kein Ordner.",
+                "Der vorhandene Ordner ist nicht beschreibbar.",
+                "Der angegebene Ordner existiert nicht.",
+                "Das Ziel kann nicht erstellt werden: Ein übergeordneter Pfad ist eine Datei.",
+                "Der übergeordnete Ordner ist nicht beschreibbar; das Ziel kann möglicherweise nicht erstellt werden.",
+                "Der übergeordnete Zielordner kann nicht geprüft werden.",
+                "Auf den angegebenen Pfad kann nicht zugegriffen werden.",
+                "Die konfigurierte Datei fehlt oder ist keine reguläre Datei.",
+                "Die konfigurierte Datei wurde nicht gefunden.",
+                "Auf die konfigurierte Datei kann nicht zugegriffen werden.",
+            ]),
+            settings::Language::Spanish => Some([
+                "Indica la ruta de la carpeta.",
+                "La ruta indicada no es una carpeta.",
+                "No se puede escribir en la carpeta existente.",
+                "La carpeta indicada no existe.",
+                "No se puede crear el destino: una ruta superior es un archivo.",
+                "No se puede escribir en la carpeta superior; quizá no se pueda crear el destino.",
+                "No se puede comprobar la carpeta superior del destino.",
+                "No se puede acceder a la ruta indicada.",
+                "El archivo configurado no existe o no es un archivo normal.",
+                "No se encontró el archivo configurado.",
+                "No se puede acceder al archivo configurado.",
+            ]),
+            settings::Language::Chinese => Some([
+                "请输入文件夹路径。",
+                "指定路径不是文件夹。",
+                "现有文件夹不可写。",
+                "指定的文件夹不存在。",
+                "无法创建目标：上级路径是文件。",
+                "上级文件夹不可写，可能无法创建目标。",
+                "无法检查目标的上级文件夹。",
+                "无法访问指定路径。",
+                "配置的文件不存在或不是普通文件。",
+                "未找到配置的文件。",
+                "无法访问配置的文件。",
+            ]),
+            settings::Language::Arabic => Some([
+                "أدخل مسار المجلد.",
+                "المسار المحدد ليس مجلدًا.",
+                "لا يمكن الكتابة في المجلد الموجود.",
+                "المجلد المحدد غير موجود.",
+                "لا يمكن إنشاء الوجهة لأن مسارًا أصلًا هو ملف.",
+                "لا يمكن الكتابة في المجلد الأصل؛ قد يتعذر إنشاء الوجهة.",
+                "لا يمكن التحقق من المجلد الأصل للوجهة.",
+                "لا يمكن الوصول إلى المسار المحدد.",
+                "الملف المضبوط غير موجود أو ليس ملفًا عاديًا.",
+                "لم يُعثر على الملف المضبوط.",
+                "لا يمكن الوصول إلى الملف المضبوط.",
+            ]),
+            _ => None,
+        };
+        if let Some(translations) = translations {
+            return translations[index];
+        }
         match (language, self) {
             (settings::Language::Italian, Self::EmptyFolderPath) => {
                 "Indica il percorso della cartella."
@@ -3518,7 +3677,21 @@ fn usb_image_summary(
         settings::Language::French => {
             format!("Image vérifiée : {people} personnes · {files} fichiers · {bytes} octets")
         }
-        _ => format!("Verified image: {people} people · {files} files · {bytes} bytes"),
+        settings::Language::English => {
+            format!("Verified image: {people} people · {files} files · {bytes} bytes")
+        }
+        settings::Language::German => {
+            format!("Verifiziertes Image: {people} Personen · {files} Dateien · {bytes} Byte")
+        }
+        settings::Language::Spanish => {
+            format!("Imagen verificada: {people} personas · {files} archivos · {bytes} bytes")
+        }
+        settings::Language::Chinese => {
+            format!("已验证的映像：{people} 人 · {files} 个文件 · {bytes} 字节")
+        }
+        settings::Language::Arabic => {
+            format!("صورة متحقق منها: {people} شخص · {files} ملف · {bytes} بايت")
+        }
     }
 }
 
@@ -3531,12 +3704,20 @@ fn usb_volume_summary(
     let filesystem = filesystem.unwrap_or(match language {
         settings::Language::Italian => "sconosciuto",
         settings::Language::French => "inconnu",
-        _ => "unknown",
+        settings::Language::English => "unknown",
+        settings::Language::German => "unbekannt",
+        settings::Language::Spanish => "desconocido",
+        settings::Language::Chinese => "未知",
+        settings::Language::Arabic => "غير معروف",
     });
     let uuid = uuid.unwrap_or(match language {
         settings::Language::Italian => "sconosciuto",
         settings::Language::French => "inconnu",
-        _ => "unknown",
+        settings::Language::English => "unknown",
+        settings::Language::German => "unbekannt",
+        settings::Language::Spanish => "desconocido",
+        settings::Language::Chinese => "未知",
+        settings::Language::Arabic => "غير معروف",
     });
     match language {
         settings::Language::Italian => {
@@ -3545,7 +3726,53 @@ fn usb_volume_summary(
         settings::Language::French => format!(
             "Système de fichiers : {filesystem} · UUID : {uuid} · espace libre : {available_bytes} octets"
         ),
-        _ => format!("Filesystem: {filesystem} · UUID: {uuid} · {available_bytes} bytes available"),
+        settings::Language::English => {
+            format!("Filesystem: {filesystem} · UUID: {uuid} · {available_bytes} bytes available")
+        }
+        settings::Language::German => {
+            format!("Dateisystem: {filesystem} · UUID: {uuid} · {available_bytes} Byte verfügbar")
+        }
+        settings::Language::Spanish => format!(
+            "Sistema de archivos: {filesystem} · UUID: {uuid} · {available_bytes} bytes disponibles"
+        ),
+        settings::Language::Chinese => {
+            format!("文件系统：{filesystem} · UUID：{uuid} · 可用空间 {available_bytes} 字节")
+        }
+        settings::Language::Arabic => format!(
+            "نظام الملفات: {filesystem} · UUID: {uuid} · المساحة المتاحة {available_bytes} بايت"
+        ),
+    }
+}
+
+fn usb_copy_report(
+    language: settings::Language,
+    copied: usize,
+    reused: usize,
+    removed: usize,
+    bytes: u64,
+) -> String {
+    match language {
+        settings::Language::Italian => format!(
+            "Report copia: {copied} copiati · {reused} riutilizzati · {removed} rimossi · {bytes} byte scritti · target validato."
+        ),
+        settings::Language::French => format!(
+            "Rapport de copie : {copied} copiés · {reused} réutilisés · {removed} supprimés · {bytes} octets écrits · destination validée."
+        ),
+        settings::Language::English => format!(
+            "Copy report: {copied} copied · {reused} reused · {removed} removed · {bytes} bytes written · destination validated."
+        ),
+        settings::Language::German => format!(
+            "Kopierbericht: {copied} kopiert · {reused} wiederverwendet · {removed} entfernt · {bytes} Byte geschrieben · Ziel validiert."
+        ),
+        settings::Language::Spanish => format!(
+            "Informe de copia: {copied} copiados · {reused} reutilizados · {removed} eliminados · {bytes} bytes escritos · destino validado."
+        ),
+        settings::Language::Chinese => format!(
+            "复制报告：已复制 {copied} 个 · 复用 {reused} 个 · 移除 {removed} 个 · 写入 {bytes} 字节 · 目标已验证。"
+        ),
+        settings::Language::Arabic => format!(
+            "تقرير النسخ: نُسخ {copied} · أُعيد استخدام {reused} · أُزيل {removed} · كُتب {bytes} بايت · تم التحقق من الوجهة."
+        ),
     }
 }
 
@@ -3563,14 +3790,8 @@ fn logging_level_label(level: Level, language: settings::Language) -> &'static s
     }
 }
 
-fn help_tab_label(language: settings::Language) -> &'static str {
-    match language {
-        settings::Language::Italian => "Guida",
-        settings::Language::French | settings::Language::English => "Guide",
-        settings::Language::German => "Anleitung",
-        settings::Language::Spanish => "Guía",
-        settings::Language::Chinese => "指南",
-    }
+fn help_tab_label(_language: settings::Language) -> &'static str {
+    "Guida"
 }
 
 fn diagnose_person_folder(
@@ -3711,12 +3932,26 @@ fn render_preflight_summary(
             "Inclus",
             "Exclu",
         ),
-        _ => (
+        settings::Language::English => (
             "Preflight summary",
             "duplicate group",
             "Included",
             "Excluded",
         ),
+        settings::Language::German => (
+            "Zusammenfassung der Vorprüfung",
+            "Duplikatgruppe",
+            "Einbezogen",
+            "Ausgeschlossen",
+        ),
+        settings::Language::Spanish => (
+            "Resumen de comprobación previa",
+            "grupo de duplicados",
+            "Incluido",
+            "Excluido",
+        ),
+        settings::Language::Chinese => ("预检摘要", "重复组", "已包含", "已排除"),
+        settings::Language::Arabic => ("ملخص الفحص الأولي", "مجموعة التكرار", "مُدرج", "مستبعد"),
     };
     let mut text = format!("{heading}\n\n");
     text.push_str(&preflight_document_totals(review, excluded, language));
@@ -3734,13 +3969,10 @@ fn render_preflight_summary(
                 .duplicate_person_ids
                 .get(index)
                 .is_some_and(|id| excluded.contains(&(id.clone(), path.clone())));
-            let disposition = match (language, is_excluded) {
-                (settings::Language::Italian, true) => excluded_label,
-                (settings::Language::Italian, false) => included,
-                (settings::Language::French, true) => excluded_label,
-                (settings::Language::French, false) => included,
-                (_, true) => "Excluded",
-                (_, false) => "Included",
+            let disposition = if is_excluded {
+                excluded_label
+            } else {
+                included
             };
             text.push_str(&format!("{disposition} · {}\n", path.display()));
         }
@@ -3766,8 +3998,32 @@ fn preflight_document_totals(
             review.duplicate_groups.len(),
             excluded.len(),
         ),
-        _ => format!(
+        settings::Language::English => format!(
             "Source documents found: {} (before exclusions and deduplication) · Duplicate groups: {} · Excluded from build: {}",
+            review.document_count,
+            review.duplicate_groups.len(),
+            excluded.len(),
+        ),
+        settings::Language::German => format!(
+            "Quelldokumente gefunden: {} (vor Ausschlüssen und Deduplizierung) · Duplikatgruppen: {} · Vom Build ausgeschlossen: {}",
+            review.document_count,
+            review.duplicate_groups.len(),
+            excluded.len(),
+        ),
+        settings::Language::Spanish => format!(
+            "Documentos de origen detectados: {} (antes de exclusiones y deduplicación) · Grupos duplicados: {} · Excluidos de la compilación: {}",
+            review.document_count,
+            review.duplicate_groups.len(),
+            excluded.len(),
+        ),
+        settings::Language::Chinese => format!(
+            "检测到源文档：{}（排除和去重前）· 重复组：{} · 构建中排除：{}",
+            review.document_count,
+            review.duplicate_groups.len(),
+            excluded.len(),
+        ),
+        settings::Language::Arabic => format!(
+            "المستندات المصدر المكتشفة: {} (قبل الاستبعاد وإزالة التكرار) · مجموعات التكرار: {} · المستبعد من الإنشاء: {}",
             review.document_count,
             review.duplicate_groups.len(),
             excluded.len(),
@@ -3779,7 +4035,11 @@ fn preflight_person_documents(language: settings::Language, name: &str, count: u
     match language {
         settings::Language::Italian => format!("{name}: {count} documenti sorgente rilevati"),
         settings::Language::French => format!("{name} : {count} documents source détectés"),
-        _ => format!("{name}: {count} source documents found"),
+        settings::Language::English => format!("{name}: {count} source documents found"),
+        settings::Language::German => format!("{name}: {count} Quelldokumente gefunden"),
+        settings::Language::Spanish => format!("{name}: {count} documentos de origen detectados"),
+        settings::Language::Chinese => format!("{name}：检测到 {count} 个源文档"),
+        settings::Language::Arabic => format!("{name}: تم اكتشاف {count} مستند مصدر"),
     }
 }
 
@@ -3801,8 +4061,40 @@ fn build_document_counts(result: &PatientBuildResult, language: settings::Langua
             result.counts.extracted_documents,
             result.counts.cached_documents,
         ),
-        _ => format!(
+        settings::Language::English => format!(
             "{}: {} unique source documents · {} staged derived documents · {} extracted · {} reused from cache",
+            result.patient_id,
+            result.counts.documents,
+            result.counts.derived_documents,
+            result.counts.extracted_documents,
+            result.counts.cached_documents,
+        ),
+        settings::Language::German => format!(
+            "{}: {} eindeutige Quelldokumente · {} abgeleitete Staging-Dokumente · {} extrahiert · {} aus dem Cache wiederverwendet",
+            result.patient_id,
+            result.counts.documents,
+            result.counts.derived_documents,
+            result.counts.extracted_documents,
+            result.counts.cached_documents,
+        ),
+        settings::Language::Spanish => format!(
+            "{}: {} documentos de origen únicos · {} documentos derivados del área temporal · {} extraídos · {} reutilizados de la caché",
+            result.patient_id,
+            result.counts.documents,
+            result.counts.derived_documents,
+            result.counts.extracted_documents,
+            result.counts.cached_documents,
+        ),
+        settings::Language::Chinese => format!(
+            "{}：{} 个唯一源文档 · {} 个暂存派生文档 · 已提取 {} 个 · 从缓存复用 {} 个",
+            result.patient_id,
+            result.counts.documents,
+            result.counts.derived_documents,
+            result.counts.extracted_documents,
+            result.counts.cached_documents,
+        ),
+        settings::Language::Arabic => format!(
+            "{}: {} مستند مصدر فريد · {} مستند مشتق في منطقة التجهيز · {} مستخرج · {} معاد استخدامه من الذاكرة المؤقتة",
             result.patient_id,
             result.counts.documents,
             result.counts.derived_documents,
@@ -4268,6 +4560,64 @@ fn save_aifa_decision_with_probe_result(
     })
 }
 
+fn fingerprint_selected_inputs<E>(
+    people: &[PersonConfig],
+    cancellation: &CancellationToken,
+    mut fingerprint: impl FnMut(&PersonConfig) -> Result<String, E>,
+) -> Result<Option<BTreeMap<String, String>>, E> {
+    let mut fingerprints = BTreeMap::new();
+    for person in people {
+        if cancellation.is_cancelled() {
+            return Ok(None);
+        }
+        let value = fingerprint(person)?;
+        if cancellation.is_cancelled() {
+            return Ok(None);
+        }
+        fingerprints.insert(person.id.clone(), value);
+    }
+    Ok(Some(fingerprints))
+}
+
+fn build_input_fingerprint_error(error: &session_snapshot::SnapshotError) -> OperationError {
+    let detail = error.to_string();
+    let message = format!("Impossibile verificare gli input della build: {detail}");
+    let localized =
+        LocalizedMessage::new(OperationMessageId::new("build.input_fingerprint_failed"))
+            .with_template(
+                OperationLocale::ITALIAN,
+                "Impossibile verificare gli input della build: {detail}",
+            )
+            .with_template(
+                OperationLocale::FRENCH,
+                "Impossible de vérifier les données de la génération : {detail}",
+            )
+            .with_template(
+                OperationLocale::ENGLISH,
+                "Unable to verify build inputs: {detail}",
+            )
+            .with_template(
+                OperationLocale::GERMAN,
+                "Build-Eingaben können nicht geprüft werden: {detail}",
+            )
+            .with_template(
+                OperationLocale::SPANISH,
+                "No se pueden verificar los datos de entrada de la compilación: {detail}",
+            )
+            .with_template(OperationLocale::CHINESE, "无法验证构建输入：{detail}")
+            .with_template(
+                OperationLocale::ARABIC,
+                "تعذر التحقق من مدخلات البناء: {detail}",
+            )
+            .with_argument("detail", detail);
+    OperationError::new_with_localized_trace_projection(
+        sanikey_core::operation::ErrorCode::Configuration,
+        message,
+        TraceValue::Secret,
+        localized,
+    )
+}
+
 #[cfg(test)]
 fn build_selected_people(
     people: Vec<PersonConfig>,
@@ -4502,6 +4852,17 @@ fn outcome_from_result<T, E>(result: &Result<T, E>, category: FailureCategory) -
     })
 }
 
+fn outcome_from_operation_result<T>(result: &Result<T, OperationError>) -> Outcome {
+    match result {
+        Ok(_) => Outcome::Succeeded,
+        Err(error) => Outcome::FailedWith(match error.code() {
+            sanikey_core::operation::ErrorCode::Configuration => FailureCategory::Configuration,
+            sanikey_core::operation::ErrorCode::Privacy => FailureCategory::Privacy,
+            sanikey_core::operation::ErrorCode::Usb => FailureCategory::Usb,
+        }),
+    }
+}
+
 fn record_ui_action(
     session: Option<&Session>,
     log_failure: &mut bool,
@@ -4601,8 +4962,8 @@ fn choose_folder_with_picker(
         let icon_text = main_i18n::text("i");
         let icon = PresentedText::new(icon_text.as_ref(), Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Action));
         let icon_color = ui.visuals().text_color();
-        let translated_help = main_i18n::display(help);
-        ui.menu_button(egui::RichText::new(icon).color(icon_color).strong(), |ui| { ui.label(PresentedText::new(&translated_help, Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Label))); });
+        let translated_help = main_i18n::presented_value(help, true);
+        ui.menu_button(egui::RichText::new(icon).color(icon_color).strong(), |ui| { ui.label(PresentedText::new(&translated_help, Classification::Public).capture(session, log_failure, control.with_part(DisplayPart::Label))); }).response.on_hover_text(translated_help.as_ref());
         let button_text = main_i18n::text("Scegli…");
         let button = PresentedText::new(button_text.as_ref(), Classification::Public);
         if ui
@@ -4644,8 +5005,12 @@ fn add_responsive_path_edit(
         "trailing_controls_width" => trace_desktop_debug(&trailing_controls_width),
     ], output |_| trace_egui_boundary(), || {
     let width = (ui.available_width() - trailing_controls_width).max(MIN_PATH_FIELD_WIDTH);
+    let input_size = visual_style::minimum_size(
+        visual_style::ControlClass::Input,
+        ui.style().text_styles[&egui::TextStyle::Body].size,
+    );
     ui.add_sized(
-        egui::vec2(width, ui.spacing().interact_size.y),
+        egui::vec2(width, input_size.y.max(ui.spacing().interact_size.y)),
         egui::TextEdit::singleline(text),
     )
     .labelled_by(label_id)
@@ -4685,8 +5050,8 @@ fn desktop_visuals() -> egui::Visuals {
 
 fn configure_desktop_theme(context: &egui::Context) {
     trace_desktop_call!("desktop::configure_desktop_theme", fields ["context" => trace_egui_boundary()], || {
-    context.set_theme(egui::Theme::Light);
-    context.set_visuals(desktop_visuals());
+    context.set_theme(egui::ThemePreference::System);
+    context.all_styles_mut(|style| style.visuals = desktop_visuals());
     })
 }
 
@@ -4835,15 +5200,11 @@ fn apply_desktop_settings(
             }
         }
         let visuals = desktop_visuals_for_settings(settings);
-        context.set_theme(egui::Theme::Light);
-        context.set_visuals(visuals);
-        context.style_mut_of(egui::Theme::Light, |style| {
+        context.set_theme(egui::ThemePreference::System);
+        context.all_styles_mut(|style| {
+            style.visuals = visuals.clone();
             let size = f32::from(settings.ui_font_size);
-            style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(size));
-            style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(size));
-            style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional((size - 1.0).max(8.0)));
-            style.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(size + 6.0));
-            style.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(f32::from(settings.editor_font_size)));
+            visual_style::configure_text_styles(style, size, f32::from(settings.editor_font_size));
         });
         font_error.map_or(Ok(()), Err)
     })
@@ -4928,7 +5289,7 @@ fn render_path(ui: &mut egui::Ui, label_text: &str, text: &str) {
         "label_text" => TraceValue::data("captured by caller presentation"),
         "path_text" => TraceValue::data("captured by caller presentation"),
     ], || {
-    ui.label(egui::RichText::new(label_text).italics());
+    ui.label(styled_text(ui, label_text, visual_style::TextRole::Explanation));
     ui.add(
         egui::Label::new(egui::RichText::new(text).monospace()).wrap_mode(egui::TextWrapMode::Wrap),
     );
@@ -4961,7 +5322,7 @@ fn show_captured_path(
 /// Sceglie un colore di avviso leggibile sul fondo corrente.
 fn warning_text_color(background: egui::Color32) -> egui::Color32 {
     trace_desktop_call!("desktop::warning_text_color", fields [], || {
-        let warning_candidates = [egui::Color32::from_rgb(112, 64, 0), egui::Color32::from_rgb(255, 191, 0)];
+        let warning_candidates = [egui::Color32::from_rgb(153, 55, 0), egui::Color32::from_rgb(255, 160, 64)];
         let warning = warning_candidates.into_iter().max_by(|left, right| {
             color_contrast(*left, background).total_cmp(&color_contrast(*right, background))
         }).unwrap_or(egui::Color32::BLACK);
@@ -4979,11 +5340,22 @@ fn warning_text_color(background: egui::Color32) -> egui::Color32 {
 
 /// Evidenzia gli errori con un colore leggibile e un carattere più grande.
 pub(crate) fn error_text(ui: &egui::Ui, text: impl Into<String>) -> egui::RichText {
-    let size = egui::TextStyle::Body.resolve(ui.style()).size + 2.0;
-    egui::RichText::new(text)
-        .size(size)
-        .color(egui::Color32::DARK_RED)
-        .background_color(egui::Color32::WHITE)
+    styled_text(ui, text, visual_style::TextRole::Error).background_color(egui::Color32::WHITE)
+}
+
+fn styled_text(
+    ui: &egui::Ui,
+    text: impl Into<String>,
+    role: visual_style::TextRole,
+) -> egui::RichText {
+    visual_style::text(
+        text,
+        role,
+        egui::TextStyle::Body.resolve(ui.style()).size,
+        ui.visuals().text_color(),
+        warning_text_color(ui.visuals().panel_fill),
+        egui::Color32::DARK_RED,
+    )
 }
 
 /// Gestisce i controlli di registrazione e le viste operative della GUI.
@@ -5038,11 +5410,16 @@ impl DesktopApp {
                             Level::Diagnostic => "logging_level_diagnostic",
                             Level::Trace => "logging_level_trace",
                         });
+                        let label = PresentedText::new(label, Classification::Public).capture(
+                            self.log_session.as_ref(),
+                            &mut self.log_failure,
+                            control,
+                        );
                         if ui
                             .radio_value(
                                 &mut self.selected_log_level,
                                 level,
-                                presented!(self, control, Classification::Public, label),
+                                label,
                             )
                             .changed()
                         {
@@ -5321,10 +5698,10 @@ impl eframe::App for DesktopApp {
             let viewport_id = egui::ViewportId::from_hash_of("sanikey-snapshot-check-window");
             ui.ctx().show_viewport_immediate(
                 viewport_id,
-                egui::ViewportBuilder::default()
+                desktop_viewport()
                     .with_decorations(true)
                     .with_titlebar_buttons_shown(true)
-                    .with_title("Seduta in verifica")
+                    .with_title(main_i18n::text("Seduta in verifica"))
                     .with_inner_size([520.0, 180.0]),
                 |viewport_ui, _class| {
                     if viewport_ui.input(|input| input.viewport().close_requested()) {
@@ -5335,7 +5712,7 @@ impl eframe::App for DesktopApp {
                     egui::CentralPanel::default().show(viewport_ui, |ui| {
                         ui.spinner();
                         ui.label(self.status.clone());
-                        ui.label("Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti.");
+                        ui.label(main_i18n::text("Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti."));
                     });
                 },
             );
@@ -5378,7 +5755,8 @@ impl eframe::App for DesktopApp {
                     self.log_failure = true;
                 }
             }
-            let displayed_settings = if self.show_settings { &self.settings_draft } else { &self.settings };
+            let preferences_selected = ui.ctx().data(|data| data.get_temp::<DesktopTab>(egui::Id::unique(DESKTOP_TAB_ID))) == Some(DesktopTab::Preferences);
+            let displayed_settings = if self.show_settings || preferences_selected { &self.settings_draft } else { &self.settings };
             let font_error = apply_desktop_settings(ui.ctx(), displayed_settings).err();
             ui.painter()
                 .rect_filled(ui.max_rect(), 0.0, configured_color(&displayed_settings.background_color, STRAW_BACKGROUND));
@@ -5400,6 +5778,9 @@ impl eframe::App for DesktopApp {
                     help_tab_label(self.settings.language),
                     "tab_help",
                 ),
+                (DesktopTab::Trace, "Traccia", "tab_trace"),
+                (DesktopTab::Preferences, "Preferenze", "tab_preferences"),
+                (DesktopTab::About, "Informazioni", "tab_about"),
             ];
             let tab_id = egui::Id::unique(DESKTOP_TAB_ID);
             let mut active_tab = ui
@@ -5410,9 +5791,14 @@ impl eframe::App for DesktopApp {
             let sidebar_font = egui::FontId::proportional(sidebar_font_size);
             let sidebar_width = ui.fonts_mut(|fonts| {
                 let initial = fonts.layout_no_wrap(main_i18n::presented_value("Nuova sessione", true).into_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x;
-                tabs.iter().map(|(_, label, _)| fonts.layout_no_wrap(main_i18n::presented_value(label, true).into_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x)
-                    .fold(initial, f32::max)
+                let tab_width = tabs.iter().map(|(_, label, _)| fonts.layout_no_wrap(main_i18n::presented_value(label, true).into_owned(), sidebar_font.clone(), SIDEBAR_TEXT).size().x)
+                    .fold(initial, f32::max);
+                ["Configurazione", "Elaborazione", "Chiavetta", "Aiuto"].into_iter()
+                    .map(|label| fonts.layout_no_wrap(main_i18n::presented_value(label, true).into_owned(), egui::FontId::proportional(sidebar_font_size + 2.0), SIDEBAR_TEXT).size().x)
+                    .fold(tab_width, f32::max)
             }) + 48.0;
+            egui::Panel::bottom("desktop_status")
+                .show(ui, |status| self.show_status(status));
             egui::Panel::left("sanikey_desktop_navigation")
                 .resizable(false)
                 .exact_size(sidebar_width)
@@ -5422,6 +5808,9 @@ impl eframe::App for DesktopApp {
                         .fill(SIDEBAR_BACKGROUND)
                         .inner_margin(egui::Margin::same(8))
                         .show(navigation, |navigation| {
+                            navigation.spacing_mut().interact_size.y = (sidebar_font_size + 3.0).max(22.0);
+                            navigation.spacing_mut().item_spacing.y = 2.0;
+                            navigation.spacing_mut().button_padding.y = 2.0;
                             let visuals = navigation.visuals_mut();
                             visuals.override_text_color = Some(SIDEBAR_TEXT);
                             visuals.weak_text_color = Some(SIDEBAR_TEXT);
@@ -5432,29 +5821,32 @@ impl eframe::App for DesktopApp {
                             visuals.widgets.open.fg_stroke.color = SIDEBAR_TEXT;
                             visuals.selection.bg_fill = egui::Color32::from_rgb(53, 105, 112);
                             visuals.selection.stroke.color = SIDEBAR_TEXT;
-                            navigation.heading(presented!(
-                                self,
-                                DisplayControl::new("navigation_heading"),
-                                Classification::Public,
-                                "SaniKey"
+                            navigation.heading(PresentedText::new("SaniKey-ng", Classification::Public).capture(
+                                self.log_session.as_ref(), &mut self.log_failure, DisplayControl::new("navigation_heading")
                             ));
                             navigation.separator();
-                            if navigation.add(egui::Button::new(egui::RichText::new(presented!(self, DisplayControl::new("new_session"), Classification::Public, "Nuova sessione")).color(SIDEBAR_TEXT).strong()).fill(egui::Color32::from_rgb(39, 91, 104))).clicked() {
-                                self.confirm_new_session = true;
-                            }
-                            if navigation.add(egui::Button::new(egui::RichText::new(presented!(self, DisplayControl::new("exit_session"), Classification::Public, "Esci")).color(SIDEBAR_TEXT)).fill(egui::Color32::from_rgb(39, 91, 104))).clicked() {
-                                self.confirm_exit = true;
-                            }
+                            let footer_height = 2.0 * navigation.spacing().interact_size.y.max(sidebar_font_size + 8.0) + 20.0;
+                            egui::Panel::bottom("navigation_footer").exact_size(footer_height).frame(egui::Frame::NONE.fill(SIDEBAR_BACKGROUND)).show(navigation, |navigation| {
+                                navigation.separator();
+                                let new_session_response = navigation.add(egui::Button::new(egui::RichText::new(presented!(self, DisplayControl::new("new_session"), Classification::Public, "Nuova sessione")).color(SIDEBAR_TEXT).strong()).fill(egui::Color32::from_rgb(39, 91, 104)));
+                                if new_session_response.clicked() {
+                                    self.confirm_new_session = true;
+                                }
+                                if navigation.add(egui::Button::new(egui::RichText::new(presented!(self, DisplayControl::new("exit_session"), Classification::Public, "Esci")).color(SIDEBAR_TEXT)).fill(egui::Color32::from_rgb(39, 91, 104))).clicked() {
+                                    self.confirm_exit = true;
+                                }
+                            });
+                            egui::ScrollArea::vertical().show(navigation, |navigation| {
                             for (tab, label, control) in tabs {
                                 let group = match tab {
-                                    DesktopTab::Profile => Some("Configurazione"),
-                                    DesktopTab::Observations => Some("Elaborazione"),
-                                    DesktopTab::Usb => Some("Chiavetta"),
-                                    DesktopTab::Help => Some("Aiuto"),
+                                    DesktopTab::Profile => Some(("Configurazione", "navigation_configuration")),
+                                    DesktopTab::Observations => Some(("Elaborazione", "navigation_processing")),
+                                    DesktopTab::Usb => Some(("Chiavetta", "navigation_usb")),
+                                    DesktopTab::Help => Some(("Aiuto", "navigation_help")),
                                     _ => None,
                                 };
-                                if let Some(group) = group {
-                                    navigation.label(egui::RichText::new(presented!(self, DisplayControl::new("navigation_group"), Classification::Public, group)).size(10.0).strong().color(SIDEBAR_TEXT));
+                                if let Some((group, control)) = group {
+                                    navigation.label(visual_style::text(presented!(self, DisplayControl::new(control), Classification::Public, group), visual_style::TextRole::NavigationGroup, sidebar_font_size, SIDEBAR_TEXT, SIDEBAR_TEXT, SIDEBAR_TEXT));
                                 }
                                 let response = navigation.selectable_value(
                                     &mut active_tab,
@@ -5475,6 +5867,7 @@ impl eframe::App for DesktopApp {
                                     );
                                 }
                             }
+                            });
                         });
                 });
             ui.ctx().data_mut(|data| data.insert_temp(tab_id, active_tab));
@@ -5483,7 +5876,7 @@ impl eframe::App for DesktopApp {
                 let title = presented!(self, DisplayControl::new("new_session_heading"), Classification::Public, "Nuova sessione");
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(title)
@@ -5510,7 +5903,7 @@ impl eframe::App for DesktopApp {
                 let title = presented!(self, DisplayControl::new("exit_session_heading"), Classification::Public, "Esci da SaniKey");
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(title)
@@ -5521,16 +5914,16 @@ impl eframe::App for DesktopApp {
                             return;
                         }
                         egui::CentralPanel::default().show(viewport_ui, |ui| {
-                            ui.label("La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata.");
-                            ui.label("Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso.");
-                            ui.label("Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey.");
+                            ui.label(main_i18n::text("La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata."));
+                            ui.label(main_i18n::text("Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso."));
+                            ui.label(presented!(self, DisplayControl::new("resume_private_state_explanation"), Classification::Public, "Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey-ng."));
                             ui.label(presented!(self, DisplayControl::new("windows_snapshot_disabled_acl"), Classification::Public, "Su Windows la ripresa della seduta è disabilitata perché le ACL della directory di stato non sono verificate da SaniKey."));
                             if self.snapshot_job.is_some() {
                                 ui.spinner();
-                                ui.label("Verifica o salvataggio in corso; attendi il completamento.");
+                                ui.label(main_i18n::text("Verifica o salvataggio in corso; attendi il completamento."));
                             } else {
                                 if ui.add_enabled(!cfg!(target_os = "windows"), egui::Button::new(presented!(self, DisplayControl::new("save_session_and_close"), Classification::Public, "Salva seduta e chiudi"))).clicked() { self.start_snapshot_save(); }
-                                if ui.button("Esci senza salvare").clicked() {
+                                if ui.button(main_i18n::text("Esci senza salvare")).clicked() {
                                     self.confirm_exit = false;
                                     if self.worker_handle.is_some() {
                                         self.begin_shutdown();
@@ -5540,7 +5933,7 @@ impl eframe::App for DesktopApp {
                                     }
                                 }
                             }
-                            if ui.button("Annulla").clicked() { self.confirm_exit = false; }
+                            if ui.button(main_i18n::text("Annulla")).clicked() { self.confirm_exit = false; }
                         });
                     },
                 );
@@ -5549,10 +5942,10 @@ impl eframe::App for DesktopApp {
                 let viewport_id = egui::ViewportId::from_hash_of("sanikey-resume-session-window");
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
-                        .with_title("Riprendere la seduta salvata?")
+                        .with_title(main_i18n::text("Riprendere la seduta salvata?"))
                         .with_inner_size([620.0, 240.0]),
                     |viewport_ui, _class| {
                         if viewport_ui.input(|input| input.viewport().close_requested()) {
@@ -5564,10 +5957,10 @@ impl eframe::App for DesktopApp {
                             if let Some(snapshot) = &self.resume_snapshot {
                                 let valid_builds = snapshot.valid_build_ids.len();
                                 ui.label(format!("{} persone; {valid_builds} build ancora valide; immagine USB {}.", snapshot.snapshot.people.len(), if snapshot.image_valid { "verificata" } else { "da rifare" }));
-                                ui.label("Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino.");
+                                ui.label(main_i18n::text("Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino."));
                             }
-                            if ui.button("Riprendi stato valido").clicked() { self.apply_restored_snapshot(); }
-                            if ui.button("Inizia senza riprendere").clicked() { self.resume_snapshot = None; self.confirm_resume = false; }
+                            if ui.button(main_i18n::text("Riprendi stato valido")).clicked() { self.apply_restored_snapshot(); }
+                            if ui.button(main_i18n::text("Inizia senza riprendere")).clicked() { self.resume_snapshot = None; self.confirm_resume = false; }
                         });
                     },
                 );
@@ -5577,7 +5970,7 @@ impl eframe::App for DesktopApp {
                 let title = presented!(self, DisplayControl::new("summary_window"), Classification::Public, "Riepilogo preflight");
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(title)
@@ -5607,7 +6000,7 @@ impl eframe::App for DesktopApp {
                 let title = main_i18n::text("Configurazione della GUI");
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(title)
@@ -5628,7 +6021,7 @@ impl eframe::App for DesktopApp {
                 let background = configured_color(&self.settings.background_color, STRAW_BACKGROUND);
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(main_i18n::text("Registrazione"))
@@ -5651,7 +6044,7 @@ impl eframe::App for DesktopApp {
                 let background = configured_color(&self.settings.background_color, STRAW_BACKGROUND);
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(main_i18n::text("Informazioni"))
@@ -5680,6 +6073,7 @@ impl eframe::App for DesktopApp {
                 let guide = &mut self.guide;
                 let guide_language = match self.settings.language {
                     settings::Language::Italian => guide::GuideLanguage::Italian,
+                    settings::Language::Arabic => guide::GuideLanguage::Arabic,
                     settings::Language::French => guide::GuideLanguage::French,
                     settings::Language::English => guide::GuideLanguage::English,
                     settings::Language::German => guide::GuideLanguage::German,
@@ -5690,7 +6084,7 @@ impl eframe::App for DesktopApp {
                 let log_failure = &mut self.log_failure;
                 ui.ctx().show_viewport_immediate(
                     viewport_id,
-                    egui::ViewportBuilder::default()
+                    desktop_viewport()
                         .with_decorations(true)
                         .with_titlebar_buttons_shown(true)
                         .with_title(title)
@@ -5710,7 +6104,7 @@ impl eframe::App for DesktopApp {
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::NONE
-                        .fill(configured_color(if self.show_settings { &self.settings_draft.background_color } else { &self.settings.background_color }, STRAW_BACKGROUND))
+                        .fill(configured_color(if self.show_settings || preferences_selected { &self.settings_draft.background_color } else { &self.settings.background_color }, STRAW_BACKGROUND))
                         .inner_margin(egui::Margin {
                             left: 16,
                             right: 16,
@@ -5816,22 +6210,37 @@ impl eframe::App for DesktopApp {
 
 /// Rende l'intera vista desktop scorrevole sui viewport ridotti.
 impl DesktopApp {
+    fn apply_gui_settings_preview(&mut self) {
+        self.settings = self.settings_draft.clone();
+        self.settings_pending_save = true;
+        self.settings_error = None;
+    }
+
+    fn reset_gui_settings_preview(&mut self) {
+        self.settings_draft.reset_to_defaults();
+        self.apply_gui_settings_preview();
+    }
+
     fn show_gui_settings(&mut self, ui: &mut egui::Ui, font_error: bool) {
         trace_desktop_call!("desktop::DesktopApp::show_gui_settings", fields [
             "ui" => trace_egui_boundary(),
             "settings" => TraceValue::Secret,
         ], || {
+            if self.settings_draft != self.settings {
+                self.settings_pending_save = true;
+            }
             let accent = ui.visuals().hyperlink_color;
             ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("settings_heading"), Classification::Public, "Configurazione della GUI")).color(accent).strong());
-            ui.label(presented!(self, DisplayControl::new("settings_scope"), Classification::Public, "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua."));
+            ui.label(presented!(self, DisplayControl::new("settings_scope"), Classification::Public, "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche."));
             if let Some(error) = &self.settings_error {
                 let display = main_i18n::render_message(error, self.settings.language);
                 ui.label(error_text(ui, presented!(self, DisplayControl::new("settings_error"), Classification::Secret, display)));
             }
             egui::ComboBox::from_label(egui::RichText::new(main_i18n::text("Lingua dell'interfaccia")).italics())
-                .selected_text(match self.settings_draft.language { settings::Language::Italian => "Italiano", settings::Language::French => "Français", settings::Language::English => "English", settings::Language::German => "Deutsch", settings::Language::Spanish => "Español", settings::Language::Chinese => "简体中文" })
+                .selected_text(match self.settings_draft.language { settings::Language::Italian => "Italiano", settings::Language::Arabic => "العربية", settings::Language::French => "Français", settings::Language::English => "English", settings::Language::German => "Deutsch", settings::Language::Spanish => "Español", settings::Language::Chinese => "简体中文" })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.settings_draft.language, settings::Language::Italian, "Italiano");
+                    ui.selectable_value(&mut self.settings_draft.language, settings::Language::Arabic, "العربية");
                     ui.selectable_value(&mut self.settings_draft.language, settings::Language::French, "Français");
                     ui.selectable_value(&mut self.settings_draft.language, settings::Language::English, "English");
                     ui.selectable_value(&mut self.settings_draft.language, settings::Language::German, "Deutsch");
@@ -5976,10 +6385,13 @@ impl DesktopApp {
                 !font_error,
             );
             ui.separator();
-            ui.label(main_i18n::text(if self.settings_draft == self.settings { "Impostazioni salvate" } else { "Modifiche non salvate" }));
-            if ui.add_enabled(can_save, egui::Button::new(presented!(self, DisplayControl::new("save_gui_settings"), Classification::Public, "Salva impostazioni GUI")).min_size(egui::vec2(220.0, 32.0))).clicked() {
+            ui.label(styled_text(ui, main_i18n::text(if self.settings_pending_save { "Modifiche non salvate" } else { "Impostazioni salvate" }), visual_style::TextRole::Result));
+            if ui.add_enabled(can_save, egui::Button::new(presented!(self, DisplayControl::new("apply_gui_settings"), Classification::Public, "Applica")).min_size(visual_style::minimum_size(visual_style::ControlClass::Button, ui.style().text_styles[&egui::TextStyle::Button].size))).clicked() {
+                self.apply_gui_settings_preview();
+            }
+            if ui.add_enabled(can_save, egui::Button::new(presented!(self, DisplayControl::new("save_gui_settings"), Classification::Public, "Salva impostazioni GUI")).min_size(visual_style::minimum_size(visual_style::ControlClass::Button, ui.style().text_styles[&egui::TextStyle::Button].size).max(egui::vec2(220.0, 0.0)))).clicked() {
                 match self.settings_draft.save_current() {
-                    Ok(()) => { self.settings = self.settings_draft.clone(); self.settings_error = None; }
+                    Ok(()) => { self.settings = self.settings_draft.clone(); self.settings_pending_save = false; self.settings_error = None; }
                     Err(error) => self.settings_error = Some(settings::localized_error(
                         &error,
                         "desktop.settings.save_failed",
@@ -5988,10 +6400,13 @@ impl DesktopApp {
                     )),
                 }
             }
+            if ui.add(egui::Button::new(presented!(self, DisplayControl::new("reset_gui_settings"), Classification::Public, "Ripristino default")).min_size(egui::vec2(220.0, 32.0))).clicked() {
+                self.reset_gui_settings_preview();
+            }
             let reload_hint = presented!(self, DisplayControl::new("reload_gui_settings_hint"), Classification::Public, "Scarta le modifiche non salvate alle impostazioni GUI.");
             if ui.add(egui::Button::new(presented!(self, DisplayControl::new("reload_gui_settings"), Classification::Public, "Ricarica impostazioni salvate")).min_size(egui::vec2(220.0, 32.0))).on_hover_text(reload_hint).clicked() {
                 match settings::Settings::load_current() {
-                    Ok(settings) => { self.settings_draft = settings.clone(); self.settings = settings; self.settings_error = None; }
+                    Ok(settings) => { self.settings_draft = settings.clone(); self.settings = settings; self.settings_pending_save = false; self.settings_error = None; }
                     Err(error) => self.settings_error = Some(settings::localized_error(
                         &error,
                         "desktop.settings.reload_failed",
@@ -6005,27 +6420,203 @@ impl DesktopApp {
     }
 
     fn show_configuration_editor(&mut self, ui: &mut egui::Ui, busy: bool) {
-        ui.heading("Configurazione account");
-        ui.label("Scegli una persona e apri i file di configurazione in una finestra dedicata.");
+        ui.heading(main_i18n::text("Configurazione account"));
+        ui.label(main_i18n::text(
+            "Scegli una persona e un file. Per i file comuni a più persone, scegli Tutti.",
+        ));
+        let people = self
+            .profile
+            .as_ref()
+            .map(|profile| {
+                profile
+                    .accounts()
+                    .people
+                    .iter()
+                    .map(|person| (person.id.clone(), person.display_name.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let selection_locked = busy
+            || self.show_config_editor
+            || self
+                .config_editor
+                .as_ref()
+                .is_some_and(|editor| editor.has_unsaved_drafts());
+        if !people.is_empty() && self.config_editor_person.is_none() {
+            self.config_editor_person = people.first().map(|(id, _)| id.clone());
+        }
+        let mut selected_person = if self.config_editor_all_people {
+            None
+        } else {
+            self.config_editor_person.clone()
+        };
+        if self.profile.is_some() {
+            ui.add_enabled_ui(!selection_locked, |ui| {
+                egui::ComboBox::from_label(main_i18n::text("Persona"))
+                    .selected_text(if selected_person.is_none() {
+                        main_i18n::text("Tutti").into_owned()
+                    } else {
+                        people
+                            .iter()
+                            .find(|(id, _)| self.config_editor_person.as_deref() == Some(id))
+                            .map_or_else(
+                                || main_i18n::text("Seleziona una persona").into_owned(),
+                                |(_, name)| name.clone(),
+                            )
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut selected_person, None, main_i18n::text("Tutti"));
+                        for (id, name) in &people {
+                            ui.selectable_value(&mut selected_person, Some(id.clone()), name);
+                        }
+                    });
+            });
+        }
+        let all_people = self.profile.is_some() && selected_person.is_none();
+        if all_people != self.config_editor_all_people
+            || selected_person
+                .as_deref()
+                .is_some_and(|id| self.config_editor_person.as_deref() != Some(id))
+        {
+            self.config_editor_all_people = all_people;
+            if let Some(person_id) = selected_person {
+                self.config_editor_person = Some(person_id);
+            }
+            self.config_editor_selected_file = None;
+            self.config_editor_options = None;
+        }
+
+        if self.config_editor_options.is_none() {
+            let options = if all_people {
+                self.effective_config()
+                    .and_then(|config| {
+                        config_editor::ConfigEditorState::document_options_for_all(&config).ok()
+                    })
+                    .unwrap_or_default()
+            } else if let Some(person_id) = self
+                .config_editor_person
+                .as_deref()
+                .filter(|_| self.profile.is_some())
+            {
+                self.effective_config()
+                    .and_then(|config| {
+                        config_editor::ConfigEditorState::document_options(&config, person_id).ok()
+                    })
+                    .unwrap_or_default()
+            } else if !self.profile_path.trim().is_empty() {
+                vec![config_editor::ConfigDocumentInfo {
+                    kind: config_editor::ConfigDocumentKind::Accounts,
+                    scope: config_editor::ConfigDocumentScope::Shared,
+                    path: PathBuf::from(&self.profile_path),
+                    label: "Account globali e override persona".to_owned(),
+                }]
+            } else {
+                Vec::new()
+            };
+            self.config_editor_options = Some(options);
+        }
+        let mut file_options = self.config_editor_options.clone().unwrap_or_default();
+        if all_people {
+            file_options
+                .retain(|document| document.scope != config_editor::ConfigDocumentScope::Person);
+        }
+        if self
+            .config_editor_selected_file
+            .as_ref()
+            .is_none_or(|selected| {
+                !file_options
+                    .iter()
+                    .any(|document| &document.path == selected)
+            })
+        {
+            self.config_editor_selected_file =
+                file_options.first().map(|document| document.path.clone());
+        }
+        let selected_file_label = self
+            .config_editor_selected_file
+            .as_ref()
+            .and_then(|selected| {
+                file_options
+                    .iter()
+                    .find(|document| &document.path == selected)
+            })
+            .map_or_else(
+                || main_i18n::text("Seleziona un file").into_owned(),
+                |document| {
+                    let label = config_editor::editor_i18n::display_label(&document.label);
+                    let filename = document
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy();
+                    format!("{label} · {filename}")
+                },
+            );
+        ui.add_enabled_ui(!selection_locked, |ui| {
+            egui::ComboBox::from_label(main_i18n::text("File da modificare"))
+                .selected_text(selected_file_label)
+                .show_ui(ui, |ui| {
+                    for document in &file_options {
+                        let label = config_editor::editor_i18n::display_label(&document.label);
+                        let filename = document
+                            .path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        let row = format!("{label} · {filename}");
+                        ui.selectable_value(
+                            &mut self.config_editor_selected_file,
+                            Some(document.path.clone()),
+                            row,
+                        );
+                    }
+                });
+        });
         if self
             .config_editor
             .as_ref()
             .is_some_and(|editor| editor.has_unsaved_drafts())
         {
-            ui.label("Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor.");
+            ui.label(main_i18n::text("Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor."));
         }
-        if ui
-            .add_enabled(
-                !busy,
-                egui::Button::new(if self.show_config_editor {
-                    "Editor configurazione aperto"
+        let mut external_launch_requested = false;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    !selection_locked && self.config_editor_selected_file.is_some(),
+                    egui::Button::new(main_i18n::text("Apri file selezionato")),
+                )
+                .clicked()
+            {
+                self.show_config_editor = true;
+            }
+            let external_configured = self
+                .settings
+                .external_editor
+                .as_ref()
+                .is_some_and(|path| !path.as_os_str().is_empty());
+            if ui
+                .add_enabled(
+                    !selection_locked
+                        && external_configured
+                        && self.config_editor_selected_file.is_some(),
+                    egui::Button::new(main_i18n::text("Apri file con editor esterno")),
+                )
+                .on_disabled_hover_text(if external_configured {
+                    main_i18n::text("Seleziona un file disponibile.")
                 } else {
-                    "Apri editor configurazione"
-                }),
-            )
-            .clicked()
-        {
-            self.show_config_editor = true;
+                    main_i18n::text("Configura prima un editor esterno nelle preferenze.")
+                })
+                .clicked()
+            {
+                self.show_config_editor = true;
+                external_launch_requested = true;
+            }
+        });
+        if file_options.is_empty() {
+            ui.label(main_i18n::text(
+                "Nessun file modificabile disponibile per questa selezione.",
+            ));
         }
         if !self.show_config_editor {
             return;
@@ -6034,10 +6625,10 @@ impl DesktopApp {
         let background = configured_color(&self.settings.background_color, STRAW_BACKGROUND);
         ui.ctx().show_viewport_immediate(
             viewport_id,
-            egui::ViewportBuilder::default()
+            desktop_viewport()
                 .with_decorations(true)
                 .with_titlebar_buttons_shown(true)
-                .with_title("Configurazione")
+                .with_title(main_i18n::text("Configurazione"))
                 .with_inner_size([1080.0, 780.0]),
             |viewport_ui, _class| {
                 if viewport_ui.input(|input| input.viewport().close_requested()) {
@@ -6055,6 +6646,7 @@ impl DesktopApp {
                     } else {
                         self.show_config_editor = false;
                         self.config_editor = None;
+                        self.config_editor_options = None;
                     }
                     return;
                 }
@@ -6070,6 +6662,14 @@ impl DesktopApp {
                     });
             },
         );
+        if external_launch_requested && let Some(editor) = self.config_editor.as_mut() {
+            if let Some(path) = self.config_editor_selected_file.as_deref() {
+                editor.select_document_path(path);
+            }
+            if let Err(error) = editor.start_external_editor(&self.settings) {
+                self.set_config_editor_status(error);
+            }
+        }
     }
 
     fn show_configuration_editor_contents(&mut self, ui: &mut egui::Ui, busy: bool) {
@@ -6081,9 +6681,16 @@ impl DesktopApp {
             if self.config_editor.is_none() {
                 let effective = self.effective_config();
                 let opened = if let (Some(config), Some(profile)) = (&effective, &self.profile) {
-                    config.people.iter().find(|person| self.config_editor_person.as_deref() == Some(person.id.as_str())).or_else(|| config.people.first()).map(|person| {
-                        self.config_editor_person = Some(person.id.clone());
-                        config_editor::ConfigEditorState::open_with_context(profile.accounts(), config, &person.id)
+                    let person_id = if self.config_editor_all_people {
+                        self.config_editor_selected_file.as_deref().and_then(|path| {
+                            config_editor::ConfigEditorState::document_person_for_path(config, path)
+                        })
+                    } else {
+                        self.config_editor_person.clone().or_else(|| config.people.first().map(|person| person.id.clone()))
+                    };
+                    person_id.map(|person_id| {
+                        self.config_editor_person = Some(person_id.clone());
+                        config_editor::ConfigEditorState::open_with_context(profile.accounts(), config, &person_id)
                     })
                 } else if !self.profile_path.trim().is_empty() {
                     Some(config_editor::ConfigEditorState::open_accounts_path(&self.profile_path))
@@ -6091,10 +6698,19 @@ impl DesktopApp {
                     None
                 };
                 match opened {
-                    Some(Ok(editor)) => self.config_editor = Some(editor),
+                    Some(Ok(mut editor)) => {
+                        if let Some(path) = self.config_editor_selected_file.as_deref()
+                            && !editor.select_document_path(path)
+                        {
+                            ui.label(error_text(ui, main_i18n::text("Seleziona un file disponibile.")));
+                            return;
+                        }
+                        self.config_editor = Some(editor);
+                    }
                     Some(Err(error)) => {
                         let language = match self.settings.language {
                             settings::Language::Italian => config_editor::editor_i18n::Language::Italian,
+                            settings::Language::Arabic => config_editor::editor_i18n::Language::Arabic,
                             settings::Language::French => config_editor::editor_i18n::Language::French,
                             settings::Language::English => config_editor::editor_i18n::Language::English,
                             settings::Language::German => config_editor::editor_i18n::Language::German,
@@ -6131,7 +6747,10 @@ impl DesktopApp {
                     && let (Some(editor), Some(config), Some(profile)) = (&mut self.config_editor, &effective, &self.profile)
                 {
                     match editor.refresh_linked_documents_with_context(profile.accounts(), config, &selected) {
-                        Ok(()) => self.config_editor_person = Some(selected),
+                        Ok(()) => {
+                            self.config_editor_person = Some(selected);
+                            self.config_editor_all_people = false;
+                        }
                         Err(error) => self.set_config_editor_status(error),
                     }
                 }
@@ -6161,6 +6780,7 @@ impl DesktopApp {
             let outcome = self.config_editor.as_mut().map(|editor| {
                 editor.set_language(match self.settings.language {
                     settings::Language::Italian => config_editor::editor_i18n::Language::Italian,
+                    settings::Language::Arabic => config_editor::editor_i18n::Language::Arabic,
                     settings::Language::French => config_editor::editor_i18n::Language::French,
                     settings::Language::English => config_editor::editor_i18n::Language::English,
                     settings::Language::German => config_editor::editor_i18n::Language::German,
@@ -6169,6 +6789,18 @@ impl DesktopApp {
                 });
                 editor.show(ui, &self.settings, busy, context_stale || needs_reload, self.log_session.as_ref(), &mut self.log_failure)
             });
+            if let Some(editor) = self.config_editor.as_ref() {
+                let options = editor.document_infos();
+                let selected = editor.selected_document_path().map(Path::to_path_buf);
+                if options.iter().any(|document| {
+                    selected.as_deref() == Some(document.path.as_path())
+                        && document.scope == config_editor::ConfigDocumentScope::Person
+                }) {
+                    self.config_editor_all_people = false;
+                }
+                self.config_editor_options = Some(options);
+                self.config_editor_selected_file = selected;
+            }
             if reload_requested || outcome == Some(config_editor::ConfigEditorOutcome::ReloadRequired) {
                 if self.config_editor.as_ref().is_some_and(|editor| editor.has_unsaved_drafts()) {
                     self.status = "Salva le altre bozze prima di ricaricare il profilo.".to_owned();
@@ -6212,6 +6844,9 @@ impl DesktopApp {
                 DesktopTab::Build => "build",
                 DesktopTab::Usb => "usb",
                 DesktopTab::Help => "help",
+                DesktopTab::Trace => "trace",
+                DesktopTab::Preferences => "preferences",
+                DesktopTab::About => "about",
             }),
             "presentation_values" => TraceValue::data("captured by PresentedText"),
         ], || {
@@ -6279,11 +6914,19 @@ impl DesktopApp {
         if active_tab == DesktopTab::Help {
             ui.heading(egui::RichText::new(presented!(self, DisplayControl::new("help_guide_heading"), Classification::Public, "Guida all'uso")).color(accent).strong());
             if ui.button(presented!(self, DisplayControl::new("open_guide"), Classification::Public, "Apri la guida completa")).clicked() { self.show_guide = true; }
-            ui.add_space(12.0);
-            ui.separator();
-            if ui.button(presented!(self, DisplayControl::new("logging_controls_heading"), Classification::Public, "Registrazione")).clicked() { self.show_logging = true; }
-            if ui.button(presented!(self, DisplayControl::new("open_gui_settings"), Classification::Public, "Configurazione")).clicked() { self.show_settings = true; }
-            if ui.button(presented!(self, DisplayControl::new("help_about_heading"), Classification::Public, "Informazioni")).clicked() { self.show_about = true; }
+        }
+        if active_tab == DesktopTab::Trace {
+            ui.label(styled_text(ui, main_i18n::text("Traccia"), visual_style::TextRole::Heading));
+            self.show_logging_controls(ui);
+        }
+        if active_tab == DesktopTab::Preferences {
+            self.show_gui_settings(ui, false);
+        }
+        if active_tab == DesktopTab::About {
+            ui.heading(main_i18n::text("Informazioni"));
+            ui.label(main_i18n::about(env!("CARGO_PKG_VERSION")));
+            ui.collapsing(main_i18n::text("Licenza del programma"), |ui| { ui.label(include_str!("../../../LICENSE")); });
+            ui.collapsing(main_i18n::text("Licenza del carattere incorporato"), |ui| { ui.label(typography::license()); });
         }
         if active_tab == DesktopTab::Configuration {
             ui.heading(egui::RichText::new(presented!(
@@ -6326,7 +6969,7 @@ impl DesktopApp {
                 let path_edit =
                     add_responsive_path_edit(ui, label.id, &mut self.profile_path, 180.0);
                 let icon_color = ui.visuals().text_color();
-                ui.menu_button(egui::RichText::new(presented!(self, DisplayControl::new("profile_help_button"), Classification::Public, "i")).color(icon_color).strong(), |ui| { ui.label(presented!(self, DisplayControl::new("profile_help"), Classification::Public, "File TOML degli account. I percorsi relativi sono risolti rispetto alla base del profilo.")); });
+                ui.menu_button(egui::RichText::new(presented!(self, DisplayControl::new("profile_help_button"), Classification::Public, "i")).color(icon_color).strong(), |ui| { ui.label(presented!(self, DisplayControl::new("profile_help"), Classification::Public, "File TOML degli account. I percorsi relativi sono risolti rispetto alla base del profilo.")); }).response.on_hover_text(main_i18n::text("File TOML degli account. I percorsi relativi sono risolti rispetto alla base del profilo."));
                 if path_edit.changed() {
                     record_ui_action(
                         self.log_session.as_ref(),
@@ -6616,7 +7259,7 @@ impl DesktopApp {
                 if self.observation_review.discovered() {
                     ui.label(presented!(self, DisplayControl::new("observation_conflict_exclusion_explanation"), Classification::Public, "I punti selezionati saranno esclusi dalle serie di osservazioni della build. Le versioni originali restano immutate; la stessa misura può comparire in altri punti derivati, nei documenti originali e nei report di estrazione."));
                     if self.observation_review.people().iter().any(|person| !person.conflicts.is_empty()) {
-                        ui.small("Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto.");
+                        ui.small(main_i18n::text("Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto."));
                     }
                     let mut toggles = Vec::new();
                     for (person_index, person) in self.observation_review.people().iter().enumerate() {
@@ -6650,7 +7293,6 @@ impl DesktopApp {
                         }
                     }
                 }
-                ui.separator();
                 if self.observation_import.is_some() && self.build_failure.is_some() {
                     ui.label(presented!(self, DisplayControl::new("observations_build_error_hint"), Classification::Public, "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build."));
                 }
@@ -6943,11 +7585,13 @@ impl DesktopApp {
                     }
                 }
                 if let Some(copy) = &self.usb_copy {
-                    let report = match self.settings.language {
-                        settings::Language::Italian => format!("Report copia: {} copiati · {} riutilizzati · {} rimossi · {} byte scritti · target validato.", copy.copied_files, copy.reused_files, copy.removed_files, copy.bytes_copied),
-                        settings::Language::French => format!("Rapport de copie : {} copiés · {} réutilisés · {} supprimés · {} octets écrits · destination validée.", copy.copied_files, copy.reused_files, copy.removed_files, copy.bytes_copied),
-                        _ => format!("Copy report: {} copied · {} reused · {} removed · {} bytes written · destination validated.", copy.copied_files, copy.reused_files, copy.removed_files, copy.bytes_copied),
-                    };
+                    let report = usb_copy_report(
+                        self.settings.language,
+                        copy.copied_files,
+                        copy.reused_files,
+                        copy.removed_files,
+                        copy.bytes_copied,
+                    );
                     ui.label(presented!(self, DisplayControl::new("usb_copy_report"), Classification::Private, report));
                 }
             }
@@ -7461,7 +8105,7 @@ impl DesktopApp {
                                         self.pending_aifa_error_scroll = None;
                                     }
                                 } else {
-                                    ui.label(status_text);
+                                    ui.label(styled_text(ui, status_text, visual_style::TextRole::Result));
                                 }
                             });
                         }
@@ -7507,12 +8151,12 @@ impl DesktopApp {
                     "Risultato importazione osservazioni"
                 ),
                 |ui| {
-                    ui.label(presented!(
+                    ui.label(styled_text(ui, presented!(
                         self,
                         DisplayControl::new("observation_result_summary"),
                         Classification::Private,
                         summary_text
-                    ));
+                    ), visual_style::TextRole::Result));
                     let conflicts = summary
                         .conflicts
                         .map_or_else(|| "non disponibili".to_owned(), |count| count.to_string());
@@ -7570,12 +8214,12 @@ impl DesktopApp {
                 self.settings.language,
                 &self.completed_people.join(", "),
             );
-            ui.label(presented!(
+            ui.label(styled_text(ui, presented!(
                 self,
                 DisplayControl::new("completed_people"),
                 Classification::Private,
                 completed_summary
-            ));
+            ), visual_style::TextRole::Result));
             for (index, build) in self.completed_builds.iter().enumerate() {
                 let counts = build_document_counts(build, self.settings.language);
                 ui.label(presented!(
@@ -7668,22 +8312,28 @@ impl DesktopApp {
             });
             ui.scroll_to_cursor(Some(egui::Align::Center));
         }
-        if self.receiver.is_some() || self.cancellation.is_some() {
-            if let Some(progress) = self.progress {
-                let percentage = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0) as usize);
-                let displayed_percentage = PresentedText::new(&percentage, Classification::Public).capture(
+        })
+    }
+
+    fn show_status(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        if let Some(progress) = self.progress {
+            let percentage = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0) as usize);
+            let displayed_percentage = PresentedText::new(&percentage, Classification::Public)
+                .capture(
                     self.log_session.as_ref(),
                     &mut self.log_failure,
                     DisplayControl::new("build_progress"),
                 );
-                ui.add(egui::ProgressBar::new(progress).text(displayed_percentage));
-            } else {
-                indeterminate_progress_bar(ui);
-            }
+            let font_size = ui.style().text_styles[&egui::TextStyle::Body].size;
+            ui.add(visual_style::progress_bar(progress, font_size).text(displayed_percentage));
+        } else if self.receiver.is_some() || self.cancellation.is_some() {
+            ui.spinner();
+        }
+        if self.receiver.is_some() || self.cancellation.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(30));
         }
-        ui.separator();
         let localized_status = self.rendered_status_text();
         let status = self
             .status_trace
@@ -7705,21 +8355,25 @@ impl DesktopApp {
         );
         let status_style = if self.error_status.as_deref() == Some(self.status.as_str()) {
             error_text(ui, displayed)
+        } else if self.warning_status.as_deref() == Some(self.status.as_str()) {
+            styled_text(ui, displayed, visual_style::TextRole::Warning)
+        } else if self.result_status.as_deref() == Some(self.status.as_str()) {
+            styled_text(ui, displayed, visual_style::TextRole::Result)
         } else {
-            egui::RichText::new(displayed).strong().color(ui.visuals().text_color())
+            styled_text(ui, displayed, visual_style::TextRole::Body)
         };
         ui.add(egui::Label::new(status_style).wrap_mode(egui::TextWrapMode::Wrap));
         if self.log_failure {
-            ui.label(error_text(ui,
+            ui.label(error_text(
+                ui,
                 presented!(
                     self,
                     DisplayControl::new("log_failure_warning"),
                     Classification::Public,
                     "Registrazione interrotta o incompleta; verifica il file di log."
-                )
+                ),
             ));
         }
-        })
     }
 }
 
@@ -7743,43 +8397,6 @@ fn reconcile_session_selections(
             }
             result
         }).collect::<Vec<_>>()
-    })
-}
-
-fn indeterminate_progress_bar(ui: &mut egui::Ui) {
-    trace_desktop_call!("desktop::indeterminate_progress_bar", fields ["ui" => trace_egui_boundary()], || {
-    let width = ui.available_size_before_wrap().x.max(96.0);
-    let height = ui.spacing().interact_size.y * 0.5;
-    let (track, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    if !ui.is_rect_visible(track) {
-        return;
-    }
-
-    let visuals = ui.visuals();
-    let radius = height * 0.5;
-    ui.painter()
-        .rect_filled(track, radius, visuals.extreme_bg_color);
-    let time = ui.input(|input| input.time);
-    let segment = indeterminate_progress_segment(track, time);
-    ui.painter()
-        .with_clip_rect(track)
-        .rect_filled(segment, radius, visuals.selection.bg_fill);
-    })
-}
-
-fn indeterminate_progress_segment(track: egui::Rect, time: f64) -> egui::Rect {
-    trace_desktop_call!("desktop::indeterminate_progress_segment", fields [
-        "track" => trace_desktop_debug(&track),
-        "time_seconds" => trace_desktop_debug(&time),
-    ], || {
-    let segment_width = track.width() * 0.28;
-    let phase = (time / 1.2).rem_euclid(2.0);
-    let position = (if phase <= 1.0 { phase } else { 2.0 - phase }) as f32;
-    let left = track.left() + (track.width() - segment_width) * position;
-    egui::Rect::from_min_size(
-        egui::pos2(left, track.top()),
-        egui::vec2(segment_width, track.height()),
-    )
     })
 }
 
@@ -7831,7 +8448,7 @@ fn main() -> eframe::Result {
             WINDOW_TITLE,
             eframe::NativeOptions {
                 viewport: eframe::egui::ViewportBuilder::default()
-                    .with_app_id("org.sanikey.SaniKey")
+                    .with_app_id("org.sanikey.SaniKeyNG")
                     .with_icon(
                         eframe::icon_data::from_png_bytes(include_bytes!(
                             "../assets/sanikey-icon.png"
@@ -7875,6 +8492,72 @@ mod tests {
         assert_eq!(super::bounded_live_progress(1, Some(0)), None);
     }
 
+    #[test]
+    fn preflight_failure_category_preserves_the_operation_error_code() {
+        use sanikey_core::logging::{FailureCategory, Outcome};
+        use sanikey_core::operation::{ErrorCode, OperationError};
+        for (code, category) in [
+            (ErrorCode::Configuration, FailureCategory::Configuration),
+            (ErrorCode::Privacy, FailureCategory::Privacy),
+            (ErrorCode::Usb, FailureCategory::Usb),
+        ] {
+            let result: Result<(), _> = Err(OperationError::new(code, "errore sintetico"));
+            assert!(
+                matches!(super::outcome_from_operation_result(&result), Outcome::FailedWith(actual) if actual == category)
+            );
+        }
+    }
+
+    #[test]
+    fn profile_path_diagnostics_use_the_selected_language() {
+        use super::{ProfilePathIssue, settings::Language};
+        let issues = [
+            ProfilePathIssue::EmptyFolderPath,
+            ProfilePathIssue::NotDirectory,
+            ProfilePathIssue::FolderNotWritable,
+            ProfilePathIssue::FolderMissing,
+            ProfilePathIssue::DestinationAncestorIsFile,
+            ProfilePathIssue::AncestorNotWritable,
+            ProfilePathIssue::AncestorCannotBeChecked,
+            ProfilePathIssue::PathCannotBeAccessed,
+            ProfilePathIssue::ProfileNotRegularFile,
+            ProfilePathIssue::ProfileMissing,
+            ProfilePathIssue::ProfileCannotBeAccessed,
+        ];
+        for issue in issues {
+            let english = issue.text(Language::English);
+            for language in [
+                Language::German,
+                Language::Spanish,
+                Language::Chinese,
+                Language::Arabic,
+            ] {
+                assert_ne!(issue.text(language), english, "{issue:?} / {language:?}");
+                assert!(!issue.text(language).contains("missing translation"));
+            }
+        }
+    }
+
+    #[test]
+    fn growing_progress_total_does_not_move_display_backwards() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut app = DesktopApp {
+            receiver: Some(receiver),
+            ..DesktopApp::default()
+        };
+        for (completed, total) in [(40, 100), (40, 200)] {
+            sender
+                .send(DesktopEvent::Progress(OperationEvent::Progress {
+                    phase: OperationPhase::Preparing,
+                    completed,
+                    total: Some(total),
+                }))
+                .unwrap();
+        }
+        app.receive_worker_events();
+        assert_eq!(app.progress, Some(0.4));
+    }
+
     // Test di stato, accessibilità e flussi sintetici della finestra desktop.
 
     use super::main_i18n;
@@ -7884,10 +8567,10 @@ mod tests {
         LeafletDownloadFailure, ObservationImportSummary, ObservationWarningDisplay, ReviewSummary,
         STRAW_BACKGROUND, TraceValue, add_responsive_path_edit, build_selected_people,
         build_selected_people_with, choose_folder_with_picker, configure_desktop_theme,
-        desktop_visuals, import_selected_observations, indeterminate_progress_segment,
-        load_aifa_people, record_native_dialog_omission, record_ui_action, review_profile,
-        save_aifa_decision_with, selected_aifa_candidate, selection_from_person, show_path,
-        spawn_logged_worker, trace_desktop_path, warning_text_color,
+        desktop_visuals, import_selected_observations, load_aifa_people,
+        record_native_dialog_omission, record_ui_action, review_profile, save_aifa_decision_with,
+        selected_aifa_candidate, selection_from_person, show_path, spawn_logged_worker,
+        trace_desktop_path, warning_text_color,
     };
     use eframe::egui;
     use sanikey_core::build::{BuildCounts, BuildOptions, PatientBuildResult, build_patient};
@@ -7895,7 +8578,7 @@ mod tests {
     use sanikey_core::metadata::{
         CuratedMetadata, Medication, MedicationLeafletExclusion, load_curated_metadata,
     };
-    use sanikey_core::operation::{CancellationToken, OperationEvent};
+    use sanikey_core::operation::{CancellationToken, OperationEvent, OperationPhase};
     use std::{
         collections::HashSet,
         fs,
@@ -8070,7 +8753,7 @@ mod tests {
                 .map(|level| { super::logging_level_label(level, Language::Italian) }),
             ["Eventi", "Diagnostica", "Traccia completa"]
         );
-        assert_eq!(super::help_tab_label(Language::French), "Guide");
+        assert_eq!(super::help_tab_label(Language::French), "Guida");
         assert_eq!(super::help_tab_label(Language::Italian), "Guida");
     }
 
@@ -8114,6 +8797,28 @@ mod tests {
         );
         assert!(french.contains("Persona sintetica : 2 documents source détectés"));
         assert!(french.contains(&format!("Exclu · {}", excluded.display())));
+        for (language, heading, excluded_label) in [
+            (
+                super::settings::Language::German,
+                "Zusammenfassung der Vorprüfung",
+                "Ausgeschlossen",
+            ),
+            (
+                super::settings::Language::Spanish,
+                "Resumen de comprobación previa",
+                "Excluido",
+            ),
+            (super::settings::Language::Chinese, "预检摘要", "已排除"),
+            (
+                super::settings::Language::Arabic,
+                "ملخص الفحص الأولي",
+                "مستبعد",
+            ),
+        ] {
+            let translated = super::render_preflight_summary(&review, &exclusions, language);
+            assert!(translated.starts_with(heading));
+            assert!(translated.contains(&format!("{excluded_label} · {}", excluded.display())));
+        }
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         let italian = super::render_preflight_summary(
             &review,
@@ -8154,6 +8859,133 @@ mod tests {
         assert!(summary.contains("4 estratti"));
         assert!(summary.contains("1 riutilizzati dalla cache"));
         assert!(!summary.contains("Totale"));
+    }
+
+    #[test]
+    fn completed_preflight_status_follows_a_later_language_change() {
+        let review = ReviewSummary {
+            document_count: 7,
+            selected_people: vec!["persona-sintetica".into()],
+            ..ReviewSummary::default()
+        };
+        let mut app = DesktopApp {
+            review: Some(review),
+            status: "Controlli completati per 1 persone. testo precedente.".into(),
+            ..DesktopApp::default()
+        };
+        app.settings.language = super::settings::Language::German;
+        let status = app.rendered_status_text();
+        assert!(status.contains("Prüfungen abgeschlossen"));
+        assert!(status.contains("Quelldokumente"));
+        assert!(!status.contains("testo precedente"));
+    }
+
+    #[test]
+    fn dynamic_summary_helpers_cover_every_gui_language_and_keep_values() {
+        use super::settings::Language;
+
+        let review = ReviewSummary {
+            document_count: 7,
+            person_document_counts: vec![("Persona-sintetica".into(), 7)],
+            duplicate_groups: vec![],
+            duplicate_person_ids: vec![],
+            selected_people: vec!["persona-sintetica".into()],
+        };
+        let mut build = synthetic_result("persona-sintetica");
+        build.counts.documents = 3;
+        build.counts.derived_documents = 2;
+        build.counts.extracted_documents = 4;
+        build.counts.cached_documents = 1;
+
+        for (
+            language,
+            image_marker,
+            volume_marker,
+            documents_marker,
+            build_marker,
+            report_marker,
+        ) in [
+            (
+                Language::Italian,
+                "Immagine verificata",
+                "liberi:",
+                "Documenti sorgente rilevati",
+                "documenti sorgente unici",
+                "Report copia",
+            ),
+            (
+                Language::French,
+                "Image vérifiée",
+                "espace libre",
+                "Documents source détectés",
+                "documents source uniques",
+                "Rapport de copie",
+            ),
+            (
+                Language::English,
+                "Verified image",
+                "bytes available",
+                "Source documents found",
+                "unique source documents",
+                "Copy report",
+            ),
+            (
+                Language::German,
+                "Verifiziertes Image",
+                "Byte verfügbar",
+                "Quelldokumente gefunden",
+                "eindeutige Quelldokumente",
+                "Kopierbericht",
+            ),
+            (
+                Language::Spanish,
+                "Imagen verificada",
+                "bytes disponibles",
+                "Documentos de origen detectados",
+                "documentos de origen únicos",
+                "Informe de copia",
+            ),
+            (
+                Language::Chinese,
+                "已验证的映像",
+                "可用空间",
+                "检测到源文档",
+                "个唯一源文档",
+                "复制报告",
+            ),
+            (
+                Language::Arabic,
+                "صورة متحقق منها",
+                "المساحة المتاحة",
+                "المستندات المصدر المكتشفة",
+                "مستند مصدر فريد",
+                "تقرير النسخ",
+            ),
+        ] {
+            let image = super::usb_image_summary(language, 2, 5, 4096);
+            let volume = super::usb_volume_summary(
+                language,
+                Some("FS-SYNTHETIC"),
+                Some("UUID-SYNTHETIC"),
+                8192,
+            );
+            let totals = super::preflight_document_totals(&review, &HashSet::new(), language);
+            let person = super::preflight_person_documents(language, "PATIENT-SYNTHETIC", 7);
+            let counts = super::build_document_counts(&build, language);
+            let report = super::usb_copy_report(language, 3, 2, 1, 4096);
+
+            assert!(image.contains(image_marker), "{language:?}: {image}");
+            assert!(image.contains("4096"));
+            assert!(volume.contains(volume_marker), "{language:?}: {volume}");
+            assert!(volume.contains("FS-SYNTHETIC") && volume.contains("UUID-SYNTHETIC"));
+            assert!(totals.contains(documents_marker), "{language:?}: {totals}");
+            assert!(totals.contains("7") && totals.contains("0"));
+            assert!(person.contains("PATIENT-SYNTHETIC") && person.contains("7"));
+            assert!(counts.contains(build_marker), "{language:?}: {counts}");
+            assert!(counts.contains("persona-sintetica") && counts.contains("4"));
+            assert!(report.contains(report_marker), "{language:?}: {report}");
+            assert!(report.contains("4096"));
+        }
     }
 
     fn profile_with_document(directory: &TestDirectory) -> AccountsProfile {
@@ -8236,18 +9068,28 @@ mod tests {
             });
             current.drop_without_applying_deltas();
             if !visible {
-                click_text(app, context, frame, "Registrazione");
+                click_text(app, context, frame, "Traccia");
             }
         }
         if let Some(tab) = tab_for_button(label) {
             click_text(app, context, frame, tab);
+        }
+        if label == "Nuova sessione" {
+            for _ in 0..3 {
+                run_app_frame(app, context, frame, Vec::new()).drop_without_applying_deltas();
+            }
         }
         let initial = run_app_frame(app, context, frame, Vec::new());
         let position = initial
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                egui::epaint::Shape::Text(text) if text.galley.text() == label => {
+                egui::epaint::Shape::Text(text)
+                    if text.galley.text() == label
+                        && clipped
+                            .clip_rect
+                            .contains(text.visual_bounding_rect().center()) =>
+                {
                     Some(text.visual_bounding_rect().center())
                 }
                 _ => None,
@@ -8293,6 +9135,7 @@ mod tests {
         let text = if text == "Help" {
             match app.settings.language {
                 super::settings::Language::Italian => "Guida",
+                super::settings::Language::Arabic => "الدليل",
                 super::settings::Language::French | super::settings::Language::English => "Guide",
                 super::settings::Language::German => "Anleitung",
                 super::settings::Language::Spanish => "Guía",
@@ -8327,7 +9170,7 @@ mod tests {
         }
         if matches!(
             text,
-            "Registrazione"
+            "Traccia"
                 | "Attiva / applica livello"
                 | "Diagnostica"
                 | "Traccia completa"
@@ -8502,7 +9345,7 @@ mod tests {
             },
             |ui| eframe::App::ui(&mut app, ui, &mut frame),
         );
-        for label in ["Profilo", "Persone", "Configurazione", "USB"] {
+        for label in ["Profilo", "Persone", "Configurazione"] {
             let position = narrow
                 .shapes
                 .iter()
@@ -8526,6 +9369,42 @@ mod tests {
             _ => false,
         }));
         narrow.drop_without_applying_deltas();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(460.0, 360.0));
+        let scrolled = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(70.0, 150.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -600.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        scrolled.drop_without_applying_deltas();
+        let output = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| eframe::App::ui(&mut app, ui, &mut frame),
+        );
+        assert!(
+            output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == "USB" => clipped
+                    .clip_rect
+                    .contains(text.visual_bounding_rect().center()),
+                _ => false,
+            }),
+            "USB deve essere raggiungibile scorrendo la navigazione"
+        );
+        output.drop_without_applying_deltas();
     }
 
     #[cfg(target_os = "linux")]
@@ -8976,7 +9855,7 @@ mod tests {
         let context = egui::Context::default();
         context.enable_accesskit();
         let mut frame = eframe::Frame::_new_kittest();
-        click_text(&mut app, &context, &mut frame, "Registrazione");
+        click_text(&mut app, &context, &mut frame, "Traccia");
 
         run_app_frame(&mut app, &context, &mut frame, Vec::new()).drop_without_applying_deltas();
         let first = run_app_frame(&mut app, &context, &mut frame, Vec::new());
@@ -9057,7 +9936,7 @@ mod tests {
         context.style_mut_of(egui::Theme::Light, |style| style.animation_time = 0.0);
         let mut frame = eframe::Frame::_new_kittest();
 
-        click_text(&mut app, &context, &mut frame, "Registrazione");
+        click_text(&mut app, &context, &mut frame, "Traccia");
         click_text(&mut app, &context, &mut frame, "Attiva / applica livello");
         let events_path = app.log_path.clone().expect("percorso log eventi");
         assert_eq!(app.active_log_level, Some(Level::Events));
@@ -9103,7 +9982,7 @@ mod tests {
         context.style_mut_of(egui::Theme::Light, |style| style.animation_time = 0.0);
         let mut frame = eframe::Frame::_new_kittest();
 
-        click_text(&mut app, &context, &mut frame, "Registrazione");
+        click_text(&mut app, &context, &mut frame, "Traccia");
         click_text(&mut app, &context, &mut frame, "Traccia completa");
         click_text(
             &mut app,
@@ -10574,8 +11453,8 @@ mod tests {
             .lines()
             .find(|line| line.contains("\"control\":\"navigation_heading\""))
             .expect("record heading sidebar");
-        assert!(title.contains("\"text\":\"SaniKey\""));
-        assert!(heading.contains("\"text\":\"SaniKey\""));
+        assert!(title.contains("\"text\":\"SaniKey-ng\""));
+        assert!(heading.contains("\"text\":\"SaniKey-ng\""));
     }
 
     #[test]
@@ -11187,17 +12066,77 @@ enabled = false
     }
 
     #[test]
-    fn indeterminate_progress_bar_moves_its_segment_across_the_track() {
-        let track = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 8.0));
-        let start = indeterminate_progress_segment(track, 0.0);
-        let middle = indeterminate_progress_segment(track, 0.6);
-        let end = indeterminate_progress_segment(track, 1.2);
+    fn build_starts_before_input_fingerprint_failure_is_reported() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let mut app = DesktopApp::default();
+        app.import_profile(profile.source_path());
+        app.selections[0].source_documents = directory.0.join("missing-source");
 
-        assert!(start.left() < middle.left());
-        assert!(middle.left() < end.left());
-        assert!(track.contains_rect(start));
-        assert!(track.contains_rect(middle));
-        assert!(track.contains_rect(end));
+        app.start_build();
+
+        assert!(app.receiver.is_some());
+        assert_eq!(app.progress, Some(0.0));
+        assert!(app.status.contains("Build in corso"));
+        app.worker_handle
+            .take()
+            .expect("worker avviato")
+            .join()
+            .unwrap();
+        app.receive_worker_events();
+        assert!(app.status.contains("Build fallita"));
+        assert!(
+            app.status
+                .contains("Impossibile verificare gli input della build")
+        );
+        assert!(app.completed_build_input_fingerprints.is_empty());
+    }
+
+    #[test]
+    fn build_fingerprint_cancellation_stops_before_the_next_person() {
+        let directory = TestDirectory::new();
+        let profile = profile_with_document(&directory);
+        let first = profile.accounts().people[0].clone();
+        let mut second = first.clone();
+        second.id = "second-synthetic-person".to_owned();
+        let cancellation = CancellationToken::default();
+        let mut visited = 0;
+        let result = super::fingerprint_selected_inputs(&[first, second], &cancellation, |_| {
+            visited += 1;
+            cancellation.cancel();
+            Ok::<_, ()>("synthetic-fingerprint".to_owned())
+        });
+        assert!(matches!(result, Ok(None)));
+        assert_eq!(visited, 1);
+    }
+
+    #[test]
+    fn build_fingerprint_error_preserves_detail_only_in_display() {
+        use sanikey_core::operation::OperationLocale;
+        let error = super::build_input_fingerprint_error(
+            &super::session_snapshot::SnapshotError::Io("synthetic-private-detail".into()),
+        );
+        assert!(error.message().contains("synthetic-private-detail"));
+        assert!(matches!(
+            error.trace_message_projection(),
+            TraceValue::Secret
+        ));
+        for locale in [
+            OperationLocale::ITALIAN,
+            OperationLocale::FRENCH,
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            assert!(
+                error
+                    .localized_message(locale)
+                    .unwrap()
+                    .contains("synthetic-private-detail")
+            );
+        }
     }
 
     #[test]
@@ -11340,6 +12279,135 @@ enabled = false
     }
 
     #[test]
+    fn applying_language_preview_and_reset_do_not_write_settings_file() {
+        let directory = tempfile::tempdir().expect("directory fixture");
+        let path = directory.path().join("gui.toml");
+        std::fs::write(&path, "[desktop]\nlanguage = 'en'\nui_font_size = 19\n")
+            .expect("settings fixture");
+        let saved_bytes = std::fs::read(&path).expect("read saved fixture");
+        let saved = super::settings::Settings::load(&path).expect("load saved fixture");
+        let mut app = DesktopApp {
+            settings: saved.clone(),
+            settings_draft: saved,
+            ..DesktopApp::default()
+        };
+
+        app.settings_draft.language = super::settings::Language::Chinese;
+        app.apply_gui_settings_preview();
+        assert_eq!(app.settings.language, super::settings::Language::Chinese);
+        assert!(app.settings_pending_save);
+        assert_eq!(
+            std::fs::read(&path).expect("preview leaves file untouched"),
+            saved_bytes
+        );
+
+        app.settings_draft.language = super::settings::Language::Italian;
+        app.apply_gui_settings_preview();
+        assert_eq!(app.settings.language, super::settings::Language::Italian);
+        assert!(app.settings_pending_save);
+        app.reset_gui_settings_preview();
+        assert_eq!(app.settings.language, super::settings::Language::Italian);
+        assert_eq!(app.settings.ui_font_size, 14);
+        assert_eq!(app.settings.editor_font_size, 14);
+        assert_eq!(app.settings.text_color, "#0033CC");
+        assert_eq!(app.settings.background_color, "#FFF8D6");
+        assert_eq!(app.settings_draft, app.settings);
+        assert!(app.settings_pending_save);
+        assert_eq!(
+            std::fs::read(&path).expect("reset leaves file untouched"),
+            saved_bytes
+        );
+    }
+
+    #[test]
+    fn profile_help_trace_and_preferences_have_no_missing_translation_markers() {
+        use super::settings::Language;
+        for language in [
+            Language::Italian,
+            Language::French,
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::Chinese,
+            Language::Arabic,
+        ] {
+            let mut app = DesktopApp::default();
+            app.settings.language = language;
+            app.settings_draft = app.settings.clone();
+            let context = egui::Context::default();
+            let mut frame = eframe::Frame::_new_kittest();
+            for tab in [
+                super::DesktopTab::Profile,
+                super::DesktopTab::Help,
+                super::DesktopTab::Trace,
+                super::DesktopTab::Preferences,
+            ] {
+                context.data_mut(|data| {
+                    data.insert_temp(egui::Id::unique(super::DESKTOP_TAB_ID), tab)
+                });
+                run_app_frame(&mut app, &context, &mut frame, Vec::new())
+                    .drop_without_applying_deltas();
+                let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+                let missing = output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::epaint::Shape::Text(text)
+                            if text.galley.text().contains("missing translation") =>
+                        {
+                            Some(text.galley.text().to_owned())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                output.drop_without_applying_deltas();
+                assert!(missing.is_empty(), "{language:?} / {tab:?}: {missing:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn chinese_status_text_uses_the_configured_foreground_color() {
+        let mut app = DesktopApp::default();
+        app.settings.language = super::settings::Language::Chinese;
+        app.settings.text_color = "#004488".into();
+        app.settings_draft = app.settings.clone();
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        for expected in [
+            egui::Color32::from_rgb(0, 68, 136),
+            egui::Color32::from_rgb(0, 34, 102),
+        ] {
+            app.settings.text_color = format!(
+                "#{:02X}{:02X}{:02X}",
+                expected.r(),
+                expected.g(),
+                expected.b()
+            );
+            run_app_frame(&mut app, &context, &mut frame, Vec::new())
+                .drop_without_applying_deltas();
+            let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+            let color = output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text)
+                        if text.galley.text() == "打开账户配置以开始使用" =>
+                    {
+                        text.galley
+                            .job
+                            .sections
+                            .first()
+                            .map(|section| section.format.color)
+                    }
+                    _ => None,
+                });
+            output.drop_without_applying_deltas();
+            assert_eq!(color, Some(expected));
+        }
+    }
+
+    #[test]
     fn gui_settings_require_legible_screen_and_field_palettes_to_save() {
         let mut settings = super::settings::Settings::default();
         assert!(super::gui_settings_can_save(&settings, true, true));
@@ -11434,6 +12502,7 @@ enabled = false
     fn unreadable_selected_font_is_reported_without_caching_it_as_loaded() {
         let context = egui::Context::default();
         let mut settings = super::settings::Settings::default();
+        settings.language = super::settings::Language::Chinese;
         settings.font_path = Some(PathBuf::from("/synthetic/missing-font.ttf"));
 
         let error = super::apply_desktop_settings(&context, &settings)
@@ -11546,10 +12615,39 @@ enabled = false
             blend(BLUE_TEXT.b(), background.b()),
         );
         assert!(super::color_contrast(disabled_text, background) >= 4.5);
-        assert_eq!(context.theme(), egui::Theme::Light);
         let configured_visuals = context.style_of(egui::Theme::Light).visuals.clone();
         assert_eq!(configured_visuals.panel_fill, STRAW_BACKGROUND);
         assert_eq!(configured_visuals.override_text_color, Some(BLUE_TEXT));
+    }
+
+    #[test]
+    fn desktop_follows_system_theme_while_preserving_custom_palette() {
+        let context = egui::Context::default();
+        let mut settings = super::settings::Settings::default();
+        settings.background_color = "#FDF0CA".into();
+        settings.text_color = "#102066".into();
+        super::apply_desktop_settings(&context, &settings).expect("impostazioni sintetiche valide");
+        context
+            .run_ui(
+                egui::RawInput {
+                    system_theme: Some(egui::Theme::Dark),
+                    ..Default::default()
+                },
+                |_| {},
+            )
+            .drop_without_applying_deltas();
+        assert_eq!(context.theme(), egui::Theme::Dark);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let style = context.style_of(theme);
+            assert_eq!(
+                style.visuals.panel_fill,
+                egui::Color32::from_rgb(253, 240, 202)
+            );
+            assert_eq!(
+                style.visuals.override_text_color,
+                Some(egui::Color32::from_rgb(16, 32, 102))
+            );
+        }
     }
 
     #[test]
@@ -11584,6 +12682,16 @@ enabled = false
         settings.text_color = "#FFFFFF".into();
         super::apply_desktop_settings(&context, &settings).expect("impostazioni sintetiche valide");
         let dark_style = context.style_of(egui::Theme::Light);
+        settings.language = super::settings::Language::Italian;
+        settings.text_color = "#0033CC".into();
+        super::apply_desktop_settings(&context, &settings).expect("impostazioni sintetiche valide");
+        assert_eq!(
+            context
+                .style_of(egui::Theme::Light)
+                .visuals
+                .override_text_color,
+            Some(BLUE_TEXT)
+        );
         assert!(
             super::color_contrast(
                 dark_style.visuals.widgets.inactive.bg_fill,
@@ -13170,7 +14278,7 @@ enabled = false
             app.receive_worker_events();
             assert!(
                 app.rendered_status_text()
-                    .starts_with("Échec de la copie USB (usb): Erreur USB : détail synthétique")
+                    .starts_with("Échec de la copie USB (usb) : Erreur USB : détail synthétique")
             );
         }
     }
@@ -13823,6 +14931,10 @@ text_value='nota'
             app.receive_worker_events();
 
             assert!(app.status.starts_with(expected_status));
+            if expected_status == "Build completata." {
+                assert_eq!(app.result_status.as_deref(), Some(expected_status));
+                assert_eq!(app.progress, Some(1.0));
+            }
             assert!(app.receiver.is_none());
             assert!(app.cancellation.is_none());
         }
@@ -14073,7 +15185,7 @@ text_value='nota'
             output.drop_without_applying_deltas();
 
             assert_eq!(context.pixels_per_point(), pixels_per_point);
-            assert_eq!(context.theme(), egui::Theme::Light);
+            assert_eq!(context.theme(), theme);
         }
 
         let first_focus = focused_widget_after_key(egui::Key::Tab, egui::Modifiers::NONE)

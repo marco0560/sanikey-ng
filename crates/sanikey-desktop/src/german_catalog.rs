@@ -3,6 +3,14 @@
 #[must_use]
 pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
     Some(match italian {
+        "Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey-ng." => {
+            "Speichern und Fortsetzen bewahrt den überprüfbaren Status im privaten lokalen Verzeichnis von SaniKey-ng."
+        }
+        "Sfondo schermate" => "Bildschirmhintergrund",
+        "Sfondo campi" => "Feldhintergrund",
+        "Colore principale" => "Akzentfarbe",
+        "Cartella log" => "Protokollordner",
+        "Aprire un profilo account per iniziare" => "Öffnen Sie ein Kontoprofil, um zu beginnen",
         "Registrazione log per questa sessione" => "Protokollierung für diese Sitzung",
         "Stato: attiva" => "Status: aktiv",
         "Stato: non attiva" => "Status: inaktiv",
@@ -107,8 +115,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Chiusura in attesa: annullamento richiesto al worker; attendo il completamento." => {
             "Schließen ausstehend: Abbruch beim Worker angefordert; warte auf den Abschluss."
         }
-        "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua." => {
-            "Farben und Schriftarten sind eine Vorschau. Speichere, um Änderungen zu übernehmen und die Sprache anzuwenden."
+        "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche." => {
+            "Anwenden zeigt die ausgewählten Farben, Schriftarten und Sprache als Vorschau, ohne zu speichern. GUI-Einstellungen speichern übernimmt die Änderungen."
         }
         "Conferma esplicitamente la destinazione prima della copia." => {
             "Bestätige das Ziel ausdrücklich vor dem Kopieren."
@@ -270,7 +278,7 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Il worker del salvataggio si è interrotto; nessuno stato è stato dichiarato salvato." => {
             "Der Speicher-Worker wurde unterbrochen; kein Zustand wurde als gespeichert gemeldet."
         }
-        "SaniKey" => "SaniKey",
+        "SaniKey" => "SaniKey-ng",
         "AIFA" => "AIFA",
         "Annulla dopo la persona corrente" => "Nach der aktuellen Person abbrechen",
         "Apri la guida completa" => "Vollständiges Handbuch öffnen",
@@ -398,6 +406,23 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Aggiungi record vuoto" => "Leeren Datensatz hinzufügen",
         "Aggiungi voce" => "Eintrag hinzufügen",
         "Applica" => "Anwenden",
+        "Tutti" => "Alle Personen",
+        "Scegli una persona e un file. Per i file comuni a più persone, scegli Tutti." => {
+            "Wählen Sie eine Person und eine Datei. Für gemeinsame Dateien wählen Sie Alle Personen."
+        }
+        "Seleziona una persona" => "Person auswählen",
+        "Apri file selezionato" => "Ausgewählte Datei öffnen",
+        "Apri file con editor esterno" => "Datei im externen Editor öffnen",
+        "Seleziona un file disponibile." => "Wählen Sie eine verfügbare Datei aus.",
+        "Configura prima un editor esterno nelle preferenze." => {
+            "Richten Sie zuerst in den Einstellungen einen externen Editor ein."
+        }
+        "Nessun file modificabile disponibile per questa selezione." => {
+            "Für diese Auswahl sind keine bearbeitbaren Dateien verfügbar."
+        }
+        "Traccia" => "Protokoll",
+        "Preferenze" => "Einstellungen",
+        "Ripristino default" => "Standardeinstellungen wiederherstellen",
         "Contenuto TOML avanzato" => "Erweiterter TOML-Inhalt",
         "Crea dizionario vuoto" => "Leeres Wörterbuch erstellen",
         "Data e ora" => "Datum und Uhrzeit",
@@ -553,6 +578,39 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         }
         "cartella utente non disponibile" => "Benutzerordner nicht verfügbar",
         "i" => "i",
+        "Seduta in verifica" => "Sitzung wird geprüft",
+        "Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti." => {
+            "Änderungen sind während der Artefaktprüfung vorübergehend ausgesetzt; bitte warten."
+        }
+        "La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata." => {
+            "Die Sitzung kann Auswahlen, abgeschlossene Builds und ein noch nicht kopiertes USB-Abbild enthalten."
+        }
+        "Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso." => {
+            "Entwürfe in der Konfiguration müssen vor dem Beenden gespeichert oder verworfen werden; ungespeicherter Text wird nicht übernommen."
+        }
+        "Esci senza salvare" => "Ohne Speichern beenden",
+        "Verifica o salvataggio in corso; attendi il completamento." => {
+            "Prüfung oder Speichern läuft; bitte auf den Abschluss warten."
+        }
+        "Riprendere la seduta salvata?" => "Gespeicherte Sitzung fortsetzen?",
+        "Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino." => {
+            "Konfliktauswahlen werden erst nach einer erneuten eindeutigen Prüfung wieder angewendet. Eine USB-Kopie gilt beim Wiederherstellen nicht als verifiziert."
+        }
+        "Riprendi stato valido" => "Verifizierten Zustand fortsetzen",
+        "Inizia senza riprendere" => "Ohne Fortsetzen beginnen",
+        "Configurazione account" => "Kontokonfiguration",
+        "Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor." => {
+            "Es gibt ungespeicherte Entwürfe. Schließe sie ab oder verwerfe sie, bevor du den Editor schließt."
+        }
+        "Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto." => {
+            "Hinweis: Das importierte Datum kann ungenau sein; prüfe den Hinweis und die Quelle, bevor du einen Eintrag ausschließt."
+        }
+        "Seduta ripresa; una bozza non salvata richiede riapertura manuale." => {
+            "Sitzung fortgesetzt; ein ungespeicherter Entwurf muss manuell erneut geöffnet werden."
+        }
+        "Seduta ripresa; scelte conflitti osservazioni da ricontrollare." => {
+            "Sitzung fortgesetzt; Auswahl zu Beobachtungskonflikten muss erneut geprüft werden."
+        }
         _ => return None,
     })
 }

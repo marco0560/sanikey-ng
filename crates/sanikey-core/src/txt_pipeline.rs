@@ -1427,7 +1427,7 @@ fn build_frontend(
                 )
             })?;
             let mut html = format!(
-                "<!doctype html>\n<html lang=\"it\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>SaniKey - {}</title>\n</head>\n<body>\n<main>\n<h1>{} — {}</h1>\n<ul>\n",
+                "<!doctype html>\n<html lang=\"it\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>SaniKey-ng - {}</title>\n</head>\n<body>\n<main>\n<h1>{} — {}</h1>\n<ul>\n",
                 escape_html(&person.display_name),
                 escape_html(heading),
                 escape_html(&person.display_name)

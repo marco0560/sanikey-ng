@@ -907,6 +907,7 @@ fn parse_parameter_rules(
         root,
         ROOT_FIELDS,
         &format!("file parametri {}", path.display()),
+        Some(&path.display().to_string()),
     )?;
     let discovery = parse_discovery(root.get("discovery"), path)?;
     let raw_rules = match root.get("parameters") {
@@ -972,6 +973,7 @@ fn parse_discovery(
         table,
         DISCOVERY_FIELDS,
         &format!("{} discovery", path.display()),
+        None,
     )?;
     let settings = DiscoverySettings {
         min_label_length: positive_usize(table, "min_label_length", Some(2), path)?,
@@ -1020,7 +1022,7 @@ fn parse_rule(
         .chain(OPTIONAL_RULE_FIELDS.iter())
         .copied()
         .collect::<Vec<_>>();
-    reject_unknown(table, &allowed, &context)?;
+    reject_unknown(table, &allowed, &context, None)?;
     for field in REQUIRED_RULE_FIELDS {
         if !table.contains_key(*field) {
             return Err(config_error_template(
@@ -1201,21 +1203,23 @@ fn parse_conversions(
     let mut conversions = Vec::with_capacity(entries.len());
     for item in entries {
         let context = format!("{} parameters.{id} conversione", path.display());
+        let display_context = format!("{} parameters.{id}.conversions", path.display());
         let table = item
             .as_table()
             .ok_or_else(|| {
                 config_error_template(
                     format!("{context} non valida"),
                     "parameter_rules.conversion.invalid",
-                    "{context} non valida",
+                    "{legacy_context} non valida",
                     "{context} invalide",
-                    [("context", context.clone())],
+                    [("legacy_context", context.clone()), ("context", display_context.clone())],
                 )
             })?;
         reject_unknown(
             table,
             &["from_unit", "to_unit", "multiplier", "offset", "version"],
             &context,
+            Some(&display_context),
         )?;
         conversions.push(UnitConversion {
             from_unit: normalize_unit(&string(table.get("from_unit"), path, "from_unit")?),
@@ -1237,8 +1241,13 @@ fn parse_conversions(
     })
 }
 
-fn reject_unknown(table: &Table, allowed: &[&str], context: &str) -> Result<(), OperationError> {
-    trace_parameter_rules_call!("parameter_rules::reject_unknown", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "allowed" => trace_debug(allowed), "context" => trace_text(context)], result trace_operation_result, || {
+fn reject_unknown(
+    table: &Table,
+    allowed: &[&str],
+    context: &str,
+    display_context: Option<&str>,
+) -> Result<(), OperationError> {
+    trace_parameter_rules_call!("parameter_rules::reject_unknown", [], fields ["table" => trace_toml_value(&Value::Table(table.clone())), "allowed" => trace_debug(allowed), "context" => trace_text(context), "display_context" => trace_debug(&display_context)], result trace_operation_result, || {
     let mut unknown = table
         .keys()
         .filter(|key| !allowed.contains(&key.as_str()))
@@ -1252,9 +1261,9 @@ fn reject_unknown(table: &Table, allowed: &[&str], context: &str) -> Result<(), 
         Err(config_error_template(
             format!("{context} contiene campi sconosciuti: {fields}"),
             "parameter_rules.fields.unknown",
-            "{context} contiene campi sconosciuti: {fields}",
+            "{legacy_context} contiene campi sconosciuti: {fields}",
             "{context} contient des champs inconnus : {fields}",
-            [("context", context.to_owned()), ("fields", fields)],
+            [("legacy_context", context.to_owned()), ("context", display_context.unwrap_or(context).to_owned()), ("fields", fields)],
         ))
     }
     })
@@ -1465,6 +1474,193 @@ fn canonical_number(value: Decimal) -> String {
     })
 }
 
+fn translated_parameter_message(id: &str, message: LocalizedMessage) -> LocalizedMessage {
+    let [english, german, spanish, chinese, arabic] = match id {
+        "parameter_rules.file.read_failed" => [
+            "Cannot read parameter rules in {path}",
+            "Parameterregeln in {path} können nicht gelesen werden",
+            "No se pueden leer las reglas de parámetros en {path}",
+            "无法读取 {path} 中的参数规则",
+            "تعذرت قراءة قواعد المعلمات في {path}",
+        ],
+        "parameter_rules.toml.invalid" => [
+            "Invalid TOML in {path}: {cause}",
+            "Ungültiges TOML in {path}: {cause}",
+            "TOML no válido en {path}: {cause}",
+            "{path} 中的 TOML 无效：{cause}",
+            "TOML غير صالح في {path}: {cause}",
+        ],
+        "parameter_rules.common.missing" => [
+            "Common parameter rules are missing: {path}",
+            "Gemeinsame Parameterregeln fehlen: {path}",
+            "Faltan las reglas de parámetros comunes: {path}",
+            "缺少公共参数规则：{path}",
+            "قواعد المعلمات المشتركة مفقودة: {path}",
+        ],
+        "parameter_rules.file.invalid" => [
+            "Invalid parameter rules file: {path}",
+            "Ungültige Parameterregeldatei: {path}",
+            "Archivo de reglas de parámetros no válido: {path}",
+            "参数规则文件无效：{path}",
+            "ملف قواعد المعلمات غير صالح: {path}",
+        ],
+        "parameter_rules.parameters.table" => [
+            "{path} parameters must be a table",
+            "{path} parameters muss eine Tabelle sein",
+            "{path} parameters debe ser una tabla",
+            "{path} parameters 必须是表",
+            "{path} يجب أن تكون parameters جدولًا",
+        ],
+        "parameter_rules.discovery.table" => [
+            "{context} must be a table",
+            "{context} muss eine Tabelle sein",
+            "{context} debe ser una tabla",
+            "{context} 必须是表",
+            "{context} يجب أن يكون جدولًا",
+        ],
+        "parameter_rules.discovery.max_length_below_minimum" => [
+            "{context} max_label_length cannot be less than the minimum",
+            "{context} max_label_length darf nicht kleiner als das Minimum sein",
+            "{context} max_label_length no puede ser menor que el mínimo",
+            "{context} max_label_length 不能小于最小值",
+            "{context} لا يمكن أن تكون max_label_length أقل من الحد الأدنى",
+        ],
+        "parameter_rules.rule.table" => [
+            "{context} must be a table",
+            "{context} muss eine Tabelle sein",
+            "{context} debe ser una tabla",
+            "{context} 必须是表",
+            "{context} يجب أن يكون جدولًا",
+        ],
+        "parameter_rules.field.required" => [
+            "{context} field {field} is required",
+            "{context} Feld {field} ist erforderlich",
+            "{context} el campo {field} es obligatorio",
+            "{context} 必须填写字段 {field}",
+            "{context} الحقل {field} مطلوب",
+        ],
+        "parameter_rules.term.unknown" => [
+            "{context} term is absent from the dictionary: {term}",
+            "{context} term fehlt im Wörterbuch: {term}",
+            "{context} term no figura en el diccionario: {term}",
+            "{context} term 不在词典中：{term}",
+            "{context} لا توجد term في القاموس: {term}",
+        ],
+        "parameter_rules.number_formats.invalid" => [
+            "{context} invalid number_formats",
+            "{context} ungültige number_formats",
+            "{context} number_formats no válidos",
+            "{context} number_formats 无效",
+            "{context} قيمة number_formats غير صالحة",
+        ],
+        "parameter_rules.unit_policy.unsupported" => [
+            "{context} unsupported unit_policy",
+            "{context} nicht unterstützte unit_policy",
+            "{context} unit_policy no admitida",
+            "{context} 不支持的 unit_policy",
+            "{context} قيمة unit_policy غير مدعومة",
+        ],
+        "parameter_rules.value_type.unsupported" => [
+            "{context} unsupported value_type",
+            "{context} nicht unterstützter value_type",
+            "{context} value_type no admitido",
+            "{context} 不支持的 value_type",
+            "{context} قيمة value_type غير مدعومة",
+        ],
+        "parameter_rules.enabled.boolean" => [
+            "{context} enabled must be a boolean",
+            "{context} enabled muss ein boolescher Wert sein",
+            "{context} enabled debe ser booleano",
+            "{context} enabled 必须是布尔值",
+            "{context} يجب أن تكون enabled قيمة منطقية",
+        ],
+        "parameter_rules.assumed_unit.required" => [
+            "{context} requires assumed_unit",
+            "{context} erfordert assumed_unit",
+            "{context} requiere assumed_unit",
+            "{context} 需要 assumed_unit",
+            "{context} يتطلب assumed_unit",
+        ],
+        "parameter_rules.range.reversed" => [
+            "{context} minimum exceeds maximum",
+            "{context} minimum überschreitet maximum",
+            "{context} minimum supera maximum",
+            "{context} minimum 大于 maximum",
+            "{context} قيمة minimum تتجاوز maximum",
+        ],
+        "parameter_rules.conversions.array" => [
+            "{context} conversions must be an array",
+            "{context} conversions muss ein Array sein",
+            "{context} conversions debe ser una matriz",
+            "{context} conversions 必须是数组",
+            "{context} يجب أن تكون conversions مصفوفة",
+        ],
+        "parameter_rules.conversion.invalid" => [
+            "invalid conversion entry in {context}",
+            "Ungültiger Konversionseintrag in {context}",
+            "entrada de conversión no válida en {context}",
+            "{context} 中的转换条目无效",
+            "إدخال تحويل غير صالح في {context}",
+        ],
+        "parameter_rules.fields.unknown" => [
+            "{context} contains unknown fields: {fields}",
+            "{context} enthält unbekannte Felder: {fields}",
+            "{context} contiene campos desconocidos: {fields}",
+            "{context} 包含未知字段：{fields}",
+            "{context} يحتوي على حقول غير معروفة: {fields}",
+        ],
+        "parameter_rules.integer.positive" => [
+            "{path} field {key} must be a positive integer",
+            "{path} Feld {key} muss eine positive ganze Zahl sein",
+            "{path} el campo {key} debe ser un entero positivo",
+            "{path} 字段 {key} 必须是正整数",
+            "{path} يجب أن يكون الحقل {key} عددًا صحيحًا موجبًا",
+        ],
+        "parameter_rules.integer.limit_exceeded" => [
+            "{path} field {key} exceeds the supported limit",
+            "{path} Feld {key} überschreitet den unterstützten Grenzwert",
+            "{path} el campo {key} supera el límite admitido",
+            "{path} 字段 {key} 超出支持的限制",
+            "{path} يتجاوز الحقل {key} الحد المدعوم",
+        ],
+        "parameter_rules.string.required" => [
+            "{path} field {key} must be a nonempty string",
+            "{path} Feld {key} muss eine nicht leere Zeichenfolge sein",
+            "{path} el campo {key} debe ser una cadena no vacía",
+            "{path} 字段 {key} 必须是非空字符串",
+            "{path} يجب أن يكون الحقل {key} سلسلة نصية غير فارغة",
+        ],
+        "parameter_rules.string_array.required" => [
+            "{path} field {key} must be an array of strings",
+            "{path} Feld {key} muss ein Array von Zeichenfolgen sein",
+            "{path} el campo {key} debe ser una matriz de cadenas",
+            "{path} 字段 {key} 必须是字符串数组",
+            "{path} يجب أن يكون الحقل {key} مصفوفة سلاسل نصية",
+        ],
+        "parameter_rules.decimal.precision_exceeded" => [
+            "{path} field {key} exceeds the supported decimal precision",
+            "{path} Feld {key} überschreitet die unterstützte Dezimalgenauigkeit",
+            "{path} el campo {key} supera la precisión decimal admitida",
+            "{path} 字段 {key} 超出支持的小数精度",
+            "{path} يتجاوز الحقل {key} الدقة العشرية المدعومة",
+        ],
+        "parameter_rules.number.finite" => [
+            "{path} field {key} must be numeric and finite",
+            "{path} Feld {key} muss eine endliche Zahl sein",
+            "{path} el campo {key} debe ser numérico y finito",
+            "{path} 字段 {key} 必须是有限数值",
+            "{path} يجب أن يكون الحقل {key} قيمة عددية منتهية",
+        ],
+        _ => return message,
+    };
+    message
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
+}
+
 fn localized_template<const N: usize>(
     id: &'static str,
     italian: &'static str,
@@ -1472,9 +1668,12 @@ fn localized_template<const N: usize>(
     arguments: [(&'static str, String); N],
 ) -> LocalizedMessage {
     arguments.into_iter().fold(
-        LocalizedMessage::new(OperationMessageId::new(id))
-            .with_template(OperationLocale::ITALIAN, italian)
-            .with_template(OperationLocale::FRENCH, french),
+        translated_parameter_message(
+            id,
+            LocalizedMessage::new(OperationMessageId::new(id))
+                .with_template(OperationLocale::ITALIAN, italian)
+                .with_template(OperationLocale::FRENCH, french),
+        ),
         |message, (name, value)| message.with_argument(name, value),
     )
 }

@@ -3,6 +3,14 @@
 #[must_use]
 pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
     Some(match italian {
+        "Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey-ng." => {
+            "Guardar y reanudar conservará el estado verificable en el directorio local privado de SaniKey-ng."
+        }
+        "Sfondo schermate" => "Fondo de pantalla",
+        "Sfondo campi" => "Fondo de los campos",
+        "Colore principale" => "Color de énfasis",
+        "Cartella log" => "Carpeta de registros",
+        "Aprire un profilo account per iniziare" => "Abre un perfil de cuenta para empezar",
         "Registrazione log per questa sessione" => "Registro de esta sesión",
         "Stato: attiva" => "Estado: activo",
         "Stato: non attiva" => "Estado: inactivo",
@@ -113,8 +121,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Chiusura in attesa: annullamento richiesto al worker; attendo il completamento." => {
             "Cierre pendiente: se solicitó la cancelación al proceso; esperando a que termine."
         }
-        "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua." => {
-            "Los colores y las fuentes son una vista previa; guarda para conservar los cambios y aplicar el idioma."
+        "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche." => {
+            "Aplicar muestra una vista previa de los colores, las fuentes y el idioma seleccionados sin guardarlos. Guardar la configuración de la interfaz conserva los cambios."
         }
         "Conferma" => "Confirmar",
         "Conferma candidato e verifica FI/RCP" => {
@@ -207,7 +215,7 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Rivedi riferimenti AIFA" => "Revisar referencias de AIFA",
         "Salva" => "Guardar",
         "Salva impostazioni GUI" => "Guardar configuración de la interfaz",
-        "SaniKey" => "SaniKey",
+        "SaniKey" => "SaniKey-ng",
         "Scarta le modifiche non salvate alle impostazioni GUI." => {
             "Descartar los cambios sin guardar de la configuración de la interfaz."
         }
@@ -377,6 +385,23 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Aggiungi record vuoto" => "Añadir registro vacío",
         "Aggiungi voce" => "Añadir entrada",
         "Applica" => "Aplicar",
+        "Tutti" => "Todas las personas",
+        "Scegli una persona e un file. Per i file comuni a più persone, scegli Tutti." => {
+            "Elige una persona y un archivo. Para los archivos compartidos, elige Todas las personas."
+        }
+        "Seleziona una persona" => "Selecciona una persona",
+        "Apri file selezionato" => "Abrir archivo seleccionado",
+        "Apri file con editor esterno" => "Abrir archivo en el editor externo",
+        "Seleziona un file disponibile." => "Selecciona un archivo disponible.",
+        "Configura prima un editor esterno nelle preferenze." => {
+            "Configura primero un editor externo en Preferencias."
+        }
+        "Nessun file modificabile disponibile per questa selezione." => {
+            "No hay archivos editables disponibles para esta selección."
+        }
+        "Traccia" => "Registro",
+        "Preferenze" => "Preferencias",
+        "Ripristino default" => "Restablecer valores predeterminados",
         "Contenuto TOML avanzato" => "Contenido TOML avanzado",
         "Crea dizionario vuoto" => "Crear diccionario vacío",
         "Data e ora" => "Fecha y hora",
@@ -550,6 +575,39 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         }
         "cartella utente non disponibile" => "carpeta de usuario no disponible",
         "i" => "i",
+        "Seduta in verifica" => "Verificando la sesión",
+        "Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti." => {
+            "Los cambios están pausados temporalmente mientras se verifican los artefactos; espera."
+        }
+        "La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata." => {
+            "La sesión puede contener selecciones, compilaciones terminadas y una imagen USB aún sin copiar."
+        }
+        "Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso." => {
+            "Los borradores de Configuración deben guardarse o descartarse antes de salir; el texto no guardado no se incluirá."
+        }
+        "Esci senza salvare" => "Salir sin guardar",
+        "Verifica o salvataggio in corso; attendi il completamento." => {
+            "La verificación o el guardado están en curso; espera a que terminen."
+        }
+        "Riprendere la seduta salvata?" => "¿Reanudar la sesión guardada?",
+        "Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino." => {
+            "Las selecciones de conflictos solo se volverán a aplicar tras una nueva revisión unívoca. Al restaurar, una copia USB no se considera verificada."
+        }
+        "Riprendi stato valido" => "Reanudar estado verificado",
+        "Inizia senza riprendere" => "Empezar sin reanudar",
+        "Configurazione account" => "Configuración de la cuenta",
+        "Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor." => {
+            "Hay borradores sin guardar. Complétalos o descártalos antes de cerrar el editor."
+        }
+        "Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto." => {
+            "Nota: la fecha importada puede ser aproximada; revisa la nota y la fuente antes de excluir un punto."
+        }
+        "Seduta ripresa; una bozza non salvata richiede riapertura manuale." => {
+            "Sesión reanudada; hay que volver a abrir manualmente un borrador sin guardar."
+        }
+        "Seduta ripresa; scelte conflitti osservazioni da ricontrollare." => {
+            "Sesión reanudada; hay que volver a revisar las selecciones de conflictos de observaciones."
+        }
         _ => return None,
     })
 }

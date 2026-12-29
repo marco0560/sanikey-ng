@@ -1,5 +1,7 @@
 //! Build locali per una persona o per tutti i profili abilitati.
 
+mod localization;
+
 #[cfg(test)]
 mod tests;
 
@@ -1868,7 +1870,12 @@ fn ensure_leaflet_downloads_succeeded(
     .with_template(
         OperationLocale::FRENCH,
         "échec du téléchargement des documents AIFA : {details}",
-    );
+    )
+    .with_template(OperationLocale::ENGLISH, "AIFA document download failed: {details}")
+    .with_template(OperationLocale::GERMAN, "Download der AIFA-Dokumente fehlgeschlagen: {details}")
+    .with_template(OperationLocale::SPANISH, "Falló la descarga de documentos AIFA: {details}")
+    .with_template(OperationLocale::CHINESE, "AIFA 文档下载失败：{details}")
+    .with_template(OperationLocale::ARABIC, "فشل تنزيل مستندات AIFA: {details}");
     let error = build_error(format!("download documenti AIFA non riuscito: {italian_details}"))
         .with_localized_message(localized)
         .with_nested_error("details", details);
@@ -1905,6 +1912,46 @@ fn localized_leaflet_failure_error(
     let localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french)
+        .with_template(
+            OperationLocale::ENGLISH,
+            if is_last {
+                "medication={medication_id} document={kind} {reason} {url}"
+            } else {
+                "medication={medication_id} document={kind} {reason} {url}; {next}"
+            },
+        )
+        .with_template(
+            OperationLocale::GERMAN,
+            if is_last {
+                "Arzneimittel={medication_id} Dokument={kind} {reason} {url}"
+            } else {
+                "Arzneimittel={medication_id} Dokument={kind} {reason} {url}; {next}"
+            },
+        )
+        .with_template(
+            OperationLocale::SPANISH,
+            if is_last {
+                "medicamento={medication_id} documento={kind} {reason} {url}"
+            } else {
+                "medicamento={medication_id} documento={kind} {reason} {url}; {next}"
+            },
+        )
+        .with_template(
+            OperationLocale::CHINESE,
+            if is_last {
+                "药物={medication_id} 文档={kind} {reason} {url}"
+            } else {
+                "药物={medication_id} 文档={kind} {reason} {url}；{next}"
+            },
+        )
+        .with_template(
+            OperationLocale::ARABIC,
+            if is_last {
+                "الدواء={medication_id} المستند={kind} {reason} {url}"
+            } else {
+                "الدواء={medication_id} المستند={kind} {reason} {url}؛ {next}"
+            },
+        )
         .with_argument("medication_id", failure.medication_id.clone())
         .with_argument("kind", failure.kind.clone())
         .with_argument("url", failure.url.clone());
@@ -2266,6 +2313,87 @@ fn structured_build_error(
     let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french);
+    let translations = match id {
+        "build.preflight_metadata_missing" => Some((
+            "preflight metadata is missing for {person_id}",
+            "Preflight-Metadaten für {person_id} fehlen",
+            "faltan los metadatos de preflight de {person_id}",
+            "缺少 {person_id} 的预检元数据",
+            "بيانات الفحص الأولي مفقودة للشخص {person_id}",
+        )),
+        "build.system_clock_invalid" => Some((
+            "system clock is invalid: {cause}",
+            "Systemuhr ist ungültig: {cause}",
+            "el reloj del sistema no es válido: {cause}",
+            "系统时钟无效：{cause}",
+            "ساعة النظام غير صالحة: {cause}",
+        )),
+        "build.extracted_text_unavailable" => Some((
+            "extracted text is unavailable; run build-patient first",
+            "Extrahierter Text ist nicht verfügbar; zuerst build-patient ausführen",
+            "el texto extraído no está disponible; ejecute build-patient primero",
+            "提取的文本不可用；请先运行 build-patient",
+            "النص المستخرج غير متاح؛ شغّل build-patient أولًا",
+        )),
+        "build.extracted_text_stale" => Some((
+            "extracted text is stale; run build-patient first",
+            "Extrahierter Text ist veraltet; zuerst build-patient ausführen",
+            "el texto extraído está obsoleto; ejecute build-patient primero",
+            "提取的文本已过期；请先运行 build-patient",
+            "النص المستخرج قديم؛ شغّل build-patient أولًا",
+        )),
+        "build.extraction_cache_serialization_failed" => Some((
+            "could not serialize extraction cache: {cause}",
+            "Extraktionscache konnte nicht serialisiert werden: {cause}",
+            "no se pudo serializar la caché de extracción: {cause}",
+            "无法序列化提取缓存：{cause}",
+            "تعذّرت تسلسلة ذاكرة التخزين المؤقت للاستخراج: {cause}",
+        )),
+        "build.parameter_series_incompatible" => Some((
+            "observation series is incompatible for parameter: {series_id}",
+            "Beobachtungsreihe ist für den Parameter inkompatibel: {series_id}",
+            "la serie de observaciones no es compatible con el parámetro: {series_id}",
+            "参数的观察序列不兼容：{series_id}",
+            "سلسلة الملاحظات غير متوافقة مع المعلمة: {series_id}",
+        )),
+        "build.parameter_series_ambiguous" => Some((
+            "multiple observation series match the parameter: {series_name}",
+            "Mehrere Beobachtungsreihen passen zum Parameter: {series_name}",
+            "varias series de observaciones corresponden al parámetro: {series_name}",
+            "有多个观察序列与参数匹配：{series_name}",
+            "تتطابق عدة سلاسل ملاحظات مع المعلمة: {series_name}",
+        )),
+        "build.therapy_aifa_reference_missing" => Some((
+            "{path}: therapy medications lack an AIFA reference or non_aifa status: {medication_ids}",
+            "{path}: Therapiemedikamenten fehlt eine AIFA-Referenz oder der Status non_aifa: {medication_ids}",
+            "{path}: los medicamentos de la terapia carecen de referencia AIFA o estado non_aifa: {medication_ids}",
+            "{path}：治疗用药缺少 AIFA 引用或 non_aifa 状态：{medication_ids}",
+            "{path}: تفتقر أدوية العلاج إلى مرجع AIFA أو حالة non_aifa: {medication_ids}",
+        )),
+        "build.aifa_documents_missing_after_download" => Some((
+            "local AIFA documents are missing after download: {details}",
+            "Nach dem Download fehlen lokale AIFA-Dokumente: {details}",
+            "faltan documentos AIFA locales después de la descarga: {details}",
+            "下载后缺少本地 AIFA 文档：{details}",
+            "مستندات AIFA المحلية مفقودة بعد التنزيل: {details}",
+        )),
+        "build.json_serialization_failed" => Some((
+            "build JSON serialization failed: {cause}",
+            "JSON-Serialisierung des Builds fehlgeschlagen: {cause}",
+            "falló la serialización JSON de la compilación: {cause}",
+            "构建 JSON 序列化失败：{cause}",
+            "فشلت تسلسلة JSON للبناء: {cause}",
+        )),
+        _ => None,
+    };
+    if let Some((english, german, spanish, chinese, arabic)) = translations {
+        localized = localized
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic);
+    }
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }
@@ -2301,6 +2429,7 @@ fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> Operat
                 _ => "échec de l’opération sur le système de fichiers",
             };
             let raw = format!("{context} {path}: {cause}");
+            let [english, german, spanish, chinese, arabic] = localization::filesystem_templates(context);
             let localized = LocalizedMessage::new(OperationMessageId::new(
                 "build.filesystem_operation_failed",
             ))
@@ -2309,6 +2438,11 @@ fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> Operat
                 OperationLocale::FRENCH,
                 "{french_context} {path} : {cause}",
             )
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic)
             .with_argument("context", context)
             .with_argument("french_context", french_context)
             .with_argument("path", path)

@@ -127,6 +127,149 @@ fn invalid_observation_manifest_keeps_secret_trace_with_localized_template() {
 }
 
 #[test]
+fn observation_catalog_covers_every_message_and_preserves_all_arguments() {
+    use crate::operation::OperationLocale;
+    use regex::Regex;
+    use std::collections::BTreeSet;
+
+    let source = include_str!("../observation_imports.rs");
+    let messages = Regex::new(
+        r#"(?s)(?:observation_message|worksheet_error)\(\s*"([^"]+)"\s*,\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)""#,
+    )
+    .expect("message declarations");
+    let placeholders = Regex::new(r"\{([a-z_]+)\}").expect("named placeholders");
+    let mut ids = BTreeSet::new();
+    for declaration in messages.captures_iter(source) {
+        let id = declaration.get(1).unwrap().as_str();
+        let italian = declaration.get(2).unwrap().as_str();
+        let french = declaration.get(3).unwrap().as_str();
+        ids.insert(id);
+        let names = |template: &str| {
+            placeholders
+                .captures_iter(template)
+                .map(|capture| capture[1].to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let expected = names(italian);
+        let arguments = placeholders
+            .captures_iter(italian)
+            .map(|capture| {
+                let name = capture.get(1).unwrap().as_str();
+                // Braces in opaque arguments must survive without recursive substitution.
+                (name, format!("fixture-{name}-{{opaque}}"))
+            })
+            .collect::<Vec<_>>();
+        let message = super::observation_message(id, italian, french, &arguments);
+        assert_eq!(message.id().as_str(), id);
+        for locale in [
+            OperationLocale::ITALIAN,
+            OperationLocale::FRENCH,
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let template = super::observation_message(id, italian, french, &[])
+                .render_for(locale)
+                .unwrap_or_else(|| panic!("missing locale {locale:?} for {id}"));
+            assert_eq!(names(&template), expected, "{id}, {locale:?}");
+            if locale != OperationLocale::ITALIAN {
+                assert_ne!(template, italian, "Italian fallback for {id}, {locale:?}");
+            }
+            let rendered = message.render_for(locale).unwrap();
+            let mut independently_rendered = template;
+            for (name, value) in &arguments {
+                independently_rendered =
+                    independently_rendered.replace(&format!("{{{name}}}"), value);
+                assert!(rendered.contains(value), "lost {name} for {id}, {locale:?}");
+            }
+            assert_eq!(rendered, independently_rendered, "{id}, {locale:?}");
+        }
+    }
+    assert_eq!(ids.len(), 73, "review the observation message inventory");
+    let catalog_ids = Regex::new(r#""(observations\.[^"]+)""#)
+        .unwrap()
+        .captures_iter(include_str!("localization.rs"))
+        .map(|capture| capture.get(1).unwrap().as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(ids, catalog_ids, "catalog and production IDs must agree");
+}
+
+#[test]
+fn observation_localization_preserves_nested_errors_in_all_locales() {
+    use crate::operation::{ErrorCode, OperationError, OperationLocale};
+
+    let path = Path::new("metadata/observations.toml");
+    let child = required_string(&Table::new(), "series_id", path, 2).unwrap_err();
+    let parent = OperationError::new_with_localized_message(
+        ErrorCode::Configuration,
+        "diagnostica italiana originale",
+        super::observation_message(
+            "observations.storage.write_failed",
+            "scrittura {path} non riuscita: {reason}",
+            "écriture de {path} impossible : {reason}",
+            &[("path", "output/{literal}.toml".into())],
+        ),
+    )
+    .with_nested_error("reason", child.clone());
+    let original_trace = parent.trace_message_projection().to_json();
+    for locale in [
+        OperationLocale::ITALIAN,
+        OperationLocale::FRENCH,
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = parent.localized_message(locale).unwrap();
+        assert!(rendered.contains(&child.localized_message(locale).unwrap()));
+        assert!(rendered.contains("output/{literal}.toml"));
+        assert!(!rendered.contains("{reason}"));
+        assert_eq!(parent.message(), "diagnostica italiana originale");
+        assert_eq!(parent.trace_message_projection().to_json(), original_trace);
+    }
+}
+
+#[test]
+fn invalid_observation_toml_localizes_only_the_wrapper_and_keeps_secret_trace() {
+    use crate::operation::OperationLocale;
+
+    let path = Path::new("metadata/observation_imports.toml");
+    let input = "password = \"synthetic-private-value\"\nseries = [";
+    let reason = toml::from_str::<TomlValue>(input).unwrap_err().to_string();
+    let error = parse_manifest(input, path).unwrap_err();
+    assert_eq!(
+        error.message(),
+        format!("TOML non valido in {}: {reason}", path.display())
+    );
+    assert_eq!(
+        error.localized_message(OperationLocale::ITALIAN).unwrap(),
+        error.message()
+    );
+    for (locale, prefix) in [
+        (OperationLocale::ENGLISH, "invalid TOML in"),
+        (OperationLocale::GERMAN, "ungültiges TOML in"),
+        (OperationLocale::SPANISH, "TOML no válido en"),
+        (
+            OperationLocale::CHINESE,
+            "metadata/observation_imports.toml 中的 TOML 无效",
+        ),
+        (OperationLocale::ARABIC, "TOML غير صالح في"),
+    ] {
+        let rendered = error.localized_message(locale).unwrap();
+        assert!(rendered.starts_with(prefix), "{locale:?}: {rendered}");
+        assert!(rendered.ends_with(&reason));
+        assert!(!rendered.contains("TOML non valido in"));
+    }
+    assert_eq!(
+        error.trace_message_projection().to_json(),
+        crate::logging::TraceValue::Secret.to_json()
+    );
+}
+
+#[test]
 fn series_slug_matches_invalid_run_replacement() {
     assert_eq!(slug("peso / / manuale"), "peso-manuale");
     assert_eq!(slug("///"), "osservazione");

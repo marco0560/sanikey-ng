@@ -2,6 +2,7 @@
 
 mod io;
 mod load;
+mod localization;
 mod models;
 mod parse;
 mod preflight;

@@ -20,6 +20,8 @@ use toml::{Table, Value};
 const MANIFEST_FILE: &str = "observation_imports.toml";
 const OUTPUT_DIR: &str = "observations/imported";
 
+mod localization;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ObservationImportLayout {
     RustIsolated,
@@ -2070,19 +2072,15 @@ fn validate_observation_output_references(
                                 let message = format!(
                                     "{observations_path}: punto curato {point_id} in conflitto con l'importazione"
                                 );
-                                let localized = LocalizedMessage::new(OperationMessageId::new(
+                                let localized = observation_message(
                                     "observations.curated_point_import_conflict",
-                                ))
-                                .with_template(
-                                    OperationLocale::ITALIAN,
                                     "{observations_path}: punto curato {point_id} in conflitto con l'importazione",
-                                )
-                                .with_template(
-                                    OperationLocale::FRENCH,
                                     "{observations_path} : le point géré {point_id} est en conflit avec l’importation",
-                                )
-                                .with_argument("observations_path", observations_path)
-                                .with_argument("point_id", point_id);
+                                    &[
+                                        ("observations_path", observations_path),
+                                        ("point_id", point_id),
+                                    ],
+                                );
                                 return Err(config_error_with_localized_message(
                                     message, localized,
                                 ));
@@ -2455,6 +2453,7 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Value, OperationError> {
         },
         || {
             toml::from_str(text).map_err(|error| {
+                let reason = error.to_string();
                 let message = format!("TOML non valido in {}: {error}", path.display());
                 let error = OperationError::new_with_trace_projection(
                     ErrorCode::Configuration,
@@ -2465,10 +2464,7 @@ fn parse_manifest(text: &str, path: &Path) -> Result<Value, OperationError> {
                     "observations.manifest.toml_invalid",
                     "TOML non valido in {path}: {reason}",
                     "TOML invalide dans {path} : {reason}",
-                    &[
-                        ("path", path.display().to_string()),
-                        ("reason", error.to_string()),
-                    ],
+                    &[("path", path.display().to_string()), ("reason", reason)],
                 );
                 error.with_localized_message(localized)
             })
@@ -5528,6 +5524,20 @@ fn observation_message(
     let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french);
+    if let Some(templates) = localization::templates(id) {
+        for (locale, template) in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ]
+        .into_iter()
+        .zip(templates)
+        {
+            localized = localized.with_template(locale, template);
+        }
+    }
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }

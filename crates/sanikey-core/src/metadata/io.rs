@@ -18,9 +18,12 @@ fn io_error(
     arguments: &[(&'static str, String)],
     secret_trace: bool,
 ) -> OperationError {
-    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french);
+    let mut localized = crate::metadata::localization::translate_message(
+        id,
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+    );
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }

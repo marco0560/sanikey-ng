@@ -1,5 +1,76 @@
 # Registro di avanzamento
 
+## Prova GUI successiva — correzioni in corso
+
+La revisione delle due tracce private ha individuato un'attesa di circa 24–26
+secondi tra la richiesta di build e l'avvio del worker. Le impronte degli input
+sono ora calcolate nel worker; l'esito delle build nelle tracce non è attestato.
+Le collisioni degli identificatori di navigazione e guida causavano ripetizioni
+nei log diagnostici e sono state corrette. Le tracce private non sono incluse
+nel repository. Una rilettura aggregata ha analizzato rispettivamente 533874
+e 856684 record JSON, senza record JSON malformati; nella prima traccia sono
+presenti tre eventi con categoria di errore `other`, nessuno nella seconda.
+
+Due preflight falliti riportavano un errore di configurazione nello stato ma
+la categoria generica `other` nell'evento: ora la categoria deriva dal codice
+dell'errore, senza registrare i dettagli privati. Una conferma AIFA fallita è
+stata ripetuta con successo; le tracce non distinguono la causa transitoria
+fra verifica remota e scrittura locale, quindi non ne attestano l'origine.
+Il worker di build distingue ora il fallimento del calcolo delle impronte da
+percorsi mancanti e controlla l'annullamento fra le persone; il dettaglio
+dell'errore resta visibile all'operatore ma è omesso dalla proiezione Trace.
+Una revisione successiva ha corretto la dimensione del testo nei capitoli della
+guida con Markdown: il testo segue la dimensione dell'interfaccia, il codice
+quella dell'editor e i marcatori non sono visualizzati neppure nei capitoli
+iniziali. Il selettore Configurazione distingue i file individuali da quelli
+effettivamente condivisi e usa un contesto pertinente per aprire il file
+scelto anche quando si seleziona «Tutti». La selezione cambia in modo coerente
+se l'operatore sceglie un altro documento nell'editor, senza ritornare al file
+precedente al frame successivo.
+
+La GUI introduce navigazione, preferenze, guida e selezione dei file aggiornate;
+il branding visibile usa SaniKey-ng e l'application ID Linux è distinto dalla
+precedente installazione. La versione proposta del workspace è 0.8.1. Le prove sintetiche non sostituiscono le verifiche
+visive sui sistemi e sui supporti reali.
+
+Il catalogo arabo e la guida tradotta sono presenti. Il fork locale approvato
+di egui/epaint è collegato al workspace e implementa il testo bidirezionale,
+compresi cursori, selezione, IME e AccessKit. Le 18 prove sintetiche integrate
+coprono anche righe arabe, troncamento e regressioni LTR; non qualificano IME
+e screen reader nativi. Provenienza e manutenzione sono documentate in
+[vendor](../../vendor/README.md); la [proposta](../process/proposta-supporto-bidi-egui.md)
+conserva diagnosi e criteri iniziali. L'aspetto nativo sui tre sistemi e il caso
+del testo cinese bianco non sono stati verificati con una prova visiva nativa.
+Una prova del gate ha individuato un ciclo senza progresso nel ritorno a capo
+di una riga araba rientrata: la versione precedente non terminava entro 15
+secondi nella riproduzione isolata. La correzione verifica che ogni nuova riga
+riduca l'input; la riproduzione ora termina e il test della guida araba passa.
+Il [catalogo visuale](../process/catalogo-visivo.md) raccoglie stili e token
+comuni; widget standard ereditano lo stile egui e i ruoli semantici espliciti
+sono applicati dove necessari. La geometria distingue i contenitori Windows;
+non è dimostrata l'equivalenza con i controlli nativi dei sistemi operativi.
+Il tema segue ora la preferenza di sistema di egui, conservando la tavolozza
+configurata in entrambi i temi; questo non dimostra l'aspetto nativo richiesto.
+I messaggi strutturati dei principali sottosistemi sono stati estesi alle
+lingue dell'interfaccia, mantenendo identificatori, segnaposto e dettagli
+esterni; i test mirati verificano varianti e proiezioni Trace. Le cause fornite
+da sistema operativo o servizi esterni conservano la lingua originale.
+Le differenze deliberate negli asset del frontend e la prova browser sintetica
+sono descritte nella [ricevuta di branding](verification/2026-12-28-branding-frontend.md).
+Su Linux Fontconfig consente di interrogare i font per lingua; l'app usa il
+fallback di sistema di eframe, ma non filtra ancora il selettore in base alla
+copertura completa dei glifi. È possibile verificare le tabelle Unicode dei
+font, anche per le singole facce delle raccolte, ma i glifi presenti non
+garantiscono da soli shaping corretto né copertura dei testi dinamici; un
+filtro su campioni ridurrebbe impropriamente la scelta. La copertura dei font
+resta distinta dal riordino bidirezionale.
+
+Verifiche automatiche: `cargo xtask check` superato il 29 dicembre
+(674 test core passati, 3 ignorati; 321 test desktop; 18 test bidi; 64 test
+CLI, oltre agli altri controlli del workspace e documentali).
+`scripts/check_gui_prototypes.sh` è stato superato. La prova browser sintetica è passata fuori sandbox; non qualifica
+la GUI nativa o le chiavette fisiche.
+
 ## Prove GUI del 20 dicembre — correzioni
 
 La navigazione approvata separa Configurazione, Elaborazione (osservazioni,

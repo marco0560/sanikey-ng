@@ -6,6 +6,7 @@ use std::borrow::Cow;
 pub(crate) enum Language {
     #[default]
     Italian,
+    Arabic,
     French,
     English,
     German,
@@ -13,7 +14,9 @@ pub(crate) enum Language {
     Chinese,
 }
 
-use crate::main_i18n::{chinese_catalog, english_catalog, german_catalog, spanish_catalog};
+use crate::main_i18n::{
+    arabic_catalog, chinese_catalog, english_catalog, german_catalog, spanish_catalog,
+};
 
 thread_local! {
     static ACTIVE_LANGUAGE: std::cell::Cell<Language> = const { std::cell::Cell::new(Language::Italian) };
@@ -40,6 +43,7 @@ impl Drop for LanguageScope {
 pub(crate) fn text(italian: &'static str) -> Cow<'static, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(italian),
+        Language::Arabic => editor_catalog(arabic_catalog::lookup(italian), italian, "ar"),
         Language::French => Cow::Borrowed(french(italian).unwrap_or(italian)),
         Language::English => editor_catalog(english_catalog::lookup(italian), italian, "en"),
         Language::German => editor_catalog(german_catalog::lookup(italian), italian, "de"),
@@ -86,6 +90,7 @@ pub(crate) fn interpolate(template: &'static str, values: &[(&str, &str)]) -> St
 pub(crate) fn display(message: &str) -> Cow<'_, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(message),
+        Language::Arabic => catalog_or_marker(arabic_catalog::lookup(message), message, "ar"),
         Language::French => translate_known_prefix(message),
         Language::English => catalog_or_marker(english_catalog::lookup(message), message, "en"),
         Language::German => catalog_or_marker(german_catalog::lookup(message), message, "de"),
@@ -100,6 +105,7 @@ pub(crate) fn display(message: &str) -> Cow<'_, str> {
 pub(crate) fn display_catalog_message(message: &str) -> Cow<'_, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(message),
+        Language::Arabic => catalog_or_marker(arabic_catalog::lookup(message), message, "ar"),
         Language::French => french(message)
             .map(Cow::Borrowed)
             .unwrap_or_else(|| translate_known_prefix(message)),
@@ -116,6 +122,12 @@ pub(crate) fn display_catalog_message(message: &str) -> Cow<'_, str> {
 pub(crate) fn display_label(label: &str) -> Cow<'_, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(label),
+        Language::Arabic => localized_label(
+            label,
+            arabic_catalog::lookup,
+            "ar",
+            ["البيانات الوصفية · ", "نقاط الملاحظات · ", "استيراد · "],
+        ),
         Language::French => {
             for (prefix, translated_prefix, localize_suffix) in [
                 ("Metadati · ", "Métadonnées · ", true),
@@ -1000,8 +1012,9 @@ mod tests {
     }
 
     #[test]
-    fn new_languages_never_silently_return_untranslated_editor_text() {
+    fn new_languages_translate_static_text_and_report_unknown_details() {
         for language in [
+            Language::Arabic,
             Language::English,
             Language::German,
             Language::Spanish,

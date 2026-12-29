@@ -590,6 +590,81 @@ fn usb_error(message: impl Into<String>) -> OperationError {
     error
 }
 
+fn translated_linux_message(id: &str, message: LocalizedMessage) -> LocalizedMessage {
+    let [english, german, spanish, chinese, arabic] = match id {
+        "usb.linux.target_directory_required" => [
+            "The Linux target must be an existing directory",
+            "Das Linux-Ziel muss ein vorhandenes Verzeichnis sein",
+            "El destino Linux debe ser una carpeta existente",
+            "Linux 目标必须是现有目录",
+            "يجب أن تكون وجهة Linux مجلدًا موجودًا",
+        ],
+        "usb.linux.space_read_failed" => [
+            "Cannot read Linux volume space: {detail}",
+            "Speicherplatz des Linux-Volumes kann nicht gelesen werden: {detail}",
+            "No se puede leer el espacio del volumen Linux: {detail}",
+            "无法读取 Linux 卷空间：{detail}",
+            "تعذرت قراءة مساحة وحدة Linux: {detail}",
+        ],
+        "usb.linux.available_space_out_of_range" => [
+            "Available Linux space out of range",
+            "Verfügbarer Linux-Speicherplatz außerhalb des gültigen Bereichs",
+            "Espacio disponible de Linux fuera de rango",
+            "Linux 可用空间超出范围",
+            "المساحة المتاحة في Linux خارج النطاق",
+        ],
+        "usb.linux.reserve_invalid" => [
+            "Invalid minimum USB free space margin",
+            "Ungültige Mindestreserve für freien USB-Speicherplatz",
+            "Margen mínimo de espacio libre USB no válido",
+            "USB 最小剩余空间余量无效",
+            "هامش المساحة الحرة الأدنى لـ USB غير صالح",
+        ],
+        "usb.linux.required_space_out_of_range" => [
+            "Required USB export space out of range",
+            "Erforderlicher Speicherplatz für USB-Export außerhalb des gültigen Bereichs",
+            "Espacio necesario para exportar a USB fuera de rango",
+            "USB 导出所需空间超出范围",
+            "المساحة المطلوبة لتصدير USB خارج النطاق",
+        ],
+        "usb.linux.insufficient_free_space" => [
+            "Insufficient free space on the Linux USB target",
+            "Unzureichender freier Speicherplatz auf dem Linux-USB-Ziel",
+            "Espacio libre insuficiente en el destino USB de Linux",
+            "Linux USB 目标的可用空间不足",
+            "المساحة الحرة غير كافية على وجهة USB في Linux",
+        ],
+        "usb.linux.filesystem_metadata_required" => [
+            "Cannot determine required Linux filesystem metadata",
+            "Erforderliche Metadaten des Linux-Dateisystems können nicht ermittelt werden",
+            "No se pueden determinar los metadatos necesarios del sistema de archivos Linux",
+            "无法确定所需的 Linux 文件系统元数据",
+            "تعذر تحديد البيانات الوصفية المطلوبة لنظام ملفات Linux",
+        ],
+        "usb.linux.filesystem_uuid_mismatch" => [
+            "Linux USB filesystem UUID mismatch",
+            "UUID des Linux-USB-Dateisystems stimmt nicht überein",
+            "El UUID del sistema de archivos USB de Linux no coincide",
+            "Linux USB 文件系统 UUID 不匹配",
+            "عدم تطابق UUID لنظام ملفات USB في Linux",
+        ],
+        "usb.linux.exfat_required" => [
+            "The Linux USB volume filesystem must be exFAT",
+            "Das Dateisystem des Linux-USB-Volumes muss exFAT sein",
+            "El sistema de archivos del volumen USB de Linux debe ser exFAT",
+            "Linux USB 卷的文件系统必须是 exFAT",
+            "يجب أن يكون نظام ملفات وحدة USB في Linux هو exFAT",
+        ],
+        _ => return message,
+    };
+    message
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
+}
+
 fn localized_usb_error(
     message: impl Into<String>,
     id: &'static str,
@@ -597,9 +672,12 @@ fn localized_usb_error(
     french: &'static str,
     arguments: &[(&'static str, String)],
 ) -> OperationError {
-    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french);
+    let mut localized = translated_linux_message(
+        id,
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+    );
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }
@@ -625,6 +703,74 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
     use std::process::{ExitStatus, Output};
+
+    #[test]
+    fn linux_volume_messages_cover_all_supported_languages() {
+        let templates = [
+            (
+                "usb.linux.target_directory_required",
+                "il target Linux deve essere una directory esistente",
+            ),
+            (
+                "usb.linux.space_read_failed",
+                "lettura spazio del volume Linux fallita: {detail}",
+            ),
+            (
+                "usb.linux.available_space_out_of_range",
+                "spazio disponibile Linux fuori intervallo",
+            ),
+            (
+                "usb.linux.reserve_invalid",
+                "margine minimo dello spazio USB non valido",
+            ),
+            (
+                "usb.linux.required_space_out_of_range",
+                "spazio richiesto per l'export USB fuori intervallo",
+            ),
+            (
+                "usb.linux.insufficient_free_space",
+                "target USB Linux con spazio libero insufficiente",
+            ),
+            (
+                "usb.linux.filesystem_metadata_required",
+                "impossibile determinare i metadati filesystem Linux richiesti",
+            ),
+            (
+                "usb.linux.filesystem_uuid_mismatch",
+                "UUID filesystem USB Linux non corrispondente",
+            ),
+            (
+                "usb.linux.exfat_required",
+                "il filesystem del volume USB Linux deve essere exFAT",
+            ),
+        ];
+        for (id, italian) in templates {
+            let error = localized_usb_error(
+                "raw",
+                id,
+                italian,
+                "fr",
+                &[("detail", "synthetic {detail}".to_owned())],
+            );
+            for locale in [
+                OperationLocale::ENGLISH,
+                OperationLocale::GERMAN,
+                OperationLocale::SPANISH,
+                OperationLocale::CHINESE,
+                OperationLocale::ARABIC,
+            ] {
+                let translated = error
+                    .localized_message(locale)
+                    .expect("translated Linux error");
+                assert!(!translated.is_empty());
+                if italian.contains("{detail}") {
+                    assert!(translated.ends_with("synthetic {detail}"));
+                } else {
+                    assert!(!translated.contains('{'));
+                }
+            }
+        }
+    }
 
     #[test]
     fn linux_volume_error_keeps_raw_message_and_uses_localized_template() {

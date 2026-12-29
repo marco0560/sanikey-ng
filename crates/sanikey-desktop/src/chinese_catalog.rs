@@ -3,6 +3,14 @@
 #[must_use]
 pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
     Some(match italian {
+        "Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey-ng." => {
+            "保存并恢复会将可验证状态保存在 SaniKey-ng 的本地私有目录中。"
+        }
+        "Sfondo schermate" => "界面背景",
+        "Sfondo campi" => "字段背景",
+        "Colore principale" => "强调色",
+        "Cartella log" => "日志文件夹",
+        "Aprire un profilo account per iniziare" => "打开账户配置以开始使用",
         "Registrazione log per questa sessione" => "记录本次会话日志",
         "Stato: attiva" => "状态：已启用",
         "Stato: non attiva" => "状态：未启用",
@@ -33,7 +41,6 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Cerca" => "搜索",
         "Copia" => "复制",
         "Conferma" => "确认",
-        "Persona" => "人员",
         "Persone" => "人员",
         "Farmaci" => "药品",
         "Osservazioni" => "观察记录",
@@ -283,8 +290,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Attendi la conclusione dell’operazione attiva prima di salvare la seduta." => {
             "请等待当前操作完成后再保存会话。"
         }
-        "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua." => {
-            "颜色和字体为预览效果；保存后可保留更改并应用语言。"
+        "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche." => {
+            "“应用”会预览所选颜色、字体和语言，但不会保存。“保存界面设置”会保留这些更改。"
         }
         "Conferma esplicitamente la destinazione prima della copia." => {
             "复制前请明确确认目标位置。"
@@ -326,7 +333,7 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Risultato importazione osservazioni" => "观察记录导入结果",
         "Salva impostazioni GUI" => "保存界面设置",
         "Salvataggio privato della seduta in corso…" => "正在私密保存会话…",
-        "SaniKey" => "SaniKey",
+        "SaniKey" => "SaniKey-ng",
         "AIFA" => "AIFA",
         "Apri la guida completa" => "打开完整指南",
         "Build" => "构建",
@@ -353,6 +360,20 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Aggiungi record vuoto" => "添加空记录",
         "Aggiungi voce" => "添加条目",
         "Applica" => "应用",
+        "Tutti" => "所有人员",
+        "Scegli una persona e un file. Per i file comuni a più persone, scegli Tutti." => {
+            "选择人员和文件。对于多人共用的文件，请选择“所有人员”。"
+        }
+        "Seleziona una persona" => "选择人员",
+        "Persona" => "人员",
+        "Apri file selezionato" => "打开所选文件",
+        "Apri file con editor esterno" => "用外部编辑器打开文件",
+        "Seleziona un file disponibile." => "请选择可用文件。",
+        "Configura prima un editor esterno nelle preferenze." => "请先在偏好设置中配置外部编辑器。",
+        "Nessun file modificabile disponibile per questa selezione." => "此选择没有可编辑文件。",
+        "Traccia" => "日志",
+        "Preferenze" => "偏好设置",
+        "Ripristino default" => "恢复默认设置",
         "Contenuto TOML avanzato" => "高级 TOML 内容",
         "Crea dizionario vuoto" => "创建空词典",
         "Data e ora" => "日期和时间",
@@ -501,6 +522,39 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Worker ancora attivo" => "工作线程仍在运行",
         "cartella utente non disponibile" => "用户文件夹不可用",
         "i" => "i",
+        "Seduta in verifica" => "正在验证会话",
+        "Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti." => {
+            "正在检查生成文件，暂时无法修改；请稍候。"
+        }
+        "La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata." => {
+            "会话可能包含选择项、已完成的构建，以及尚未复制的 USB 映像。"
+        }
+        "Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso." => {
+            "退出前必须保存或放弃配置草稿；未保存的文本不会包含在内。"
+        }
+        "Esci senza salvare" => "不保存并退出",
+        "Verifica o salvataggio in corso; attendi il completamento." => {
+            "正在验证或保存；请等待完成。"
+        }
+        "Riprendere la seduta salvata?" => "要恢复已保存的会话吗？",
+        "Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino." => {
+            "只有在重新扫描并得到唯一结果后，才会重新应用冲突选择。恢复时不会将 USB 副本视为已验证。"
+        }
+        "Riprendi stato valido" => "恢复已验证状态",
+        "Inizia senza riprendere" => "不恢复并开始",
+        "Configurazione account" => "账户配置",
+        "Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor." => {
+            "存在未保存的草稿。请先完成或放弃草稿，再关闭编辑器。"
+        }
+        "Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto." => {
+            "注意：导入日期可能是近似值；排除项目之前，请检查备注和来源。"
+        }
+        "Seduta ripresa; una bozza non salvata richiede riapertura manuale." => {
+            "会话已恢复；未保存的草稿需要手动重新打开。"
+        }
+        "Seduta ripresa; scelte conflitti osservazioni da ricontrollare." => {
+            "会话已恢复；需要重新检查观察记录冲突选择。"
+        }
         _ => return None,
     })
 }

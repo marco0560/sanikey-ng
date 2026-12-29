@@ -26,8 +26,11 @@ pub enum GuideLanguage {
     German,
     Spanish,
     Chinese,
+    Arabic,
 }
 
+#[path = "guide_arabic.rs"]
+mod guide_arabic;
 #[path = "guide_chinese.rs"]
 mod guide_chinese;
 #[path = "guide_english.rs"]
@@ -39,12 +42,12 @@ mod guide_spanish;
 
 const CHAPTERS: &[Chapter] = &[
     Chapter {
-        title: "1. A cosa serve SaniKey",
-        body: r#"SaniKey prepara una consultazione locale dei documenti e delle informazioni configurate per ciascuna persona. Il generatore lavora sui file sorgente e sui metadati curati, produce un archivio consultabile e una pagina web statica. La consultazione è progettata per funzionare senza rete e senza installare SaniKey sul computer che apre la chiavetta.
+        title: "1. A cosa serve SaniKey-ng",
+        body: r#"SaniKey-ng prepara una consultazione locale dei documenti e delle informazioni configurate per ciascuna persona. Il generatore lavora sui file sorgente e sui metadati curati, produce un archivio consultabile e una pagina web statica. La consultazione è progettata per funzionare senza rete e senza installare SaniKey-ng sul computer che apre la chiavetta.
 
-La build e la distribuzione sono attività diverse. La build prepara gli artefatti nel percorso locale configurato per la persona. Nel pannello «Export USB Linux» puoi assemblare e validare un'immagine multi-persona dopo aver completato le build delle persone abilitate. Poi selezioni la radice del volume Linux, controlli le informazioni lette del filesystem e dello spazio, confermi esplicitamente la destinazione e avvii copia e verifica. Il contenuto SaniKey gestito nella radice viene sostituito completamente; gli altri file del volume restano preservati. Il riepilogo finale distingue file copiati, riutilizzati, rimossi e byte scritti.
+La build e la distribuzione sono attività diverse. La build prepara gli artefatti nel percorso locale configurato per la persona. Nel pannello «Export USB Linux» puoi assemblare e validare un'immagine multi-persona dopo aver completato le build delle persone abilitate. Poi selezioni la radice del volume Linux, controlli le informazioni lette del filesystem e dello spazio, confermi esplicitamente la destinazione e avvii copia e verifica. Il contenuto SaniKey-ng gestito nella radice viene sostituito completamente; gli altri file del volume restano preservati. Il riepilogo finale distingue file copiati, riutilizzati, rimossi e byte scritti.
 
-SaniKey non sostituisce la valutazione clinica né trasforma le copie in originali autorevoli. I documenti sorgente e i metadati curati restano la base; estrazioni, anteprime e report sono derivati. Le anteprime DICOM non sono diagnostiche e gli originali DICOM restano disponibili. Il flusso USB integrato è disponibile solo su Linux; il supporto fisico e gli altri sistemi operativi richiedono qualifica separata."#,
+SaniKey-ng non sostituisce la valutazione clinica né trasforma le copie in originali autorevoli. I documenti sorgente e i metadati curati restano la base; estrazioni, anteprime e report sono derivati. Le anteprime DICOM non sono diagnostiche e gli originali DICOM restano disponibili. Il flusso USB integrato è disponibile solo su Linux; il supporto fisico e gli altri sistemi operativi richiedono qualifica separata."#,
     },
     Chapter {
         title: "2. Persone e isolamento dei dati",
@@ -52,7 +55,7 @@ SaniKey non sostituisce la valutazione clinica né trasforma le copie in origina
 
 Dopo il preflight puoi consultare il riepilogo e rivedere i documenti duplicati. Le esclusioni scelte valgono solo per la sessione corrente e non modificano i file originali.
 
-Il modello separa gli archivi per persona. Documenti, cache di estrazione, database, report e pagine generate di una persona devono rimanere nel suo perimetro. Quando si organizzano i dati, non usare una cartella sorgente condivisa per contenuti che non appartengono a quella persona.
+Il modello separa gli archivi per persona. Documenti, cache di estrazione, database, report e pagine generate di una persona devono rimanere nel suo perimetro. Quando si organizzano i dati, non usare una cartella sorgente condivisa per contenuti che non appartengono a quella persona. Per ottenere un export USB ordinato, conserva i documenti originali nella directory sorgente, i soli file TOML curati in `metadata/` e lascia database, cache e pagine a `local_build/`; l’assemblaggio crea poi `patients/<id-persona>/` con `documents/`, `medical_archive.db` e `web/`. Usa un ID stabile per persona, mantieni i nomi originali dei documenti e non mettere file di un’altra persona nella stessa directory. La cartella `generated/` dell’esempio è un nome illustrativo: il percorso effettivo è `local_build` nel profilo.
 
 Esempio puramente sintetico di impostazione:
 
@@ -97,10 +100,16 @@ In `observation_imports.toml`, le colonne facoltative `local_time` e `time_of_da
 La correzione della conversione temporale XLS e XLSX agisce sulle nuove importazioni: per sostituire un output generato prima della correzione occorre importare di nuovo le osservazioni. L'importazione azzera le scelte di esclusione precedenti. Una nuova importazione può sovrascrivere gli output generati e non garantisce da sola la risoluzione di ogni conflitto."#,
     },
     Chapter {
-        title: "4. Sorgenti e preparazione",
-        body: r#"La scansione visita la directory sorgente in sola lettura, applica i filtri di inclusione ed esclusione configurati e registra i documenti riconosciuti. I duplicati sono conservati per la diagnosi e poi deduplicati nella vista usata per l'elaborazione. Archivi supportati possono essere messi in staging; i file estratti sono derivati, non sostituiscono il contenitore originale.
+        title: "4. Guida all'installazione",
+        body: r#"## Prerequisiti
 
-Dopo il preflight, nella scheda «AIFA» premi «Rivedi riferimenti AIFA» per caricare i farmaci delle persone selezionate. Cerca per nome e principio attivo o con testo libero, seleziona un candidato esatto o da rivedere e confermalo: SaniKey verifica FI e RCP prima di salvare il riferimento. Se la verifica fallisce, il riferimento non viene salvato e l'errore appare vicino al farmaco e nel messaggio generale. Puoi anche indicare esplicitamente lo stato non AIFA.
+Gli strumenti necessari dipendono dai formati da elaborare. La conversione Office richiede Pandoc o LibreOffice secondo il formato; l’OCR dei PDF scansionati richiede PDFium e Tesseract con il modello linguistico previsto. L’applicazione può avviarsi senza alcuni convertitori, ma in quel caso conserva il documento catalogato e segnala che manca il derivato.
+
+## Sorgenti e preparazione
+
+La scansione visita la directory sorgente in sola lettura, applica i filtri di inclusione ed esclusione configurati e registra i documenti riconosciuti. I duplicati sono conservati per la diagnosi e poi deduplicati nella vista usata per l'elaborazione. Archivi supportati possono essere messi in staging; i file estratti sono derivati, non sostituiscono il contenitore originale.
+
+Dopo il preflight, nella scheda «AIFA» premi «Rivedi riferimenti AIFA» per caricare i farmaci delle persone selezionate. Cerca per nome e principio attivo o con testo libero, seleziona un candidato esatto o da rivedere e confermalo: SaniKey-ng verifica FI e RCP prima di salvare il riferimento. Se la verifica fallisce, il riferimento non viene salvato e l'errore appare vicino al farmaco e nel messaggio generale. Puoi anche indicare esplicitamente lo stato non AIFA.
 
 I formati coperti dipendono dal tipo di documento e dagli strumenti disponibili. Il catalogo corrente gestisce testo, PDF, Markdown, HTML, immagini JPEG/PNG, alcuni formati Office e DICOM. La conversione Office richiede Pandoc o LibreOffice secondo il formato; l'OCR dei PDF scansionati richiede PDFium e Tesseract con il modello linguistico previsto. L'assenza o il fallimento di un convertitore può produrre un avviso e lasciare il documento originale catalogato senza una rappresentazione derivata.
 
@@ -206,19 +215,19 @@ Derivato: file prodotto da estrazione, conversione, anteprima o generazione. Pu�
 
 Manifest: riepilogo strutturato della build. Non è un certificato di distribuzione.
 
-Frontend offline: pagine statiche e risorse locali che non richiedono un servizio SaniKey; l'output previsto è apribile da file://.
+Frontend offline: pagine statiche e risorse locali che non richiedono un servizio SaniKey-ng; l'output previsto è apribile da file://.
 
 USB: il prodotto finale deve essere copiato e verificato sul volume atteso. Il flusso end-to-end di assemblaggio e uso di supporti fisici non è ancora qualificato in questa versione.
 
 Questa guida descrive le funzioni implementate e i limiti di qualifica noti. Non certifica la disponibilità di tutti i convertitori, né la qualifica di Windows, macOS o supporti USB reali."#,
     },
     Chapter {
-        title: "9. Aiuto, preferenze e registrazione",
-        body: r#"Apri «Aiuto» dalla navigazione laterale. «Apri la guida completa» mostra questo manuale in una finestra indipendente con indice navigabile. «Configurazione» apre le preferenze personali, indipendenti dai profili: lingua, carattere, dimensioni dell'interfaccia e dell'editor, colori del testo e degli sfondi. Colori e caratteri sono visibili in anteprima; premi «Salva impostazioni GUI» per conservarli e applicare la lingua. Il controllo segnala un contrasto basso.
+        title: "9. Guida, Traccia, Preferenze e Informazioni",
+        body: r#"«Guida», «Traccia», «Preferenze» e «Informazioni» sono schede separate nella navigazione laterale. «Guida» permette di aprire questo manuale in una finestra indipendente con indice navigabile. «Traccia» contiene i controlli di registrazione; «Informazioni» mostra versione e licenze. «Preferenze» apre impostazioni personali, indipendenti dai profili: lingua, carattere, dimensioni dell'interfaccia e dell'editor, colori del testo e degli sfondi. Premi «Applica» per attivare subito le preferenze e la lingua senza salvarle. Premi «Salva impostazioni GUI» per conservarle. «Ripristino default» ripristina e applica subito i valori predefiniti, senza salvarli; premi Salva se vuoi mantenerli. Il controllo segnala un contrasto basso.
 
-La preferenza «Editor iniziale» offre modalità guidata, TOML avanzato ed esterno. Selezionando l'editor esterno puoi indicare il programma da avviare. Dalla scheda Configurazione premi «Apri editor esterno»: SaniKey prepara un file temporaneo privato e lo passa al programma. L'editor può rimanere aperto. Salva lì le modifiche, poi premi «Importa modifiche dall'editor» per caricarle esplicitamente nella bozza SaniKey. Questo passaggio non applica la bozza al profilo. Rivedi e valida il testo importato prima di premere «Applica». «Chiudi sessione editor» rimuove il file temporaneo e non termina il programma esterno.
+La preferenza «Editor iniziale» offre modalità guidata, TOML avanzato ed esterno. Selezionando l'editor esterno puoi indicare il programma da avviare. Dalla scheda Configurazione premi «Apri editor esterno»: SaniKey-ng prepara un file temporaneo privato e lo passa al programma. L'editor può rimanere aperto. Salva lì le modifiche, poi premi «Importa modifiche dall'editor» per caricarle esplicitamente nella bozza SaniKey-ng. Questo passaggio non applica la bozza al profilo. Rivedi e valida il testo importato prima di premere «Applica». «Chiudi sessione editor» rimuove il file temporaneo e non termina il programma esterno.
 
-Per la registrazione apri la finestra «Registrazione» dal pannello Aiuto. Scegli «Eventi», «Diagnostica» o «Traccia completa», poi «Attiva / applica livello». Diagnostica e Traccia possono registrare dati sanitari, percorsi e altro testo privato mostrato nella GUI: spunta prima la conferma esplicita per questa sessione. Eventi non registra il testo privato della GUI. Per terminare la registrazione premi «Disattiva»; l'operazione non può essere cambiata mentre un'attività è in corso.
+Nella scheda «Traccia» scegli «Eventi», «Diagnostica» o «Traccia completa», poi «Attiva / applica livello». Diagnostica e Traccia possono registrare dati sanitari, percorsi e altro testo privato mostrato nella GUI: spunta prima la conferma esplicita per questa sessione. Eventi non registra il testo privato della GUI. Per terminare la registrazione premi «Disattiva»; l'operazione non può essere cambiata mentre un'attività è in corso.
 
 La registrazione è disattivata all'avvio, limitata alla sessione e non ricostruisce le azioni precedenti. Traccia e diagnostica sono soggette a copertura progressiva e possono omettere informazioni. Tratta i file di log come dati privati e condividili solo dopo aver verificato il contenuto."#,
     },
@@ -227,7 +236,81 @@ La registrazione è disattivata all'avvio, limitata alla sessione e non ricostru
         body: concat!(
             r#"## File e formati
 
+### `accounts.toml`
+Contiene impostazioni globali e persone. Definisce i percorsi e i riferimenti da cui dipendono gli altri file.
+
+### Dizionario di ricerca
+Il file TOML indicato da `search.dictionary` contiene termini canonici, sinonimi e mesi. Il percorso può essere globale o specifico della persona; le regole parametri si collegano ai termini del dizionario.
+
+### Regole parametri condivise
+Il file comune si trova accanto al dizionario con nome `parameters.toml`; senza dizionario il percorso previsto è `metadata/parameters.common.toml`. Le regole comuni sono la base per le persone che le usano.
+
+### Regole parametri della persona — `parameters.toml`
+Il file nella directory metadata della persona aggiunge o sostituisce le regole omonime condivise. I termini devono esistere nel dizionario configurato.
+
+### `problems.toml`
+Contiene i problemi curati della persona. Gli ID sono riferimenti usati dai metadati collegati.
+
+### `medications.toml`
+Contiene i farmaci curati e gli ID usati da terapie e foglietti illustrativi.
+
+### `medication_leaflets.toml`
+Collega i farmaci ai file FI/RCP locali e registra i casi dichiarati non AIFA; `medication_id` deve riferirsi a `medications.toml`.
+
+### `therapies.toml`
+Descrive terapie e riferimenti ai farmaci; controlla ID e date insieme a `medications.toml`.
+
+### `procedures.toml`
+Contiene procedure curate con ID univoci e date eventuali.
+
+### `observations.toml`
+Contiene osservazioni curate della persona. Non confonderle con le osservazioni importate.
+
+### `observations/series.toml`
+Definisce le serie e le unità a cui si riferiscono i punti. I file dei punti in `observations/` devono usare ID di serie esistenti.
+
+### `observation_imports.toml`
+Associa sorgenti e colonne alle serie e ai punti importati. Dipende da `accounts.toml`, dalla directory dei documenti e dalle serie; l’importazione produce artefatti separati.
+
+### `timeline_events.toml`
+Contiene eventi curati e riferimenti ai documenti; gli ID devono restare stabili.
+
+### `document_tags.toml`
+Associa tag agli ID dei documenti rilevati; verifica i riferimenti dopo aver cambiato sorgenti o filtri.
+
+### `clinical_summary.toml`
+Contiene il riepilogo clinico curato. È un input distinto dalle sintesi e dagli altri contenuti generati.
+
+### Punti osservazioni e stato importazione
+I file di punti sotto `observations/` sono scoperti dinamicamente. `observations/import_state.toml`, `observations/imported/import_state.toml`, `observations/imported/series.toml` e `observations/imported/points.toml` sono stato o output dell’importatore: non modificarli per correggere le sorgenti.
+
+## Dipendenze e ordine consigliato
+
+    accounts.toml
+        ↓ definisce percorsi e riferimenti
+    file curati e parametri della persona
+        ↓ usano gli ID e le directory configurati
+    observation_imports.toml
+        ↓ legge sorgenti e produce output derivati
+    preflight → importazione → build → validazione export USB
+
 `accounts.toml` è il profilo principale, con root `[global]` e voci `[[person]]`. La versione dello schema è `global.config_version`; `global.repository_version` è accettato come alias compatibile. Le persone sono mantenute nell'ordine del file. Ogni persona definisce `id`, `display_name`, `source_documents`, `metadata_directory`, `local_build`, `enabled` e facoltativamente `usb_uuid`. Gli ID sono stabili e univoci. I percorsi relativi sono ancorati alla directory del profilo, oppure alla radice del repository quando il file è sotto `config/`; devono restare distinti tra sorgenti, metadati e output.
+
+Ordine consigliato di modifica:
+
+    accounts.toml → file di metadati della persona → observation_imports.toml → parametri/dizionari → verifica e build
+
+Modifica prima `accounts.toml`, che stabilisce percorsi e riferimenti. Poi crea o correggi i file curati nella directory metadata. Configura le importazioni solo dopo aver verificato sorgenti e nomi di colonna; infine aggiorna regole parametri e dizionario e ripeti preflight e build. Gli output importati e generati si rigenerano dall’interfaccia: non usarli come input curati.
+
+Rappresentazione delle dipendenze e dell’ordine:
+
+    accounts.toml
+        ↓ definisce percorsi e riferimenti
+    file curati e parametri della persona
+        ↓ usano gli ID e le directory configurati
+    observation_imports.toml
+        ↓ legge sorgenti e produce output derivati
+    preflight → importazione → build → validazione export USB
 
 Le sezioni globali `[global.ui]`, `[global.search]`, `[global.ingestion]` e `[global.usb]` forniscono i valori predefiniti. Le sezioni `ui` e `search` dentro una persona fanno override dei valori globali; i filtri `ingestion.exclude_patterns` e `include_patterns` della persona si aggiungono alle liste globali. UI accetta `accent_color` `#rrggbb`, densità `compact`/`comfortable`, `default_tab` `advanced`/`documents`/`timeline`/`summary`, `timeline_order` `asc`/`desc`, `document_link_mode` `usb-relative`, `subtitle`, `background_image` e `background_opacity` da 0 a 1. I default sono colore `#2563eb`, densità `comfortable`, scheda `documents`, cronologia `desc`, link `usb-relative`, sottotitolo «Archivio sanitario personale», opacità `0.1`. Search usa un `dictionary` facoltativo e `advanced_index_warning_mb` positivo (default 25). USB usa `usb_uuid`, `require_exfat` (default falso), `min_free_space_mb` positivo (default 256) e `copy_strategy` (`portable` o `rsync-preferred`, default `rsync-preferred`). Le chiavi sconosciute vengono rifiutate.
 
@@ -283,12 +366,12 @@ I codici localizzati interni identificano famiglie (per esempio `config.*`, `usb
 
 const CHAPTERS_FR: &[Chapter] = &[
     Chapter {
-        title: "1. À quoi sert SaniKey",
-        body: r#"SaniKey prépare la consultation locale des documents et des informations configurés pour chaque personne. Le générateur traite les fichiers sources et les métadonnées gérées, puis produit une archive consultable et une page web statique. La consultation est conçue pour fonctionner sans réseau et sans installer SaniKey sur l'ordinateur qui ouvre la clé USB.
+        title: "1. À quoi sert SaniKey-ng",
+        body: r#"SaniKey-ng prépare la consultation locale des documents et des informations configurés pour chaque personne. Le générateur traite les fichiers sources et les métadonnées gérées, puis produit une archive consultable et une page web statique. La consultation est conçue pour fonctionner sans réseau et sans installer SaniKey-ng sur l'ordinateur qui ouvre la clé USB.
 
 La génération et la distribution sont deux opérations distinctes. La génération prépare les artefacts dans le chemin local configuré pour la personne. Dans le panneau « Export USB Linux », vous pouvez assembler et valider une image contenant plusieurs personnes après avoir terminé les générations des personnes activées. Choisissez ensuite un répertoire existant sur le volume Linux, vérifiez les informations lues sur le système de fichiers et l'espace disponible, confirmez explicitement la destination, puis lancez la copie et sa vérification. Le récapitulatif final distingue les fichiers copiés, réutilisés et supprimés, ainsi que les octets écrits.
 
-SaniKey ne remplace pas l'évaluation clinique et ne transforme pas les copies en originaux faisant autorité. Les documents sources et les métadonnées gérées restent la référence ; les extractions, aperçus et rapports sont des éléments dérivés. Les aperçus DICOM ne sont pas diagnostiques et les originaux DICOM restent disponibles. Le flux USB intégré est disponible uniquement sous Linux ; les supports physiques et les autres systèmes d'exploitation nécessitent une qualification distincte."#,
+SaniKey-ng ne remplace pas l'évaluation clinique et ne transforme pas les copies en originaux faisant autorité. Les documents sources et les métadonnées gérées restent la référence ; les extractions, aperçus et rapports sont des éléments dérivés. Les aperçus DICOM ne sont pas diagnostiques et les originaux DICOM restent disponibles. Le flux USB intégré est disponible uniquement sous Linux ; les supports physiques et les autres systèmes d'exploitation nécessitent une qualification distincte."#,
     },
     Chapter {
         title: "2. Personnes et isolation des données",
@@ -296,7 +379,7 @@ SaniKey ne remplace pas l'évaluation clinique et ne transforme pas les copies e
 
 Après le contrôle préalable, consultez le résumé et examinez les documents en double. Les exclusions choisies ne valent que pour la session en cours et ne modifient pas les fichiers d'origine.
 
-Le modèle sépare les archives par personne. Les documents, caches d'extraction, bases de données, rapports et pages générées d'une personne doivent rester dans son propre périmètre. Lors de l'organisation des données, n'utilisez pas un dossier source partagé pour des contenus qui n'appartiennent pas à cette personne.
+Le modèle sépare les archives par personne. Les documents, caches d'extraction, bases de données, rapports et pages générées d'une personne doivent rester dans son propre périmètre. Lors de l'organisation des données, n'utilisez pas un dossier source partagé pour des contenus qui n'appartiennent pas à cette personne. Pour un export USB ordonné, gardez les documents originaux dans le dossier source, les TOML curés dans `metadata/` et les bases, caches et pages sous `local_build/` ; l’assemblage crée ensuite `patients/<id-persona>/` avec `documents/`, `medical_archive.db` et `web/`. Gardez un ID stable par personne, les noms d’origine et des dossiers séparés. `generated/` dans l’exemple est illustratif ; le chemin réel du profil est `local_build`.
 
 Exemple purement synthétique d'organisation :
 
@@ -339,10 +422,16 @@ Dans `observation_imports.toml`, les colonnes facultatives `local_time` et `time
 La correction de conversion des cellules temporelles XLS et XLSX s'applique aux nouvelles importations : pour remplacer une sortie générée avant la correction, il faut importer à nouveau les observations. L'importation efface les choix d'exclusion précédents. Une nouvelle importation peut écraser les sorties générées et ne garantit pas à elle seule la résolution de tous les conflits."#,
     },
     Chapter {
-        title: "4. Sources et préparation",
-        body: r#"L'analyse parcourt le répertoire source en lecture seule, applique les filtres d'inclusion et d'exclusion configurés, puis répertorie les documents reconnus. Les doublons sont conservés pour le diagnostic, puis dédupliqués dans la vue utilisée pour le traitement. Les archives prises en charge peuvent être préparées dans un espace temporaire ; les fichiers extraits sont dérivés et ne remplacent pas le conteneur d'origine.
+        title: "4. Guide d’installation",
+        body: r#"## Prérequis
 
-Après le contrôle préalable, ouvrez l'onglet « AIFA » et cliquez sur « Examiner les références AIFA » pour charger les médicaments des personnes sélectionnées. Recherchez par nom et principe actif ou par texte libre, sélectionnez un candidat exact ou à examiner, puis confirmez : SaniKey vérifie la notice et le RCP avant d'enregistrer la référence. Si la vérification échoue, la référence n'est pas enregistrée et l'erreur apparaît près du médicament et dans le message général. Vous pouvez aussi indiquer explicitement le statut non AIFA.
+Les outils nécessaires dépendent des formats à traiter. La conversion Office nécessite Pandoc ou LibreOffice selon le format ; l’OCR des PDF numérisés nécessite PDFium et Tesseract avec le modèle linguistique prévu. Sans certains convertisseurs, l’application peut démarrer, mais elle conserve le document catalogué et signale que sa représentation dérivée manque.
+
+## Sources et préparation
+
+L'analyse parcourt le répertoire source en lecture seule, applique les filtres d'inclusion et d'exclusion configurés, puis répertorie les documents reconnus. Les doublons sont conservés pour le diagnostic, puis dédupliqués dans la vue utilisée pour le traitement. Les archives prises en charge peuvent être préparées dans un espace temporaire ; les fichiers extraits sont dérivés et ne remplacent pas le conteneur d'origine.
+
+Après le contrôle préalable, ouvrez l'onglet « AIFA » et cliquez sur « Examiner les références AIFA » pour charger les médicaments des personnes sélectionnées. Recherchez par nom et principe actif ou par texte libre, sélectionnez un candidat exact ou à examiner, puis confirmez : SaniKey-ng vérifie la notice et le RCP avant d'enregistrer la référence. Si la vérification échoue, la référence n'est pas enregistrée et l'erreur apparaît près du médicament et dans le message général. Vous pouvez aussi indiquer explicitement le statut non AIFA.
 
 Les formats pris en charge dépendent du type de document et des outils disponibles. Le catalogue actuel gère le texte, PDF, Markdown, HTML, les images JPEG/PNG, certains formats Office et DICOM. La conversion Office nécessite Pandoc ou LibreOffice selon le format ; l'OCR des PDF numérisés nécessite PDFium et Tesseract avec le modèle linguistique prévu. L'absence ou l'échec d'un convertisseur peut produire un avertissement et laisser le document d'origine répertorié sans représentation dérivée.
 
@@ -448,19 +537,19 @@ Métadonnées gérées : informations fournies ou corrigées par l'opérateur, q
 
 Manifeste : récapitulatif structuré de la génération. Ce n'est pas un certificat de distribution.
 
-Interface hors ligne : pages statiques et ressources locales qui ne nécessitent pas de service SaniKey ; la sortie prévue peut être ouverte avec `file://`.
+Interface hors ligne : pages statiques et ressources locales qui ne nécessitent pas de service SaniKey-ng ; la sortie prévue peut être ouverte avec `file://`.
 
 USB : le produit final doit être copié sur le volume prévu et vérifié. Dans cette version, le flux complet d'assemblage et d'utilisation de supports physiques n'est pas encore qualifié.
 
 Ce guide décrit les fonctions implémentées et les limites de qualification connues. Il ne certifie ni la disponibilité de tous les convertisseurs, ni la qualification de Windows, macOS ou de supports USB réels."#,
     },
     Chapter {
-        title: "9. Aide, préférences et journalisation",
-        body: r#"Ouvrez « Aide » dans la navigation latérale. « Ouvrir le guide complet » affiche ce manuel dans une fenêtre indépendante avec un sommaire navigable. « Configuration » ouvre les préférences personnelles, indépendantes des profils : langue, police, tailles de l'interface et de l'éditeur, couleurs du texte et des arrière-plans. Les couleurs et les polices sont affichées en aperçu ; cliquez sur « Enregistrer les paramètres de l'interface » pour les conserver et appliquer la langue. Le contrôle signale un contraste faible.
+        title: "9. Guide, trace, préférences et informations",
+        body: r#"« Guide », « Trace », « Préférences » et « Informations » sont des onglets distincts dans la navigation latérale. « Guide » permet d'ouvrir ce manuel dans une fenêtre indépendante avec un sommaire navigable. « Trace » contient les commandes de journalisation ; « Informations » affiche la version et les licences. « Préférences » ouvre les réglages personnels, indépendants des profils : langue, police, tailles de l'interface et de l'éditeur, couleurs du texte et des arrière-plans. Cliquez sur « Appliquer » pour activer immédiatement les préférences et la langue sans les enregistrer. Cliquez sur « Enregistrer les paramètres de l'interface » pour les conserver. « Rétablir les valeurs par défaut » rétablit et applique immédiatement les valeurs par défaut sans les enregistrer ; cliquez sur Enregistrer pour les conserver. Le contrôle signale un contraste faible.
 
-La préférence « Éditeur au démarrage » propose les modes guidé, TOML avancé et externe. Si vous choisissez un éditeur externe, vous pouvez indiquer le programme à lancer. Dans l'onglet Configuration, cliquez sur « Ouvrir l'éditeur externe » : SaniKey crée un fichier temporaire privé et le transmet au programme. L'éditeur peut rester ouvert. Enregistrez-y les modifications, puis cliquez sur « Importer les modifications de l'éditeur » pour les charger explicitement dans le brouillon SaniKey. Cette étape n'applique pas le brouillon au profil. Vérifiez et validez le texte importé avant de cliquer sur « Appliquer ». « Fermer la session de l'éditeur » supprime le fichier temporaire sans fermer le programme externe.
+La préférence « Éditeur au démarrage » propose les modes guidé, TOML avancé et externe. Si vous choisissez un éditeur externe, vous pouvez indiquer le programme à lancer. Dans l'onglet Configuration, cliquez sur « Ouvrir l'éditeur externe » : SaniKey-ng crée un fichier temporaire privé et le transmet au programme. L'éditeur peut rester ouvert. Enregistrez-y les modifications, puis cliquez sur « Importer les modifications de l'éditeur » pour les charger explicitement dans le brouillon SaniKey-ng. Cette étape n'applique pas le brouillon au profil. Vérifiez et validez le texte importé avant de cliquer sur « Appliquer ». « Fermer la session de l'éditeur » supprime le fichier temporaire sans fermer le programme externe.
 
-Pour la journalisation, ouvrez le panneau « Journalisation » en haut de l'écran Aide. Choisissez « Événements », « Diagnostic » ou « Trace complète », puis « Activer / appliquer le niveau ». Le diagnostic et la trace peuvent enregistrer des données de santé, des chemins et d'autres textes privés affichés dans l'interface : cochez d'abord la confirmation explicite pour cette session. Le niveau Événements n'enregistre pas le texte privé de l'interface. Pour arrêter la journalisation, cliquez sur « Désactiver » ; le niveau ne peut pas être modifié pendant une opération en cours.
+Dans l'onglet « Trace », choisissez « Événements », « Diagnostic » ou « Trace complète », puis « Activer / appliquer le niveau ». Le diagnostic et la trace peuvent enregistrer des données de santé, des chemins et d'autres textes privés affichés dans l'interface : cochez d'abord la confirmation explicite pour cette session. Le niveau Événements n'enregistre pas le texte privé de l'interface. Pour arrêter la journalisation, cliquez sur « Désactiver » ; le niveau ne peut pas être modifié pendant une opération en cours.
 
 La journalisation est désactivée au démarrage, limitée à la session et ne reconstitue pas les actions antérieures. La couverture du diagnostic et de la trace progresse et certaines informations peuvent manquer. Traitez les fichiers journaux comme des données privées et vérifiez leur contenu avant de les partager."#,
     },
@@ -468,6 +557,16 @@ La journalisation est désactivée au démarrage, limitée à la session et ne r
         title: "10. Fichiers de configuration et erreurs",
         body: concat!(
             r#"## Fichiers et formats
+
+## Dépendances et ordre conseillé
+
+    accounts.toml
+        ↓ définit les chemins et références
+    fichiers curés et paramètres de la personne
+        ↓ utilisent les identifiants et répertoires configurés
+    observation_imports.toml
+        ↓ lit les sources et produit des sorties dérivées
+    préflight → importation → build → validation de l’export USB
 
 `accounts.toml` est le profil principal, avec la table racine `[global]` et des entrées `[[person]]`. `global.config_version` indique le schéma ; `global.repository_version` est accepté comme alias compatible. Il faut au moins une personne. Chaque entrée exige `id`, `display_name`, `source_documents`, `metadata_directory` et `local_build` ; `enabled` (vrai par défaut), `usb_uuid` et les sections `ui`, `search`, `ingestion` sont facultatifs. Les identifiants sont stables et uniques. Les chemins relatifs sont ancrés au dossier du profil, ou à la racine du dépôt si le fichier se trouve sous `config/` ; ils doivent séparer sources, métadonnées et sorties.
 
@@ -504,21 +603,136 @@ Le supplément italien `guide_error_reference_it.md` rassemble les erreurs à ID
     },
 ];
 
-fn chapters(language: GuideLanguage) -> &'static [Chapter] {
-    match language {
+fn chapters(language: GuideLanguage) -> Vec<Chapter> {
+    if language == GuideLanguage::Arabic {
+        return guide_arabic::CHAPTERS_AR.to_vec();
+    }
+    let mut entries = match language {
         GuideLanguage::Italian => CHAPTERS,
         GuideLanguage::French => CHAPTERS_FR,
         GuideLanguage::English => guide_english::CHAPTERS_EN,
         GuideLanguage::German => guide_german::CHAPTERS_DE,
         GuideLanguage::Spanish => guide_spanish::CHAPTERS_ES,
         GuideLanguage::Chinese => guide_chinese::CHAPTERS_ZH,
+        GuideLanguage::Arabic => unreachable!("la guida araba restituisce i capitoli tradotti"),
     }
+    .to_vec();
+    let final_chapter = entries.pop().expect("la guida contiene capitoli");
+    let split = final_chapter
+        .body
+        .match_indices("\n## ")
+        .find_map(|(index, _)| {
+            let heading = &final_chapter.body[index + 4..];
+            let title = heading.lines().next().unwrap_or_default().to_lowercase();
+            (title.contains("error")
+                || title.contains("erreur")
+                || title.contains("fehler")
+                || title.contains("errore")
+                || title.contains("الأخطاء")
+                || title.contains("错误"))
+            .then_some(index + 1)
+        })
+        .expect("il capitolo finale contiene una sezione degli errori");
+    let (configuration, errors) = final_chapter.body.split_at(split);
+    let (configuration_title, errors_title) = match language {
+        GuideLanguage::Italian => ("10. File di configurazione", "11. Errori"),
+        GuideLanguage::French => ("10. Fichiers de configuration", "11. Erreurs"),
+        GuideLanguage::English => ("10. Configuration files", "11. Errors"),
+        GuideLanguage::German => ("10. Konfigurationsdateien", "11. Fehler"),
+        GuideLanguage::Spanish => ("10. Archivos de configuración", "11. Errores"),
+        GuideLanguage::Chinese => ("10. 配置文件", "11. 错误"),
+        GuideLanguage::Arabic => ("10. ملفات الإعداد", "11. الأخطاء"),
+    };
+    entries.push(Chapter {
+        title: configuration_title,
+        body: configuration,
+    });
+    entries.push(Chapter {
+        title: errors_title,
+        body: errors,
+    });
+    entries
 }
 
 fn column_widths(available_width: f32, gap: f32, widest_index_label: f32) -> (f32, f32) {
     let columns_width = (available_width - gap).max(0.0);
     let index_width = (widest_index_label * 1.1).min(columns_width * 0.45);
     (index_width, columns_width - index_width)
+}
+
+fn render_markdown(ui: &mut egui::Ui, paragraph: &str, body_font_size: f32, code_font_size: f32) {
+    if paragraph.lines().count() > 1 {
+        for line in paragraph.lines() {
+            render_markdown(ui, line, body_font_size, code_font_size);
+        }
+        return;
+    }
+    let trimmed = paragraph.trim();
+    if let Some(heading) = trimmed.strip_prefix("## ") {
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(heading.replace('`', "").replace("**", ""))
+                .size(body_font_size + 4.0)
+                .strong(),
+        );
+        return;
+    }
+    if let Some(heading) = trimmed.strip_prefix("### ") {
+        ui.label(
+            egui::RichText::new(heading.replace('`', "").replace("**", ""))
+                .size(body_font_size + 2.0)
+                .strong(),
+        );
+        return;
+    }
+    let (bullet, text) = trimmed
+        .strip_prefix("- ")
+        .map_or((false, trimmed), |text| (true, text));
+    ui.horizontal_wrapped(|ui| {
+        if bullet {
+            ui.label(egui::RichText::new("•").size(body_font_size));
+        }
+        let mut rest = text;
+        while !rest.is_empty() {
+            let code = rest.find('`');
+            let bold = rest.find("**");
+            let next = match (code, bold) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            let Some(start) = next else {
+                ui.label(egui::RichText::new(rest).size(body_font_size));
+                break;
+            };
+            if start > 0 {
+                ui.label(egui::RichText::new(&rest[..start]).size(body_font_size));
+            }
+            if rest[start..].starts_with('`') {
+                if let Some(end) = rest[start + 1..].find('`') {
+                    ui.label(
+                        egui::RichText::new(&rest[start + 1..start + 1 + end])
+                            .monospace()
+                            .size(code_font_size),
+                    );
+                    rest = &rest[start + end + 2..];
+                } else {
+                    ui.label(egui::RichText::new(&rest[start..]).size(body_font_size));
+                    break;
+                }
+            } else if let Some(end) = rest[start + 2..].find("**") {
+                ui.label(
+                    egui::RichText::new(&rest[start + 2..start + 2 + end])
+                        .size(body_font_size)
+                        .strong(),
+                );
+                rest = &rest[start + end + 4..];
+            } else {
+                ui.label(egui::RichText::new(&rest[start..]).size(body_font_size));
+                break;
+            }
+        }
+    });
 }
 
 /// Stato UI della guida integrata.
@@ -547,43 +761,23 @@ impl GuideState {
         ui.heading(
             PresentedText::new(
                 match language {
-                    GuideLanguage::Italian => "Guida SaniKey",
-                    GuideLanguage::French => "Guide SaniKey",
-                    GuideLanguage::English => "SaniKey Guide",
-                    GuideLanguage::German => "SaniKey-Anleitung",
-                    GuideLanguage::Spanish => "Guía de SaniKey",
-                    GuideLanguage::Chinese => "SaniKey 指南",
+                    GuideLanguage::Italian => "Guida SaniKey-ng",
+                    GuideLanguage::French => "Guide SaniKey-ng",
+                    GuideLanguage::English => "SaniKey-ng Guide",
+                    GuideLanguage::German => "SaniKey-ng-Anleitung",
+                    GuideLanguage::Spanish => "Guía de SaniKey-ng",
+                    GuideLanguage::Chinese => "SaniKey-ng 指南",
+                    GuideLanguage::Arabic => "دليل SaniKey-ng",
                 },
                 Classification::Public,
             )
             .capture(session, log_failure, DisplayControl::new("guide_heading")),
         );
-        ui.label(
-            PresentedText::new(
-                match language {
-                    GuideLanguage::Italian => {
-                        "Manuale operativo integrato · disponibile senza connessione"
-                    }
-                    GuideLanguage::French => "Guide opérationnel intégré · disponible hors ligne",
-                    GuideLanguage::English => {
-                        "Integrated guide · complete text available in Italian and French"
-                    }
-                    GuideLanguage::German => {
-                        "Integrierte Anleitung · vollständiger Text auf Italienisch und Französisch"
-                    }
-                    GuideLanguage::Spanish => {
-                        "Guía integrada · texto completo disponible en italiano y francés"
-                    }
-                    GuideLanguage::Chinese => "集成指南 · 完整文本提供意大利语和法语版本",
-                },
-                Classification::Public,
-            )
-            .capture(session, log_failure, DisplayControl::new("guide_subtitle")),
-        );
         ui.separator();
         let available_width = ui.available_width();
         let column_gap = ui.spacing().item_spacing.x;
-        let button_font = ui.style().text_styles[&egui::TextStyle::Button].clone();
+        let guide_body_size = ui.style().text_styles[&egui::TextStyle::Body].size + 2.0;
+        let button_font = egui::FontId::proportional(guide_body_size);
         let code_font_size = ui.style().text_styles[&egui::TextStyle::Monospace].size;
         let button_padding = ui.spacing().button_padding.x;
         let widest_index_label = ui.fonts_mut(|fonts| {
@@ -621,6 +815,7 @@ impl GuideState {
                                         GuideLanguage::German => "Inhalt",
                                         GuideLanguage::Spanish => "Índice",
                                         GuideLanguage::Chinese => "目录",
+                                        GuideLanguage::Arabic => "الفهرس",
                                     },
                                     Classification::Public,
                                 )
@@ -636,10 +831,13 @@ impl GuideState {
                                         .capture(
                                             session,
                                             log_failure,
-                                            DisplayControl::new("guide_index"),
+                                            DisplayControl::indexed("guide_index", index, None),
                                         );
                                 if ui
-                                    .selectable_label(self.selected_chapter == index, label)
+                                    .selectable_label(
+                                        self.selected_chapter == index,
+                                        egui::RichText::new(label).size(guide_body_size),
+                                    )
                                     .clicked()
                                 {
                                     self.selected_chapter = index;
@@ -677,7 +875,9 @@ impl GuideState {
                                 ),
                             );
                             ui.add_space(8.0);
-                            for paragraph in chapter.body.split("\n\n") {
+                            for (paragraph_index, paragraph) in
+                                chapter.body.split("\n\n").enumerate()
+                            {
                                 if paragraph.lines().all(|line| line.starts_with("    ")) {
                                     let code = paragraph
                                         .lines()
@@ -691,7 +891,11 @@ impl GuideState {
                                                     .capture(
                                                         session,
                                                         log_failure,
-                                                        DisplayControl::new("guide_example"),
+                                                        DisplayControl::indexed(
+                                                            "guide_example",
+                                                            self.selected_chapter,
+                                                            Some(paragraph_index),
+                                                        ),
                                                     ),
                                             )
                                             .monospace()
@@ -705,24 +909,60 @@ impl GuideState {
                                             .capture(
                                                 session,
                                                 log_failure,
-                                                DisplayControl::new("guide_text"),
+                                                DisplayControl::indexed(
+                                                    "guide_text",
+                                                    self.selected_chapter,
+                                                    Some(paragraph_index),
+                                                ),
                                             );
                                     if let Some((term, definition)) = presented.split_once(": ") {
                                         ui.horizontal_wrapped(|ui| {
-                                            ui.label(crate::typography::bold(format!("{term}:")));
-                                            ui.label(definition);
+                                            ui.label(
+                                                crate::typography::bold(format!("{term}:"))
+                                                    .size(guide_body_size),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(definition)
+                                                    .size(guide_body_size),
+                                            );
                                         });
                                     } else {
-                                        ui.label(presented);
+                                        ui.label(
+                                            egui::RichText::new(presented).size(guide_body_size),
+                                        );
                                     }
-                                } else {
-                                    ui.label(
+                                } else if self.selected_chapter >= 9
+                                    || self.selected_chapter == 3
+                                    || paragraph.contains('`')
+                                    || paragraph.contains("**")
+                                {
+                                    let content =
                                         PresentedText::new(paragraph, Classification::Public)
                                             .capture(
                                                 session,
                                                 log_failure,
-                                                DisplayControl::new("guide_text"),
-                                            ),
+                                                DisplayControl::indexed(
+                                                    "guide_text",
+                                                    self.selected_chapter,
+                                                    Some(paragraph_index),
+                                                ),
+                                            );
+                                    render_markdown(ui, content, guide_body_size, code_font_size);
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            PresentedText::new(paragraph, Classification::Public)
+                                                .capture(
+                                                    session,
+                                                    log_failure,
+                                                    DisplayControl::indexed(
+                                                        "guide_text",
+                                                        self.selected_chapter,
+                                                        Some(paragraph_index),
+                                                    ),
+                                                ),
+                                        )
+                                        .size(guide_body_size),
                                     );
                                 }
                                 ui.add_space(8.0);
@@ -809,6 +1049,129 @@ mod tests {
                     .all(|previous| previous.title != chapter.title)
             );
         }
+    }
+
+    #[test]
+    fn capitoli_configurazione_ed_errori_sono_separati_in_ogni_lingua() {
+        for language in [
+            GuideLanguage::Italian,
+            GuideLanguage::French,
+            GuideLanguage::English,
+            GuideLanguage::German,
+            GuideLanguage::Spanish,
+            GuideLanguage::Chinese,
+            GuideLanguage::Arabic,
+        ] {
+            let chapters = super::chapters(language);
+            assert_eq!(chapters.len(), 11);
+            assert!(chapters[9].title.starts_with("10."));
+            assert!(chapters[10].title.starts_with("11."));
+            assert!(chapters[9].body.contains("accounts.toml"));
+            assert!(!chapters[9].body.contains("Famiglie di messaggi e diagnosi"));
+            let dynamic_errors_heading = if language == GuideLanguage::Arabic {
+                "أخطاء بلا معرّف ثابت"
+            } else {
+                "Errori senza ID statico"
+            };
+            assert!(chapters[10].body.contains(dynamic_errors_heading));
+        }
+        let context = egui::Context::default();
+        let mut state = GuideState {
+            selected_chapter: 9,
+        };
+        let mut output =
+            frame_in_language(&mut state, &context, GuideLanguage::Italian, Vec::new());
+        let visible_text = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(visible_text.contains("File e formati"));
+        assert!(!visible_text.contains("## File e formati"));
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn guida_araba_traduce_i_capitoli_e_il_riferimento_errori() {
+        let chapters = super::chapters(GuideLanguage::Arabic);
+        assert_eq!(chapters.len(), 11);
+        assert_eq!(chapters[9].title, "10. ملفات الإعدادات");
+        assert_eq!(chapters[10].title, "11. الأخطاء");
+        assert!(chapters[0].body.contains("يُعدّ SaniKey-ng وسيلة محلية"));
+        assert!(chapters[9].body.contains("### `accounts.toml`"));
+        assert!(chapters[9].body.contains("### `observation_imports.toml`"));
+        assert!(chapters[10].body.contains("## الرسائل والأخطاء"));
+        assert!(
+            chapters[10]
+                .body
+                .contains("يعرض الملحق العربي التالي الإرشادات التقنية")
+        );
+        assert!(chapters[10].body.contains("ملحق مرجع الأخطاء بالعربية"));
+        assert!(chapters[10].body.contains("المراجع التقنية لهذه الفقرة"));
+        assert!(!chapters[10].body.contains("بقي هذا الملحق بالإيطالية"));
+
+        let italian = include_str!("guide_error_reference_it.md");
+        let arabic = include_str!("guide_error_reference_ar.md");
+        let inline_tokens = |text: &str| {
+            text.split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let technical_groups = |text: &str, marker: Option<&str>| {
+            text.split("\n\n")
+                .filter(|paragraph| marker.is_none_or(|value| paragraph.starts_with(value)))
+                .map(|paragraph| {
+                    paragraph
+                        .split('`')
+                        .skip(1)
+                        .step_by(2)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|tokens| !tokens.is_empty())
+                .collect::<Vec<_>>()
+        };
+        let italian_groups = technical_groups(italian, None);
+        let arabic_groups = technical_groups(arabic, Some("المراجع التقنية لهذه الفقرة: "));
+        let arabic_tokens = arabic_groups
+            .iter()
+            .flatten()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            inline_tokens(italian),
+            arabic_tokens,
+            "il riferimento arabo deve conservare ogni ID e parametro tecnico del riferimento italiano"
+        );
+        assert_eq!(
+            italian_groups, arabic_groups,
+            "ogni rimedio arabo deve restare associato allo stesso gruppo tecnico del riferimento italiano"
+        );
+
+        let context = egui::Context::default();
+        let mut state = GuideState {
+            selected_chapter: 10,
+        };
+        let mut output = frame_in_language(&mut state, &context, GuideLanguage::Arabic, Vec::new());
+        let visible_text = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(visible_text.contains("دليل SaniKey-ng"));
+        assert!(visible_text.contains("11. الأخطاء"));
+        assert!(visible_text.contains("يصنف التطبيق النتائج إلى إعدادات وخصوصية وUSB."));
+        output.textures_delta.clear();
     }
 
     #[test]
@@ -1011,6 +1374,7 @@ mod tests {
             GuideLanguage::German,
             GuideLanguage::Spanish,
             GuideLanguage::Chinese,
+            GuideLanguage::Arabic,
         ] {
             let guide = super::chapters(language)
                 .last()
@@ -1046,8 +1410,16 @@ mod tests {
                     }
                 }
             }
-            assert!(guide.contains("Errori senza ID statico"));
-            assert!(guide.contains("dati sanitari o percorsi personali"));
+            let (dynamic_errors_heading, privacy_notice) = if language == GuideLanguage::Arabic {
+                ("أخطاء بلا معرّف ثابت", "بيانات صحية أو مسارات شخصية")
+            } else {
+                (
+                    "Errori senza ID statico",
+                    "dati sanitari o percorsi personali",
+                )
+            };
+            assert!(guide.contains(dynamic_errors_heading));
+            assert!(guide.contains(privacy_notice));
         }
     }
 
@@ -1108,6 +1480,8 @@ mod tests {
             "desktop.settings.test",
             "aifa.test.probe",
             "config_editor.rs",
+            "observation_imports.toml",
+            "parameters.toml",
             "metadata.dcm",
             "parameters.common.toml",
             "report.docx",
@@ -1123,6 +1497,7 @@ mod tests {
             GuideLanguage::German,
             GuideLanguage::Spanish,
             GuideLanguage::Chinese,
+            GuideLanguage::Arabic,
         ]
         .map(|language| {
             super::chapters(language)
@@ -1291,12 +1666,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         output.drop_without_applying_deltas();
-        assert!(visible.iter().any(|text| text == "Guide SaniKey"));
+        assert!(visible.iter().any(|text| text == "Guide SaniKey-ng"));
         assert!(visible.iter().any(|text| text == "Sommaire"));
         assert!(
             visible
                 .iter()
-                .any(|text| text.contains("À quoi sert SaniKey"))
+                .any(|text| text.contains("À quoi sert SaniKey-ng"))
         );
         assert!(visible.iter().any(|text| text.contains("générateur")));
     }
@@ -1315,12 +1690,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         output.drop_without_applying_deltas();
-        assert!(visible.iter().any(|text| text == "SaniKey Guide"));
+        assert!(visible.iter().any(|text| text == "SaniKey-ng Guide"));
         assert!(visible.iter().any(|text| text == "Contents"));
         assert!(
             visible
                 .iter()
-                .any(|text| text.contains("What SaniKey is for"))
+                .any(|text| text.contains("What SaniKey-ng is for"))
         );
         assert!(visible.iter().any(|text| text.contains("generator")));
     }
@@ -1339,12 +1714,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         output.drop_without_applying_deltas();
-        assert!(visible.iter().any(|text| text == "SaniKey-Anleitung"));
+        assert!(visible.iter().any(|text| text == "SaniKey-ng-Anleitung"));
         assert!(visible.iter().any(|text| text == "Inhalt"));
         assert!(
             visible
                 .iter()
-                .any(|text| text.contains("Wofür SaniKey gedacht ist"))
+                .any(|text| text.contains("Wofür SaniKey-ng gedacht ist"))
         );
         assert!(visible.iter().any(|text| text.contains("Generator")));
     }
@@ -1363,12 +1738,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         output.drop_without_applying_deltas();
-        assert!(visible.iter().any(|text| text == "Guía de SaniKey"));
+        assert!(visible.iter().any(|text| text == "Guía de SaniKey-ng"));
         assert!(visible.iter().any(|text| text == "Índice"));
         assert!(
             visible
                 .iter()
-                .any(|text| text.contains("Para qué sirve SaniKey"))
+                .any(|text| text.contains("Para qué sirve SaniKey-ng"))
         );
         assert!(visible.iter().any(|text| text.contains("generador")));
     }
@@ -1387,9 +1762,13 @@ mod tests {
             })
             .collect::<Vec<_>>();
         output.drop_without_applying_deltas();
-        assert!(visible.iter().any(|text| text == "SaniKey 指南"));
+        assert!(visible.iter().any(|text| text == "SaniKey-ng 指南"));
         assert!(visible.iter().any(|text| text == "目录"));
-        assert!(visible.iter().any(|text| text.contains("SaniKey 的用途")));
+        assert!(
+            visible
+                .iter()
+                .any(|text| text.contains("SaniKey-ng 的用途"))
+        );
         assert!(visible.iter().any(|text| text.contains("生成器")));
     }
 
@@ -1423,6 +1802,133 @@ mod tests {
             });
         output.drop_without_applying_deltas();
         assert_eq!(rendered_size, Some(configured_size));
+    }
+
+    #[test]
+    fn corps_du_guide_ajoute_deux_points_a_la_taille_ui_configuree() {
+        let context = egui::Context::default();
+        context.set_theme(egui::Theme::Light);
+        let mut style = (*context.style_of(egui::Theme::Light)).clone();
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(18.0));
+        context.set_style_of(egui::Theme::Light, style);
+        let mut state = GuideState::default();
+        let mut output =
+            frame_in_language(&mut state, &context, GuideLanguage::Italian, Vec::new());
+        let body_size = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::epaint::Shape::Text(text)
+                    if text
+                        .galley
+                        .text()
+                        .starts_with("SaniKey-ng prepara una consultazione") =>
+                {
+                    text.galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.font_id.size)
+                }
+                _ => None,
+            })
+            .expect("testo del primo capitolo renderizzato");
+        output.textures_delta.clear();
+        assert_eq!(body_size, 20.0);
+    }
+
+    #[test]
+    fn markdown_uses_guide_size_for_prose_and_editor_size_for_code() {
+        let context = egui::Context::default();
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            super::render_markdown(ui, "Testo normale `accounts.toml`", 20.0, 27.0);
+            super::render_markdown(ui, "### `accounts.toml`", 20.0, 27.0);
+        });
+        let sizes = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) => text
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| (text.galley.text().to_owned(), section.format.font_id.size)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            sizes
+                .iter()
+                .any(|(text, size)| text.contains("Testo normale") && *size == 20.0)
+        );
+        assert!(
+            sizes
+                .iter()
+                .any(|(text, size)| text == "accounts.toml" && *size == 27.0)
+        );
+        assert!(
+            sizes
+                .iter()
+                .any(|(text, size)| text == "accounts.toml" && *size == 22.0)
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn markdown_chapters_use_ui_font_size_for_prose() {
+        let context = egui::Context::default();
+        context.set_theme(egui::Theme::Light);
+        context.style_mut_of(egui::Theme::Light, |style| {
+            style
+                .text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::proportional(18.0));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Monospace, egui::FontId::monospace(27.0));
+        });
+        for (index, beginning) in [
+            (3, "Gli strumenti necessari"),
+            (9, "Contiene impostazioni globali"),
+        ] {
+            let mut state = GuideState {
+                selected_chapter: index,
+            };
+            let output = frame(&mut state, &context, Vec::new());
+            let size = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text().starts_with(beginning) => {
+                    text.galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.font_id.size)
+                }
+                _ => None,
+            });
+            assert_eq!(size, Some(20.0), "capitolo {index}");
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn early_guide_chapters_do_not_show_inline_markdown_markers() {
+        let context = egui::Context::default();
+        for index in [1, 2] {
+            let mut state = GuideState {
+                selected_chapter: index,
+            };
+            let output = frame(&mut state, &context, Vec::new());
+            assert!(
+                !output.shapes.iter().any(|shape| matches!(
+                    &shape.shape,
+                    egui::epaint::Shape::Text(text) if text.galley.text().contains('`')
+                )),
+                "capitolo {index}"
+            );
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]

@@ -19,9 +19,12 @@ pub(super) fn parse_error(
     french: &'static str,
     arguments: &[(&'static str, String)],
 ) -> OperationError {
-    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french);
+    let mut localized = crate::metadata::localization::translate_message(
+        id,
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+    );
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }

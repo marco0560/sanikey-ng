@@ -14,7 +14,21 @@ fn assert_localized_error(error: &OperationError, id: &str, raw_detail: &str, fr
         .localized_message(OperationLocale::FRENCH)
         .expect("template francese disponibile");
     assert!(french.contains(french_detail), "{french}");
-    assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let translated = error
+            .localized_message(locale)
+            .expect("translated metadata error");
+        assert!(!translated.is_empty());
+        assert!(!translated.contains("{path}"));
+        assert!(!translated.contains("{cause}"));
+    }
+    assert_eq!(error.localized_message(OperationLocale::new("ja")), None);
 }
 
 #[test]
@@ -50,7 +64,21 @@ fn load_curated_metadata_rejects_invalid_toml() {
         .strip_prefix(&format!("TOML non valido in {}: ", path.display()))
         .expect("dettaglio TOML conservato");
     assert!(french.contains(detail));
-    assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let translated = error
+            .localized_message(locale)
+            .expect("translated metadata error");
+        assert!(!translated.is_empty());
+        assert!(!translated.contains("{path}"));
+        assert!(!translated.contains("{cause}"));
+    }
+    assert_eq!(error.localized_message(OperationLocale::new("ja")), None);
 }
 
 #[test]

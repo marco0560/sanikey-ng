@@ -51,6 +51,18 @@ fn dicom_filesystem_error_localizes_context_and_preserves_legacy_values() {
             .as_str()
         )
     );
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = error.localized_message(locale).unwrap();
+        assert_ne!(rendered, legacy, "{locale:?}");
+        assert!(rendered.contains(&path.display().to_string()));
+        assert!(rendered.ends_with(cause));
+    }
     assert_eq!(
         error.trace_message_projection().to_json(),
         trace_sensitive_text(&legacy).to_json()
@@ -77,6 +89,17 @@ fn dicom_unsupported_output_type_has_localized_descriptor() {
         .expect("message français");
     assert!(french.starts_with("type de sortie non pris en charge : "));
     assert!(french.contains(&path.display().to_string()));
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = error.localized_message(locale).unwrap();
+        assert_ne!(rendered, error.message(), "{locale:?}");
+        assert!(rendered.contains(&path.display().to_string()));
+    }
 }
 
 struct TempDir(PathBuf);
@@ -3522,4 +3545,87 @@ fn dicomdir_trace_distinguishes_open_and_sequence_outcomes_while_events_stay_ter
     assert!(!events_log.contains("function_enter"));
     assert!(!events_log.contains("directory_record_sequence_state"));
     assert!(!events_log.contains("sequence_read"));
+}
+
+#[test]
+fn structured_catalog_covers_production_ids_and_preserves_opaque_arguments() {
+    use crate::operation::{ErrorCode, OperationError, OperationLocale};
+    use regex::Regex;
+    use std::collections::BTreeSet;
+
+    let source = include_str!("../dicom.rs");
+    // Filesystem tuples have an additional legacy prefix before the two templates.
+    let declarations = Regex::new(
+        r#"(?s)\"(dicom\.[a-z_.]+)\"\s*,\s*(?:\"(?:\\.|[^\"\\])*\"\s*,\s*)?\"((?:\\.|[^\"\\])*)\"\s*,\s*\"((?:\\.|[^\"\\])*)\""#,
+    )
+    .unwrap();
+    let placeholders = Regex::new(r"\{([a-z_]+)\}").unwrap();
+    let names = |template: &str| {
+        placeholders
+            .captures_iter(template)
+            .map(|capture| capture[1].to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let mut ids = BTreeSet::new();
+    for declaration in declarations.captures_iter(source) {
+        let id = declaration.get(1).unwrap().as_str();
+        let italian = declaration.get(2).unwrap().as_str();
+        let french = declaration.get(3).unwrap().as_str();
+        ids.insert(id);
+        let template = super::localization::message(id, italian, french);
+        let mut message = template.clone();
+        let mut arguments = Vec::new();
+        for capture in placeholders.captures_iter(italian) {
+            let name = capture.get(1).unwrap().as_str();
+            let value = format!("synthetic-private-{name}-{{cause}}-{{opaque}}");
+            message = message.with_argument(name, value.clone());
+            arguments.push((name, value));
+        }
+        let error = OperationError::new_secret(ErrorCode::Configuration, "original diagnostic")
+            .with_localized_message(message);
+        let original_trace = error.trace_message_projection().to_json();
+        for locale in [
+            OperationLocale::ITALIAN,
+            OperationLocale::FRENCH,
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let localized_template = template.render_for(locale).unwrap();
+            assert_eq!(
+                names(&localized_template),
+                names(italian),
+                "{id}, {locale:?}"
+            );
+            if locale != OperationLocale::ITALIAN {
+                assert_ne!(
+                    localized_template, italian,
+                    "Italian fallback for {id}, {locale:?}"
+                );
+            }
+            let rendered = error.localized_message(locale).unwrap();
+            for (name, value) in &arguments {
+                assert!(rendered.contains(value), "lost {name} for {id}, {locale:?}");
+            }
+            assert_eq!(error.message(), "original diagnostic");
+            assert_eq!(error.trace_message_projection().to_json(), original_trace);
+        }
+    }
+    assert_eq!(ids.len(), 11, "review structured dicom inventory");
+    let id_pattern = Regex::new(r#"\"(dicom\.[a-z_.]+)\""#).unwrap();
+    let catalog_ids = id_pattern
+        .captures_iter(include_str!("localization.rs"))
+        .map(|capture| capture.get(1).unwrap().as_str())
+        .collect::<BTreeSet<_>>();
+    let production_ids = id_pattern
+        .captures_iter(source)
+        .map(|capture| capture.get(1).unwrap().as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(ids, production_ids, "every production ID must be tested");
+    assert_eq!(
+        ids, catalog_ids,
+        "production and translated catalog must agree"
+    );
 }

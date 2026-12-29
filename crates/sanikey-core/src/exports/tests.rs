@@ -1406,3 +1406,66 @@ fn binary_export_trace_omits_identifiable_secret_sequences() {
             .all(|argument| { argument["content"] == json!({"kind":"secret_omitted"}) })
     );
 }
+
+#[test]
+fn translated_storage_messages_preserve_diagnostic_placeholders() {
+    use crate::operation::{LocalizedMessage, OperationLocale, OperationMessageId};
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut names: Vec<_> = text
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+    let templates = [
+        (
+            "exports.search_index.read_size",
+            "lettura dimensione indice ricerca {path}: {cause}",
+        ),
+        (
+            "exports.markdown.read_source",
+            "lettura Markdown {path}: {cause}",
+        ),
+        ("exports.json.serialize", "serializzazione JSON: {cause}"),
+        (
+            "exports.javascript.serialize",
+            "serializzazione JavaScript: {cause}",
+        ),
+        (
+            "exports.javascript.serialize_key",
+            "serializzazione chiave JavaScript: {cause}",
+        ),
+        (
+            "exports.filesystem.create_parent",
+            "creazione directory export {path}: {cause}",
+        ),
+        (
+            "exports.filesystem.write",
+            "scrittura export {path}: {cause}",
+        ),
+    ];
+    for (id, italian) in templates {
+        let message = super::translated_storage_message(
+            id,
+            LocalizedMessage::new(OperationMessageId::new(id)),
+        );
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let translated = message
+                .render_for(locale)
+                .expect("translated storage error");
+            assert_eq!(
+                placeholders(&translated),
+                placeholders(italian),
+                "{id} {locale:?}"
+            );
+        }
+    }
+}

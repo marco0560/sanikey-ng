@@ -106,6 +106,28 @@ fn all_usb_image_filesystem_contexts_have_localized_descriptors() {
             "filesystem context lacks descriptor: {context}"
         );
         assert!(error.localized_message(OperationLocale::FRENCH).is_some());
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some(error.message())
+        );
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated USB image filesystem error");
+            assert!(
+                rendered.contains("/synthetic/path"),
+                "{context} {locale:?}: {rendered}"
+            );
+            assert!(rendered.ends_with("synthetic failure"), "{rendered}");
+            assert!(!rendered.contains("{path}"), "{rendered}");
+            assert!(!rendered.contains(context), "{rendered}");
+        }
     }
 }
 
@@ -541,7 +563,7 @@ fn assembles_and_validates_a_multi_person_usb_image() {
     let index = fs::read_to_string(target.join("index.html")).expect("indice USB");
     assert!(index.contains("Persona A &amp; B"));
     assert!(index.contains("href=\"https://github.com/marco0560/sanikey-ng\""));
-    assert!(index.contains("<title>SaniKey NG</title>"));
+    assert!(index.contains("<title>SaniKey-ng</title>"));
     validate_usb_image(&target).expect("immagine USB valida");
 
     let unlisted = target.join("patients/patient-a/unlisted.txt");
@@ -910,4 +932,260 @@ fn usb_image_generic_debug_projection_runs_once_without_trace() {
     let projected = session.scoped(|| trace_debug(&value));
     assert_eq!(projected.to_json()["value"]["value"], "synthetic");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn usb_image_validation_translations_preserve_ids_and_opaque_arguments() {
+    let cases = [
+        (
+            "usb.image.destination_must_be_absolute",
+            "la destinazione USB deve essere assoluta",
+            "la destination USB doit être absolue",
+        ),
+        (
+            "usb.image.destination_already_exists",
+            "la destinazione dell'immagine esiste già: {path}",
+            "la destination de l’image existe déjà : {path}",
+        ),
+        (
+            "usb.image.no_enabled_people",
+            "nessuna persona abilitata per l'export USB",
+            "aucune personne activée pour l’export USB",
+        ),
+        (
+            "usb.image.duplicate_person_build",
+            "build duplicata per la persona {person}",
+            "build en double pour la personne {person}",
+        ),
+        (
+            "usb.image.person_build_missing",
+            "build mancante per la persona {id}",
+            "build manquant pour la personne {id}",
+        ),
+        (
+            "usb.image.destination_overlaps_input",
+            "destinazione USB sovrapposta agli input: {path}",
+            "la destination USB chevauche les entrées : {path}",
+        ),
+        (
+            "usb.image.destination_parent_missing",
+            "destinazione senza directory padre: {path}",
+            "la destination n’a pas de répertoire parent : {path}",
+        ),
+        (
+            "usb.image.destination_name_missing",
+            "nome destinazione USB mancante",
+            "nom de destination USB manquant",
+        ),
+        (
+            "usb.image.staging_already_exists",
+            "directory di staging già esistente: {path}",
+            "le répertoire de préparation existe déjà : {path}",
+        ),
+        (
+            "usb.image.root_must_be_real_directory",
+            "la radice dell'immagine USB deve essere una directory reale",
+            "la racine de l’image USB doit être un vrai répertoire",
+        ),
+        (
+            "usb.image.manifest_json_invalid",
+            "manifest USB JSON invalido: {detail}",
+            "JSON du manifest USB invalide : {detail}",
+        ),
+        (
+            "usb.image.manifest_or_index_invalid",
+            "manifest USB o indice principale non valido",
+            "manifest USB ou index principal invalide",
+        ),
+        (
+            "usb.image.manifest_people_missing",
+            "elenco persone mancante nel manifest USB",
+            "liste des personnes absente du manifest USB",
+        ),
+        (
+            "usb.image.manifest_person_id_missing",
+            "id persona mancante nel manifest USB",
+            "identifiant de personne absent du manifest USB",
+        ),
+        (
+            "usb.image.manifest_person_id_invalid",
+            "id persona duplicato o non sicuro nel manifest USB",
+            "identifiant de personne dupliqué ou non sûr dans le manifest USB",
+        ),
+        (
+            "usb.image.manifest_checksums_missing",
+            "tabella checksum mancante nel manifest USB",
+            "table des sommes de contrôle absente du manifest USB",
+        ),
+        (
+            "usb.image.file_outside_root",
+            "file USB fuori radice: {detail}",
+            "fichier USB hors de la racine : {detail}",
+        ),
+        (
+            "usb.image.manifest_file_list_mismatch",
+            "elenco file USB non corrispondente agli checksum del manifest",
+            "la liste des fichiers USB ne correspond pas aux sommes de contrôle du manifest",
+        ),
+        (
+            "usb.image.checksum_missing_or_different",
+            "checksum USB mancante o diverso: {path_text}",
+            "somme de contrôle USB absente ou différente : {path_text}",
+        ),
+        (
+            "usb.image.file_outside_root",
+            "file USB fuori dalla radice: {detail}",
+            "fichier USB hors de la racine : {detail}",
+        ),
+        (
+            "usb.image.manifest_serialization_failed",
+            "serializzazione manifest USB: {detail}",
+            "échec de la sérialisation du manifest USB : {detail}",
+        ),
+        (
+            "usb.image.document_outside_configured_source",
+            "documento fuori dalla sorgente configurata: {detail}",
+            "document hors de la source configurée : {detail}",
+        ),
+        (
+            "usb.image.document_path_unsafe",
+            "percorso documento non sicuro nell'export USB",
+            "chemin de document non sûr dans l’export USB",
+        ),
+        (
+            "usb.image.dicom_viewer_manifest_invalid",
+            "manifest viewer DICOM invalido: {detail}",
+            "manifest du visualiseur DICOM invalide : {detail}",
+        ),
+        (
+            "usb.image.usb_info_serialization_failed",
+            "serializzazione info USB: {detail}",
+            "échec de la sérialisation des informations USB : {detail}",
+        ),
+        (
+            "usb.image.usb_info_directory_missing",
+            "directory usb-info mancante",
+            "répertoire usb-info manquant",
+        ),
+        (
+            "usb.image.required_artifact_missing",
+            "artefatto USB mancante: {path}",
+            "artefact USB manquant : {path}",
+        ),
+        (
+            "usb.image.frontend_index_invalid",
+            "indice frontend invalido: {path}",
+            "index du frontend invalide : {path}",
+        ),
+        (
+            "usb.image.frontend_data_format_invalid",
+            "formato data.js frontend non valido",
+            "format du fichier data.js du frontend invalide",
+        ),
+        (
+            "usb.image.frontend_json_invalid",
+            "JSON frontend USB invalido: {detail}",
+            "JSON du frontend USB invalide : {detail}",
+        ),
+        (
+            "usb.image.frontend_therapies_invalid",
+            "elenco terapie frontend USB non valido",
+            "liste des traitements du frontend USB invalide",
+        ),
+        (
+            "usb.image.frontend_local_link_missing",
+            "link locale {key} mancante",
+            "lien local {key} manquant",
+        ),
+        (
+            "usb.image.link_absolute_or_external",
+            "link USB assoluto o esterno: {href}",
+            "lien USB absolu ou externe : {href}",
+        ),
+        (
+            "usb.image.link_not_relative",
+            "link USB non relativo: {href}",
+            "lien USB non relatif : {href}",
+        ),
+        (
+            "usb.image.link_missing_or_outside_root",
+            "link USB mancante o fuori radice: {href}",
+            "lien USB manquant ou hors de la racine : {href}",
+        ),
+        (
+            "usb.image.percent_encoding_incomplete",
+            "encoding percent incompleto nel link USB",
+            "séquence d’encodage pour cent incomplète dans le lien USB",
+        ),
+        (
+            "usb.image.percent_encoding_invalid",
+            "encoding percent invalido nel link USB",
+            "encodage pour cent invalide dans le lien USB",
+        ),
+        (
+            "usb.image.export_symlink_rejected",
+            "link simbolico non ammesso nell'export USB: {path}",
+            "lien symbolique interdit dans l’export USB : {path}",
+        ),
+        (
+            "usb.image.export_file_parent_missing",
+            "file export senza directory padre",
+            "fichier d’export sans répertoire parent",
+        ),
+        (
+            "usb.image.image_symlink_rejected",
+            "link simbolico non ammesso nell'immagine USB: {path_text}",
+            "lien symbolique interdit dans l’image USB : {path_text}",
+        ),
+        (
+            "usb.image.path_not_relative",
+            "percorso USB non relativo: {value}",
+            "chemin USB non relatif : {value}",
+        ),
+        (
+            "usb.image.path_unsafe",
+            "percorso USB non sicuro: {value}",
+            "chemin USB non sûr : {value}",
+        ),
+        (
+            "usb.image.link_path_invalid_utf8",
+            "percorso UTF-8 invalido nel link USB",
+            "chemin du lien USB en UTF-8 invalide",
+        ),
+    ];
+    for (id, italian, french) in cases {
+        let arguments: Vec<_> = italian
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+            .map(|name| (name, format!("synthetic-{name}-{{literal}}")))
+            .collect();
+        let error = super::configuration_error_localized(
+            "raw synthetic USB image diagnostic",
+            id,
+            italian,
+            french,
+            &arguments,
+        );
+        assert_eq!(error.message(), "raw synthetic USB image diagnostic");
+        assert_eq!(error.localized_message_id().map(|id| id.as_str()), Some(id));
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated USB image diagnostic");
+            for (name, value) in &arguments {
+                assert!(rendered.contains(value), "{id} {locale:?}: {rendered}");
+                assert!(
+                    !rendered.contains(&format!("{{{name}}}")),
+                    "{id} {locale:?}: {rendered}"
+                );
+            }
+        }
+    }
 }

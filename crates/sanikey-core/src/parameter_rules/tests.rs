@@ -1030,3 +1030,223 @@ fn projection_helpers_do_not_evaluate_trace_inputs_when_trace_is_disabled() {
     assert!(!contents.contains("parameter_rules::trace_"));
     assert!(!contents.contains("synthetic-counted-value"));
 }
+
+#[test]
+fn parameter_draft_errors_translate_and_preserve_opaque_arguments() {
+    let path = PathBuf::from("/synthetic/{draft}/parameters.toml");
+    let error = parse_parameter_rules_text("unexpected = true", &path, &dictionary())
+        .expect_err("unknown field");
+    for (locale, expected) in [
+        (OperationLocale::ENGLISH, "contains unknown fields"),
+        (OperationLocale::GERMAN, "enthält unbekannte Felder"),
+        (OperationLocale::SPANISH, "contiene campos desconocidos"),
+        (OperationLocale::CHINESE, "包含未知字段"),
+        (OperationLocale::ARABIC, "يحتوي على حقول غير معروفة"),
+    ] {
+        let rendered = error
+            .localized_message(locale)
+            .expect("translated parameter error");
+        assert!(rendered.contains(expected), "{rendered}");
+        assert!(rendered.contains("/synthetic/{draft}/parameters.toml"));
+        assert!(rendered.contains("unexpected"));
+        assert!(!rendered.contains("{context}"));
+        assert!(!rendered.contains("{fields}"));
+    }
+}
+
+#[test]
+fn all_parameter_rule_translations_preserve_named_placeholders() {
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut names: Vec<_> = text
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+    let templates = [
+        (
+            "parameter_rules.file.read_failed",
+            "impossibile leggere regole parametri in {path}",
+        ),
+        (
+            "parameter_rules.toml.invalid",
+            "TOML non valido in {path}: {cause}",
+        ),
+        (
+            "parameter_rules.common.missing",
+            "regole parametri comuni assenti: {path}",
+        ),
+        (
+            "parameter_rules.file.invalid",
+            "file parametri non valido: {path}",
+        ),
+        (
+            "parameter_rules.parameters.table",
+            "{path} parameters deve essere una tabella",
+        ),
+        (
+            "parameter_rules.discovery.table",
+            "{context} deve essere una tabella",
+        ),
+        (
+            "parameter_rules.discovery.max_length_below_minimum",
+            "{context} max_label_length non puo' essere minore del minimo",
+        ),
+        (
+            "parameter_rules.rule.table",
+            "{context} deve essere una tabella",
+        ),
+        (
+            "parameter_rules.field.required",
+            "{context} campo {field} obbligatorio",
+        ),
+        (
+            "parameter_rules.term.unknown",
+            "{context} term non presente nel dizionario: {term}",
+        ),
+        (
+            "parameter_rules.number_formats.invalid",
+            "{context} number_formats non validi",
+        ),
+        (
+            "parameter_rules.unit_policy.unsupported",
+            "{context} unit_policy non supportata",
+        ),
+        (
+            "parameter_rules.value_type.unsupported",
+            "{context} value_type non supportato",
+        ),
+        (
+            "parameter_rules.enabled.boolean",
+            "{context} enabled deve essere booleano",
+        ),
+        (
+            "parameter_rules.assumed_unit.required",
+            "{context} richiede assumed_unit",
+        ),
+        (
+            "parameter_rules.range.reversed",
+            "{context} minimum supera maximum",
+        ),
+        (
+            "parameter_rules.conversions.array",
+            "{context} conversions deve essere un array",
+        ),
+        ("parameter_rules.conversion.invalid", "{context} non valida"),
+        (
+            "parameter_rules.fields.unknown",
+            "{context} contiene campi sconosciuti: {fields}",
+        ),
+        (
+            "parameter_rules.integer.positive",
+            "{path} campo {key} deve essere un intero positivo",
+        ),
+        (
+            "parameter_rules.integer.limit_exceeded",
+            "{path} campo {key} supera il limite supportato",
+        ),
+        (
+            "parameter_rules.string.required",
+            "{path} campo {key} deve essere una stringa non vuota",
+        ),
+        (
+            "parameter_rules.string_array.required",
+            "{path} campo {key} deve essere un array di stringhe",
+        ),
+        (
+            "parameter_rules.decimal.precision_exceeded",
+            "{path} campo {key} supera la precisione decimale supportata",
+        ),
+        (
+            "parameter_rules.number.finite",
+            "{path} campo {key} deve essere numerico e finito",
+        ),
+    ];
+    for (id, italian) in templates {
+        let message = super::localized_template(id, italian, "fr", []);
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = message
+                .render_for(locale)
+                .expect("translated parameter rule");
+            assert_eq!(
+                placeholders(&rendered),
+                placeholders(italian),
+                "{id} {locale:?}"
+            );
+            assert!(!rendered.is_empty());
+        }
+    }
+}
+
+#[test]
+fn translated_rule_contexts_keep_user_paths_and_ids_without_italian_application_text() {
+    use crate::operation::OperationLocale;
+    use toml::{Table, Value};
+    let path = std::path::Path::new("/synthetic/{conversione}/parameters.toml");
+    let parameter_id = "term-conversione-{id}";
+    let mut unknown = Table::new();
+    unknown.insert("unexpected".to_owned(), Value::Boolean(true));
+    for (value, expected_id) in [
+        (
+            Value::Array(vec![Value::Integer(1)]),
+            "parameter_rules.conversion.invalid",
+        ),
+        (
+            Value::Array(vec![Value::Table(unknown)]),
+            "parameter_rules.fields.unknown",
+        ),
+    ] {
+        let error = super::parse_conversions(Some(&value), path, parameter_id)
+            .expect_err("invalid conversion");
+        assert_eq!(
+            error.localized_message_id().map(|id| id.as_str()),
+            Some(expected_id)
+        );
+        assert!(error.message().contains(" conversione "));
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some(error.message())
+        );
+        for locale in [
+            OperationLocale::FRENCH,
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated conversion context");
+            assert!(rendered.contains(&path.display().to_string()), "{rendered}");
+            assert!(rendered.contains(parameter_id), "{rendered}");
+            assert!(rendered.contains(".conversions"), "{rendered}");
+            assert!(!rendered.contains(" conversione "), "{rendered}");
+        }
+    }
+    let error = parse_parameter_rules_text("unexpected = true", path, &dictionary())
+        .expect_err("unknown root field");
+    assert!(error.message().contains("file parametri"));
+    for locale in [
+        OperationLocale::FRENCH,
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = error
+            .localized_message(locale)
+            .expect("translated root context");
+        assert!(rendered.contains(&path.display().to_string()), "{rendered}");
+        assert!(!rendered.contains("file parametri"), "{rendered}");
+    }
+}

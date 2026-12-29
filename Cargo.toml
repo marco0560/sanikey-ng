@@ -3,14 +3,20 @@ members = [
     "crates/sanikey-core",
     "crates/sanikey-cli",
     "crates/sanikey-desktop",
+    "crates/sanikey-bidi-tests",
     "crates/sanikey-windows-volume",
     "crates/sanikey-macos-volume",
     "xtask",
 ]
+exclude = ["vendor/egui", "vendor/epaint"]
 resolver = "3"
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
+
+[patch.crates-io]
+egui = { path = "vendor/egui" }
+epaint = { path = "vendor/epaint" }

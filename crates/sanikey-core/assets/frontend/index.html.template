@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SaniKey - __SANIKEY_DISPLAY_NAME__</title>
+  <title>SaniKey-ng - __SANIKEY_DISPLAY_NAME__</title>
   <link rel="stylesheet" href="assets/material-web.css">
   <link rel="stylesheet" href="style.css">
   <script src="assets/material-web.js"></script>
@@ -14,7 +14,7 @@
       <div class="header-title">
         <div class="header-branding">
           <h1>__SANIKEY_DISPLAY_NAME__</h1>
-          <button class="header-logo-button" type="button" id="usb-info-button" aria-label="Apri informazioni tecniche della chiavetta"><img class="header-logo" src="assets/sanikey-logo-horizontal-transparent.svg" alt="SaniKey"></button>
+          <button class="header-logo-button" type="button" id="usb-info-button" aria-label="Apri informazioni tecniche della chiavetta"><img class="brand-icon" src="assets/sanikey-icon.png" alt=""><span class="header-logo">SaniKey-ng</span></button>
         </div>
         <p>__SANIKEY_SUBTITLE__</p>
       </div>
@@ -77,7 +77,7 @@
     <section id="parameter-detail" data-section-panel="parameter-detail" aria-label="Dettaglio parametro" hidden></section>
     <section id="dicom" data-section-panel="dicom" aria-label="Studi DICOM"></section>
   </main>
-  <footer class="app-footer"><a class="footer-repository" href="https://github.com/marco0560/sanikey-ng" target="_blank" rel="noopener"><img class="footer-logo" src="assets/sanikey-logo-horizontal-transparent.svg" alt="Apri il repository SaniKey NG su GitHub"></a></footer>
+  <footer class="app-footer"><a class="footer-repository" href="https://github.com/marco0560/sanikey-ng" target="_blank" rel="noopener" aria-label="Apri il repository SaniKey-ng su GitHub"><img class="brand-icon" src="assets/sanikey-icon.png" alt=""><span class="footer-logo">SaniKey-ng</span></a></footer>
   <dialog id="basic-help-dialog" class="help-dialog">
     <article>
       <h2>Aiuto ricerca base</h2>

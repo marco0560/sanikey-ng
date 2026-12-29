@@ -4,12 +4,12 @@ use super::Chapter;
 
 pub(super) const CHAPTERS_DE: &[Chapter] = &[
     Chapter {
-        title: "1. Wofür SaniKey gedacht ist",
-        body: r#"SaniKey bereitet eine lokale Ansicht der für jede Person konfigurierten Dokumente und Informationen vor. Der Generator verarbeitet Quelldateien und gepflegte Metadaten und erzeugt ein durchsuchbares Archiv sowie eine statische Webseite. Die Ansicht ist dafür ausgelegt, ohne Netzwerkverbindung und ohne Installation von SaniKey auf dem Computer zu funktionieren, auf dem der USB-Stick geöffnet wird.
+        title: "1. Wofür SaniKey-ng gedacht ist",
+        body: r#"SaniKey-ng bereitet eine lokale Ansicht der für jede Person konfigurierten Dokumente und Informationen vor. Der Generator verarbeitet Quelldateien und gepflegte Metadaten und erzeugt ein durchsuchbares Archiv sowie eine statische Webseite. Die Ansicht ist dafür ausgelegt, ohne Netzwerkverbindung und ohne Installation von SaniKey-ng auf dem Computer zu funktionieren, auf dem der USB-Stick geöffnet wird.
 
 Erstellung und Verteilung sind verschiedene Vorgänge. Die Erstellung bereitet Artefakte im für die Person konfigurierten lokalen Pfad vor. Im Bereich «Export USB Linux» können Sie nach Abschluss der Builds für die aktivierten Personen ein Mehrpersonen-Image zusammenstellen und validieren. Wählen Sie anschließend ein vorhandenes Verzeichnis auf dem Linux-Volume, prüfen Sie die gelesenen Informationen zu Dateisystem und Speicherplatz, bestätigen Sie das Ziel ausdrücklich und starten Sie Kopie und Prüfung. Die abschließende Zusammenfassung unterscheidet kopierte, wiederverwendete und entfernte Dateien sowie geschriebene Bytes.
 
-SaniKey ersetzt keine klinische Beurteilung und macht Kopien nicht zu maßgeblichen Originalen. Quelldokumente und gepflegte Metadaten bleiben die Grundlage; Extraktionen, Vorschauen und Berichte sind abgeleitet. DICOM-Vorschauen sind nicht diagnostisch, und die ursprünglichen DICOM-Dateien bleiben verfügbar. Der integrierte USB-Ablauf ist nur unter Linux verfügbar; physische Medien und andere Betriebssysteme erfordern eine gesonderte Qualifizierung."#,
+SaniKey-ng ersetzt keine klinische Beurteilung und macht Kopien nicht zu maßgeblichen Originalen. Quelldokumente und gepflegte Metadaten bleiben die Grundlage; Extraktionen, Vorschauen und Berichte sind abgeleitet. DICOM-Vorschauen sind nicht diagnostisch, und die ursprünglichen DICOM-Dateien bleiben verfügbar. Der integrierte USB-Ablauf ist nur unter Linux verfügbar; physische Medien und andere Betriebssysteme erfordern eine gesonderte Qualifizierung."#,
     },
     Chapter {
         title: "2. Personen und Datentrennung",
@@ -17,7 +17,7 @@ SaniKey ersetzt keine klinische Beurteilung und macht Kopien nicht zu maßgeblic
 
 Nach der Vorprüfung können Sie die Zusammenfassung ansehen und doppelte Dokumente prüfen. Ausgewählte Ausschlüsse gelten nur für die aktuelle Sitzung und ändern die Originaldateien nicht.
 
-Das Modell trennt die Archive nach Personen. Dokumente, Extraktionscache, Datenbank, Berichte und erzeugte Seiten einer Person müssen innerhalb ihres Bereichs bleiben. Verwenden Sie beim Organisieren der Daten keinen gemeinsamen Quellordner für Inhalte, die nicht zu dieser Person gehören.
+Das Modell trennt die Archive nach Personen. Dokumente, Extraktionscache, Datenbank, Berichte und erzeugte Seiten einer Person müssen innerhalb ihres Bereichs bleiben. Verwenden Sie beim Organisieren der Daten keinen gemeinsamen Quellordner für Inhalte, die nicht zu dieser Person gehören. Für einen geordneten USB-Export bleiben Originaldokumente im Quellverzeichnis, kuratierte TOML-Dateien in `metadata/` und Datenbanken, Cache und Seiten unter `local_build/`; beim Zusammenstellen entsteht `patients/<id-persona>/` mit `documents/`, `medical_archive.db` und `web/`. Verwenden Sie eine stabile ID pro Person, behalten Sie Originalnamen und mischen Sie keine Personen in einem Verzeichnis. `generated/` im Beispiel ist illustrativ; der Profilpfad heißt `local_build`.
 
 Rein synthetisches Beispiel für eine Struktur:
 
@@ -62,10 +62,16 @@ In `observation_imports.toml` können die optionalen Spalten `local_time` und `t
 Die Korrektur der Zeitumwandlung für XLS- und XLSX-Zellen gilt für neue Importe: Um eine vor der Korrektur erzeugte Ausgabe zu ersetzen, importieren Sie die Beobachtungen erneut. Ein Import löscht frühere Ausschlussentscheidungen. Ein neuer Import kann erzeugte Ausgaben überschreiben und löst nicht automatisch jeden Konflikt."#,
     },
     Chapter {
-        title: "4. Quellen und Vorbereitung",
-        body: r#"Der Scan besucht das Quellverzeichnis schreibgeschützt, wendet die konfigurierten Ein- und Ausschlussfilter an und registriert erkannte Dokumente. Duplikate bleiben zur Diagnose erhalten und werden anschließend in der für die Verarbeitung verwendeten Ansicht dedupliziert. Unterstützte Archive können in ein Staging-Verzeichnis gelegt werden; extrahierte Dateien sind abgeleitet und ersetzen den ursprünglichen Container nicht.
+        title: "4. Installationsanleitung",
+        body: r#"## Voraussetzungen
 
-Drücken Sie nach der Vorprüfung im Reiter «AIFA» auf «AIFA-Referenzen prüfen», um die Medikamente der ausgewählten Personen zu laden. Suchen Sie nach Name und Wirkstoff oder mit freiem Text, wählen Sie einen genauen Kandidaten oder einen zu prüfenden Kandidaten und bestätigen Sie ihn: SaniKey prüft FI und RCP, bevor die Referenz gespeichert wird. Wenn die Prüfung fehlschlägt, wird die Referenz nicht gespeichert und der Fehler erscheint beim Medikament und in der allgemeinen Meldung. Sie können auch ausdrücklich einen Nicht-AIFA-Status angeben.
+Die erforderlichen Werkzeuge hängen von den zu verarbeitenden Formaten ab. Für Office-Konvertierungen wird je nach Format Pandoc oder LibreOffice benötigt; OCR gescannter PDFs benötigt PDFium und Tesseract mit dem vorgesehenen Sprachmodell. Die Anwendung kann ohne einzelne Konverter starten, katalogisiert dann aber das Dokument ohne abgeleitete Darstellung und meldet den fehlenden Konverter.
+
+## Quellen und Vorbereitung
+
+Der Scan besucht das Quellverzeichnis schreibgeschützt, wendet die konfigurierten Ein- und Ausschlussfilter an und registriert erkannte Dokumente. Duplikate bleiben zur Diagnose erhalten und werden anschließend in der für die Verarbeitung verwendeten Ansicht dedupliziert. Unterstützte Archive können in ein Staging-Verzeichnis gelegt werden; extrahierte Dateien sind abgeleitet und ersetzen den ursprünglichen Container nicht.
+
+Drücken Sie nach der Vorprüfung im Reiter «AIFA» auf «AIFA-Referenzen prüfen», um die Medikamente der ausgewählten Personen zu laden. Suchen Sie nach Name und Wirkstoff oder mit freiem Text, wählen Sie einen genauen Kandidaten oder einen zu prüfenden Kandidaten und bestätigen Sie ihn: SaniKey-ng prüft FI und RCP, bevor die Referenz gespeichert wird. Wenn die Prüfung fehlschlägt, wird die Referenz nicht gespeichert und der Fehler erscheint beim Medikament und in der allgemeinen Meldung. Sie können auch ausdrücklich einen Nicht-AIFA-Status angeben.
 
 Die unterstützten Formate hängen vom Dokumenttyp und den verfügbaren Werkzeugen ab. Der aktuelle Katalog verarbeitet Text, PDF, Markdown, HTML, JPEG/PNG-Bilder, einige Office-Formate und DICOM. Für die Office-Konvertierung wird je nach Format Pandoc oder LibreOffice benötigt; OCR für gescannte PDFs erfordert PDFium und Tesseract mit dem erwarteten Sprachmodell. Ein fehlender oder fehlschlagender Konverter kann eine Warnung erzeugen und das Originaldokument ohne abgeleitete Darstellung katalogisieren.
 
@@ -127,7 +133,7 @@ Das statische Frontend verwendet relative Verweise und muss offline über `file:
         title: "6. Vom Build zum USB-Stick",
         body: r#"Prüfen Sie vor der Verteilung, dass Profil und Metadaten gültig sind, der Build beendet ist, der Bericht keine unerwarteten Warnungen enthält und das lokale Frontend ohne Netzwerkverbindung geöffnet werden kann. Bewahren Sie maßgebliche Originale getrennt auf und schützen Sie lokale Verzeichnisse, die Gesundheitsdaten enthalten können.
 
-Das Linux-USB-Panel stellt die Build-Ergebnisse aktivierter Personen im Wurzelverzeichnis des ausgewählten Volumes zusammen, ersetzt dort den verwalteten `SaniKey`-Inhalt vollständig und bewahrt fremde Dateien außerhalb dieses Inhalts. Es weist unzulässige oder mit Eingaben überlappende Ziele zurück und validiert Manifest, Checksums, Links, Datenbank und Frontend. Die Volume-Wurzel enthält:
+Das Linux-USB-Panel stellt die Build-Ergebnisse aktivierter Personen im Wurzelverzeichnis des ausgewählten Volumes zusammen, ersetzt dort den verwalteten SaniKey-ng-Inhalt vollständig und bewahrt fremde Dateien außerhalb dieses Inhalts. Es weist unzulässige oder mit Eingaben überlappende Ziele zurück und validiert Manifest, Checksums, Links, Datenbank und Frontend. Die Volume-Wurzel enthält:
 
     index.html                    # Index mit Links zu Personen
     assets/sanikey-logo.svg
@@ -145,7 +151,7 @@ Das Linux-USB-Panel stellt die Build-Ergebnisse aktivierter Personen im Wurzelve
 
 Jede Person erhält außerdem `web/usb-info.js` mit Informationen zur Kopie, Version und Strategie. Die Prüfung kontrolliert Root-Index, Manifest und Checksums sowie erforderliche Artefakte und interne Links.
 
-Das Linux-Kopieren aktualisiert die verwalteten Inhalte direkt in der Wurzel des ausgewählten Volumes. Das Volume muss eingehängt sein und das Ziel muss existieren. Vor dem Kopieren liest der Code Mount, Dateisystem, UUID und verfügbaren Speicherplatz und wendet dann konfigurierte UUIDs, die exFAT-Anforderung und den Mindestabstand an. Die Synchronisierung weist überlappende Bäume und symbolische Links zurück, ersetzt den vorherigen verwalteten Export vollständig, prüft geschriebene Dateien und lässt nicht verwaltete Dateien außerhalb der SaniKey-Inhalte erhalten. Die Oberfläche verlangt eine ausdrückliche Bestätigung und zeigt das Prüfergebnis.
+Das Linux-Kopieren aktualisiert die verwalteten Inhalte direkt in der Wurzel des ausgewählten Volumes. Das Volume muss eingehängt sein und das Ziel muss existieren. Vor dem Kopieren liest der Code Mount, Dateisystem, UUID und verfügbaren Speicherplatz und wendet dann konfigurierte UUIDs, die exFAT-Anforderung und den Mindestabstand an. Die Synchronisierung weist überlappende Bäume und symbolische Links zurück, ersetzt den vorherigen verwalteten Export vollständig, prüft geschriebene Dateien und lässt nicht verwaltete Dateien außerhalb der SaniKey-ng-Inhalte erhalten. Die Oberfläche verlangt eine ausdrückliche Bestätigung und zeigt das Prüfergebnis.
 
 Das Image enthält Gesundheitsdokumente und -informationen. Das Manifest enthält IDs und Anzeigenamen der Personen, konfigurierte UUIDs und Checksums; `usb-info.js` enthält die UUID der Person und Details der Erstellung. Schützen Sie Medium und temporäres Image als private Daten, prüfen Sie das Ziel vor der Freigabe der Kopie und teilen Sie diese Dateien nicht in Logs oder öffentlichen Meldungen.
 
@@ -171,19 +177,19 @@ Derivat: eine durch Extraktion, Konvertierung, Vorschau oder Generierung erzeugt
 
 Manifest: strukturierte Zusammenfassung eines Builds. Es ist kein Verteilungszertifikat.
 
-Offline-Frontend: statische Seiten und lokale Ressourcen, die keinen SaniKey-Dienst benötigen; die erwartete Ausgabe kann über file:// geöffnet werden.
+Offline-Frontend: statische Seiten und lokale Ressourcen, die keinen SaniKey-ng-Dienst benötigen; die erwartete Ausgabe kann über file:// geöffnet werden.
 
 USB: Das Endprodukt muss auf das erwartete Volume kopiert und dort geprüft werden. Der Ende-zu-Ende-Ablauf der Zusammenstellung und Nutzung physischer Medien ist in dieser Version noch nicht qualifiziert.
 
 Diese Anleitung beschreibt implementierte Funktionen und bekannte Qualifizierungsgrenzen. Sie bescheinigt weder die Verfügbarkeit jedes Konverters noch die Qualifizierung von Windows, macOS oder realen USB-Medien."#,
     },
     Chapter {
-        title: "9. Hilfe, Einstellungen und Protokollierung",
-        body: r#"Öffnen Sie «Hilfe» in der Seitennavigation. «Vollständige Anleitung öffnen» zeigt dieses Handbuch in einem unabhängigen Fenster mit navigierbarem Index. «Konfiguration» öffnet persönliche, profilunabhängige Einstellungen: Sprache, Schrift, Größen von Oberfläche und Editor sowie Text- und Hintergrundfarben. Farben und Schriften werden sofort als Vorschau angezeigt; drücken Sie «GUI-Einstellungen speichern», um sie zu behalten und die Sprache anzuwenden. Die Prüfung meldet einen niedrigen Kontrast.
+        title: "9. Anleitung, Trace, Einstellungen und Informationen",
+        body: r#"«Anleitung», «Trace», «Einstellungen» und «Informationen» sind getrennte Reiter in der Seitennavigation. «Anleitung» öffnet dieses Handbuch in einem unabhängigen Fenster mit navigierbarem Index. «Trace» enthält die Protokollierungssteuerung; «Informationen» zeigt Version und Lizenzen. «Einstellungen» öffnet persönliche, profilunabhängige Einstellungen: Sprache, Schrift, Größen von Oberfläche und Editor sowie Text- und Hintergrundfarben. Drücken Sie «Anwenden», um Einstellungen und Sprache sofort zu aktivieren, ohne sie zu speichern. Drücken Sie «GUI-Einstellungen speichern», um sie dauerhaft zu speichern. «Standard wiederherstellen» setzt die Standardwerte zurück und wendet sie sofort an, ohne sie zu speichern; zum Behalten anschließend Speichern drücken. Die Prüfung meldet einen niedrigen Kontrast.
 
-Die Einstellung «Starteditor» bietet den geführten, den erweiterten TOML- und den externen Modus. Bei Auswahl des externen Editors können Sie das zu startende Programm angeben. Drücken Sie im Reiter Konfiguration «Externen Editor öffnen»: SaniKey bereitet eine private temporäre Datei vor und übergibt sie dem Programm. Der Editor kann geöffnet bleiben. Speichern Sie die Änderungen dort und drücken Sie anschließend «Änderungen aus dem Editor importieren», um sie ausdrücklich in den SaniKey-Entwurf zu laden. Dieser Schritt wendet den Entwurf nicht auf das Profil an. Prüfen und validieren Sie den importierten Text, bevor Sie «Anwenden» drücken. «Editorsitzung schließen» entfernt die temporäre Datei, beendet das externe Programm aber nicht.
+Die Einstellung «Starteditor» bietet den geführten, den erweiterten TOML- und den externen Modus. Bei Auswahl des externen Editors können Sie das zu startende Programm angeben. Drücken Sie im Reiter Konfiguration «Externen Editor öffnen»: SaniKey-ng bereitet eine private temporäre Datei vor und übergibt sie dem Programm. Der Editor kann geöffnet bleiben. Speichern Sie die Änderungen dort und drücken Sie anschließend «Änderungen aus dem Editor importieren», um sie ausdrücklich in den SaniKey-ng-Entwurf zu laden. Dieser Schritt wendet den Entwurf nicht auf das Profil an. Prüfen und validieren Sie den importierten Text, bevor Sie «Anwenden» drücken. «Editorsitzung schließen» entfernt die temporäre Datei, beendet das externe Programm aber nicht.
 
-Öffnen Sie zur Protokollierung das Fenster «Protokollierung» im Hilfe-Panel. Wählen Sie «Ereignisse», «Diagnose» oder «Vollständiger Trace» und anschließend «Aktivieren / Stufe anwenden». Diagnose und Vollständiger Trace können Gesundheitsdaten, Pfade und anderen privaten Text aus der GUI aufzeichnen: Setzen Sie zuerst die ausdrückliche Bestätigung für diese Sitzung. Ereignisse zeichnen keinen privaten GUI-Text auf. Zum Beenden drücken Sie «Deaktivieren»; die Einstellung kann während einer laufenden Aktivität nicht geändert werden.
+Wählen Sie im Reiter «Trace» «Ereignisse», «Diagnose» oder «Vollständiger Trace» und anschließend «Aktivieren / Stufe anwenden». Diagnose und Vollständiger Trace können Gesundheitsdaten, Pfade und anderen privaten Text aus der GUI aufzeichnen: Setzen Sie zuerst die ausdrückliche Bestätigung für diese Sitzung. Ereignisse zeichnen keinen privaten GUI-Text auf. Zum Beenden drücken Sie «Deaktivieren»; die Einstellung kann während einer laufenden Aktivität nicht geändert werden.
 
 Die Protokollierung ist beim Start deaktiviert, auf die Sitzung beschränkt und rekonstruiert keine früheren Aktionen. Trace und Diagnose haben eine schrittweise wachsende Abdeckung und können Informationen auslassen. Behandeln Sie Protokolldateien als private Daten und prüfen Sie ihren Inhalt vor dem Teilen."#,
     },
@@ -191,6 +197,64 @@ Die Protokollierung ist beim Start deaktiviert, auf die Sitzung beschränkt und 
         title: "10. Konfigurationsdateien und Fehler",
         body: concat!(
             r#"## Dateien und Formate
+
+### `accounts.toml`
+Enthält globale Einstellungen und Personen. Die Datei legt Pfade und Referenzen fest, von denen andere Dateien abhängen.
+
+### Suchwörterbuch
+Die durch `search.dictionary` angegebene TOML-Datei enthält kanonische Begriffe, Synonyme und Monatsnamen. Der Pfad kann global oder personenspezifisch sein; Parameterregeln verweisen auf Wörterbuchbegriffe.
+
+### Gemeinsame Parameterregeln
+Die gemeinsame Datei heißt `parameters.toml` neben dem Wörterbuch; ohne Wörterbuch ist `metadata/parameters.common.toml` vorgesehen. Sie bildet die Grundlage für Personen, die sie verwenden.
+
+### Parameterregeln der Person — `parameters.toml`
+Die Datei im Metadatenverzeichnis ergänzt gemeinsame Regeln oder ersetzt gleichnamige IDs. Begriffe müssen im konfigurierten Wörterbuch vorkommen.
+
+### `problems.toml`
+Enthält kuratierte Probleme der Person. IDs werden von verknüpften Metadaten verwendet.
+
+### `medications.toml`
+Enthält kuratierte Medikamente und die IDs für Therapien und Beipackzettel.
+
+### `medication_leaflets.toml`
+Verknüpft Medikamente mit lokalen FI/RCP-Dateien und hält ausdrücklich nicht verfügbare AIFA-Einträge fest; `medication_id` muss auf `medications.toml` verweisen.
+
+### `therapies.toml`
+Beschreibt Therapien und Medikamentenreferenzen; IDs und Daten mit `medications.toml` abgleichen.
+
+### `procedures.toml`
+Enthält kuratierte Eingriffe mit eindeutigen IDs und optionalen Daten.
+
+### `observations.toml`
+Enthält kuratierte Beobachtungen der Person. Nicht mit importierten Beobachtungen verwechseln.
+
+### `observations/series.toml`
+Definiert Reihen und Einheiten für Beobachtungspunkte. Punktdateien unter `observations/` müssen vorhandene Reihen-IDs verwenden.
+
+### `observation_imports.toml`
+Ordnet Quellen und Spalten den Reihen und importierten Punkten zu. Abhängigkeiten sind `accounts.toml`, Dokumentverzeichnis und Reihen; Importausgaben bleiben getrennt.
+
+### `timeline_events.toml`
+Enthält kuratierte Ereignisse und Dokumentreferenzen; IDs stabil halten.
+
+### `document_tags.toml`
+Ordnet Tags gefundenen Dokument-IDs zu; Referenzen nach Änderungen an Quellen oder Filtern erneut prüfen.
+
+### `clinical_summary.toml`
+Enthält die kuratierte klinische Zusammenfassung, getrennt von erzeugten Zusammenfassungen und Ausgaben.
+
+### Beobachtungspunkte und Importstatus
+Punktdateien unter `observations/` werden dynamisch erkannt. `observations/import_state.toml`, `observations/imported/import_state.toml`, `observations/imported/series.toml` und `observations/imported/points.toml` sind Importstatus oder Ausgaben; Quellen nicht durch manuelle Änderungen daran korrigieren.
+
+## Abhängigkeiten und empfohlene Reihenfolge
+
+    accounts.toml
+        ↓ legt Pfade und Referenzen fest
+    kuratierte Dateien und Personenparameter
+        ↓ verwenden konfigurierte IDs und Verzeichnisse
+    observation_imports.toml
+        ↓ liest Quellen und erzeugt abgeleitete Ausgaben
+    Vorprüfung → Import → Build → USB-Export validieren
 
 `accounts.toml` ist das Hauptprofil mit Root `[global]` und Einträgen `[[person]]`. Die Schemaversion ist `global.config_version`; `global.repository_version` wird als kompatibler Alias akzeptiert. Personen behalten ihre Reihenfolge in der Datei. Jede Person definiert `id`, `display_name`, `source_documents`, `metadata_directory`, `local_build`, `enabled` und optional `usb_uuid`. IDs sind stabil und eindeutig. Relative Pfade werden zum Profilverzeichnis aufgelöst oder, wenn die Datei unter `config/` liegt, zur Repository-Wurzel; Quell-, Metadaten- und Ausgabepfade müssen getrennt bleiben.
 

@@ -1132,3 +1132,133 @@ fn duplicate_document_ids_report_both_source_locations() {
             .starts_with("ID documento SQLite duplicato")
     );
 }
+
+#[test]
+fn translated_storage_messages_preserve_diagnostic_placeholders() {
+    use crate::operation::{LocalizedMessage, OperationLocale, OperationMessageId};
+    fn placeholders(text: &str) -> Vec<&str> {
+        let mut names: Vec<_> = text
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    }
+    let templates = [
+        (
+            "database.sqlite.create_parent",
+            "creazione directory SQLite {path}: {cause}",
+        ),
+        (
+            "database.sqlite.open_temporary",
+            "apertura database SQLite temporaneo: {cause}",
+        ),
+        (
+            "database.sqlite.enable_foreign_keys",
+            "attivazione foreign key SQLite: {cause}",
+        ),
+        (
+            "database.sqlite.begin_transaction",
+            "inizio transazione SQLite: {cause}",
+        ),
+        (
+            "database.sqlite.create_schema",
+            "creazione schema SQLite: {cause}",
+        ),
+        (
+            "database.sqlite.commit_transaction",
+            "commit transazione SQLite: {cause}",
+        ),
+        (
+            "database.sqlite.finalize",
+            "finalizzazione database {path}: {cause}",
+        ),
+        (
+            "database.sqlite.duplicate_document_id",
+            "ID documento SQLite duplicato {id} tra {previous} e {current}; conflitto rilevato prima dell'inserimento",
+        ),
+        (
+            "database.sqlite.insert_document",
+            "inserimento documento SQLite {location} (id {id}): {cause}",
+        ),
+        (
+            "database.sqlite.insert_extracted_text",
+            "inserimento testo estratto SQLite: {cause}",
+        ),
+        (
+            "database.sqlite.index_document_fts",
+            "indicizzazione documento FTS5: {cause}",
+        ),
+        (
+            "database.sqlite.insert_problem",
+            "inserimento problema: {cause}",
+        ),
+        (
+            "database.sqlite.insert_medication",
+            "inserimento farmaco: {cause}",
+        ),
+        (
+            "database.sqlite.insert_therapy",
+            "inserimento terapia: {cause}",
+        ),
+        (
+            "database.sqlite.insert_procedure",
+            "inserimento procedura: {cause}",
+        ),
+        (
+            "database.sqlite.insert_observation",
+            "inserimento osservazione: {cause}",
+        ),
+        (
+            "database.sqlite.insert_observation_series",
+            "inserimento serie osservazioni: {cause}",
+        ),
+        (
+            "database.sqlite.insert_observation_point",
+            "inserimento punto osservazioni: {cause}",
+        ),
+        (
+            "database.sqlite.insert_timeline_event",
+            "inserimento evento cronologia: {cause}",
+        ),
+        (
+            "database.dicom.viewer_count_out_of_range",
+            "conteggio viewer DICOM fuori intervallo: {cause}",
+        ),
+        (
+            "database.dicom.warning_count_out_of_range",
+            "conteggio avvisi DICOM fuori intervallo: {cause}",
+        ),
+        (
+            "database.dicom.instance_count_out_of_range",
+            "conteggio istanze DICOM fuori intervallo: {cause}",
+        ),
+        (
+            "database.sqlite.insert_dicom_study",
+            "inserimento studio DICOM: {cause}",
+        ),
+    ];
+    for (id, italian) in templates {
+        let message = super::translated_storage_message(
+            id,
+            LocalizedMessage::new(OperationMessageId::new(id)),
+        );
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let translated = message
+                .render_for(locale)
+                .expect("translated storage error");
+            assert_eq!(
+                placeholders(&translated),
+                placeholders(italian),
+                "{id} {locale:?}"
+            );
+        }
+    }
+}

@@ -1,19 +1,19 @@
-# Architettura prevista
+# Architettura
 
 Stato: piano approvato; il workspace contiene `sanikey-core`, `sanikey-cli`,
 `sanikey-desktop` e `xtask`. P03.02 aggiunge al core errori
 categorizzati, eventi tipizzati e annullamento cooperativo; la CLI implementa
 informazioni/versione. Le fasi P06–P09 hanno aggiunto pipeline documentali,
 database, export, frontend offline e orchestrazione di build completa e
-incrementale; la GUI importa profili e collega il preflight e la build. CLI di
-build ed export nella GUI restano da realizzare. G1 ha approvato egui/eframe
-0.37.0.
+incrementale; CLI e GUI collegano preflight, build ed export. La copia USB
+integrata nella GUI è disponibile su Linux. G1 ha approvato egui/eframe 0.37.0;
+il workspace usa un fork locale di egui/epaint per il testo bidirezionale.
 
 ## Componenti
 
 - sanikey-core: tipi di dominio, contratti, orchestrazione e servizi headless.
 - sanikey-cli: adattatore CLI per automazione, diagnosi e confronti.
-- sanikey-desktop: adattatore grafico, da introdurre dopo G1.
+- sanikey-desktop: adattatore grafico.
 - xtask: verifiche e strumenti del repository, esclusi dal prodotto.
 
 `sanikey-core::metadata::prepare_people_metadata` applica i controlli di
@@ -136,6 +136,10 @@ punti sicuri di annullamento e ripresa. La GUI esegue preflight e build su
 thread di lavoro; la build segnala l'avanzamento fra le persone e osserva
 l'annullamento dopo la persona corrente. Gli artefatti completati restano
 riutilizzabili tramite la modalità incrementale.
+
+Il [catalogo visivo](process/catalogo-visivo.md) descrive i ruoli di testo,
+i controlli e le proprietà condivise della GUI. Il fork e le relative prove
+sono documentati in [vendor](../vendor/README.md).
 
 Il core mantiene separati i codici macchina dei fallimenti dai messaggi
 italiani. Ogni operazione emette un solo evento terminale dopo gli eventi di

@@ -2,7 +2,8 @@ use super::{
     BuildCounts, BuildMode, BuildOptions, PatientBuildResult, build_all, build_error,
     build_patient, build_patient_with_excluded_sources, collect_files,
     ensure_leaflet_downloads_succeeded, ensure_therapy_leaflets_complete, filesystem_error,
-    merge_parameter_observations, trace_patient_result_paths, trace_person_paths,
+    merge_parameter_observations, structured_build_error, trace_patient_result_paths,
+    trace_person_paths,
 };
 use crate::aifa::{
     LeafletDownloadFailure, LeafletDownloadResult, LocalizedLeafletDownloadFailure,
@@ -26,6 +27,31 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn structured_build_errors_render_in_all_desktop_locales() {
+    let error = structured_build_error(
+        "metadati preflight mancanti: patient-a",
+        "build.preflight_metadata_missing",
+        "metadati preflight mancanti: {person_id}",
+        "métadonnées de préflight manquantes : {person_id}",
+        &[("person_id", "patient-a".to_owned())],
+    );
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = error
+            .localized_message(locale)
+            .expect("translated build error");
+        assert!(rendered.contains("patient-a"));
+        assert!(!rendered.contains("{person_id}"));
+        assert!(!rendered.contains("metadati"));
+    }
+}
 
 #[test]
 fn build_projections_redact_recognizable_secrets_in_person_identifiers() {
@@ -2171,7 +2197,7 @@ fn parameter_observation_merge_errors_have_structured_translations() {
 }
 
 #[test]
-fn build_filesystem_contexts_have_french_templates() {
+fn build_filesystem_contexts_have_all_supported_locale_templates() {
     let path = Path::new("synthetic/build/path");
     let cause = "synthetic filesystem cause";
     let contexts = [
@@ -2267,6 +2293,24 @@ fn build_filesystem_contexts_have_french_templates() {
             error.localized_message(crate::operation::OperationLocale::FRENCH),
             Some(format!("{french_context} {} : {cause}", path.display()))
         );
+        for locale in [
+            crate::operation::OperationLocale::ENGLISH,
+            crate::operation::OperationLocale::GERMAN,
+            crate::operation::OperationLocale::SPANISH,
+            crate::operation::OperationLocale::CHINESE,
+            crate::operation::OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated build filesystem error");
+            assert!(
+                rendered.contains("synthetic/build/path"),
+                "{context} {locale:?}: {rendered}"
+            );
+            assert!(rendered.ends_with(cause), "{rendered}");
+            assert!(!rendered.contains(context), "{rendered}");
+            assert!(!rendered.contains("{path}"), "{rendered}");
+        }
         assert_eq!(
             error.trace_message_projection().to_json(),
             crate::logging::trace_sensitive_text(error.message()).to_json()

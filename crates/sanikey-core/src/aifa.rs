@@ -1,5 +1,7 @@
 //! Ricerca dei candidati farmaco nel catalogo AIFA.
 
+mod localization;
+
 use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, redact_secret_assignments, trace_current,
     trace_json_value, trace_sensitive_text,
@@ -1738,12 +1740,7 @@ fn aifa_persistence_error_localized(
     french: &'static str,
     arguments: &[(&'static str, String)],
 ) -> OperationError {
-    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french);
-    for (name, value) in arguments {
-        localized = localized.with_argument(name, value.clone());
-    }
+    let localized = localized_aifa_message(id, italian, french, arguments);
     aifa_persistence_error(message).with_localized_message(localized)
 }
 
@@ -3149,6 +3146,16 @@ fn localized_aifa_message(
     let mut message = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french);
+    let has_path = arguments.iter().any(|(name, _)| *name == "path");
+    if let Some([english, german, spanish, chinese, arabic]) = localization::templates(id, has_path)
+    {
+        message = message
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic);
+    }
     for (name, value) in arguments {
         message = message.with_argument(name, value.clone());
     }

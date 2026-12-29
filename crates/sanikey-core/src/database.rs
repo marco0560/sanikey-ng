@@ -23,12 +23,186 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static BUILD_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
+fn translated_storage_message(id: &str, message: LocalizedMessage) -> LocalizedMessage {
+    let [english, german, spanish, chinese, arabic] = match id {
+        "database.sqlite.create_parent" => [
+            "Cannot create SQLite directory {path}: {cause}",
+            "SQLite-Verzeichnis {path} kann nicht erstellt werden: {cause}",
+            "No se puede crear la carpeta SQLite {path}: {cause}",
+            "无法创建 SQLite 目录 {path}：{cause}",
+            "تعذر إنشاء مجلد SQLite {path}: {cause}",
+        ],
+        "database.sqlite.open_temporary" => [
+            "Cannot open temporary SQLite database: {cause}",
+            "Temporäre SQLite-Datenbank kann nicht geöffnet werden: {cause}",
+            "No se puede abrir la base de datos SQLite temporal: {cause}",
+            "无法打开临时 SQLite 数据库：{cause}",
+            "تعذر فتح قاعدة بيانات SQLite المؤقتة: {cause}",
+        ],
+        "database.sqlite.enable_foreign_keys" => [
+            "Cannot enable SQLite foreign keys: {cause}",
+            "SQLite-Fremdschlüssel können nicht aktiviert werden: {cause}",
+            "No se pueden activar las claves externas de SQLite: {cause}",
+            "无法启用 SQLite 外键：{cause}",
+            "تعذر تفعيل المفاتيح الخارجية في SQLite: {cause}",
+        ],
+        "database.sqlite.begin_transaction" => [
+            "Cannot begin SQLite transaction: {cause}",
+            "SQLite-Transaktion kann nicht begonnen werden: {cause}",
+            "No se puede iniciar la transacción SQLite: {cause}",
+            "无法开始 SQLite 事务：{cause}",
+            "تعذر بدء معاملة SQLite: {cause}",
+        ],
+        "database.sqlite.create_schema" => [
+            "Cannot create SQLite schema: {cause}",
+            "SQLite-Schema kann nicht erstellt werden: {cause}",
+            "No se puede crear el esquema SQLite: {cause}",
+            "无法创建 SQLite 架构：{cause}",
+            "تعذر إنشاء مخطط SQLite: {cause}",
+        ],
+        "database.sqlite.commit_transaction" => [
+            "Cannot commit SQLite transaction: {cause}",
+            "SQLite-Transaktion kann nicht bestätigt werden: {cause}",
+            "No se puede confirmar la transacción SQLite: {cause}",
+            "无法提交 SQLite 事务：{cause}",
+            "تعذر تثبيت معاملة SQLite: {cause}",
+        ],
+        "database.sqlite.finalize" => [
+            "Cannot finalize database {path}: {cause}",
+            "Datenbank {path} kann nicht fertiggestellt werden: {cause}",
+            "No se puede finalizar la base de datos {path}: {cause}",
+            "无法完成数据库 {path}：{cause}",
+            "تعذر إنهاء قاعدة البيانات {path}: {cause}",
+        ],
+        "database.sqlite.duplicate_document_id" => [
+            "Duplicate SQLite document ID {id} between {previous} and {current}; conflict detected before insertion",
+            "Doppelte SQLite-Dokument-ID {id} zwischen {previous} und {current}; Konflikt vor dem Einfügen erkannt",
+            "ID de documento SQLite duplicado {id} entre {previous} y {current}; conflicto detectado antes de insertar",
+            "{previous} 和 {current} 的 SQLite 文档 ID {id} 重复；在插入前检测到冲突",
+            "معرّف مستند SQLite مكرر {id} بين {previous} و{current}؛ تم اكتشاف التعارض قبل الإدراج",
+        ],
+        "database.sqlite.insert_document" => [
+            "Cannot insert SQLite document {location} (ID {id}): {cause}",
+            "SQLite-Dokument {location} (ID {id}) kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el documento SQLite {location} (ID {id}): {cause}",
+            "无法插入 SQLite 文档 {location}（ID {id}）：{cause}",
+            "تعذر إدراج مستند SQLite {location} (المعرّف {id}): {cause}",
+        ],
+        "database.sqlite.insert_extracted_text" => [
+            "Cannot insert extracted text in SQLite: {cause}",
+            "Extrahierter Text kann nicht in SQLite eingefügt werden: {cause}",
+            "No se puede insertar el texto extraído en SQLite: {cause}",
+            "无法在 SQLite 中插入提取的文本：{cause}",
+            "تعذر إدراج النص المستخرج في SQLite: {cause}",
+        ],
+        "database.sqlite.index_document_fts" => [
+            "Cannot index FTS5 document: {cause}",
+            "FTS5-Dokument kann nicht indiziert werden: {cause}",
+            "No se puede indexar el documento FTS5: {cause}",
+            "无法为 FTS5 文档建立索引：{cause}",
+            "تعذرت فهرسة مستند FTS5: {cause}",
+        ],
+        "database.sqlite.insert_problem" => [
+            "Cannot insert problem: {cause}",
+            "Problem kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el problema: {cause}",
+            "无法插入健康问题：{cause}",
+            "تعذر إدراج المشكلة: {cause}",
+        ],
+        "database.sqlite.insert_medication" => [
+            "Cannot insert medication: {cause}",
+            "Medikament kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el medicamento: {cause}",
+            "无法插入药物：{cause}",
+            "تعذر إدراج الدواء: {cause}",
+        ],
+        "database.sqlite.insert_therapy" => [
+            "Cannot insert therapy: {cause}",
+            "Therapie kann nicht eingefügt werden: {cause}",
+            "No se puede insertar la terapia: {cause}",
+            "无法插入治疗：{cause}",
+            "تعذر إدراج العلاج: {cause}",
+        ],
+        "database.sqlite.insert_procedure" => [
+            "Cannot insert procedure: {cause}",
+            "Verfahren kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el procedimiento: {cause}",
+            "无法插入医疗操作：{cause}",
+            "تعذر إدراج الإجراء: {cause}",
+        ],
+        "database.sqlite.insert_observation" => [
+            "Cannot insert observation: {cause}",
+            "Beobachtung kann nicht eingefügt werden: {cause}",
+            "No se puede insertar la observación: {cause}",
+            "无法插入观测记录：{cause}",
+            "تعذر إدراج الملاحظة: {cause}",
+        ],
+        "database.sqlite.insert_observation_series" => [
+            "Cannot insert observation series: {cause}",
+            "Beobachtungsreihe kann nicht eingefügt werden: {cause}",
+            "No se puede insertar la serie de observaciones: {cause}",
+            "无法插入观测序列：{cause}",
+            "تعذر إدراج سلسلة الملاحظات: {cause}",
+        ],
+        "database.sqlite.insert_observation_point" => [
+            "Cannot insert observation point: {cause}",
+            "Beobachtungspunkt kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el punto de observación: {cause}",
+            "无法插入观测点：{cause}",
+            "تعذر إدراج نقطة الملاحظة: {cause}",
+        ],
+        "database.sqlite.insert_timeline_event" => [
+            "Cannot insert timeline event: {cause}",
+            "Chronikereignis kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el evento cronológico: {cause}",
+            "无法插入时间线事件：{cause}",
+            "تعذر إدراج حدث التسلسل الزمني: {cause}",
+        ],
+        "database.dicom.viewer_count_out_of_range" => [
+            "DICOM viewer count out of range: {cause}",
+            "Anzahl der DICOM-Viewer außerhalb des gültigen Bereichs: {cause}",
+            "Número de visores DICOM fuera de rango: {cause}",
+            "DICOM 查看器数量超出范围：{cause}",
+            "عدد عوارض DICOM خارج النطاق: {cause}",
+        ],
+        "database.dicom.warning_count_out_of_range" => [
+            "DICOM warning count out of range: {cause}",
+            "Anzahl der DICOM-Warnungen außerhalb des gültigen Bereichs: {cause}",
+            "Número de avisos DICOM fuera de rango: {cause}",
+            "DICOM 警告数量超出范围：{cause}",
+            "عدد تحذيرات DICOM خارج النطاق: {cause}",
+        ],
+        "database.dicom.instance_count_out_of_range" => [
+            "DICOM instance count out of range: {cause}",
+            "Anzahl der DICOM-Instanzen außerhalb des gültigen Bereichs: {cause}",
+            "Número de instancias DICOM fuera de rango: {cause}",
+            "DICOM 实例数量超出范围：{cause}",
+            "عدد مثيلات DICOM خارج النطاق: {cause}",
+        ],
+        "database.sqlite.insert_dicom_study" => [
+            "Cannot insert DICOM study: {cause}",
+            "DICOM-Studie kann nicht eingefügt werden: {cause}",
+            "No se puede insertar el estudio DICOM: {cause}",
+            "无法插入 DICOM 检查：{cause}",
+            "تعذر إدراج دراسة DICOM: {cause}",
+        ],
+        _ => return message,
+    };
+    message
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
+}
+
 macro_rules! database_error {
     ($id:literal, $italian:literal, $french:literal $(, $name:ident = $value:expr)* $(,)?) => {{
         let localized = LocalizedMessage::new(OperationMessageId::new($id))
             .with_template(OperationLocale::ITALIAN, $italian)
             .with_template(OperationLocale::FRENCH, $french)
             $(.with_argument(stringify!($name), $value))*;
+        let localized = translated_storage_message($id, localized);
         let message = localized.render_for(OperationLocale::ITALIAN)
             .expect("il template italiano è presente");
         trace_database_call!(

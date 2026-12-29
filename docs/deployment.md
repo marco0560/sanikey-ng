@@ -2,10 +2,10 @@
 
 ## Obiettivi
 
-Pacchetti separati per Windows, Linux e macOS, costruiti e provati su ciascuna
-piattaforma. OS minimi e architetture saranno fissati con le prove P04 e P12.
-P03.04 ha provato la sola CLI minima su Linux in un'installazione temporanea;
-nessun pacchetto di prodotto è disponibile.
+Il progetto prevede eseguibili separati per Windows, Linux e macOS. Le
+combinazioni di sistema, architettura e dipendenze devono essere verificate
+prima della distribuzione operativa. La compilazione di un eseguibile non
+dimostra da sola il funzionamento su una piattaforma o una chiavetta reale.
 
 ## Eseguibili scaricabili
 
@@ -44,15 +44,17 @@ e sugli [artifact](https://github.com/actions/upload-artifact).
 
 ## Integrazione desktop KDE su Wayland
 
-Il desktop assegna alla finestra l'application ID `org.sanikey.SaniKey` e
+Il desktop assegna alla finestra l'application ID `org.sanikey.SaniKeyNG` e
 incorpora `crates/sanikey-desktop/assets/sanikey-icon.png`. Il file
-`packaging/linux/org.sanikey.SaniKey.desktop` usa lo stesso ID come nome file
-e dichiara l'icona `org.sanikey.SaniKey`. Su Wayland, Plasma associa
+`packaging/linux/org.sanikey.SaniKeyNG.desktop` usa lo stesso ID come nome file
+e dichiara l'icona `org.sanikey.SaniKeyNG`. Su Wayland, Plasma associa
 l'application ID al file `.desktop` per raggruppare la finestra e mostrare
 l'icona. L'icona della finestra da sola non basta.
 
 Lo script installa binario, voce desktop e icona in `/usr/local`, sostituendo
-eventuali versioni SaniKey già presenti in quei percorsi. Richiede Cargo e la
+eventuali versioni SaniKey-ng già presenti in quei percorsi. Le vecchie voci
+`org.sanikey.SaniKey` non sono rimosse automaticamente; verificarne l'uso
+prima di rimuoverle manualmente. Richiede Cargo e la
 toolchain del progetto, le librerie runtime della distribuzione e `sudo` per
 l'installazione di sistema. Dal checkout:
 
@@ -67,11 +69,11 @@ l'installazione di sistema. Dal checkout:
 usare un eseguibile già compilato; `--check` verifica file e corrispondenza
 con il checkout, ma non può verificare l'aspetto della finestra.
 La voce `Exec` usa il percorso assoluto installato sopra. Dopo l'installazione,
-avviare SaniKey dal menu applicazioni di
+avviare SaniKey-ng dal menu applicazioni di
 Plasma, verificare l'icona e il raggruppamento nella taskbar e, se desiderato,
 fissare l'applicazione. Chiudere prima eventuali istanze avviate dal checkout:
 un processo già aperto non acquisisce retroattivamente l'application ID.
-`desktop-file-validate packaging/linux/org.sanikey.SaniKey.desktop` controlla
+`desktop-file-validate packaging/linux/org.sanikey.SaniKeyNG.desktop` controlla
 la sintassi della voce prima dell'installazione. Questi passaggi non sono
 ancora stati provati su una sessione KDE Wayland pulita e non qualificano il
 binario come pacchetto autonomo; le dipendenze runtime restano soggette alla
@@ -101,9 +103,10 @@ Legge il Volume GUID path, il filesystem e lo spazio disponibile senza scrivere
 sul target. L'adattatore non è stato compilato o eseguito su Windows in questa
 sessione e richiede qualifica su un host reale o VM Windows.
 
-## Aree locali
+## Aree locali del checkout per lo sviluppo
 
-Le directory local-data, patients, generated, config, exports, logs,
+Questa sezione riguarda chi sviluppa dal repository. Le directory
+local-data, patients, generated, config, exports, logs,
 .artifacts, target e dist sono ignorate. Nessun dato sanitario va inserito
 nei contenuti pubblici.
 Usare dati sintetici anche in screenshot, documenti dimostrativi e CI.
@@ -130,31 +133,38 @@ che producono risultati. Il percorso è:
    i prerequisiti non soddisfatti.
 3. **Chiavetta** — preparare e validare l'immagine, scegliere la strategia di
    copia, selezionare il volume e copiare/verificare il risultato.
-4. **Aiuto** — consultare la guida e configurare le preferenze GUI e la
-   registrazione della sessione.
+4. **Aiuto** — usare le schede separate **Guida**, **Traccia**,
+   **Preferenze** e **Informazioni**.
 
 Le sezioni costituiscono un percorso riconoscibile dall'impostazione degli
 input alla copia verificata; le azioni successive indicano i prerequisiti
 mancanti e permettono di tornare alla sezione che li soddisfa. La verifica
-visiva nativa e il gate finale restano da completare.
+visiva nativa resta da completare.
 
 ## Comportamento GUI attuale
 
-Nella scheda Aiuto, la configurazione della GUI permette di scegliere lingua,
+La scheda **Preferenze** permette di scegliere lingua,
 colori, carattere, dimensioni e editor iniziale. Le preferenze sono personali e
 separate dai profili; su Linux sono salvate in `sanikey/settings.toml` sotto
 `XDG_CONFIG_HOME`, oppure sotto la directory di configurazione dell'utente.
-«Configurazione» apre una finestra dedicata: colori e caratteri sono visibili
-in anteprima mentre è aperta; «Salva impostazioni GUI» li conserva e applica
-la lingua. I colori degli sfondi delle schermate e dei campi sono indipendenti.
+Su Windows si trovano in `%APPDATA%\sanikey\settings.toml` (oppure sotto
+`%USERPROFILE%\AppData\Roaming` se `APPDATA` non è disponibile); su macOS in
+`~/Library/Application Support/sanikey/settings.toml`.
+Colori e caratteri sono visibili in anteprima; «Applica» attiva anche la lingua
+senza salvare, mentre «Salva impostazioni GUI» conserva le preferenze.
+«Ripristino default» ripristina i valori predefiniti senza salvarli.
+I colori degli sfondi delle schermate e dei campi sono indipendenti. Il
+supporto bidirezionale per arabo e testo misto include la modifica e la
+selezione; le verifiche automatiche coprono anche IME e accessibilità in
+memoria. Le prove con IME e lettori di schermo nativi restano da eseguire.
 Il selettore dei caratteri identifica ogni faccia con famiglia, file e indice;
 salva il percorso e l'indice, così distingue più facce nella stessa raccolta
 TTC/OTC. Con fontconfig, `fc-list` fornisce l'elenco delle facce installate.
-Se non è disponibile, SaniKey esamina a profondità limitata le directory
+Se non è disponibile, SaniKey-ng esamina a profondità limitata le directory
 convenzionali e propone la prima faccia dei file TTF, OTF, TTC e OTC regolari,
 senza seguire link simbolici. Il selettore dell'editor esterno elenca gli
 eseguibili nelle directory di sistema e permette anche l'inserimento manuale.
-La guida completa si apre dalla stessa scheda in una finestra indipendente e
+La guida completa si apre dalla scheda **Guida** in una finestra indipendente e
 non richiede una connessione.
 
 L'editor esterno riceve una bozza temporanea privata, non il file attivo.
@@ -171,7 +181,7 @@ Per rivedere i riferimenti AIFA, selezionare le persone, completare il
 preflight e aprire la scheda «AIFA». «Rivedi riferimenti AIFA» carica i
 farmaci; per ciascuno si può cercare per nome e principio attivo o inserire
 una ricerca manuale. Selezionare un candidato esatto o da rivedere e premere
-«Conferma candidato e verifica FI/RCP». SaniKey interroga il servizio AIFA e
+«Conferma candidato e verifica FI/RCP». SaniKey-ng interroga il servizio AIFA e
 verifica entrambi i documenti prima di salvare il riferimento. È disponibile
 anche la scelta esplicita di stato non AIFA. La ricerca manuale del desktop
 mostra i candidati classificati esatti o plausibili, non tutti i risultati
@@ -199,8 +209,8 @@ esclusione vengono azzerate. Se il conflitto persiste, confrontare le due
 versioni e risolverlo o scegliere nuovamente l'esclusione: la nuova
 importazione non garantisce da sola che la build riesca.
 
-Aprire un profilo, scegliere la persona e la scheda «Configurazione», poi
-selezionare il file. Il selettore distingue profilo, dizionari e alias,
+Aprire un profilo e la scheda «Configurazione», scegliere la persona o «Tutti»
+per i file condivisi, selezionare il file e aprirlo. Il selettore distingue profilo, dizionari e alias,
 regole dei parametri, metadati della persona, punti delle osservazioni e file
 d'importazione. Per correggere un profilo non caricabile, aprire comunque la
 scheda e usare l'editor del profilo.
@@ -234,7 +244,7 @@ prima di avviare la copia.
 
 Anche la build richiede accesso cooperativo ai propri input. Durante
 l'operazione non modificare il profilo, i documenti, i dizionari, i parametri o
-l'immagine di sfondo configurata. SaniKey controlla le impronte prima e dopo
+l'immagine di sfondo configurata. SaniKey-ng controlla le impronte prima e dopo
 ogni build e scarta il risultato quando rileva una modifica; questi controlli
 non rilevano una modifica ripristinata prima del controllo finale.
 
@@ -278,7 +288,7 @@ o la sessione non possono essere aperte, il comando prosegue senza registrazione
 e segnala su stderr che il log è incompleto. Queste operazioni iniziali non
 hanno span autonome e non possono essere ricostruite dal log della sessione.
 
-Nella GUI la sezione «Registrazione log per questa sessione» permette di
+Nella scheda «Traccia», la sezione «Registrazione log per questa sessione» permette di
 selezionare il livello, visualizzare cartella e file attivo e disattivare il
 log. Diagnostica e Traccia richiedono la conferma della registrazione di
 contenuti privati. L'attivazione riguarda solo la sessione corrente; le azioni
@@ -298,7 +308,7 @@ disattivare il livello nella sezione «Registrazione».
 
 La diagnostica registra un record `content_omitted` per ogni apertura di un
 picker nativo del sistema (profilo, destinazione USB o campo cartella), perché
-il testo interno di queste finestre non è osservabile dalla GUI SaniKey. Il
+il testo interno di queste finestre non è osservabile dalla GUI SaniKey-ng. Il
 record indica solo la categoria del picker e il motivo tecnico, senza percorso
 selezionato o altri dati privati. Il livello `events` non registra questo
 dettaglio. Un errore di scrittura attiva l'avviso di registrazione incompleta.
@@ -361,10 +371,10 @@ fallisce, la GUI mostra l'errore e richiede una seconda conferma per uscire
 senza aggiornare il file. La chiusura forzata non garantisce che il worker
 abbia completato i propri artefatti.
 
-Le directory temporanee della sessione sono quelle previste dalle istruzioni
-globali del manutentore. Non usarle per baseline, report o evidenze da conservare.
+Le directory temporanee della sessione non sono adatte a conservare report o
+altre informazioni che devono essere mantenute nel tempo.
 
-## Qualificazione dei pacchetti
+## Qualificazione dei pacchetti per la distribuzione
 
 Verificare fuori dal checkout: assenza di Git e Python, PATH ridotto,
 percorsi Unicode, cartelle senza permessi di scrittura, rete assente,
@@ -372,11 +382,3 @@ convertitori assenti e rimozione del supporto USB.
 Verificare installazione, aggiornamento e ritorno alla versione precedente.
 Firma e notarizzazione richiedono credenziali dedicate e non possono essere
 dichiarate completate senza evidenze.
-
-## Stato della baseline Python
-
-Il commit di riferimento è locale al momento del bootstrap.
-La sua pubblicazione sul repository Python non è stata eseguita né autorizzata
-implicitamente dalla pubblicazione di sanikey-ng.
-P01.03 deve verificare la recuperabilità e registrare l'eventuale richiesta
-specifica per pubblicare una ref immutabile prima di usarla nella CI remota.

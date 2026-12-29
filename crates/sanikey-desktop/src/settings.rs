@@ -64,6 +64,7 @@ pub(crate) fn localized_error(
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french);
     let message = [
+        (Language::Arabic, OperationLocale::ARABIC),
         (Language::English, OperationLocale::ENGLISH),
         (Language::German, OperationLocale::GERMAN),
         (Language::Spanish, OperationLocale::SPANISH),
@@ -380,6 +381,7 @@ pub enum EditorMode {
 pub enum Language {
     #[default]
     Italian,
+    Arabic,
     French,
     English,
     German,
@@ -425,6 +427,18 @@ impl Default for Settings {
 
 /// Fornisce caricamento, salvataggio e gestione delle impostazioni persistenti.
 impl Settings {
+    /// Ripristina i valori predefiniti mantenendo la revisione salvata da cui si parte.
+    ///
+    /// Conservare `source` permette di salvare in seguito il reset con lo stesso
+    /// controllo di concorrenza usato per una modifica ordinaria.
+    pub fn reset_to_defaults(&mut self) {
+        let source = self.source.clone();
+        *self = Self {
+            source,
+            ..Self::default()
+        };
+    }
+
     /// Costruisce impostazioni con l'editor esterno selezionato.
     #[cfg(test)]
     pub fn with_external_editor(program: impl Into<PathBuf>) -> Self {
@@ -628,6 +642,7 @@ impl Settings {
         let settings = Self {
             language: match table.get("language").and_then(Item::as_str) {
                 None | Some("it") => Language::Italian,
+                Some("ar") => Language::Arabic,
                 Some("fr") => Language::French,
                 Some("en") => Language::English,
                 Some("de") => Language::German,
@@ -697,6 +712,7 @@ impl Settings {
         desktop["background_color"] = value(&self.background_color);
         desktop["language"] = value(match self.language {
             Language::Italian => "it",
+            Language::Arabic => "ar",
             Language::French => "fr",
             Language::English => "en",
             Language::German => "de",
@@ -1022,6 +1038,7 @@ mod tests {
         let path = directory.path().join(SETTINGS_FILE);
         for language in [
             Language::Italian,
+            Language::Arabic,
             Language::French,
             Language::English,
             Language::German,
@@ -1040,6 +1057,28 @@ mod tests {
                 settings
             );
         }
+    }
+
+    #[test]
+    fn resetting_settings_preserves_the_saved_revision_for_atomic_save() {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let path = directory.path().join(SETTINGS_FILE);
+        fs::write(
+            &path,
+            "[desktop]\nlanguage = 'zh-Hans'\nui_font_size = 23\n",
+        )
+        .expect("fixture");
+        let mut settings = Settings::load(&path).expect("load fixture");
+        settings.reset_to_defaults();
+        assert_eq!(settings.language, Language::Italian);
+        assert_eq!(settings.ui_font_size, 14);
+        settings
+            .save(&path)
+            .expect("save reset values without stale-source conflict");
+        assert_eq!(
+            Settings::load(&path).expect("reload defaults").ui_font_size,
+            14
+        );
     }
 
     #[test]

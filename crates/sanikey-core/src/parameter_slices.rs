@@ -552,10 +552,49 @@ impl DiscoverySettingsIssue {
         }
     }
 
+    fn translations(self) -> [&'static str; 5] {
+        match self {
+            Self::MinimumLabelLength => [
+                "min_label_length must be positive",
+                "min_label_length muss positiv sein",
+                "min_label_length debe ser positivo",
+                "min_label_length 必须为正数",
+                "يجب أن تكون min_label_length موجبة",
+            ],
+            Self::MaximumLabelLength => [
+                "max_label_length cannot be less than the minimum",
+                "max_label_length darf nicht kleiner als das Minimum sein",
+                "max_label_length no puede ser menor que el mínimo",
+                "max_label_length 不能小于最小值",
+                "لا يمكن أن تكون max_label_length أقل من الحد الأدنى",
+            ],
+            Self::MaximumLabelWords => [
+                "max_label_words must be positive",
+                "max_label_words muss positiv sein",
+                "max_label_words debe ser positivo",
+                "max_label_words 必须为正数",
+                "يجب أن تكون max_label_words موجبة",
+            ],
+            Self::ProposalThreshold => [
+                "Proposal thresholds must be positive",
+                "Vorschlagsschwellen müssen positiv sein",
+                "Los umbrales de propuesta deben ser positivos",
+                "建议阈值必须为正数",
+                "يجب أن تكون عتبات الاقتراح موجبة",
+            ],
+        }
+    }
+
     fn into_operation_error(self) -> OperationError {
+        let [english, german, spanish, chinese, arabic] = self.translations();
         let localized = LocalizedMessage::new(OperationMessageId::new(self.id()))
             .with_template(OperationLocale::ITALIAN, self.message())
-            .with_template(OperationLocale::FRENCH, self.french_message());
+            .with_template(OperationLocale::FRENCH, self.french_message())
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic);
         OperationError::new_with_localized_message(
             ErrorCode::Configuration,
             self.message(),
@@ -1524,6 +1563,39 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
+    fn discovery_settings_errors_have_specific_translations() {
+        use super::DiscoverySettingsIssue;
+        for issue in [
+            DiscoverySettingsIssue::MinimumLabelLength,
+            DiscoverySettingsIssue::MaximumLabelLength,
+            DiscoverySettingsIssue::MaximumLabelWords,
+            DiscoverySettingsIssue::ProposalThreshold,
+        ] {
+            let error = issue.into_operation_error();
+            for locale in [
+                OperationLocale::ENGLISH,
+                OperationLocale::GERMAN,
+                OperationLocale::SPANISH,
+                OperationLocale::CHINESE,
+                OperationLocale::ARABIC,
+            ] {
+                let translated = error
+                    .localized_message(locale)
+                    .expect("translated discovery error");
+                assert_ne!(translated, error.message());
+                assert!(!translated.contains('{'));
+            }
+        }
+        assert_eq!(
+            DiscoverySettingsIssue::MaximumLabelLength
+                .into_operation_error()
+                .localized_message(OperationLocale::ENGLISH)
+                .as_deref(),
+            Some("max_label_length cannot be less than the minimum")
+        );
+    }
+
+    #[test]
     fn non_utf8_trace_bytes_omit_identified_secrets_and_keep_other_data() {
         let sensitive = trace_bytes(b"\xff password=synthetic-secret").to_json();
         assert_eq!(sensitive["kind"], "secret_omitted");
@@ -1639,7 +1711,7 @@ mod tests {
                 error.localized_message(OperationLocale::FRENCH).as_deref(),
                 Some(french)
             );
-            assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+            assert_eq!(error.localized_message(OperationLocale::new("ja")), None);
         }
     }
 

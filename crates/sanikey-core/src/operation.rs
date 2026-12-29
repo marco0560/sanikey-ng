@@ -70,6 +70,8 @@ impl OperationLocale {
     pub const ITALIAN: Self = Self("it");
     /// French language tag.
     pub const FRENCH: Self = Self("fr");
+    /// Arabic language tag.
+    pub const ARABIC: Self = Self("ar");
     /// English language tag.
     pub const ENGLISH: Self = Self("en");
     /// German language tag.

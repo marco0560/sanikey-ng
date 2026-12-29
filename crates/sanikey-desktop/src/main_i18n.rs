@@ -4,6 +4,8 @@ use super::settings::Language;
 use sanikey_core::operation::{LocalizedMessage, OperationLocale, OperationMessageId};
 use std::borrow::Cow;
 
+#[path = "arabic_catalog.rs"]
+pub(super) mod arabic_catalog;
 #[path = "chinese_catalog.rs"]
 pub(super) mod chinese_catalog;
 #[path = "english_catalog.rs"]
@@ -29,9 +31,14 @@ pub(crate) fn progress_status(
 ) -> String {
     match (language, phase) {
         (Language::Italian, ProgressLabel::Started) => "Build avviata…".to_owned(),
+        (Language::Arabic, ProgressLabel::Started) => "بدأ الإنشاء…".to_owned(),
         (Language::French, ProgressLabel::Started) => "Génération démarrée…".to_owned(),
         (Language::Italian, ProgressLabel::Preparing) => format!(
             "Preflight: {completed} unità esaminate su {} individuate (stima).",
+            total.unwrap_or(0)
+        ),
+        (Language::Arabic, ProgressLabel::Preparing) => format!(
+            "الفحص الأولي: تمت مراجعة {completed} من {} وحدة محددة (تقدير).",
             total.unwrap_or(0)
         ),
         (Language::French, ProgressLabel::Preparing) => format!(
@@ -42,11 +49,16 @@ pub(crate) fn progress_status(
             "Avanzamento: {completed}{}",
             total.map_or(String::new(), |total| format!("/{total}"))
         ),
+        (Language::Arabic, ProgressLabel::Processing) => format!(
+            "التقدم: {completed}{}",
+            total.map_or(String::new(), |total| format!("/{total}"))
+        ),
         (Language::French, ProgressLabel::Processing) => format!(
             "Progression : {completed}{}",
             total.map_or(String::new(), |total| format!("/{total}"))
         ),
         (Language::Italian, ProgressLabel::Finalizing) => "Finalizzazione build…".to_owned(),
+        (Language::Arabic, ProgressLabel::Finalizing) => "جارٍ إنهاء الإنشاء…".to_owned(),
         (Language::French, ProgressLabel::Finalizing) => {
             "Finalisation de la génération…".to_owned()
         }
@@ -117,6 +129,7 @@ impl Drop for LanguageScope {
 pub(crate) fn text(italian: &'static str) -> Cow<'static, str> {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => Cow::Borrowed(italian),
+        Language::Arabic => catalog_text(arabic_catalog::lookup(italian), italian, "ar"),
         Language::French => Cow::Borrowed(french(italian).unwrap_or(italian)),
         Language::English => catalog_text(english_catalog::lookup(italian), italian, "en"),
         Language::German => catalog_text(german_catalog::lookup(italian), italian, "de"),
@@ -142,6 +155,7 @@ pub(super) fn operation_template(
 ) -> Option<&'static str> {
     match language {
         Language::Italian => Some(italian),
+        Language::Arabic => arabic_catalog::lookup(italian),
         Language::French => french(italian),
         Language::English => english_catalog::lookup(italian),
         Language::German => german_catalog::lookup(italian),
@@ -153,6 +167,7 @@ pub(super) fn operation_template(
 pub(crate) const fn operation_locale(language: Language) -> OperationLocale {
     match language {
         Language::Italian => OperationLocale::ITALIAN,
+        Language::Arabic => OperationLocale::ARABIC,
         Language::French => OperationLocale::FRENCH,
         Language::English => OperationLocale::ENGLISH,
         Language::German => OperationLocale::GERMAN,
@@ -201,6 +216,39 @@ mod english_catalog_coverage_tests {
         assert!(
             missing.is_empty(),
             "English GUI catalog missing {} of {} keys:\n{}",
+            missing.len(),
+            keys.len(),
+            missing
+                .iter()
+                .map(|key| format!("- {key}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+
+    #[test]
+    fn arabic_catalog_covers_static_gui_inventory() {
+        use super::tests::{static_call_texts, static_presented_texts};
+        let source = include_str!("main.rs");
+        let mut keys = static_presented_texts(source);
+        keys.extend(static_call_texts(source, "main_i18n::text("));
+        for assignment in source.split("self.status =").skip(1) {
+            let Some(literal) = assignment.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            if let Some((text, _)) = literal.split_once('"') {
+                keys.push(text.to_owned());
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        let missing = keys
+            .iter()
+            .filter(|key| super::arabic_catalog::lookup(key).is_none())
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "Arabic GUI catalog missing {} of {} keys:\n{}",
             missing.len(),
             keys.len(),
             missing
@@ -340,6 +388,7 @@ pub(crate) fn localized_message<const N: usize>(
         (OperationLocale::GERMAN, german_catalog::lookup(italian)),
         (OperationLocale::SPANISH, spanish_catalog::lookup(italian)),
         (OperationLocale::CHINESE, chinese_catalog::lookup(italian)),
+        (OperationLocale::ARABIC, arabic_catalog::lookup(italian)),
     ]
     .into_iter()
     .fold(message, |message, (locale, template)| {
@@ -364,6 +413,7 @@ pub(crate) fn render_message(message: &LocalizedMessage, language: Language) -> 
         Language::German => OperationLocale::GERMAN,
         Language::Spanish => OperationLocale::SPANISH,
         Language::Chinese => OperationLocale::CHINESE,
+        Language::Arabic => OperationLocale::ARABIC,
     };
     message.render_for(locale).unwrap_or_else(|| {
         format!(
@@ -382,6 +432,7 @@ pub(crate) fn duplicate_group_label(language: Language, person_name: &str, group
         Language::German => format!("{person_name} · Gruppe {group}"),
         Language::Spanish => format!("{person_name} · grupo {group}"),
         Language::Chinese => format!("{person_name} · 第 {group} 组"),
+        Language::Arabic => format!("{person_name} · المجموعة {group}"),
     }
 }
 
@@ -393,6 +444,7 @@ pub(crate) fn completed_builds_summary(language: Language, people: &str) -> Stri
         Language::German => format!("Builds abgeschlossen: {people}"),
         Language::Spanish => format!("Compilaciones completadas: {people}"),
         Language::Chinese => format!("构建已完成：{people}"),
+        Language::Arabic => format!("اكتمل الإنشاء: {people}"),
     }
 }
 
@@ -407,6 +459,7 @@ fn label_separator() -> &'static str {
         Language::French => " : ",
         Language::English | Language::German | Language::Spanish => ": ",
         Language::Chinese => "：",
+        Language::Arabic => ": ",
     })
 }
 
@@ -529,14 +582,13 @@ pub(crate) fn display(message: &str) -> Cow<'_, str> {
         Language::German => catalog_or_dynamic_prefix(german_catalog::lookup(message), message, "de"),
         Language::Spanish => catalog_or_dynamic_prefix(spanish_catalog::lookup(message), message, "es"),
         Language::Chinese => catalog_or_dynamic_prefix(chinese_catalog::lookup(message), message, "zh-Hans"),
+        Language::Arabic => catalog_or_dynamic_prefix(arabic_catalog::lookup(message), message, "ar"),
         Language::French => {
+            if let Some(value) = dynamic_status_message(message, "fr") {
+                return Cow::Owned(value);
+            }
             if let Some(value) = french(message) {
                 return Cow::Borrowed(value);
-            }
-            if let Some(rest) = message.strip_prefix("Build fallita (")
-                && let Some((code, detail)) = rest.split_once("): ")
-            {
-                return Cow::Owned(format!("Échec de la génération ({code}) : {detail}"));
             }
             if let Some(summary) = observation_summary(message) {
                 return Cow::Owned(summary);
@@ -652,6 +704,9 @@ fn catalog_or_dynamic_prefix<'a>(
     if let Some(value) = translated {
         return Cow::Borrowed(value);
     }
+    if let Some(value) = dynamic_status_message(message, locale) {
+        return Cow::Owned(value);
+    }
     let pairs: &[(&str, &str)] = match locale {
         "en" => &[
             ("Ricerca USB fallita: ", "USB device search failed: "),
@@ -703,6 +758,17 @@ fn catalog_or_dynamic_prefix<'a>(
                 "格式化已完成并通过验证：GPT，单个 exFAT 分区。阶段：",
             ),
         ],
+        "ar" => &[
+            ("Ricerca USB fallita: ", "تعذر البحث عن جهاز USB: "),
+            (
+                "Formattazione USB interrotta. Il supporto può essere parzialmente modificato; le fasi già completate sono riportate nell'errore: ",
+                "توقفت تهيئة USB. قد يكون الوسيط تغير جزئيًا؛ يوضح الخطأ المراحل المكتملة: ",
+            ),
+            (
+                "Formattazione completata e verificata: GPT, una partizione exFAT. Fasi: ",
+                "اكتملت التهيئة والتحقق: GPT وقسم exFAT واحد. المراحل: ",
+            ),
+        ],
         _ => return Cow::Owned(format!("[{locale}: missing translation] {message}")),
     };
     for (prefix, translated_prefix) in pairs {
@@ -713,12 +779,287 @@ fn catalog_or_dynamic_prefix<'a>(
     Cow::Owned(format!("[{locale}: missing translation] {message}"))
 }
 
+/// Localizes known dynamic status formats while preserving opaque arguments.
+fn dynamic_status_message(message: &str, locale: &str) -> Option<String> {
+    let (
+        save_failed,
+        temp_failed,
+        aifa_searching,
+        aifa_saving,
+        aifa_done,
+        usb_copy_failed,
+        build_failed,
+    ) = match locale {
+        "fr" => (
+            "Échec de l’enregistrement de la session : ",
+            "Impossible de créer le résumé temporaire : ",
+            "Recherche AIFA en cours pour ",
+            "Vérification et enregistrement AIFA en cours pour ",
+            "Recherche AIFA terminée pour ",
+            "Échec de la copie USB (",
+            "Échec de la génération (",
+        ),
+        "en" => (
+            "Session save failed: ",
+            "Unable to create the temporary summary: ",
+            "Searching AIFA for ",
+            "Verifying and saving AIFA for ",
+            "AIFA search completed for ",
+            "USB copy failed (",
+            "Build failed (",
+        ),
+        "de" => (
+            "Sitzung konnte nicht gespeichert werden: ",
+            "Temporäre Zusammenfassung kann nicht erstellt werden: ",
+            "AIFA-Suche läuft für ",
+            "AIFA wird geprüft und gespeichert für ",
+            "AIFA-Suche abgeschlossen für ",
+            "USB-Kopie fehlgeschlagen (",
+            "Build fehlgeschlagen (",
+        ),
+        "es" => (
+            "Error al guardar la sesión: ",
+            "No se pudo crear el resumen temporal: ",
+            "Buscando en AIFA: ",
+            "Verificando y guardando AIFA: ",
+            "Búsqueda en AIFA completada: ",
+            "Error al copiar por USB (",
+            "Error de compilación (",
+        ),
+        "zh-Hans" => (
+            "会话保存失败：",
+            "无法创建临时摘要：",
+            "正在 AIFA 中搜索：",
+            "正在验证并保存 AIFA：",
+            "AIFA 搜索已完成：",
+            "USB 复制失败 (",
+            "构建失败 (",
+        ),
+        "ar" => (
+            "تعذر حفظ الجلسة: ",
+            "تعذر إنشاء الملخص المؤقت: ",
+            "جارٍ البحث في AIFA عن ",
+            "جارٍ التحقق من AIFA وحفظه لـ ",
+            "اكتمل البحث في AIFA عن ",
+            "فشل نسخ USB (",
+            "فشل البناء (",
+        ),
+        _ => return None,
+    };
+
+    for (source, translated, suffix) in [
+        ("Salvataggio seduta fallito: ", save_failed, ""),
+        (
+            "Impossibile creare il riepilogo temporaneo: ",
+            temp_failed,
+            "",
+        ),
+        ("Ricerca AIFA in corso per ", aifa_searching, "…"),
+        (
+            "Verifica e salvataggio AIFA in corso per ",
+            aifa_saving,
+            "…",
+        ),
+        ("Ricerca AIFA completata per ", aifa_done, "."),
+    ] {
+        if let Some(value) = message.strip_prefix(source)
+            && let Some(value) = value.strip_suffix(suffix)
+        {
+            return Some(format!("{translated}{value}{suffix}"));
+        }
+    }
+
+    for (source, translated) in [
+        ("Copia USB fallita (", usb_copy_failed),
+        ("Build fallita (", build_failed),
+    ] {
+        if let Some(rest) = message.strip_prefix(source)
+            && let Some((code, detail)) = rest.split_once("): ")
+        {
+            let separator = if locale == "fr" { " : " } else { ": " };
+            return Some(format!("{translated}{code}){separator}{detail}"));
+        }
+    }
+
+    if let Some(tail) = message.strip_prefix("Ultima importazione riuscita: ") {
+        let (people, tail) = tail.split_once(" persone · ")?;
+        let (series, tail) = tail.split_once(" serie · ")?;
+        let (observations, warnings) = tail.split_once(" osservazioni · ")?;
+        let warnings = warnings.strip_suffix(" avvisi")?;
+        let person_label = if people == "1" { "person" } else { "people" };
+        let series_label = "series";
+        let observation_label = if observations == "1" {
+            "observation"
+        } else {
+            "observations"
+        };
+        let warning_label = if warnings == "1" {
+            "warning"
+        } else {
+            "warnings"
+        };
+        return Some(match locale {
+            "fr" => format!(
+                "Dernière importation réussie : {people} {} · {series} {} · {observations} {} · {warnings} {}",
+                french_noun(people, "personne", "personnes"),
+                french_noun(series, "série", "séries"),
+                french_noun(observations, "observation", "observations"),
+                french_noun(warnings, "avertissement", "avertissements")
+            ),
+            "en" => format!(
+                "Last successful import: {people} {person_label} · {series} {series_label} · {observations} {observation_label} · {warnings} {warning_label}"
+            ),
+            "de" => format!(
+                "Letzter erfolgreicher Import: {people} Personen · {series} Reihen · {observations} Beobachtungen · {warnings} Warnungen"
+            ),
+            "es" => format!(
+                "Última importación correcta: {people} personas · {series} series · {observations} observaciones · {warnings} avisos"
+            ),
+            "zh-Hans" => format!(
+                "最近一次成功导入：{people} 人 · {series} 个系列 · {observations} 条观察记录 · {warnings} 条警告"
+            ),
+            "ar" => format!(
+                "آخر استيراد ناجح: {people} شخص · {series} سلسلة · {observations} ملاحظة · {warnings} تحذير"
+            ),
+            _ => return None,
+        });
+    }
+
+    if let Some(tail) = message.strip_prefix("Controlli completati per ") {
+        let (people, totals) = tail.split_once(" persone. ")?;
+        let totals = totals.strip_suffix('.')?;
+        let prefix = match locale {
+            "fr" => "Vérifications terminées pour ",
+            "en" => "Checks complete for ",
+            "de" => "Prüfungen abgeschlossen für ",
+            "es" => "Comprobaciones completadas para ",
+            "zh-Hans" => "检查已完成：",
+            "ar" => "اكتملت الفحوصات لـ ",
+            _ => return None,
+        };
+        let people_label = match locale {
+            "fr" => " personnes. ",
+            "en" => {
+                if people == "1" {
+                    " person. "
+                } else {
+                    " people. "
+                }
+            }
+            "de" => " Personen. ",
+            "es" => " personas. ",
+            "zh-Hans" => " 人。",
+            "ar" => " شخص. ",
+            _ => return None,
+        };
+        return Some(format!("{prefix}{people}{people_label}{totals}."));
+    }
+
+    if let Some(tail) = message.strip_prefix("Importazione completata: ") {
+        let (people, tail) = tail.split_once(" persone, ")?;
+        let (series, tail) = tail.split_once(" serie, ")?;
+        let (observations, tail) = tail.split_once(" osservazioni, ")?;
+        let (warnings, conflicts) = tail.split_once(" avvisi; conflitti rilevati: ")?;
+        let conflicts = conflicts.strip_suffix('.')?;
+        let conflicts = if conflicts == "non disponibili" {
+            match locale {
+                "fr" => "indisponibles",
+                "en" => "unavailable",
+                "de" => "nicht verfügbar",
+                "es" => "no disponibles",
+                "zh-Hans" => "不可用",
+                "ar" => "غير متاحة",
+                _ => return None,
+            }
+        } else {
+            conflicts
+        };
+        return Some(match locale {
+            "fr" => format!(
+                "Importation terminée : {people} {}, {series} {}, {observations} {}, {warnings} {} ; conflits détectés : {conflicts}.",
+                french_noun(people, "personne", "personnes"),
+                french_noun(series, "série", "séries"),
+                french_noun(observations, "observation", "observations"),
+                french_noun(warnings, "avertissement", "avertissements")
+            ),
+            "en" => format!(
+                "Import complete: {people} people, {series} series, {observations} observations, {warnings} warnings; conflicts found: {conflicts}."
+            ),
+            "de" => format!(
+                "Import abgeschlossen: {people} Personen, {series} Reihen, {observations} Beobachtungen, {warnings} Warnungen; Konflikte gefunden: {conflicts}."
+            ),
+            "es" => format!(
+                "Importación completada: {people} personas, {series} series, {observations} observaciones, {warnings} avisos; conflictos detectados: {conflicts}."
+            ),
+            "zh-Hans" => format!(
+                "导入完成：{people} 人、{series} 个系列、{observations} 条观察记录、{warnings} 条警告；发现冲突：{conflicts}。"
+            ),
+            "ar" => format!(
+                "اكتمل الاستيراد: {people} شخص، و{series} سلسلة، و{observations} ملاحظة، و{warnings} تحذير؛ التعارضات المكتشفة: {conflicts}."
+            ),
+            _ => return None,
+        });
+    }
+
+    if let Some(tail) = message.strip_prefix("Immagine pronta e validata: ") {
+        let (people, tail) = tail.split_once(" persone, ")?;
+        let (files, bytes) = tail.split_once(" file, ")?;
+        let bytes = bytes.strip_suffix(" byte.")?;
+        return Some(match locale {
+            "fr" => format!(
+                "Image prête et vérifiée : {people} personnes, {files} fichiers, {bytes} octets."
+            ),
+            "en" => {
+                format!("Image ready and verified: {people} people, {files} files, {bytes} bytes.")
+            }
+            "de" => format!(
+                "Image bereit und geprüft: {people} Personen, {files} Dateien, {bytes} Byte."
+            ),
+            "es" => format!(
+                "Imagen lista y validada: {people} personas, {files} archivos, {bytes} bytes."
+            ),
+            "zh-Hans" => {
+                format!("映像已就绪并通过验证：{people} 人、{files} 个文件、{bytes} 字节。")
+            }
+            "ar" => {
+                format!("الصورة جاهزة وتم التحقق منها: {people} شخص، و{files} ملف، و{bytes} بايت.")
+            }
+            _ => return None,
+        });
+    }
+
+    None
+}
+
 pub(crate) fn presented_value(message: &str, public: bool) -> Cow<'_, str> {
     if public {
-        display(message)
+        brand_public_text(display(message))
     } else {
         Cow::Borrowed(message)
     }
+}
+
+fn brand_public_text(value: Cow<'_, str>) -> Cow<'_, str> {
+    let mut output = String::with_capacity(value.len());
+    let mut remainder = value.as_ref();
+    let mut changed = false;
+    while let Some(index) = remainder.find("SaniKey") {
+        let end = index + "SaniKey".len();
+        output.push_str(&remainder[..end]);
+        remainder = &remainder[end..];
+        if remainder.starts_with("-ng") {
+            output.push_str("-ng");
+            remainder = &remainder[3..];
+        } else {
+            output.push_str("-ng");
+            changed = true;
+        }
+    }
+    if !changed {
+        return value;
+    }
+    output.push_str(remainder);
+    Cow::Owned(output)
 }
 
 pub(crate) fn logging_directory(directory: &str) -> String {
@@ -745,22 +1086,25 @@ pub(crate) fn log_action_error_text(message: &str, language: Language) -> String
 pub(crate) fn about(version: &str) -> String {
     ACTIVE_LANGUAGE.with(|active| match active.get() {
         Language::Italian => {
-            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · Licenza MIT")
+            format!("SaniKey-ng {version} · Copyright © 2026 Marco Coppola · Licenza MIT · github.com/marco0560/sanikey-ng")
         }
         Language::French => {
-            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · Licence MIT")
+            format!("SaniKey-ng {version} · Copyright © 2026 Marco Coppola · Licence MIT · github.com/marco0560/sanikey-ng")
         }
         Language::English => {
-            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · MIT License")
+            format!("SaniKey-ng {version} · Copyright © 2026 Marco Coppola · MIT License · github.com/marco0560/sanikey-ng")
         }
         Language::German => {
-            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · MIT-Lizenz")
+            format!("SaniKey-ng {version} · Copyright © 2026 Marco Coppola · MIT-Lizenz · github.com/marco0560/sanikey-ng")
         }
         Language::Spanish => {
-            format!("SaniKey {version} · Copyright © 2026 Marco Coppola · Licencia MIT")
+            format!("SaniKey-ng {version} · Copyright © 2026 Marco Coppola · Licencia MIT · github.com/marco0560/sanikey-ng")
         }
         Language::Chinese => {
-            format!("SaniKey {version} · 版权所有 © 2026 Marco Coppola · MIT 许可证")
+            format!("SaniKey-ng {version} · 版权所有 © 2026 Marco Coppola · MIT 许可证 · github.com/marco0560/sanikey-ng")
+        }
+        Language::Arabic => {
+            format!("SaniKey-ng {version} · حقوق النشر © 2026 Marco Coppola · ترخيص MIT · github.com/marco0560/sanikey-ng")
         }
     })
 }
@@ -835,6 +1179,42 @@ fn usb_copy_report(message: &str) -> Option<String> {
 
 fn french(italian: &str) -> Option<&'static str> {
     Some(match italian {
+        "Seduta in verifica" => "Vérification de la session en cours",
+        "Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti." => {
+            "Les modifications sont temporairement suspendues pendant la vérification des artefacts ; veuillez patienter."
+        }
+        "La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata." => {
+            "La session peut contenir des sélections, des générations terminées et une image USB qui n’a pas encore été copiée."
+        }
+        "Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso." => {
+            "Les brouillons de configuration doivent être enregistrés ou abandonnés avant de quitter ; le texte non enregistré ne sera pas inclus."
+        }
+        "Esci senza salvare" => "Quitter sans enregistrer",
+        "Verifica o salvataggio in corso; attendi il completamento." => {
+            "Vérification ou enregistrement en cours ; veuillez attendre la fin."
+        }
+        "Riprendere la seduta salvata?" => "Reprendre la session enregistrée ?",
+        "Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino." => {
+            "Les choix de conflits ne seront réappliqués qu’après un nouvel examen donnant un résultat unique. Une copie USB n’est pas considérée comme vérifiée lors de la restauration."
+        }
+        "Riprendi stato valido" => "Reprendre l’état vérifié",
+        "Inizia senza riprendere" => "Commencer sans reprendre",
+        "Configurazione account" => "Configuration du compte",
+        "Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor." => {
+            "Des brouillons non enregistrés sont présents. Terminez-les ou abandonnez-les avant de fermer l’éditeur."
+        }
+        "Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto." => {
+            "Remarque : la date importée peut être approximative ; vérifiez la remarque et la source avant d’exclure un point."
+        }
+        "Seduta ripresa; una bozza non salvata richiede riapertura manuale." => {
+            "Session reprise ; un brouillon non enregistré doit être rouvert manuellement."
+        }
+        "Seduta ripresa; scelte conflitti osservazioni da ricontrollare." => {
+            "Session reprise ; les choix de conflits d’observations doivent être vérifiés à nouveau."
+        }
+        "Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey-ng." => {
+            "Enregistrer et reprendre conservera l’état vérifiable dans le dossier local privé de SaniKey-ng."
+        }
         "Build in corso; l'annullamento viene applicato al termine della persona corrente." => {
             "Génération en cours ; l’annulation prendra effet à la fin du traitement de la personne en cours."
         }
@@ -854,6 +1234,27 @@ fn french(italian: &str) -> Option<&'static str> {
         }
         "Esci" => "Quitter",
         "Esci da SaniKey" => "Quitter SaniKey",
+        "Applica" => "Appliquer",
+        "Tutti" => "Toutes les personnes",
+        "Scegli una persona e un file. Per i file comuni a più persone, scegli Tutti." => {
+            "Choisissez une personne et un fichier. Pour les fichiers communs, choisissez Toutes les personnes."
+        }
+        "Seleziona una persona" => "Choisissez une personne",
+        "Persona" => "Personne",
+        "Seleziona un file" => "Choisissez un fichier",
+        "File da modificare" => "Fichier à modifier",
+        "Apri file selezionato" => "Ouvrir le fichier sélectionné",
+        "Apri file con editor esterno" => "Ouvrir le fichier dans l’éditeur externe",
+        "Seleziona un file disponibile." => "Choisissez un fichier disponible.",
+        "Configura prima un editor esterno nelle preferenze." => {
+            "Configurez d’abord un éditeur externe dans les préférences."
+        }
+        "Nessun file modificabile disponibile per questa selezione." => {
+            "Aucun fichier modifiable n’est disponible pour cette sélection."
+        }
+        "Traccia" => "Trace",
+        "Preferenze" => "Préférences",
+        "Ripristino default" => "Rétablir les valeurs par défaut",
         "Il salvataggio della seduta non supera la verifica; risultati e selezioni non sono stati ripristinati." => {
             "La session enregistrée n’a pas passé la validation ; les résultats et sélections n’ont pas été restaurés."
         }
@@ -944,7 +1345,7 @@ fn french(italian: &str) -> Option<&'static str> {
         "Chiudi senza aggiornare il log" => "Fermer sans mettre le journal à jour",
         "Annulla" => "Annuler",
         "i" => "i",
-        "SaniKey" => "SaniKey",
+        "SaniKey" => "SaniKey-ng",
         "Registrazione" => "Journalisation",
         "Cartella log" => "Dossier des journaux",
         "File della sessione" => "Fichier de session",
@@ -1249,8 +1650,8 @@ fn french(italian: &str) -> Option<&'static str> {
         "File temporaneo della sessione, visualizzato in sola lettura." => {
             "Fichier temporaire de session, affiché en lecture seule."
         }
-        "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua." => {
-            "Les couleurs et les polices sont prévisualisées ; enregistrez pour conserver les modifications et appliquer la langue."
+        "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche." => {
+            "« Appliquer » prévisualise les couleurs, les polices et la langue choisies sans les enregistrer. « Enregistrer les paramètres GUI » conserve les modifications."
         }
         "Persona per dizionari e regole" => "Personne pour les dictionnaires et les règles",
         "I percorsi o la selezione della sessione sono cambiati. Salva o scarta le bozze prima di aggiornare il contesto." => {
@@ -1813,6 +2214,178 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_status_templates_localize_and_preserve_opaque_values() {
+        let fixtures = [
+            (
+                "Salvataggio seduta fallito: SYNTHETIC-DETAIL",
+                "SYNTHETIC-DETAIL",
+            ),
+            (
+                "Impossibile creare il riepilogo temporaneo: SYNTHETIC-DETAIL",
+                "SYNTHETIC-DETAIL",
+            ),
+            (
+                "Ricerca AIFA in corso per synthetic-id-42…",
+                "synthetic-id-42",
+            ),
+            (
+                "Verifica e salvataggio AIFA in corso per synthetic-id-42…",
+                "synthetic-id-42",
+            ),
+            (
+                "Ricerca AIFA completata per synthetic-id-42.",
+                "synthetic-id-42",
+            ),
+            (
+                "Ultima importazione riuscita: 2 persone · 3 serie · 5 osservazioni · 1 avvisi",
+                "5",
+            ),
+            (
+                "Controlli completati per 2 persone. Documenti sorgente rilevati: 7 (prima di esclusioni e deduplicazione) · Gruppi duplicati: 2 · Esclusi dalla build: 1.",
+                "Gruppi duplicati: 2",
+            ),
+            (
+                "Importazione completata: 2 persone, 3 serie, 5 osservazioni, 1 avvisi; conflitti rilevati: 4.",
+                "4",
+            ),
+            (
+                "Immagine pronta e validata: 2 persone, 5 file, 4096 byte.",
+                "4096",
+            ),
+        ];
+        for language in [
+            Language::French,
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::Chinese,
+            Language::Arabic,
+        ] {
+            let _scope = LanguageScope::set(language);
+            for (source, opaque_value) in fixtures {
+                let rendered = display(source);
+                assert!(
+                    !rendered.contains("missing translation"),
+                    "missing dynamic status translation for {source:?} in {language:?}: {rendered}"
+                );
+                assert!(
+                    rendered.contains(opaque_value),
+                    "dynamic value changed for {source:?} in {language:?}: {rendered}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn usb_copy_and_build_failures_translate_prefix_and_preserve_code_and_detail() {
+        let fixtures = [
+            (
+                Language::French,
+                "Échec de la copie USB (usb.copy.fs.file_copy_failed) : accès refusé: /synthetic/Δ",
+                "Échec de la génération (build.document.invalid) : détail externe: ligne 7",
+            ),
+            (
+                Language::English,
+                "USB copy failed (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ",
+                "Build failed (build.document.invalid): détail externe: ligne 7",
+            ),
+            (
+                Language::German,
+                "USB-Kopie fehlgeschlagen (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ",
+                "Build fehlgeschlagen (build.document.invalid): détail externe: ligne 7",
+            ),
+            (
+                Language::Spanish,
+                "Error al copiar por USB (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ",
+                "Error de compilación (build.document.invalid): détail externe: ligne 7",
+            ),
+            (
+                Language::Chinese,
+                "USB 复制失败 (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ",
+                "构建失败 (build.document.invalid): détail externe: ligne 7",
+            ),
+            (
+                Language::Arabic,
+                "فشل نسخ USB (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ",
+                "فشل البناء (build.document.invalid): détail externe: ligne 7",
+            ),
+        ];
+        let _scope = LanguageScope::set(Language::Italian);
+        assert_eq!(
+            display("Copia USB fallita (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ"),
+            "Copia USB fallita (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ"
+        );
+        assert_eq!(
+            display("Build fallita (build.document.invalid): détail externe: ligne 7"),
+            "Build fallita (build.document.invalid): détail externe: ligne 7"
+        );
+        for (language, expected_copy, expected_build) in fixtures {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(
+                display(
+                    "Copia USB fallita (usb.copy.fs.file_copy_failed): accès refusé: /synthetic/Δ"
+                ),
+                expected_copy,
+                "USB copy failure in {language:?}"
+            );
+            assert_eq!(
+                display("Build fallita (build.document.invalid): détail externe: ligne 7"),
+                expected_build,
+                "build failure in {language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_apply_explains_preview_and_persistence_in_every_language() {
+        let source = "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche.";
+        for (language, expected) in [
+            (Language::Italian, source),
+            (
+                Language::French,
+                "« Appliquer » prévisualise les couleurs, les polices et la langue choisies sans les enregistrer. « Enregistrer les paramètres GUI » conserve les modifications.",
+            ),
+            (
+                Language::English,
+                "Apply previews the selected colors, fonts, and language without saving. Save GUI settings to keep the changes.",
+            ),
+            (
+                Language::German,
+                "Anwenden zeigt die ausgewählten Farben, Schriftarten und Sprache als Vorschau, ohne zu speichern. GUI-Einstellungen speichern übernimmt die Änderungen.",
+            ),
+            (
+                Language::Spanish,
+                "Aplicar muestra una vista previa de los colores, las fuentes y el idioma seleccionados sin guardarlos. Guardar la configuración de la interfaz conserva los cambios.",
+            ),
+            (
+                Language::Chinese,
+                "“应用”会预览所选颜色、字体和语言，但不会保存。“保存界面设置”会保留这些更改。",
+            ),
+            (
+                Language::Arabic,
+                "يعرض «تطبيق» معاينة الألوان والخطوط واللغة المحددة دون حفظها. يحفظ «حفظ إعدادات الواجهة» التغييرات.",
+            ),
+        ] {
+            let _scope = LanguageScope::set(language);
+            assert_eq!(
+                text(source),
+                expected,
+                "settings explanation in {language:?}"
+            );
+        }
+        let message = super::localized_message(
+            "test.settings.preview_persistence",
+            source,
+            "« Appliquer » prévisualise les couleurs, les polices et la langue choisies sans les enregistrer. « Enregistrer les paramètres GUI » conserve les modifications.",
+            [],
+        );
+        assert_eq!(
+            super::render_message(&message, Language::Arabic),
+            "يعرض «تطبيق» معاينة الألوان والخطوط واللغة المحددة دون حفظها. يحفظ «حفظ إعدادات الواجهة» التغييرات."
+        );
+    }
+
+    #[test]
     fn windows_resume_disabled_explains_unverified_state_directory_acls() {
         let source = "Su Windows la ripresa della seduta è disabilitata perché le ACL della directory di stato non sono verificate da SaniKey.";
         for (language, expected) in [
@@ -1985,20 +2558,34 @@ mod tests {
     }
 
     #[test]
-    fn new_languages_render_catalogs_and_report_missing_dynamic_text() {
-        for (language, expected, marker) in [
-            (Language::English, "Save", "[en: missing translation]"),
-            (Language::German, "Speichern", "[de: missing translation]"),
-            (Language::Spanish, "Guardar", "[es: missing translation]"),
-            (Language::Chinese, "保存", "[zh-Hans: missing translation]"),
+    fn new_languages_render_catalogs_and_report_unknown_dynamic_text() {
+        for (language, expected) in [
+            (Language::Arabic, "حفظ"),
+            (Language::English, "Save"),
+            (Language::German, "Speichern"),
+            (Language::Spanish, "Guardar"),
+            (Language::Chinese, "保存"),
         ] {
             let _scope = LanguageScope::set(language);
             assert_eq!(text("Salva"), expected);
-            assert_eq!(
-                display("__UNKNOWN_DYNAMIC_FIXTURE__"),
-                format!("{marker} __UNKNOWN_DYNAMIC_FIXTURE__")
-            );
+            assert!(display("__UNKNOWN_DYNAMIC_FIXTURE__").contains("missing translation"));
         }
+    }
+
+    #[test]
+    fn public_product_mentions_are_branded_without_changing_private_text() {
+        assert_eq!(
+            super::presented_value("SaniKey files are ready.", true),
+            "SaniKey-ng files are ready."
+        );
+        assert_eq!(
+            super::presented_value("SaniKey-ng is ready.", true),
+            "SaniKey-ng is ready."
+        );
+        assert_eq!(
+            super::presented_value("SaniKey private detail", false),
+            "SaniKey private detail"
+        );
     }
 
     #[test]
@@ -2025,6 +2612,52 @@ mod tests {
             super::render_message(&message, Language::Chinese),
             "发现冲突：3"
         );
+    }
+
+    #[test]
+    fn session_and_configuration_prompts_are_translated_in_every_gui_language() {
+        let texts = [
+            "Seduta in verifica",
+            "Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti.",
+            "La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata.",
+            "Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso.",
+            "Esci senza salvare",
+            "Verifica o salvataggio in corso; attendi il completamento.",
+            "Riprendere la seduta salvata?",
+            "Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino.",
+            "Riprendi stato valido",
+            "Inizia senza riprendere",
+            "Seduta ripresa; una bozza non salvata richiede riapertura manuale.",
+            "Seduta ripresa; scelte conflitti osservazioni da ricontrollare.",
+            "Configurazione account",
+            "Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor.",
+            "Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto.",
+        ];
+        for language in [
+            Language::Italian,
+            Language::French,
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::Chinese,
+            Language::Arabic,
+        ] {
+            let _scope = LanguageScope::set(language);
+            for source in texts {
+                let localized = text(source);
+                assert!(
+                    !localized.contains("missing translation"),
+                    "missing translation for {source:?} in {language:?}"
+                );
+                if language != Language::Italian {
+                    assert_ne!(
+                        localized.as_ref(),
+                        source,
+                        "untranslated text {source:?} in {language:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -56,17 +56,17 @@ require grep
 [ "$(uname -s)" = Linux ] || fail 'questo script supporta solo Linux'
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
-desktop_source=$repo_root/packaging/linux/org.sanikey.SaniKey.desktop
+desktop_source=$repo_root/packaging/linux/org.sanikey.SaniKeyNG.desktop
 icon_source=$repo_root/crates/sanikey-desktop/assets/sanikey-icon.png
 binary=${binary_arg:-$repo_root/target/release/sanikey-desktop}
-desktop_target=/usr/local/share/applications/org.sanikey.SaniKey.desktop
-icon_target=/usr/local/share/icons/hicolor/256x256/apps/org.sanikey.SaniKey.png
+desktop_target=/usr/local/share/applications/org.sanikey.SaniKeyNG.desktop
+icon_target=/usr/local/share/icons/hicolor/256x256/apps/org.sanikey.SaniKeyNG.png
 binary_target=/usr/local/bin/sanikey-desktop
 
 [ -r "$desktop_source" ] || fail 'file desktop sorgente non leggibile'
 [ -r "$icon_source" ] || fail 'icona sorgente non leggibile'
 grep -Fxq "Exec=$binary_target" "$desktop_source" || fail 'Exec nella voce desktop non coincide con il percorso di installazione'
-grep -Fxq 'Icon=org.sanikey.SaniKey' "$desktop_source" || fail "nome dell'icona nella voce desktop non coerente"
+grep -Fxq 'Icon=org.sanikey.SaniKeyNG' "$desktop_source" || fail "nome dell'icona nella voce desktop non coerente"
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$desktop_source" || fail 'file desktop sorgente non valido'
 else

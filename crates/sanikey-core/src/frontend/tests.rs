@@ -13,8 +13,8 @@ fn frontend_error_projection_keeps_explicit_secret_classification() {
 
 use super::{
     APP_JS, CHART_JS, CHART_LICENSE, CHART_NAVIGATION_JS, EXTENDED_CHART_TEMPLATE, INDEX_TEMPLATE,
-    MATERIAL_WEB_CSS, MATERIAL_WEB_JS, PARAMETER_CHART_JS, SANKEY_LOGO, STYLE_CSS, UI_HELPER_JS,
-    build_frontend, copy_file, create_directory, escape_html, filesystem_error,
+    MATERIAL_WEB_CSS, MATERIAL_WEB_JS, PARAMETER_CHART_JS, SANIKEY_ICON, SANKEY_LOGO, STYLE_CSS,
+    UI_HELPER_JS, build_frontend, copy_file, create_directory, escape_html, filesystem_error,
     frontend_result_trace, person_trace, render_template, trace_frontend_bytes,
     trace_operation_result, write_bytes, write_text,
 };
@@ -146,6 +146,7 @@ fn frontend_generator_writes_offline_pages_assets_and_vendor_license() {
     assert!(result.chart_license.is_file());
     assert!(result.web_dir.join("parameter-chart.js").is_file());
     assert!(result.web_dir.join("usb-info.js").is_file());
+    assert!(result.web_dir.join("assets/sanikey-icon.png").is_file());
     assert!(result.web_dir.join("assets/chart-navigation.js").is_file());
     assert!(
         result
@@ -156,7 +157,7 @@ fn frontend_generator_writes_offline_pages_assets_and_vendor_license() {
 
     let index = fs::read_to_string(&result.index).expect("index HTML");
     assert!(
-        index.contains("<title>SaniKey - &lt;Paziente&gt; &amp; &quot;sintetico&quot;</title>")
+        index.contains("<title>SaniKey-ng - &lt;Paziente&gt; &amp; &quot;sintetico&quot;</title>")
     );
     assert!(index.contains("<h1>&lt;Paziente&gt; &amp; &quot;sintetico&quot;</h1>"));
     assert!(index.contains("Con &lt;cura&gt; &amp; attenzione"));
@@ -966,7 +967,7 @@ fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
         (
             "index.html.template",
             INDEX_TEMPLATE.as_bytes(),
-            "b735be71fbe0a98164e8f93df7afe635ad718c4ad665aa30db194c9c96c5e57d",
+            "112c8f1c8ef65ca1ba6ede54e02da0aef1dbb187443a7df7089eba1dcc070d91",
         ),
         (
             "parameter-chart.html.template",
@@ -976,7 +977,7 @@ fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
         (
             "app.js",
             APP_JS.as_bytes(),
-            "fc81d9e181a0c79ce80f27884273c3b5e47df175e3670a0c9264b9aa21450a7a",
+            "b41177a9e603ef83e1914d2b792b5edc89fbe46d0aa73f1286b45e8b95e32eee",
         ),
         (
             "parameter-chart.js",
@@ -986,7 +987,7 @@ fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
         (
             "style.css",
             STYLE_CSS.as_bytes(),
-            "973b350730657d86fa97d4ecedfbeacc1cac17f7b9669ed9b55cdc3e29e75f79",
+            "8043f0326e83452f35787d757e7f9df30fa30d3b2ba41dacefb437b62a39c2b4",
         ),
         (
             "chart-navigation.js",
@@ -1022,6 +1023,11 @@ fn vendored_frontend_assets_match_the_pinned_reference_fixture() {
             "sanikey-logo-horizontal-transparent.svg",
             SANKEY_LOGO,
             "bbb358a3a9e036fbd1d2d89a9440015881111cfa0f108d2b14561555463d86ed",
+        ),
+        (
+            "sanikey-icon.png",
+            SANIKEY_ICON,
+            "894e0912a0b5d6c3944b8f3e812d14cd261acbe764093a03365cc5427fff32ac",
         ),
     ];
     for (name, bytes, expected) in assets {
@@ -1061,7 +1067,20 @@ fn chromium_opens_offline_pages_and_exercises_chart_flows() {
       const check = (condition, message) => { if (!condition) throw new Error(message); };
       try {
         check(location.protocol === "file:", "la pagina deve funzionare da file://");
-        check(document.querySelector("#usb-info-details").textContent.includes("Versione SaniKey NG"), "versione del generatore NG non identificata");
+        check(document.title.startsWith("SaniKey-ng - "), "titolo del generatore NG assente");
+        check(document.querySelector("#usb-info-button").textContent.trim() === "SaniKey-ng", "nome NG assente nell'intestazione");
+        check(document.querySelector("#usb-info-button .brand-icon").naturalWidth > 0, "icona del programma non caricata");
+        const repository = document.querySelector(".footer-repository");
+        check(repository.textContent.trim() === "SaniKey-ng" && repository.href === "https://github.com/marco0560/sanikey-ng", "nome o repository NG errati nel piè di pagina");
+        const branding = document.querySelector(".header-branding");
+        const heading = branding.querySelector("h1");
+        const previousHeading = heading.textContent;
+        heading.textContent = "PersonaSinteticaConUnNomeMoltoLungoSenzaInterruzioni";
+        branding.style.width = "240px";
+        check(branding.scrollWidth <= branding.clientWidth, "intestazione con nome lungo esce dall'area disponibile");
+        heading.textContent = previousHeading;
+        branding.style.width = "";
+        check(document.querySelector("#usb-info-details").textContent.includes("Versione SaniKey-ng"), "versione del generatore NG non identificata");
         const canvas = document.querySelector("#parameters canvas");
         const chart = Chart.getChart(canvas);
         check(chart, "grafico standard assente");
@@ -1173,4 +1192,43 @@ fn run_chromium(browser: &std::ffi::OsStr, page: &Path) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn frontend_filesystem_diagnostics_translate_each_context_and_keep_opaque_arguments() {
+    use crate::operation::OperationLocale;
+    for context in [
+        "impossibile creare la directory frontend",
+        "impossibile scrivere l'artefatto frontend",
+        "impossibile copiare l'asset frontend",
+        "impossibile copiare l'immagine di sfondo frontend",
+    ] {
+        let error = filesystem_error(
+            context,
+            Path::new("synthetic/{path}"),
+            std::io::Error::other("synthetic {cause}"),
+        );
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some(error.message())
+        );
+        assert_eq!(
+            error.localized_message_id().map(|id| id.as_str()),
+            Some("frontend.filesystem_error")
+        );
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated frontend diagnostic");
+            assert!(rendered.contains("synthetic/{path}"), "{rendered}");
+            assert!(rendered.ends_with("synthetic {cause}"), "{rendered}");
+            assert!(!rendered.contains(context), "{rendered}");
+        }
+    }
 }

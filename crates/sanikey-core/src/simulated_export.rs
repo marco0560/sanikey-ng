@@ -741,7 +741,7 @@ fn write_root_index_inner(root: &Path, person: &PersonConfig) -> Result<(), Oper
         || {
             let href = format!("patients/{}/web/index.html", person.id);
             let html = format!(
-                "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><title>SaniKey</title></head><body><main><h1>Archivio SaniKey</h1><ul><li><a href=\"{}\">{}</a></li></ul></main></body></html>\n",
+                "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><title>SaniKey-ng</title></head><body><main><h1>Archivio SaniKey-ng</h1><ul><li><a href=\"{}\">{}</a></li></ul></main></body></html>\n",
                 escape_html(&href),
                 escape_html(&person.display_name)
             );

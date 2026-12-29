@@ -394,7 +394,7 @@ rust_tests = [
   "frontend::tests::frontend_generator_writes_offline_pages_assets_and_vendor_license",
   "frontend::tests::frontend_generator_escapes_dynamic_values_without_reprocessing_them",
   "frontend::tests::frontend_generator_copies_background_and_serializes_usb_info",
-  "frontend::tests::vendored_frontend_assets_match_the_pinned_python_baseline",
+  "frontend::tests::vendored_frontend_assets_match_the_pinned_reference_fixture",
   "frontend::tests::chromium_opens_offline_pages_and_exercises_chart_flows (ignored; run with SANIKEY_CHROMIUM_BIN)",
   "txt_pipeline::tests::txt_pipeline_matches_the_synthetic_baseline_and_builds_searchable_outputs",
   "txt_pipeline::tests::txt_pipeline_replaces_invalid_utf8_and_escapes_html_and_urls",
@@ -404,11 +404,12 @@ rust_tests = [
 ]
 evidence = [
   "verification/2026-11-03-offline-frontend.md",
+  "verification/2026-12-28-branding-frontend.md",
   "verification/2026-10-28-txt-pipeline.md",
   "verification/2026-10-28-simple-consultation.md",
   "verification/2026-10-28-office-conversion.md",
 ]
-approved_deviations = []
+approved_deviations = ["2026-12-28: il frontend Rust usa il marchio SaniKey-ng e asset aggiornati; la fixture corrente non attesta identità byte per byte con la baseline Python"]
 
 [[capability]]
 id = "build"

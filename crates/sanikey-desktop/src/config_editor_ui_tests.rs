@@ -1,5 +1,6 @@
 //! Multi-frame tests for configuration-editor actions driven through egui.
 
+use crate::DesktopApp;
 use crate::config_editor::{ConfigEditorOutcome, ConfigEditorState};
 use crate::settings::Settings;
 use eframe::egui::{self, accesskit};
@@ -104,7 +105,10 @@ fn click_text(editor: &mut ConfigEditorState, context: &egui::Context, label: &s
         .shapes
         .iter()
         .find_map(|clipped| match &clipped.shape {
-            egui::epaint::Shape::Text(text) if text.galley.text() == label => {
+            egui::epaint::Shape::Text(text)
+                if text.galley.text() == label
+                    || text.galley.text().starts_with(&format!("{label} · ")) =>
+            {
                 Some(text.visual_bounding_rect().center())
             }
             _ => None,
@@ -129,6 +133,66 @@ fn visible_text(output: &egui::FullOutput) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+fn app_frame(
+    app: &mut DesktopApp,
+    context: &egui::Context,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            events,
+            ..Default::default()
+        },
+        |ui| app.show_configuration_editor(ui, false),
+    )
+}
+
+fn click_app_position(app: &mut DesktopApp, context: &egui::Context, position: egui::Pos2) {
+    for event in [
+        egui::Event::PointerMoved(position),
+        egui::Event::PointerButton {
+            pos: position,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerButton {
+            pos: position,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ] {
+        app_frame(app, context, vec![event]).drop_without_applying_deltas();
+    }
+}
+
+fn click_app_text(app: &mut DesktopApp, context: &egui::Context, label: &str) {
+    let output = app_frame(app, context, Vec::new());
+    let position = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::epaint::Shape::Text(text)
+                if text.galley.text() == label
+                    || text.galley.text().starts_with(&format!("{label} · ")) =>
+            {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        });
+    let visible = position.is_none().then(|| visible_text(&output));
+    output.drop_without_applying_deltas();
+    let position = position.unwrap_or_else(|| {
+        panic!(
+            "testo UI dell'app non renderizzato: {label}; visibili: {:?}",
+            visible.unwrap_or_default()
+        )
+    });
+    click_app_position(app, context, position);
 }
 
 fn input_node_id(
@@ -661,6 +725,240 @@ fn patient_problem_file_is_selected_validated_and_applied_for_the_right_person()
         original
     );
     assert_eq!(editor.outcome(), ConfigEditorOutcome::ReloadRequired);
+}
+
+#[test]
+fn configuration_selectors_open_the_disambiguated_file_and_lock_with_unsaved_draft() {
+    let fixture = Fixture::new();
+    let profile_path = fixture.accounts_path();
+    for name in ["source-b", "metadata-b", "build-b"] {
+        fs::create_dir(fixture.0.join(name)).expect("cartella seconda persona sintetica");
+    }
+    let accounts_text = format!(
+        "{}\n[[person]]\nid = 'synthetic-patient-b'\ndisplay_name = 'Patient B'\nsource_documents = '{}'\nmetadata_directory = '{}'\nlocal_build = '{}'\nusb_uuid = '1A2B-3C4D'\nenabled = true\n",
+        fixture.accounts_text("Synthetic patient"),
+        fixture.0.join("source-b").display(),
+        fixture.0.join("metadata-b").display(),
+        fixture.0.join("build-b").display()
+    );
+    fs::write(&profile_path, accounts_text).expect("profilo sintetico");
+    let patient_a_problem = fixture.0.join("metadata/problems.toml");
+    let patient_b_problem = fixture.0.join("metadata-b/problems.toml");
+    let original = "[[problem]]\nid = 'synthetic-problem'\ntitle = 'Original'\n";
+    fs::write(&patient_a_problem, original).expect("problema sintetico persona A");
+    fs::write(&patient_b_problem, original).expect("problema sintetico persona B");
+
+    let mut app = DesktopApp::default();
+    app.import_profile(&profile_path);
+    let context = egui::Context::default();
+    context.enable_accesskit();
+
+    click_app_text(&mut app, &context, "Synthetic patient");
+    click_app_text(&mut app, &context, "Tutti");
+    assert!(app.config_editor_all_people);
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(profile_path.as_path())
+    );
+    click_app_text(
+        &mut app,
+        &context,
+        "Account globali e override persona · accounts.toml",
+    );
+    let all_people_menu = app_frame(&mut app, &context, Vec::new());
+    let all_people_rows = visible_text(&all_people_menu);
+    all_people_menu.drop_without_applying_deltas();
+    assert!(
+        all_people_rows
+            .iter()
+            .any(|text| text == "Account globali e override persona · accounts.toml")
+    );
+    assert!(
+        !all_people_rows
+            .iter()
+            .any(|text| text.contains("Metadati · Problemi"))
+    );
+
+    click_app_text(&mut app, &context, "Tutti");
+    click_app_text(&mut app, &context, "Patient B");
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient-b")
+    );
+    click_app_text(
+        &mut app,
+        &context,
+        "Account globali e override persona · accounts.toml",
+    );
+    click_app_text(&mut app, &context, "Metadati · Problemi · problems.toml");
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(patient_b_problem.as_path())
+    );
+    click_app_text(&mut app, &context, "Apri file selezionato");
+    assert!(app.show_config_editor);
+    let opened = app
+        .config_editor
+        .as_ref()
+        .expect("editor aperto per persona B");
+    assert!(opened.document_infos().iter().any(|document| {
+        document.path == patient_b_problem && document.label == "Metadati · Problemi"
+    }));
+
+    let editor = app.config_editor.as_mut().expect("editor configurazione");
+    click_text(editor, &context, "TOML avanzato");
+    replace_text(
+        editor,
+        &context,
+        |node| {
+            node.role() == accesskit::Role::TextInput
+                && node
+                    .value()
+                    .is_some_and(|value| value.contains("synthetic-problem"))
+        },
+        "[[problem]]\nid = 'synthetic-problem'\ntitle = 'Unsaved draft'\n",
+    );
+    assert!(
+        app.config_editor
+            .as_ref()
+            .is_some_and(ConfigEditorState::has_unsaved_drafts)
+    );
+
+    click_app_text(&mut app, &context, "Patient B");
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient-b")
+    );
+    assert!(!app.config_editor_all_people);
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(patient_b_problem.as_path()),
+        "la bozza non salvata impedisce di cambiare persona o file"
+    );
+}
+
+#[test]
+fn all_people_opens_shared_dictionary_in_its_actual_person_context() {
+    let fixture = Fixture::new();
+    let profile_path = fixture.accounts_path();
+    let shared_dictionary = fixture.0.join("shared/dictionary-shared.toml");
+    fs::create_dir(fixture.0.join("shared")).expect("directory condivisa sintetica");
+    fs::write(&shared_dictionary, "[terms]\nrx = ['radiografia']\n")
+        .expect("dizionario condiviso sintetico");
+    let mut accounts_text = fixture.accounts_text("Patient A");
+    for suffix in ["b", "c"] {
+        for prefix in ["source", "metadata", "build"] {
+            fs::create_dir(fixture.0.join(format!("{prefix}-{suffix}")))
+                .expect("cartella persona sintetica");
+        }
+        accounts_text.push_str(&format!(
+            "\n[[person]]\nid = 'synthetic-patient-{suffix}'\ndisplay_name = 'Patient {suffix}'\nsource_documents = '{}'\nmetadata_directory = '{}'\nlocal_build = '{}'\nusb_uuid = '1A2B-3C4D'\nenabled = true\n[person.search]\ndictionary = '{}'\n",
+            fixture.0.join(format!("source-{suffix}")).display(),
+            fixture.0.join(format!("metadata-{suffix}")).display(),
+            fixture.0.join(format!("build-{suffix}")).display(),
+            shared_dictionary.display(),
+        ));
+    }
+    fs::write(&profile_path, accounts_text).expect("profilo con tre persone sintetiche");
+
+    let mut app = DesktopApp::default();
+    app.import_profile(&profile_path);
+    let context = egui::Context::default();
+    context.enable_accesskit();
+    app_frame(&mut app, &context, Vec::new()).drop_without_applying_deltas();
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient")
+    );
+    click_app_text(&mut app, &context, "Patient A");
+    click_app_text(&mut app, &context, "Tutti");
+    assert!(app.config_editor_all_people);
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient")
+    );
+    let shared_option = app
+        .config_editor_options
+        .as_ref()
+        .expect("catalogo Tutti")
+        .iter()
+        .find(|document| document.path == shared_dictionary)
+        .expect("file condiviso da b e c disponibile in Tutti");
+    let shared_row = format!("{} · dictionary-shared.toml", shared_option.label);
+    click_app_text(
+        &mut app,
+        &context,
+        "Account globali e override persona · accounts.toml",
+    );
+    click_app_text(&mut app, &context, &shared_row);
+    click_app_text(&mut app, &context, "Apri file selezionato");
+
+    assert!(app.show_config_editor);
+    assert!(app.config_editor_all_people);
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient-b")
+    );
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(shared_dictionary.as_path())
+    );
+    click_app_text(&mut app, &context, "Tutti");
+    assert!(app.config_editor_all_people);
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient-b")
+    );
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(shared_dictionary.as_path())
+    );
+    let editor = app.config_editor.as_mut().expect("editor condiviso aperto");
+    let output = frame(editor, &context, Vec::new());
+    let visible = visible_text(&output);
+    output.drop_without_applying_deltas();
+    assert!(
+        visible
+            .iter()
+            .any(|text| { text == &format!("Percorso: {}", shared_dictionary.display()) }),
+        "l'editor deve mostrare il file condiviso selezionato: {visible:?}"
+    );
+
+    let editor = app.config_editor.as_mut().expect("editor condiviso aperto");
+    assert!(editor.select_document_path(&profile_path));
+    app_frame(&mut app, &context, Vec::new()).drop_without_applying_deltas();
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(profile_path.as_path())
+    );
+    app_frame(&mut app, &context, Vec::new()).drop_without_applying_deltas();
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(profile_path.as_path())
+    );
+
+    let person_file = fixture.0.join("metadata-b/problems.toml");
+    assert!(
+        app.config_editor
+            .as_mut()
+            .unwrap()
+            .select_document_path(&person_file)
+    );
+    app_frame(&mut app, &context, Vec::new()).drop_without_applying_deltas();
+    assert!(!app.config_editor_all_people);
+    assert_eq!(
+        app.config_editor_person.as_deref(),
+        Some("synthetic-patient-b")
+    );
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(person_file.as_path())
+    );
+    app_frame(&mut app, &context, Vec::new()).drop_without_applying_deltas();
+    assert_eq!(
+        app.config_editor_selected_file.as_deref(),
+        Some(person_file.as_path())
+    );
 }
 
 #[test]

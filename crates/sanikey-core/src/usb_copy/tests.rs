@@ -70,7 +70,12 @@ fn wrapped_usb_validation_preserves_nested_localization_and_raw_message() {
             "errore di validazione sintetico",
             LocalizedMessage::new(OperationMessageId::new("test.validation.failure"))
                 .with_template(OperationLocale::ITALIAN, "errore di validazione sintetico")
-                .with_template(OperationLocale::FRENCH, "erreur de validation synthétique"),
+                .with_template(OperationLocale::FRENCH, "erreur de validation synthétique")
+                .with_template(OperationLocale::ENGLISH, "synthetic validation error")
+                .with_template(OperationLocale::GERMAN, "synthetischer Validierungsfehler")
+                .with_template(OperationLocale::SPANISH, "error de validación sintético")
+                .with_template(OperationLocale::CHINESE, "合成验证错误")
+                .with_template(OperationLocale::ARABIC, "خطأ تحقق اصطناعي"),
         );
         let wrapped = wrapped_validation_error(prefix, child);
 
@@ -87,6 +92,32 @@ fn wrapped_usb_validation_preserves_nested_localization_and_raw_message() {
                 .localized_message(OperationLocale::FRENCH)
                 .as_deref(),
             Some(french)
+        );
+        for (locale, translated_cause) in translated_usb_locales().into_iter().zip([
+            "synthetic validation error",
+            "synthetischer Validierungsfehler",
+            "error de validación sintético",
+            "合成验证错误",
+            "خطأ تحقق اصطناعي",
+        ]) {
+            let rendered = wrapped
+                .localized_message(locale)
+                .expect("translated wrapper template");
+            assert!(rendered.ends_with(translated_cause));
+            assert!(!rendered.contains("errore di validazione sintetico"));
+            assert!(!rendered.starts_with(prefix));
+        }
+        assert_eq!(
+            wrapped
+                .nested_error("cause")
+                .unwrap()
+                .localized_message_id()
+                .map(OperationMessageId::as_str),
+            Some("test.validation.failure")
+        );
+        assert_eq!(
+            super::trace_error(&wrapped).to_json(),
+            super::trace_error(&usb_error(italian)).to_json()
         );
         assert_eq!(
             wrapped
@@ -140,44 +171,486 @@ fn usb_copy_error_arguments_are_opaque() {
 #[test]
 fn all_usb_copy_filesystem_contexts_have_localized_descriptors() {
     let contexts = [
-        "immagine sorgente non leggibile",
-        "file immagine non leggibile",
-        "impossibile creare la destinazione",
-        "impossibile creare una directory immagine",
-        "impossibile creare una directory destinazione",
-        "impossibile creare il file temporaneo di copia",
-        "impossibile sostituire il file destinazione",
-        "impossibile finalizzare il file copiato",
-        "impossibile rimuovere un file obsoleto",
-        "impossibile rimuovere una directory obsoleta",
-        "avvio di rsync non riuscito",
-        "attesa di rsync non riuscita",
-        "elemento sorgente non leggibile",
-        "tipo elemento sorgente non leggibile",
-        "destinazione non leggibile",
-        "elemento destinazione non leggibile",
-        "tipo elemento destinazione non leggibile",
-        "file sorgente non leggibile",
-        "copia file non riuscita",
-        "scrittura file temporaneo non riuscita",
-        "file non leggibile per il checksum",
-        "lettura checksum non riuscita",
-        "destinazione non risolvibile",
-        "directory corrente non leggibile",
+        (
+            "immagine sorgente non leggibile",
+            "usb.copy.fs.source_image_unreadable",
+        ),
+        (
+            "file immagine non leggibile",
+            "usb.copy.fs.image_file_unreadable",
+        ),
+        (
+            "impossibile creare la destinazione",
+            "usb.copy.fs.destination_create_failed",
+        ),
+        (
+            "impossibile creare una directory immagine",
+            "usb.copy.fs.image_directory_create_failed",
+        ),
+        (
+            "impossibile creare una directory destinazione",
+            "usb.copy.fs.destination_directory_create_failed",
+        ),
+        (
+            "impossibile creare il file temporaneo di copia",
+            "usb.copy.fs.temporary_copy_file_create_failed",
+        ),
+        (
+            "impossibile sostituire il file destinazione",
+            "usb.copy.fs.destination_file_replace_failed",
+        ),
+        (
+            "impossibile finalizzare il file copiato",
+            "usb.copy.fs.copied_file_finalize_failed",
+        ),
+        (
+            "impossibile rimuovere un file obsoleto",
+            "usb.copy.fs.stale_file_remove_failed",
+        ),
+        (
+            "impossibile rimuovere una directory obsoleta",
+            "usb.copy.fs.stale_directory_remove_failed",
+        ),
+        (
+            "avvio di rsync non riuscito",
+            "usb.copy.fs.rsync_start_failed",
+        ),
+        (
+            "attesa di rsync non riuscita",
+            "usb.copy.fs.rsync_wait_failed",
+        ),
+        (
+            "elemento sorgente non leggibile",
+            "usb.copy.fs.source_entry_unreadable",
+        ),
+        (
+            "tipo elemento sorgente non leggibile",
+            "usb.copy.fs.source_entry_type_unreadable",
+        ),
+        (
+            "destinazione non leggibile",
+            "usb.copy.fs.destination_unreadable",
+        ),
+        (
+            "elemento destinazione non leggibile",
+            "usb.copy.fs.destination_entry_unreadable",
+        ),
+        (
+            "tipo elemento destinazione non leggibile",
+            "usb.copy.fs.destination_entry_type_unreadable",
+        ),
+        (
+            "file sorgente non leggibile",
+            "usb.copy.fs.source_file_unreadable",
+        ),
+        ("copia file non riuscita", "usb.copy.fs.file_copy_failed"),
+        (
+            "scrittura file temporaneo non riuscita",
+            "usb.copy.fs.temporary_file_write_failed",
+        ),
+        (
+            "file non leggibile per il checksum",
+            "usb.copy.fs.checksum_file_unreadable",
+        ),
+        (
+            "lettura checksum non riuscita",
+            "usb.copy.fs.checksum_read_failed",
+        ),
+        (
+            "destinazione non risolvibile",
+            "usb.copy.fs.destination_resolve_failed",
+        ),
+        (
+            "directory corrente non leggibile",
+            "usb.copy.fs.current_directory_unreadable",
+        ),
+        (
+            "artefatto USB root dichiarato nel manifest non leggibile",
+            "usb.copy.fs.root_artifact_unreadable",
+        ),
+        (
+            "directory USB non sicura o non leggibile",
+            "usb.copy.fs.unsafe_directory_unreadable",
+        ),
+        (
+            "file temporaneo non leggibile",
+            "usb.copy.fs.temporary_file_unreadable",
+        ),
+        (
+            "file temporaneo non rileggibile",
+            "usb.copy.fs.temporary_file_reopen_failed",
+        ),
+        (
+            "file temporaneo non scrivibile",
+            "usb.copy.fs.temporary_file_unwritable",
+        ),
+        (
+            "impossibile creare una directory USB",
+            "usb.copy.fs.usb_directory_create_failed",
+        ),
+        (
+            "impossibile rimuovere journal USB completato",
+            "usb.copy.fs.completed_journal_remove_failed",
+        ),
+        (
+            "impossibile rimuovere la vecchia immagine SaniKey",
+            "usb.copy.fs.previous_image_remove_failed",
+        ),
+        (
+            "impossibile rimuovere un artefatto USB obsoleto",
+            "usb.copy.fs.stale_artifact_remove_failed",
+        ),
+        (
+            "journal USB root non leggibile",
+            "usb.copy.fs.root_journal_unreadable",
+        ),
+        (
+            "manifest USB root non leggibile",
+            "usb.copy.fs.root_manifest_unreadable",
+        ),
+        (
+            "percorso USB dichiarato nel manifest non leggibile",
+            "usb.copy.fs.manifest_path_unreadable",
+        ),
+        (
+            "scrittura journal USB root fallita",
+            "usb.copy.fs.root_journal_write_failed",
+        ),
+        (
+            "serializzazione journal USB root fallita",
+            "usb.copy.fs.root_journal_serialization_failed",
+        ),
+        ("volume USB non leggibile", "usb.copy.fs.volume_unreadable"),
     ];
-
-    for context in contexts {
-        let error = super::filesystem_error(
-            context,
-            Path::new("/synthetic/path"),
-            std::io::Error::other("synthetic failure"),
+    let path = "/synthetic/{cause}/usb.copy.destination_is_symlink";
+    let detail = "synthetic failure {path}";
+    for (context, id) in contexts {
+        let error =
+            super::filesystem_error(context, Path::new(path), std::io::Error::other(detail));
+        let raw = format!("{context} {path}: {detail}");
+        assert_eq!(error.message(), raw);
+        assert_eq!(
+            error.localized_message_id().map(OperationMessageId::as_str),
+            Some(id)
+        );
+        let templates = super::localization::filesystem_templates(id)
+            .expect("each structured filesystem context has all five translations");
+        for (locale, template) in translated_usb_locales().into_iter().zip(templates) {
+            assert_eq!(
+                usb_template_placeholders(template),
+                ["cause", "path"].into_iter().collect()
+            );
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated filesystem error");
+            assert!(
+                rendered.ends_with(&format!(" {path}: {detail}")),
+                "{id}: {rendered}"
+            );
+            assert!(
+                !rendered.starts_with(context),
+                "untranslated context for {id}"
+            );
+        }
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN),
+            Some(raw.clone())
         );
         assert!(
-            error.localized_message_id().is_some(),
-            "filesystem context lacks descriptor: {context}"
+            error
+                .localized_message(OperationLocale::FRENCH)
+                .unwrap()
+                .ends_with(&format!(" {path} : {detail}"))
         );
-        assert!(error.localized_message(OperationLocale::FRENCH).is_some());
+        assert_eq!(
+            super::trace_error(&error).to_json(),
+            super::trace_error(&usb_error(raw)).to_json()
+        );
     }
+}
+
+fn translated_usb_locales() -> [OperationLocale; 5] {
+    [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ]
+}
+
+fn usb_template_placeholders(template: &str) -> std::collections::BTreeSet<&str> {
+    template
+        .split('{')
+        .skip(1)
+        .map(|part| part.split_once('}').expect("closed placeholder").0)
+        .collect()
+}
+
+#[test]
+fn every_usb_copy_descriptor_variant_preserves_arguments_and_diagnostics() {
+    let cases = [
+        (
+            "usb.copy.linux_volume_identity_changed",
+            "mount o identità del volume Linux cambiati durante la copia USB",
+            "le point de montage ou l’identité du volume Linux a changé pendant la copie USB",
+        ),
+        (
+            "usb.copy.source_destination_overlap",
+            "sorgente e volume USB si sovrappongono",
+            "la source et le volume USB se chevauchent",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "manifest USB root in collisione o non sicuro",
+            "manifest USB racine en collision ou non sûr",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "manifest USB root non verificabile; nessun file sarà rimosso",
+            "manifest USB racine invérifiable ; aucun fichier ne sera supprimé",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "manifest USB root contiene una persona non valida",
+            "le manifest USB racine contient une personne invalide",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "manifest USB root contiene un path non sicuro",
+            "le manifest USB racine contient un chemin non sûr",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "manifest USB root contiene un percorso non attribuibile a SaniKey",
+            "le manifest USB racine contient un chemin non attribuable à SaniKey",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "un artefatto USB root dichiarato nel manifest è alterato e non esiste nella nuova immagine",
+            "un artefact USB racine déclaré dans le manifest est modifié et absent de la nouvelle image",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "journal USB root non corrispondente alla nuova immagine",
+            "journal USB racine non correspondant à la nouvelle image",
+        ),
+        (
+            "usb.copy.root_entry_collision",
+            "collisione con un elemento estraneo al manifest USB",
+            "collision avec un élément étranger au manifest USB",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "journal USB root non sicuro",
+            "journal USB racine non sûr",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "journal USB root non verificabile",
+            "journal USB racine invérifiable",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "journal USB root contiene un path non sicuro",
+            "journal USB racine contient un chemin non sûr",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "link simbolico in un percorso USB dichiarato dal manifest",
+            "lien symbolique dans un chemin USB déclaré par le manifest",
+        ),
+        (
+            "usb.copy.root_manifest_unverified",
+            "un componente del percorso USB non è una directory",
+            "un composant du chemin USB n’est pas un répertoire",
+        ),
+        (
+            "usb.copy.root_post_copy_verification_failed",
+            "la copia USB alla radice non supera la verifica SHA-256",
+            "la copie USB à la racine échoue à la vérification SHA-256",
+        ),
+        (
+            "usb.copy.source_root_must_be_real_directory",
+            "la radice dell'immagine sorgente deve essere una directory reale",
+            "la racine de l’image source doit être un vrai répertoire",
+        ),
+        (
+            "usb.copy.image_size_out_of_range",
+            "dimensione immagine USB fuori intervallo",
+            "taille de l’image USB hors limites",
+        ),
+        (
+            "usb.copy.source_image_not_directory",
+            "l'immagine sorgente non è una directory: {path}",
+            "l’image source n’est pas un répertoire : {path}",
+        ),
+        (
+            "usb.copy.destination_is_symlink",
+            "la destinazione è un link simbolico: {path}",
+            "la destination est un lien symbolique : {path}",
+        ),
+        (
+            "usb.copy.source_destination_overlap",
+            "sorgente e destinazione si sovrappongono: {source_path} e {target_path}",
+            "la source et la destination se chevauchent : {source_path} et {target_path}",
+        ),
+        (
+            "usb.copy.destination_not_safe_directory",
+            "la destinazione esiste e non è una directory sicura: {path}",
+            "la destination existe et n’est pas un répertoire sûr : {path}",
+        ),
+        (
+            "usb.copy.rsync_failed",
+            "rsync non è riuscito (codice {code})",
+            "échec de rsync (code {code})",
+        ),
+        (
+            "usb.copy.rsync_tree_mismatch",
+            "rsync ha completato la copia ma l'albero USB non corrisponde alla sorgente",
+            "rsync a terminé la copie, mais l’arborescence USB ne correspond pas à la source",
+        ),
+        (
+            "usb.copy.post_copy_checksum_failed",
+            "verifica SHA-256 post-copia non riuscita: {path}",
+            "échec de la vérification SHA-256 après copie : {path}",
+        ),
+        (
+            "usb.copy.image_symlink_rejected",
+            "link simbolico non ammesso nell'immagine: {path_text}",
+            "lien symbolique interdit dans l’image : {path_text}",
+        ),
+        (
+            "usb.copy.image_file_type_unsupported",
+            "tipo file non supportato nell'immagine: {path_text}",
+            "type de fichier non pris en charge dans l’image : {path_text}",
+        ),
+        (
+            "usb.copy.destination_symlink_rejected",
+            "link simbolico non ammesso nella destinazione: {path_text}",
+            "lien symbolique interdit dans la destination : {path_text}",
+        ),
+        (
+            "usb.copy.destination_file_type_unsupported",
+            "tipo file non supportato nella destinazione: {path_text}",
+            "type de fichier non pris en charge dans la destination : {path_text}",
+        ),
+        (
+            "usb.copy.file_directory_collision",
+            "file in conflitto con directory sorgente: {path}",
+            "un fichier entre en conflit avec un répertoire source : {path}",
+        ),
+        (
+            "usb.copy.directory_file_collision",
+            "directory in conflitto con file sorgente: {path}",
+            "un répertoire entre en conflit avec un fichier source : {path}",
+        ),
+        (
+            "usb.copy.root_entry_collision",
+            "percorso file USB non valido",
+            "chemin de fichier USB invalide",
+        ),
+        (
+            "usb.copy.checksum_differs_after_copy",
+            "checksum diverso dopo la copia del file USB",
+            "somme de contrôle différente après copie du fichier USB",
+        ),
+        (
+            "usb.copy.checksum_differs_after_copy",
+            "checksum diverso dopo la copia di {path}",
+            "la somme de contrôle diffère après la copie de {path}",
+        ),
+        (
+            "usb.copy.destination_overlaps_protected_path",
+            "destinazione USB sovrapposta a un percorso protetto: {path_text}",
+            "la destination USB chevauche un chemin protégé : {path_text}",
+        ),
+        (
+            "usb.copy.destination_overlaps_source_image",
+            "destinazione USB sovrapposta all'immagine sorgente",
+            "la destination USB chevauche l’image source",
+        ),
+    ];
+    // Every production call must be represented, including variants sharing an ID.
+    let mut source_variants = std::collections::BTreeSet::new();
+    for call in include_str!("../usb_copy.rs")
+        .split("localized_usb_error(")
+        .skip(1)
+    {
+        if call.trim_start().starts_with("message:") {
+            continue;
+        }
+        let (_, descriptor) = call
+            .split_once("\"usb.copy.")
+            .expect("production USB descriptor ID");
+        let (id_suffix, remainder) = descriptor.split_once('"').expect("closed descriptor ID");
+        let id = format!("usb.copy.{id_suffix}");
+        let template_source = remainder
+            .trim_start()
+            .strip_prefix(',')
+            .expect("template after ID")
+            .trim_start();
+        let &(id, italian, _) = cases
+            .iter()
+            .find(|(candidate, italian, _)| {
+                *candidate == id
+                    && template_source.starts_with(&serde_json::to_string(italian).unwrap())
+            })
+            .unwrap_or_else(|| panic!("production USB variant lacks exhaustive coverage: {id}"));
+        source_variants.insert((id, italian));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rendered_variants = std::collections::BTreeSet::new();
+    for (id, italian, french) in cases {
+        assert!(seen.insert((id, italian)), "duplicate descriptor fixture");
+        let placeholders = usb_template_placeholders(italian);
+        assert_eq!(usb_template_placeholders(french), placeholders);
+        let arguments: Vec<_> = placeholders
+            .iter()
+            .map(|name| (*name, format!("opaque-{name}-{{path}}")))
+            .collect();
+        let raw = format!("synthetic raw diagnostic for {id}: {italian}");
+        let error = localized_usb_error(raw.clone(), id, italian, french, &arguments);
+        assert_eq!(error.message(), raw);
+        assert_eq!(error.code(), ErrorCode::Usb);
+        assert_eq!(
+            error.localized_message_id().map(OperationMessageId::as_str),
+            Some(id)
+        );
+        let templates = super::localization::copy_templates(id, italian)
+            .expect("every production variant is translated");
+        for (locale, template) in translated_usb_locales().into_iter().zip(templates) {
+            assert_eq!(
+                usb_template_placeholders(template),
+                placeholders,
+                "placeholder mismatch for {id}"
+            );
+            let rendered = error
+                .localized_message(locale)
+                .expect("exact locale has a template");
+            assert_ne!(rendered, italian, "untranslated variant: {id}");
+            for (_, argument) in &arguments {
+                assert!(
+                    rendered.contains(argument),
+                    "argument changed in {id}: {rendered}"
+                );
+            }
+            assert!(
+                rendered_variants.insert((id, locale.as_str(), rendered)),
+                "different variants lost their specific detail: {id}"
+            );
+        }
+        assert_eq!(error.localized_message(OperationLocale::new("pt")), None);
+        assert_eq!(
+            super::trace_error(&error).to_json(),
+            super::trace_error(&usb_error(raw)).to_json()
+        );
+    }
+    assert_eq!(
+        seen, source_variants,
+        "fixtures match every production variant"
+    );
+    assert_eq!(seen.len(), 36);
 }
 
 fn run_mirror_with_mode(
@@ -1386,7 +1859,31 @@ fn rejects_source_target_overlap() {
     fs::create_dir_all(source.join("nested")).expect("directory sorgente");
     let target_inside = source.join("target");
     let inside = mirror_directory(&source, &target_inside, &CancellationToken::default());
-    assert!(matches!(inside.outcome, OperationOutcome::Failed(_)));
+    let OperationOutcome::Failed(error) = inside.outcome else {
+        panic!("overlapping paths must fail");
+    };
+    let resolved_source = resolve_path(&source)
+        .expect("sorgente risolta")
+        .display()
+        .to_string();
+    let resolved_target = resolve_path(&target_inside)
+        .expect("destinazione risolta")
+        .display()
+        .to_string();
+    for locale in [OperationLocale::ITALIAN, OperationLocale::FRENCH]
+        .into_iter()
+        .chain(translated_usb_locales())
+    {
+        let rendered = error
+            .localized_message(locale)
+            .expect("overlap translation");
+        assert!(rendered.contains(&resolved_source));
+        assert!(rendered.contains(&resolved_target));
+        assert!(
+            !rendered.contains('{'),
+            "unresolved placeholder in {rendered}"
+        );
+    }
     assert!(!target_inside.exists());
 
     let target_parent = resolve_path(&source)

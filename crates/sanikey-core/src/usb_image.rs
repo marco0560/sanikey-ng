@@ -9,6 +9,8 @@ use crate::logging::{
     Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
     trace_current,
 };
+mod localization;
+
 use crate::operation::{
     ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
     OperationPhase, OperationProgress,
@@ -1219,7 +1221,7 @@ fn write_root_index(people: &[&PersonConfig], root: &Path) -> Result<(), Operati
         .collect::<String>();
     let index = root.join("index.html");
     let html = format!(
-        "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>SaniKey NG</title></head><body><main><h1>SaniKey NG</h1><ul>{links}</ul><a href=\"https://github.com/marco0560/sanikey-ng\"><img src=\"assets/sanikey-logo.svg\" alt=\"SaniKey NG\"></a></main></body></html>\n"
+        "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>SaniKey-ng</title></head><body><main><h1>SaniKey-ng</h1><ul>{links}</ul><a href=\"https://github.com/marco0560/sanikey-ng\">Repository SaniKey-ng</a></main></body></html>\n"
     );
     fs::write(&index, html)
         .map_err(|error| filesystem_error("impossibile scrivere l'indice USB", &index, error))
@@ -1730,7 +1732,8 @@ fn filesystem_error(context: &'static str, path: &Path, error: std::io::Error) -
         .with_argument("french_context", french_context)
         .with_argument("path", path)
         .with_argument("cause", detail);
-    OperationError::new(ErrorCode::Configuration, raw).with_localized_message(localized)
+    OperationError::new(ErrorCode::Configuration, raw)
+        .with_localized_message(localization::translate(id, localized))
     })
 }
 
@@ -1766,5 +1769,5 @@ fn configuration_error_localized(
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }
-    configuration_error(message).with_localized_message(localized)
+    configuration_error(message).with_localized_message(localization::translate(id, localized))
 }

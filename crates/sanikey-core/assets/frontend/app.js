@@ -89,8 +89,8 @@ function renderUsbInfo() {
   const target = document.querySelector("#usb-info-details");
   const fields = [
     ["UUID USB", text(info.usb_uuid) || "Non disponibile"],
-    ["Ultimo export SaniKey", info.exported_at ? formatTechnicalTimestamp(info.exported_at) : "Anteprima locale non esportata"],
-    ["Versione SaniKey NG", text(info.sanikey_version) || "Non disponibile"],
+    ["Ultimo export SaniKey-ng", info.exported_at ? formatTechnicalTimestamp(info.exported_at) : "Anteprima locale non esportata"],
+    ["Versione SaniKey-ng", text(info.sanikey_version) || "Non disponibile"],
     ["Schema manifest", text(info.schema_version) || "Non disponibile"],
     ["Copia USB", text(info.copy_strategy) || "Non disponibile"],
   ];

@@ -79,16 +79,28 @@ header p {
 }
 
 .header-logo {
+  color: #1d4385;
   display: block;
+  font-size: 1.2rem;
+  font-weight: 700;
   height: auto;
+  line-height: 1.2;
   width: 8.1rem;
 }
 
 .header-logo-button {
+  align-items: center;
   background: transparent;
   border: 0;
   cursor: pointer;
+  display: inline-flex;
+  gap: 0.3rem;
   padding: 0;
+}
+
+.brand-icon {
+  height: 2rem;
+  width: 2rem;
 }
 
 .header-logo-button:focus-visible {
@@ -99,7 +111,10 @@ header p {
 .header-branding {
   align-items: center;
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .header-actions,
@@ -230,8 +245,10 @@ input[type="checkbox"] {
 }
 
 .footer-repository {
+  align-items: center;
   border-radius: 4px;
-  display: inline-block;
+  display: inline-flex;
+  gap: 0.4rem;
   line-height: 0;
   text-decoration: none;
 }
@@ -243,8 +260,12 @@ input[type="checkbox"] {
 }
 
 .footer-logo {
+  color: #1d4385;
   display: block;
+  font-size: 1.5rem;
+  font-weight: 700;
   height: auto;
+  line-height: 1.2;
   max-width: 100%;
   width: 19.5rem;
 }

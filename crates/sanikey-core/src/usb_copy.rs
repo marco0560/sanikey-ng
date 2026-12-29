@@ -1,5 +1,7 @@
 //! Copia portabile e aggiornamento di directory immagine USB.
 
+mod localization;
+
 #[cfg(test)]
 mod tests;
 
@@ -1795,7 +1797,7 @@ fn mirror_directory_inner(
                     "usb.copy.source_destination_overlap",
                     "sorgente e destinazione si sovrappongono: {source_path} e {target_path}",
                     "la source et la destination se chevauchent : {source_path} et {target_path}",
-                    &[("source", source_path), ("target", target_path)],
+                    &[("source_path", source_path), ("target_path", target_path)],
                 ));
             }
             if let Ok(metadata) = fs::symlink_metadata(&target)
@@ -3100,6 +3102,16 @@ fn localized_usb_error(
     let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french);
+    if let Some([english, german, spanish, chinese, arabic]) =
+        localization::copy_templates(id, italian)
+    {
+        localized = localized
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic);
+    }
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }
@@ -3133,7 +3145,67 @@ fn wrapped_validation_error(prefix: &'static str, cause: OperationError) -> Oper
     let raw = format!("{prefix}{}", cause.message());
     let localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french);
+        .with_template(OperationLocale::FRENCH, french)
+        .with_template(
+            OperationLocale::ENGLISH,
+            match id {
+                "usb.copy.source_image_invalid" => "Invalid source USB image: {cause}",
+                "usb.copy.result_invalid" => "Invalid USB copy: {cause}",
+                "usb.copy.linux_preflight_failed" => "Linux volume preflight failed: {cause}",
+                "usb.copy.linux_final_check_failed" => "Linux volume final check failed: {cause}",
+                _ => unreachable!("wrapped USB validation ID is covered"),
+            },
+        )
+        .with_template(
+            OperationLocale::GERMAN,
+            match id {
+                "usb.copy.source_image_invalid" => "Ungültiges USB-Quellabbild: {cause}",
+                "usb.copy.result_invalid" => "Ungültige USB-Kopie: {cause}",
+                "usb.copy.linux_preflight_failed" => {
+                    "Vorprüfung des Linux-Datenträgers fehlgeschlagen: {cause}"
+                }
+                "usb.copy.linux_final_check_failed" => {
+                    "Abschlussprüfung des Linux-Datenträgers fehlgeschlagen: {cause}"
+                }
+                _ => unreachable!("wrapped USB validation ID is covered"),
+            },
+        )
+        .with_template(
+            OperationLocale::SPANISH,
+            match id {
+                "usb.copy.source_image_invalid" => "Imagen USB de origen no válida: {cause}",
+                "usb.copy.result_invalid" => "Copia USB no válida: {cause}",
+                "usb.copy.linux_preflight_failed" => {
+                    "Falló la comprobación previa del volumen Linux: {cause}"
+                }
+                "usb.copy.linux_final_check_failed" => {
+                    "Falló la comprobación final del volumen Linux: {cause}"
+                }
+                _ => unreachable!("wrapped USB validation ID is covered"),
+            },
+        )
+        .with_template(
+            OperationLocale::CHINESE,
+            match id {
+                "usb.copy.source_image_invalid" => "USB 源映像无效：{cause}",
+                "usb.copy.result_invalid" => "USB 副本无效：{cause}",
+                "usb.copy.linux_preflight_failed" => "Linux 卷预检失败：{cause}",
+                "usb.copy.linux_final_check_failed" => "Linux 卷最终检查失败：{cause}",
+                _ => unreachable!("wrapped USB validation ID is covered"),
+            },
+        )
+        .with_template(
+            OperationLocale::ARABIC,
+            match id {
+                "usb.copy.source_image_invalid" => "صورة USB المصدر غير صالحة: {cause}",
+                "usb.copy.result_invalid" => "نسخة USB غير صالحة: {cause}",
+                "usb.copy.linux_preflight_failed" => "فشل الفحص الأولي لوحدة تخزين Linux: {cause}",
+                "usb.copy.linux_final_check_failed" => {
+                    "فشل الفحص النهائي لوحدة تخزين Linux: {cause}"
+                }
+                _ => unreachable!("wrapped USB validation ID is covered"),
+            },
+        );
     usb_error(raw)
         .with_localized_message(localized)
         .with_nested_error("cause", cause)
@@ -3197,6 +3269,33 @@ fn localized_filesystem_error(
         "lettura checksum non riuscita" => "échec de la lecture de l’empreinte",
         "destinazione non risolvibile" => "destination impossible à résoudre",
         "directory corrente non leggibile" => "répertoire courant illisible",
+        "artefatto USB root dichiarato nel manifest non leggibile" => {
+            "artefact USB racine déclaré dans le manifeste illisible"
+        }
+        "directory USB non sicura o non leggibile" => "répertoire USB non sûr ou illisible",
+        "file temporaneo non leggibile" => "fichier temporaire illisible",
+        "file temporaneo non rileggibile" => "impossible de relire le fichier temporaire",
+        "file temporaneo non scrivibile" => "fichier temporaire non accessible en écriture",
+        "impossibile creare una directory USB" => "impossible de créer un répertoire USB",
+        "impossibile rimuovere journal USB completato" => {
+            "impossible de supprimer le journal USB terminé"
+        }
+        "impossibile rimuovere la vecchia immagine SaniKey" => {
+            "impossible de supprimer l’ancienne image SaniKey"
+        }
+        "impossibile rimuovere un artefatto USB obsoleto" => {
+            "impossible de supprimer un artefact USB obsolète"
+        }
+        "journal USB root non leggibile" => "journal USB racine illisible",
+        "manifest USB root non leggibile" => "manifeste USB racine illisible",
+        "percorso USB dichiarato nel manifest non leggibile" => {
+            "chemin USB déclaré dans le manifeste illisible"
+        }
+        "scrittura journal USB root fallita" => "échec de l’écriture du journal USB racine",
+        "serializzazione journal USB root fallita" => {
+            "échec de la sérialisation du journal USB racine"
+        }
+        "volume USB non leggibile" => "volume USB illisible",
         _ => return usb_error(format!("{context} {}: {cause}", path.display())),
     };
     let id = match context {
@@ -3234,17 +3333,54 @@ fn localized_filesystem_error(
         "lettura checksum non riuscita" => "usb.copy.fs.checksum_read_failed",
         "destinazione non risolvibile" => "usb.copy.fs.destination_resolve_failed",
         "directory corrente non leggibile" => "usb.copy.fs.current_directory_unreadable",
+        "artefatto USB root dichiarato nel manifest non leggibile" => {
+            "usb.copy.fs.root_artifact_unreadable"
+        }
+        "directory USB non sicura o non leggibile" => "usb.copy.fs.unsafe_directory_unreadable",
+        "file temporaneo non leggibile" => "usb.copy.fs.temporary_file_unreadable",
+        "file temporaneo non rileggibile" => "usb.copy.fs.temporary_file_reopen_failed",
+        "file temporaneo non scrivibile" => "usb.copy.fs.temporary_file_unwritable",
+        "impossibile creare una directory USB" => "usb.copy.fs.usb_directory_create_failed",
+        "impossibile rimuovere journal USB completato" => {
+            "usb.copy.fs.completed_journal_remove_failed"
+        }
+        "impossibile rimuovere la vecchia immagine SaniKey" => {
+            "usb.copy.fs.previous_image_remove_failed"
+        }
+        "impossibile rimuovere un artefatto USB obsoleto" => {
+            "usb.copy.fs.stale_artifact_remove_failed"
+        }
+        "journal USB root non leggibile" => "usb.copy.fs.root_journal_unreadable",
+        "manifest USB root non leggibile" => "usb.copy.fs.root_manifest_unreadable",
+        "percorso USB dichiarato nel manifest non leggibile" => {
+            "usb.copy.fs.manifest_path_unreadable"
+        }
+        "scrittura journal USB root fallita" => "usb.copy.fs.root_journal_write_failed",
+        "serializzazione journal USB root fallita" => {
+            "usb.copy.fs.root_journal_serialization_failed"
+        }
+        "volume USB non leggibile" => "usb.copy.fs.volume_unreadable",
         _ => unreachable!("contesto già classificato"),
     };
     let path = path.display().to_string();
     let detail = cause.to_string();
     let raw = format!("{context} {path}: {detail}");
-    let localized = LocalizedMessage::new(OperationMessageId::new(id))
+    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, "{context} {path}: {cause}")
         .with_template(OperationLocale::FRENCH, "{french_context} {path} : {cause}")
         .with_argument("context", context)
         .with_argument("french_context", french_context)
         .with_argument("path", path)
         .with_argument("cause", detail);
+    if let Some([english, german, spanish, chinese, arabic]) =
+        localization::filesystem_templates(id)
+    {
+        localized = localized
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic);
+    }
     usb_error(raw).with_localized_message(localized)
 }

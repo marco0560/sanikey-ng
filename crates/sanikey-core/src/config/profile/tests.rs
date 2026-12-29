@@ -1,9 +1,34 @@
 //! Verifiche sintetiche per importare ed esportare profili account.
 
-use super::AccountsProfile;
+use super::{AccountsProfile, profile_message};
 use crate::config::tests::{CURRENT_DIRECTORY_LOCK, TestDirectory, WorkingDirectory};
 use crate::operation::OperationLocale;
 use std::fs;
+
+#[test]
+fn profile_error_templates_render_in_every_desktop_locale() {
+    let message = profile_message(
+        "config.profile.import.read_failed",
+        "impossibile leggere il profilo account {path}: {cause}",
+        "impossible de lire le profil de comptes {path} : {cause}",
+    )
+    .with_argument("path", "/synthetic/account.toml")
+    .with_argument("cause", "synthetic failure");
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = message
+            .render_for(locale)
+            .expect("translated profile error");
+        assert!(rendered.contains("/synthetic/account.toml"));
+        assert!(rendered.contains("synthetic failure"));
+        assert!(!rendered.contains("impossibile"));
+    }
+}
 
 #[test]
 fn profile_copy_survives_working_directory_change_and_reopens_with_unicode_paths() {

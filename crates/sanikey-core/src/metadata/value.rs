@@ -322,9 +322,67 @@ fn value_message(
     italian: &'static str,
     french: &'static str,
 ) -> LocalizedMessage {
-    LocalizedMessage::new(OperationMessageId::new(id))
+    let message = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french)
+        .with_template(OperationLocale::FRENCH, french);
+    let [english, german, spanish, chinese, arabic] = match id {
+        "metadata.value.expected_table" => [
+            "{path}: item {index} must be a table",
+            "{path}: Element {index} muss eine Tabelle sein",
+            "{path}: el elemento {index} debe ser una tabla",
+            "{path}：项目 {index} 必须是表",
+            "{path}: يجب أن يكون العنصر {index} جدولًا",
+        ],
+        "metadata.value.required_string" => [
+            "{path}: item {index} field {field} must be a nonempty string",
+            "{path}: Feld {field} von Element {index} muss eine nicht leere Zeichenfolge sein",
+            "{path}: el campo {field} del elemento {index} debe ser una cadena no vacía",
+            "{path}：项目 {index} 的字段 {field} 必须是非空字符串",
+            "{path}: يجب أن يكون الحقل {field} للعنصر {index} سلسلة نصية غير فارغة",
+        ],
+        "metadata.value.optional_string" => [
+            "Field {field} must be a string",
+            "Feld {field} muss eine Zeichenfolge sein",
+            "El campo {field} debe ser una cadena",
+            "字段 {field} 必须是字符串",
+            "يجب أن يكون الحقل {field} سلسلة نصية",
+        ],
+        "metadata.value.optional_boolean" => [
+            "{path}: item {index} field {field} must be a boolean",
+            "{path}: Feld {field} von Element {index} muss ein boolescher Wert sein",
+            "{path}: el campo {field} del elemento {index} debe ser booleano",
+            "{path}：项目 {index} 的字段 {field} 必须是布尔值",
+            "{path}: يجب أن يكون الحقل {field} للعنصر {index} قيمة منطقية",
+        ],
+        "metadata.value.optional_number" => [
+            "{path}: item {index} field {field} must be numeric",
+            "{path}: Feld {field} von Element {index} muss eine Zahl sein",
+            "{path}: el campo {field} del elemento {index} debe ser numérico",
+            "{path}：项目 {index} 的字段 {field} 必须是数值",
+            "{path}: يجب أن يكون الحقل {field} للعنصر {index} قيمة عددية",
+        ],
+        "metadata.value.string_array_required" => [
+            "{path}: item {index} field {field} must be an array of strings",
+            "{path}: Feld {field} von Element {index} muss ein Array von Zeichenfolgen sein",
+            "{path}: el campo {field} del elemento {index} debe ser una matriz de cadenas",
+            "{path}：项目 {index} 的字段 {field} 必须是字符串数组",
+            "{path}: يجب أن يكون الحقل {field} للعنصر {index} مصفوفة سلاسل نصية",
+        ],
+        "metadata.value.string_array_element_required" => [
+            "{path}: item {index} field {field} must contain only strings",
+            "{path}: Feld {field} von Element {index} darf nur Zeichenfolgen enthalten",
+            "{path}: el campo {field} del elemento {index} debe contener solo cadenas",
+            "{path}：项目 {index} 的字段 {field} 只能包含字符串",
+            "{path}: يجب ألا يحتوي الحقل {field} للعنصر {index} إلا على سلاسل نصية",
+        ],
+        _ => return message,
+    };
+    message
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
 }
 
 #[cfg(test)]
@@ -354,7 +412,20 @@ mod tests {
             error.localized_message(OperationLocale::ITALIAN).as_deref(),
             Some(error.message())
         );
-        assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated metadata value");
+            assert_ne!(rendered, error.message());
+            assert!(!rendered.contains('{'), "{rendered}");
+        }
+        assert_eq!(error.localized_message(OperationLocale::new("ja")), None);
         assert_eq!(
             error.trace_message_projection().to_json(),
             crate::logging::trace_sensitive_text(error.message()).to_json()

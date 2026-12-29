@@ -3,15 +3,15 @@
 #[cfg(test)]
 mod tests;
 
+mod localization;
+
 use crate::config::PersonConfig;
 use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, trace_current, trace_json_value,
     trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{
-    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
-};
+use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use dcmnorm::dicom_io::{DicomdirEntry, DicomdirOptions, build_dicomdir};
 use dicom_core::Tag;
 use dicom_object::{DicomAttribute, DicomObject, file::OpenFileOptions};
@@ -1996,16 +1996,12 @@ fn reset_directory(path: &Path) -> Result<(), OperationError> {
 }
 
 fn unsupported_output_type_error(path: &Path) -> OperationError {
-    let localized = LocalizedMessage::new(OperationMessageId::new("dicom.output.unsupported_kind"))
-        .with_template(
-            OperationLocale::ITALIAN,
-            "tipo di output non supportato: {path}",
-        )
-        .with_template(
-            OperationLocale::FRENCH,
-            "type de sortie non pris en charge : {path}",
-        )
-        .with_argument("path", path.display().to_string());
+    let localized = localization::message(
+        "dicom.output.unsupported_kind",
+        "tipo di output non supportato: {path}",
+        "type de sortie non pris en charge : {path}",
+    )
+    .with_argument("path", path.display().to_string());
     let message = localized
         .render_for(OperationLocale::ITALIAN)
         .expect("le template italien est présent");
@@ -2093,9 +2089,7 @@ fn filesystem_error(
     cause: std::io::Error,
 ) -> OperationError {
     let (id, italian_prefix, italian_template, french_template) = context.templates();
-    let localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian_template)
-        .with_template(OperationLocale::FRENCH, french_template)
+    let localized = localization::message(id, italian_template, french_template)
         .with_argument("path", path.display().to_string())
         .with_argument("cause", cause.to_string());
     let message = localized
@@ -2128,17 +2122,12 @@ fn write_json_manifest(path: &Path, value: serde_json::Value) -> Result<(), Oper
         ],
         {
             let mut bytes = serde_json::to_vec_pretty(&value).map_err(|error| {
-                let localized =
-                    LocalizedMessage::new(OperationMessageId::new("dicom.manifest.serialize"))
-                        .with_template(
-                            OperationLocale::ITALIAN,
-                            "manifest DICOM non serializzabile: {cause}",
-                        )
-                        .with_template(
-                            OperationLocale::FRENCH,
-                            "manifeste DICOM non sérialisable : {cause}",
-                        )
-                        .with_argument("cause", error.to_string());
+                let localized = localization::message(
+                    "dicom.manifest.serialize",
+                    "manifest DICOM non serializzabile: {cause}",
+                    "manifeste DICOM non sérialisable : {cause}",
+                )
+                .with_argument("cause", error.to_string());
                 let message = localized
                     .render_for(OperationLocale::ITALIAN)
                     .expect("le template italien est présent");

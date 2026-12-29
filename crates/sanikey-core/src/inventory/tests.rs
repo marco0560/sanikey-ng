@@ -607,7 +607,11 @@ fn digest_read_errors_keep_a_configuration_error_and_path_context() {
         path.display()
     )));
     assert!(french.ends_with(cause));
-    assert_eq!(error.localized_message(OperationLocale::new("de")), None);
+    let german = error
+        .localized_message(OperationLocale::GERMAN)
+        .expect("messaggio filesystem tedesco");
+    assert!(german.contains(&path.display().to_string()));
+    assert!(german.ends_with(cause));
     assert_eq!(
         error.trace_message_projection().to_json(),
         crate::logging::trace_sensitive_text(error.message()).to_json()
@@ -666,6 +670,60 @@ fn inventory_filesystem_error_translates_each_preflight_action() {
             french,
             format!("{french_action} {} : {cause}", path.display())
         );
+        assert_eq!(
+            error.localized_message(OperationLocale::ITALIAN).as_deref(),
+            Some(error.message())
+        );
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error.localized_message(locale).expect("inventory locale");
+            assert!(rendered.contains("synthetic/path"), "{rendered}");
+            assert!(rendered.ends_with(cause), "{rendered}");
+            assert!(!rendered.contains(italian_action), "{rendered}");
+            assert!(!rendered.contains("{path}"), "{rendered}");
+        }
+    }
+}
+
+#[test]
+fn inventory_path_validation_translates_with_unchanged_cause() {
+    for (id, italian, french) in [
+        (
+            "inventory.source_path_outside_root",
+            "percorso sorgente fuori dalla directory configurata: {cause}",
+            "le chemin source est en dehors du dossier configuré : {cause}",
+        ),
+        (
+            "inventory.staged_member_outside_root",
+            "percorso membro fuori dallo staging: {cause}",
+            "le chemin du membre est en dehors de la zone de staging : {cause}",
+        ),
+    ] {
+        let error = super::inventory_error(
+            "raw inventory message",
+            id,
+            italian,
+            french,
+            &[("cause", "synthetic {cause}".to_owned())],
+        );
+        assert_eq!(error.message(), "raw inventory message");
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated inventory path");
+            assert!(rendered.contains("synthetic {cause}"), "{rendered}");
+        }
     }
 }
 

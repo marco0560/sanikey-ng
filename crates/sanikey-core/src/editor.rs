@@ -54,8 +54,273 @@ enum EditorErrorKind {
     FileAppearedDuringCreate,
 }
 
-/// Associates editor failures with stable Italian and French messages.
+/// Associates editor failures with stable translated messages.
 impl EditorErrorKind {
+    fn translations(self) -> [&'static str; 5] {
+        match self {
+            Self::InvalidPathParent => [
+                "The file path has no parent directory.",
+                "Der Dateipfad hat kein übergeordnetes Verzeichnis.",
+                "La ruta del archivo no tiene carpeta superior.",
+                "文件路径没有父目录。",
+                "لا يحتوي مسار الملف على مجلد أب.",
+            ],
+            Self::InvalidDraftParent => [
+                "The draft path has no parent directory.",
+                "Der Entwurfspfad hat kein übergeordnetes Verzeichnis.",
+                "La ruta del borrador no tiene carpeta superior.",
+                "草稿路径没有父目录。",
+                "لا يحتوي مسار المسودة على مجلد أب.",
+            ],
+            Self::InvalidFileName => [
+                "Invalid file name.",
+                "Ungültiger Dateiname.",
+                "Nombre de archivo no válido.",
+                "文件名无效。",
+                "اسم الملف غير صالح.",
+            ],
+            Self::ResolveParent => [
+                "Cannot resolve the file directory.",
+                "Das Dateiverzeichnis kann nicht aufgelöst werden.",
+                "No se puede resolver la carpeta del archivo.",
+                "无法解析文件目录。",
+                "تعذر تحديد مجلد الملف.",
+            ],
+            Self::InvalidUtf8 => [
+                "The file does not contain valid UTF-8 text.",
+                "Die Datei enthält keinen gültigen UTF-8-Text.",
+                "El archivo no contiene texto UTF-8 válido.",
+                "文件不包含有效的 UTF-8 文本。",
+                "لا يحتوي الملف على نص UTF-8 صالح.",
+            ],
+            Self::SavedDraftRegular => [
+                "The saved draft must be a regular file.",
+                "Der gespeicherte Entwurf muss eine reguläre Datei sein.",
+                "El borrador guardado debe ser un archivo normal.",
+                "已保存的草稿必须是普通文件。",
+                "يجب أن تكون المسودة المحفوظة ملفًا عاديًا.",
+            ],
+            Self::InspectSavedDraft => [
+                "Cannot inspect the saved draft.",
+                "Der gespeicherte Entwurf kann nicht geprüft werden.",
+                "No se puede comprobar el borrador guardado.",
+                "无法检查已保存的草稿。",
+                "تعذر فحص المسودة المحفوظة.",
+            ],
+            Self::InvalidSavedDraft => [
+                "The saved draft is invalid.",
+                "Der gespeicherte Entwurf ist ungültig.",
+                "El borrador guardado no es válido.",
+                "已保存的草稿无效。",
+                "المسودة المحفوظة غير صالحة.",
+            ],
+            Self::SavedDraftInvalidUtf8 => [
+                "The saved draft is not valid UTF-8 text.",
+                "Der gespeicherte Entwurf ist kein gültiger UTF-8-Text.",
+                "El borrador guardado no es texto UTF-8 válido.",
+                "已保存的草稿不是有效的 UTF-8 文本。",
+                "المسودة المحفوظة ليست نص UTF-8 صالحًا.",
+            ],
+            Self::RemoveSavedDraft => [
+                "Cannot remove the saved draft.",
+                "Der gespeicherte Entwurf kann nicht entfernt werden.",
+                "No se puede eliminar el borrador guardado.",
+                "无法删除已保存的草稿。",
+                "تعذر حذف المسودة المحفوظة.",
+            ],
+            Self::InvalidToml => [
+                "The draft contains TOML syntax errors.",
+                "Der Entwurf enthält TOML-Syntaxfehler.",
+                "El borrador contiene errores de sintaxis TOML.",
+                "草稿包含 TOML 语法错误。",
+                "تحتوي المسودة على أخطاء في صياغة TOML.",
+            ],
+            Self::ChangedSinceOpen => [
+                "The file changed after opening; reload it before applying.",
+                "Die Datei wurde seit dem Öffnen geändert; laden Sie sie vor dem Anwenden neu.",
+                "El archivo ha cambiado desde su apertura; vuelva a cargarlo antes de aplicar.",
+                "文件在打开后发生了更改；请在应用前重新加载。",
+                "تغير الملف بعد فتحه؛ أعد تحميله قبل التطبيق.",
+            ],
+            Self::ReadActiveFile => [
+                "Cannot read the active file.",
+                "Die aktive Datei kann nicht gelesen werden.",
+                "No se puede leer el archivo activo.",
+                "无法读取当前文件。",
+                "تعذرت قراءة الملف النشط.",
+            ],
+            Self::TargetNotRegular => [
+                "The target must be a regular file.",
+                "Das Ziel muss eine reguläre Datei sein.",
+                "El destino debe ser un archivo normal.",
+                "目标必须是普通文件。",
+                "يجب أن تكون الوجهة ملفًا عاديًا.",
+            ],
+            Self::CheckReadActiveFile => [
+                "Cannot inspect or read the active file.",
+                "Die aktive Datei kann nicht geprüft oder gelesen werden.",
+                "No se puede comprobar ni leer el archivo activo.",
+                "无法检查或读取当前文件。",
+                "تعذر فحص الملف النشط أو قراءته.",
+            ],
+            Self::OpenSavedDraft => [
+                "Cannot open the saved draft.",
+                "Der gespeicherte Entwurf kann nicht geöffnet werden.",
+                "No se puede abrir el borrador guardado.",
+                "无法打开已保存的草稿。",
+                "تعذر فتح المسودة المحفوظة.",
+            ],
+            Self::PrivateDraftPermissions => [
+                "The saved draft does not have private permissions.",
+                "Der gespeicherte Entwurf hat keine privaten Zugriffsrechte.",
+                "El borrador guardado no tiene permisos privados.",
+                "已保存的草稿不具有私有访问权限。",
+                "لا تتمتع المسودة المحفوظة بصلاحيات وصول خاصة.",
+            ],
+            Self::ReadSavedDraft => [
+                "Cannot read the saved draft.",
+                "Der gespeicherte Entwurf kann nicht gelesen werden.",
+                "No se puede leer el borrador guardado.",
+                "无法读取已保存的草稿。",
+                "تعذرت قراءة المسودة المحفوظة.",
+            ],
+            Self::CreatePrivateDraft => [
+                "Cannot create the private draft.",
+                "Der private Entwurf kann nicht erstellt werden.",
+                "No se puede crear el borrador privado.",
+                "无法创建私有草稿。",
+                "تعذر إنشاء المسودة الخاصة.",
+            ],
+            Self::WritePrivateDraft => [
+                "Cannot write the private draft.",
+                "Der private Entwurf kann nicht geschrieben werden.",
+                "No se puede escribir el borrador privado.",
+                "无法写入私有草稿。",
+                "تعذرت كتابة المسودة الخاصة.",
+            ],
+            Self::SyncPrivateDraft => [
+                "Cannot synchronize the private draft.",
+                "Der private Entwurf kann nicht synchronisiert werden.",
+                "No se puede sincronizar el borrador privado.",
+                "无法同步私有草稿。",
+                "تعذرت مزامنة المسودة الخاصة.",
+            ],
+            Self::SavePrivateDraft => [
+                "Cannot save the private draft.",
+                "Der private Entwurf kann nicht gespeichert werden.",
+                "No se puede guardar el borrador privado.",
+                "无法保存私有草稿。",
+                "تعذر حفظ المسودة الخاصة.",
+            ],
+            Self::LockNotRegular => [
+                "The lock must be a regular file.",
+                "Die Sperre muss eine reguläre Datei sein.",
+                "El bloqueo debe ser un archivo normal.",
+                "锁文件必须是普通文件。",
+                "يجب أن يكون ملف القفل ملفًا عاديًا.",
+            ],
+            Self::InspectLock => [
+                "Cannot inspect the lock.",
+                "Die Sperre kann nicht geprüft werden.",
+                "No se puede comprobar el bloqueo.",
+                "无法检查锁文件。",
+                "تعذر فحص القفل.",
+            ],
+            Self::ProtectFile => [
+                "Cannot protect the file while editing.",
+                "Die Datei kann während der Bearbeitung nicht geschützt werden.",
+                "No se puede proteger el archivo durante la edición.",
+                "无法在编辑期间保护文件。",
+                "تعذرت حماية الملف أثناء تعديله.",
+            ],
+            Self::AcquireLock => [
+                "Cannot acquire the file lock.",
+                "Die Dateisperre kann nicht erworben werden.",
+                "No se puede obtener el bloqueo del archivo.",
+                "无法获取文件锁。",
+                "تعذر الحصول على قفل الملف.",
+            ],
+            Self::CheckFilePermissions => [
+                "Cannot inspect file permissions.",
+                "Die Dateiberechtigungen können nicht geprüft werden.",
+                "No se pueden comprobar los permisos del archivo.",
+                "无法检查文件权限。",
+                "تعذر فحص صلاحيات الملف.",
+            ],
+            Self::ChangedDuringEdit => [
+                "The file changed during editing.",
+                "Die Datei wurde während der Bearbeitung geändert.",
+                "El archivo ha cambiado durante la edición.",
+                "文件在编辑期间发生了更改。",
+                "تغير الملف أثناء تعديله.",
+            ],
+            Self::CreateTempFile => [
+                "Cannot create the private temporary file.",
+                "Die private temporäre Datei kann nicht erstellt werden.",
+                "No se puede crear el archivo temporal privado.",
+                "无法创建私有临时文件。",
+                "تعذر إنشاء الملف المؤقت الخاص.",
+            ],
+            Self::WriteTempFile => [
+                "Cannot write the temporary file.",
+                "Die temporäre Datei kann nicht geschrieben werden.",
+                "No se puede escribir el archivo temporal.",
+                "无法写入临时文件。",
+                "تعذرت كتابة الملف المؤقت.",
+            ],
+            Self::SyncTempFile => [
+                "Cannot synchronize the temporary file.",
+                "Die temporäre Datei kann nicht synchronisiert werden.",
+                "No se puede sincronizar el archivo temporal.",
+                "无法同步临时文件。",
+                "تعذرت مزامنة الملف المؤقت.",
+            ],
+            Self::ReadTempPermissions => [
+                "Cannot read temporary file permissions.",
+                "Die Berechtigungen der temporären Datei können nicht gelesen werden.",
+                "No se pueden leer los permisos del archivo temporal.",
+                "无法读取临时文件权限。",
+                "تعذرت قراءة صلاحيات الملف المؤقت.",
+            ],
+            Self::RestoreFilePermissions => [
+                "Cannot restore file permissions.",
+                "Die Dateiberechtigungen können nicht wiederhergestellt werden.",
+                "No se pueden restaurar los permisos del archivo.",
+                "无法恢复文件权限。",
+                "تعذرت استعادة صلاحيات الملف.",
+            ],
+            #[cfg(not(unix))]
+            Self::PreserveFilePermissions => [
+                "Cannot preserve file permissions.",
+                "Die Dateiberechtigungen können nicht beibehalten werden.",
+                "No se pueden conservar los permisos del archivo.",
+                "无法保留文件权限。",
+                "تعذر الحفاظ على صلاحيات الملف.",
+            ],
+            Self::SyncPermissions => [
+                "Cannot synchronize permissions.",
+                "Die Berechtigungen können nicht synchronisiert werden.",
+                "No se pueden sincronizar los permisos.",
+                "无法同步权限。",
+                "تعذرت مزامنة الصلاحيات.",
+            ],
+            Self::ReplaceAtomically => [
+                "Cannot replace the file atomically.",
+                "Die Datei kann nicht atomar ersetzt werden.",
+                "No se puede sustituir el archivo de forma atómica.",
+                "无法以原子方式替换文件。",
+                "تعذر استبدال الملف بشكل ذري.",
+            ],
+            Self::FileAppearedDuringCreate => [
+                "The file appeared during creation.",
+                "Die Datei ist während der Erstellung erschienen.",
+                "El archivo ha aparecido durante la creación.",
+                "文件在创建过程中出现。",
+                "ظهر الملف أثناء الإنشاء.",
+            ],
+        }
+    }
+
     const fn descriptor(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::InvalidPathParent => (
@@ -730,9 +995,15 @@ fn editor_error(kind: EditorErrorKind) -> OperationError {
         ),],
         {
             let (id, italian, french) = kind.descriptor();
+            let [english, german, spanish, chinese, arabic] = kind.translations();
             let localized = LocalizedMessage::new(OperationMessageId::new(id))
                 .with_template(OperationLocale::ITALIAN, italian)
-                .with_template(OperationLocale::FRENCH, french);
+                .with_template(OperationLocale::FRENCH, french)
+                .with_template(OperationLocale::ENGLISH, english)
+                .with_template(OperationLocale::GERMAN, german)
+                .with_template(OperationLocale::SPANISH, spanish)
+                .with_template(OperationLocale::CHINESE, chinese)
+                .with_template(OperationLocale::ARABIC, arabic);
             OperationError::new_with_trace_projection(
                 ErrorCode::Configuration,
                 italian,
@@ -1055,6 +1326,73 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn editor_errors_have_specific_translations_in_every_supported_language() {
+        use super::{EditorErrorKind, editor_error};
+        let kinds = [
+            EditorErrorKind::InvalidPathParent,
+            EditorErrorKind::InvalidDraftParent,
+            EditorErrorKind::InvalidFileName,
+            EditorErrorKind::ResolveParent,
+            EditorErrorKind::InvalidUtf8,
+            EditorErrorKind::SavedDraftRegular,
+            EditorErrorKind::InspectSavedDraft,
+            EditorErrorKind::InvalidSavedDraft,
+            EditorErrorKind::SavedDraftInvalidUtf8,
+            EditorErrorKind::RemoveSavedDraft,
+            EditorErrorKind::InvalidToml,
+            EditorErrorKind::ChangedSinceOpen,
+            EditorErrorKind::ReadActiveFile,
+            EditorErrorKind::TargetNotRegular,
+            EditorErrorKind::CheckReadActiveFile,
+            EditorErrorKind::OpenSavedDraft,
+            EditorErrorKind::PrivateDraftPermissions,
+            EditorErrorKind::ReadSavedDraft,
+            EditorErrorKind::CreatePrivateDraft,
+            EditorErrorKind::WritePrivateDraft,
+            EditorErrorKind::SyncPrivateDraft,
+            EditorErrorKind::SavePrivateDraft,
+            EditorErrorKind::LockNotRegular,
+            EditorErrorKind::InspectLock,
+            EditorErrorKind::ProtectFile,
+            EditorErrorKind::AcquireLock,
+            EditorErrorKind::CheckFilePermissions,
+            EditorErrorKind::ChangedDuringEdit,
+            EditorErrorKind::CreateTempFile,
+            EditorErrorKind::WriteTempFile,
+            EditorErrorKind::SyncTempFile,
+            EditorErrorKind::ReadTempPermissions,
+            EditorErrorKind::RestoreFilePermissions,
+            #[cfg(not(unix))]
+            EditorErrorKind::PreserveFilePermissions,
+            EditorErrorKind::SyncPermissions,
+            EditorErrorKind::ReplaceAtomically,
+            EditorErrorKind::FileAppearedDuringCreate,
+        ];
+        for kind in kinds {
+            let error = editor_error(kind);
+            for locale in [
+                OperationLocale::ENGLISH,
+                OperationLocale::GERMAN,
+                OperationLocale::SPANISH,
+                OperationLocale::CHINESE,
+                OperationLocale::ARABIC,
+            ] {
+                let text = error
+                    .localized_message(locale)
+                    .expect("translated editor error");
+                assert_ne!(text, error.message());
+                assert!(!text.contains('{'));
+            }
+        }
+        assert_eq!(
+            editor_error(EditorErrorKind::InvalidUtf8)
+                .localized_message(OperationLocale::ENGLISH)
+                .as_deref(),
+            Some("The file does not contain valid UTF-8 text.")
+        );
+    }
 
     #[test]
     fn open_error_keeps_legacy_message_and_localized_descriptor() {

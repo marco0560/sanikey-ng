@@ -4,12 +4,12 @@ use super::Chapter;
 
 pub(super) const CHAPTERS_EN: &[Chapter] = &[
     Chapter {
-        title: "1. What SaniKey is for",
-        body: r#"SaniKey prepares a local consultation of the documents and information configured for each person. The generator works on source files and curated metadata, producing a browsable archive and a static web page. The consultation is designed to work without a network connection and without installing SaniKey on the computer that opens the USB drive.
+        title: "1. What SaniKey-ng is for",
+        body: r#"SaniKey-ng prepares a local consultation of the documents and information configured for each person. The generator works on source files and curated metadata, producing a browsable archive and a static web page. The consultation is designed to work without a network connection and without installing SaniKey-ng on the computer that opens the USB drive.
 
 Building and distribution are separate activities. The build prepares artifacts in the local path configured for the person. In the «Export USB Linux» panel you can assemble and validate a multi-person image after completing the builds for enabled people. You then choose an existing directory on the Linux volume, check the filesystem and space information read from it, explicitly confirm the destination, and start copying and verification. The final summary distinguishes copied, reused and removed files and written bytes.
 
-SaniKey does not replace clinical assessment and does not turn copies into authoritative originals. Source documents and curated metadata remain the basis; extractions, previews and reports are derived. DICOM previews are not diagnostic and the original DICOM files remain available. The integrated USB flow is available only on Linux; physical media and other operating systems require separate qualification."#,
+SaniKey-ng does not replace clinical assessment and does not turn copies into authoritative originals. Source documents and curated metadata remain the basis; extractions, previews and reports are derived. DICOM previews are not diagnostic and the original DICOM files remain available. The integrated USB flow is available only on Linux; physical media and other operating systems require separate qualification."#,
     },
     Chapter {
         title: "2. People and data isolation",
@@ -17,7 +17,7 @@ SaniKey does not replace clinical assessment and does not turn copies into autho
 
 After preflight you can consult the summary and review duplicate documents. Selected exclusions apply only to the current session and do not modify the original files.
 
-The model keeps archives separate by person. A person's documents, extraction cache, database, reports and generated pages must remain within that person's boundary. When organizing data, do not use a shared source folder for content that does not belong to that person.
+The model keeps archives separate by person. A person's documents, extraction cache, database, reports and generated pages must remain within that person's boundary. When organizing data, do not use a shared source folder for content that does not belong to that person. For an orderly USB export, keep original documents in the source directory, curated TOML files in `metadata/`, and databases, caches and pages under `local_build/`; assembly then creates `patients/<id-persona>/` with `documents/`, `medical_archive.db` and `web/`. Keep a stable ID for each person, preserve original document names, and never mix people in one directory. `generated/` in the example is illustrative; the profile path is `local_build`.
 
 Purely synthetic layout example:
 
@@ -62,10 +62,16 @@ In `observation_imports.toml`, the optional `local_time` and `time_of_day` colum
 The XLS and XLSX temporal-cell conversion fix applies to new imports: to replace output generated before the fix, import the observations again. Importing clears previous exclusion choices. A new import can overwrite generated output and does not by itself guarantee that every conflict is resolved."#,
     },
     Chapter {
-        title: "4. Sources and preparation",
-        body: r#"Scanning visits the source directory read-only, applies the configured inclusion and exclusion filters, and records recognized documents. Duplicates are retained for diagnosis and then deduplicated in the view used for processing. Supported archives may be staged; extracted files are derived and do not replace the original container.
+        title: "4. Installation guide",
+        body: r#"## Prerequisites
 
-After preflight, in the «AIFA» tab press «Review AIFA references» to load the medicines for the selected people. Search by name and active ingredient or with free text, select an exact candidate or one to review, and confirm it: SaniKey verifies FI and RCP before saving the reference. If verification fails, the reference is not saved and the error appears next to the medicine and in the general message. You can also explicitly indicate a non-AIFA status.
+Required tools depend on the formats to process. Office conversion requires Pandoc or LibreOffice according to the format; OCR for scanned PDFs requires PDFium and Tesseract with the expected language model. The application can start without some converters, but it then keeps the document cataloged and reports that its derived representation is unavailable.
+
+## Sources and preparation
+
+Scanning visits the source directory read-only, applies the configured inclusion and exclusion filters, and records recognized documents. Duplicates are retained for diagnosis and then deduplicated in the view used for processing. Supported archives may be staged; extracted files are derived and do not replace the original container.
+
+After preflight, in the «AIFA» tab press «Review AIFA references» to load the medicines for the selected people. Search by name and active ingredient or with free text, select an exact candidate or one to review, and confirm it: SaniKey-ng verifies FI and RCP before saving the reference. If verification fails, the reference is not saved and the error appears next to the medicine and in the general message. You can also explicitly indicate a non-AIFA status.
 
 Supported formats depend on the document type and available tools. The current catalog handles text, PDF, Markdown, HTML, JPEG/PNG images, some Office formats and DICOM. Office conversion requires Pandoc or LibreOffice according to the format; OCR of scanned PDFs requires PDFium and Tesseract with the expected language model. A converter that is missing or fails can produce a warning and leave the original document cataloged without a derived representation.
 
@@ -171,19 +177,19 @@ Derived: a file produced by extraction, conversion, preview or generation. It ca
 
 Manifest: structured summary of a build. It is not a distribution certificate.
 
-Offline frontend: static pages and local resources that do not require a SaniKey service; the expected output can be opened from file://.
+Offline frontend: static pages and local resources that do not require a SaniKey-ng service; the expected output can be opened from file://.
 
 USB: the final product must be copied to and verified on the expected volume. The end-to-end assembly and physical-media flow is not yet qualified in this version.
 
 This guide describes implemented functions and known qualification limits. It does not certify that every converter is available, nor that Windows, macOS or real USB media are qualified."#,
     },
     Chapter {
-        title: "9. Help, preferences and logging",
-        body: r#"Open «Help» from the side navigation. «Open full guide» shows this manual in an independent window with a navigable index. «Configuration» opens personal preferences, independent of profiles: language, font, interface and editor sizes, text colors and background colors. Colors and fonts are previewed immediately; press «Save GUI settings» to keep them and apply the language. The check reports low contrast.
+        title: "9. Guide, trace, preferences and information",
+        body: r#"«Guide», «Trace», «Preferences» and «Information» are separate tabs in the side navigation. «Guide» opens this manual in an independent window with a navigable index. «Trace» contains the logging controls; «Information» shows the version and licenses. «Preferences» opens personal settings independent of profiles: language, font, interface and editor sizes, text colors and background colors. Press «Apply» to activate the preferences and language immediately without saving them. Press «Save GUI settings» to persist them. «Restore defaults» restores and applies the default values immediately without saving them; press Save if you want to keep them. The check reports low contrast.
 
-The «Initial editor» preference offers guided, advanced TOML and external modes. When selecting the external editor you can specify the program to start. From the Configuration tab press «Open external editor»: SaniKey prepares a private temporary file and passes it to the program. The editor may remain open. Save changes there, then press «Import changes from editor» to load them explicitly into the SaniKey draft. This step does not apply the draft to the profile. Review and validate imported text before pressing «Apply». «Close editor session» removes the temporary file but does not terminate the external program.
+The «Initial editor» preference offers guided, advanced TOML and external modes. When selecting the external editor you can specify the program to start. From the Configuration tab press «Open external editor»: SaniKey-ng prepares a private temporary file and passes it to the program. The editor may remain open. Save changes there, then press «Import changes from editor» to load them explicitly into the SaniKey-ng draft. This step does not apply the draft to the profile. Review and validate imported text before pressing «Apply». «Close editor session» removes the temporary file but does not terminate the external program.
 
-For logging, open the «Logging» window from the Help panel. Choose «Events», «Diagnostics» or «Full trace», then «Enable / apply level». Diagnostics and Full trace can record health data, paths and other private text shown in the GUI: first tick the explicit confirmation for this session. Events does not record private GUI text. To stop logging press «Disable»; the setting cannot be changed while an activity is in progress.
+In the «Trace» tab, choose «Events», «Diagnostics» or «Full trace», then «Enable / apply level». Diagnostics and Full trace can record health data, paths and other private text shown in the GUI: first tick the explicit confirmation for this session. Events does not record private GUI text. To stop logging press «Disable»; the setting cannot be changed while an activity is in progress.
 
 Logging is disabled at startup, limited to the session and does not reconstruct earlier actions. Trace and diagnostics have progressive coverage and may omit information. Treat log files as private data and check their contents before sharing them."#,
     },
@@ -191,6 +197,64 @@ Logging is disabled at startup, limited to the session and does not reconstruct 
         title: "10. Configuration files and errors",
         body: concat!(
             r#"## Files and formats
+
+### `accounts.toml`
+Stores global settings and people. It defines paths and references used by the other files.
+
+### Search dictionary
+The TOML file selected by `search.dictionary` stores canonical terms, synonyms and months. Its path may be global or person-specific; parameter rules refer to dictionary terms.
+
+### Shared parameter rules
+The shared file is named `parameters.toml` next to the dictionary; without a dictionary the expected path is `metadata/parameters.common.toml`. Shared rules provide the base for people that use them.
+
+### Person parameter rules — `parameters.toml`
+The file in a person's metadata directory adds or overrides shared rules with the same IDs. Terms must exist in the configured dictionary.
+
+### `problems.toml`
+Stores the person's curated problems. IDs are referenced by related metadata.
+
+### `medications.toml`
+Stores curated medicines and the IDs used by therapies and leaflets.
+
+### `medication_leaflets.toml`
+Links medicines to local FI/RCP files and records explicitly unavailable AIFA entries; `medication_id` must refer to `medications.toml`.
+
+### `therapies.toml`
+Describes therapies and medicine references; check IDs and dates with `medications.toml`.
+
+### `procedures.toml`
+Stores curated procedures with unique IDs and optional dates.
+
+### `observations.toml`
+Stores curated observations for the person. Keep them distinct from imported observations.
+
+### `observations/series.toml`
+Defines series and units used by observation points. Point files under `observations/` must use existing series IDs.
+
+### `observation_imports.toml`
+Maps sources and columns to series and imported points. It depends on `accounts.toml`, the documents directory and series; import output is kept separately.
+
+### `timeline_events.toml`
+Stores curated events and document references; keep IDs stable.
+
+### `document_tags.toml`
+Maps tags to discovered document IDs; recheck references after changing sources or filters.
+
+### `clinical_summary.toml`
+Stores the curated clinical summary, separately from generated summaries and other output.
+
+### Observation points and import state
+Point files under `observations/` are discovered dynamically. `observations/import_state.toml`, `observations/imported/import_state.toml`, `observations/imported/series.toml` and `observations/imported/points.toml` are importer state or output; do not edit them to correct sources.
+
+## Dependencies and recommended order
+
+    accounts.toml
+        ↓ defines paths and references
+    curated files and person parameters
+        ↓ use the configured IDs and directories
+    observation_imports.toml
+        ↓ reads sources and produces derived output
+    preflight → import → build → validate USB export
 
 `accounts.toml` is the main profile, with root `[global]` and `[[person]]` entries. The schema version is `global.config_version`; `global.repository_version` is accepted as a compatible alias. People retain the order in the file. Each person defines `id`, `display_name`, `source_documents`, `metadata_directory`, `local_build`, `enabled` and optionally `usb_uuid`. IDs are stable and unique. Relative paths are anchored to the profile directory, or to the repository root when the file is under `config/`; source, metadata and output paths must remain separate.
 

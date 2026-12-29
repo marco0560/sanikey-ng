@@ -23,6 +23,27 @@ use crate::metadata::{Medication, MedicationLeaflet, MedicationLeafletExclusion}
 use crate::operation::OperationLocale;
 use serde_json::{Value, json};
 use std::fs;
+
+#[test]
+fn aifa_network_error_templates_render_in_every_desktop_locale() {
+    let message = localized_aifa_message(
+        "aifa.network.transport_failed",
+        "errore di rete: {detail}",
+        "erreur de réseau : {detail}",
+        &[("detail", "synthetic transport failure".to_owned())],
+    );
+    for locale in [
+        OperationLocale::ENGLISH,
+        OperationLocale::GERMAN,
+        OperationLocale::SPANISH,
+        OperationLocale::CHINESE,
+        OperationLocale::ARABIC,
+    ] {
+        let rendered = message.render_for(locale).expect("translated AIFA error");
+        assert!(rendered.contains("synthetic transport failure"));
+        assert!(!rendered.contains("errore di rete"));
+    }
+}
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -4872,4 +4893,203 @@ fn aifa_candidate_trace_projections_preserve_fields_and_search_buckets() {
             }
         })
     );
+}
+
+#[test]
+fn structured_aifa_diagnostics_translate_without_changing_ids_or_arguments() {
+    let cases = [
+        (
+            "aifa.metadata_directory_create_failed",
+            "creazione directory metadati: {detail}",
+            "échec de la création du répertoire de métadonnées : {detail}",
+        ),
+        (
+            "aifa.curated_medication_not_found",
+            "farmaco curato non trovato: {medication_id}",
+            "médicament sélectionné introuvable : {medication_id}",
+        ),
+        (
+            "aifa.curated_medication_changed",
+            "conflitto AIFA: l'identità curata di {medication_id} è cambiata durante la ricerca",
+            "conflit AIFA : l’identité sélectionnée de {medication_id} a changé pendant la recherche",
+        ),
+        (
+            "aifa.reference_changed_concurrently",
+            "conflitto AIFA: il riferimento di {medication_id} è stato modificato da un'altra operazione",
+            "conflit AIFA : la référence de {medication_id} a été modifiée par une autre opération",
+        ),
+        (
+            "aifa.confirmation_medication_mismatch",
+            "la conferma AIFA non corrisponde al farmaco {medication_id}",
+            "la confirmation AIFA ne correspond pas au médicament {medication_id}",
+        ),
+        (
+            "aifa.exclusion_medication_mismatch",
+            "l'esclusione AIFA non corrisponde al farmaco {medication_id}",
+            "l’exclusion AIFA ne correspond pas au médicament {medication_id}",
+        ),
+        (
+            "aifa.references_serialization_failed",
+            "serializzazione dei riferimenti AIFA: {detail}",
+            "échec de la sérialisation des références AIFA : {detail}",
+        ),
+        (
+            "aifa.lock_open_failed",
+            "apertura lock AIFA: {detail}",
+            "échec de l’ouverture du verrou AIFA : {detail}",
+        ),
+        (
+            "aifa.references_lock_failed",
+            "lock riferimenti AIFA: {detail}",
+            "échec du verrouillage des références AIFA : {detail}",
+        ),
+        (
+            "aifa.target_permissions_read_failed",
+            "lettura permessi {path}: {detail}",
+            "échec de la lecture des permissions de {path} : {detail}",
+        ),
+        (
+            "aifa.temporary_file_write_failed",
+            "scrittura file temporaneo AIFA: {detail}",
+            "échec de l’écriture du fichier temporaire AIFA : {detail}",
+        ),
+        (
+            "aifa.temporary_file_sync_failed",
+            "sincronizzazione file temporaneo AIFA: {detail}",
+            "échec de la synchronisation du fichier temporaire AIFA : {detail}",
+        ),
+        (
+            "aifa.temporary_permissions_read_failed",
+            "lettura permessi temporaneo AIFA: {detail}",
+            "échec de la lecture des permissions temporaires AIFA : {detail}",
+        ),
+        (
+            "aifa.metadata_permissions_restore_failed",
+            "ripristino permessi TOML AIFA: {detail}",
+            "échec du rétablissement des permissions TOML AIFA : {detail}",
+        ),
+        (
+            "aifa.metadata_permissions_sync_failed",
+            "sincronizzazione permessi TOML AIFA: {detail}",
+            "échec de la synchronisation des permissions TOML AIFA : {detail}",
+        ),
+        (
+            "aifa.atomic_replacement_failed",
+            "sostituzione atomica {path}: {detail}",
+            "échec du remplacement atomique de {path} : {detail}",
+        ),
+        (
+            "aifa.temporary_file_create_failed",
+            "creazione file temporaneo AIFA: {detail}",
+            "échec de la création du fichier temporaire AIFA : {detail}",
+        ),
+        (
+            "aifa.unique_temporary_file_unavailable",
+            "impossibile creare un file temporaneo univoco per i riferimenti AIFA",
+            "impossible de créer un fichier temporaire unique pour les références AIFA",
+        ),
+        ("aifa.network.http_status", "HTTP {status}", "HTTP {status}"),
+        (
+            "aifa.network.transport_failed",
+            "errore di rete: {detail}",
+            "erreur de réseau : {detail}",
+        ),
+        (
+            "aifa.search.invalid_response",
+            "Risposta AIFA non valida o non leggibile.",
+            "Réponse AIFA invalide ou illisible.",
+        ),
+        (
+            "aifa.network.response_read_failed",
+            "errore di rete: {detail}",
+            "erreur de réseau : {detail}",
+        ),
+        (
+            "aifa.leaflet_directory_create_failed",
+            "creazione directory {path}: {detail}",
+            "échec de la création du répertoire {path} : {detail}",
+        ),
+        (
+            "aifa.leaflet_replacement_failed",
+            "sostituzione {path}: {detail}",
+            "échec du remplacement de {path} : {detail}",
+        ),
+        (
+            "aifa.rcp_replacement_failed",
+            "sostituzione {path}: {detail}",
+            "échec du remplacement de {path} : {detail}",
+        ),
+        (
+            "aifa.download.response_not_pdf",
+            "risposta AIFA non in formato PDF",
+            "la réponse AIFA n’est pas au format PDF",
+        ),
+        (
+            "aifa.network.http_status_with_detail",
+            "HTTP {status}: {detail}",
+            "HTTP {status} : {detail}",
+        ),
+        (
+            "aifa.temporary_file_create_failed",
+            "creazione file temporaneo {path}: {detail}",
+            "échec de la création du fichier temporaire {path} : {detail}",
+        ),
+        (
+            "aifa.temporary_file_write_failed",
+            "scrittura file temporaneo {path}: {detail}",
+            "échec de l’écriture du fichier temporaire {path} : {detail}",
+        ),
+        (
+            "aifa.download_manifest_directory_create_failed",
+            "creazione directory {path}: {detail}",
+            "échec de la création du répertoire {path} : {detail}",
+        ),
+        (
+            "aifa.download_manifest_serialization_failed",
+            "serializzazione manifest: {detail}",
+            "échec de la sérialisation du manifest : {detail}",
+        ),
+        (
+            "aifa.download_manifest_write_failed",
+            "scrittura manifest download AIFA: {detail}",
+            "échec de l’écriture du manifest de téléchargement AIFA : {detail}",
+        ),
+    ];
+    for (id, italian, french) in cases {
+        let arguments: Vec<_> = italian
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+            .map(|name| (name, format!("synthetic-{name}-{{literal}}")))
+            .collect();
+        let error = super::aifa_persistence_error_localized(
+            "raw synthetic AIFA diagnostic".into(),
+            id,
+            italian,
+            french,
+            &arguments,
+        );
+        assert_eq!(error.message(), "raw synthetic AIFA diagnostic");
+        assert_eq!(error.localized_message_id().map(|id| id.as_str()), Some(id));
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let rendered = error
+                .localized_message(locale)
+                .expect("translated AIFA diagnostic");
+            assert_ne!(rendered, italian, "{id} {locale:?}");
+            for (name, value) in &arguments {
+                assert!(rendered.contains(value), "{id} {locale:?}: {rendered}");
+                assert!(
+                    !rendered.contains(&format!("{{{name}}}")),
+                    "{id} {locale:?}: {rendered}"
+                );
+            }
+            assert!(!rendered.contains("{path}"), "{id} {locale:?}: {rendered}");
+        }
+    }
 }

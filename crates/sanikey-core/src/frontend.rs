@@ -27,6 +27,7 @@ const CHART_JS: &[u8] = include_bytes!("../assets/frontend/assets/chart.umd.min.
 const CHART_LICENSE: &[u8] = include_bytes!("../assets/frontend/assets/LICENSE.md");
 const SANKEY_LOGO: &[u8] =
     include_bytes!("../assets/frontend/assets/sanikey-logo-horizontal-transparent.svg");
+const SANIKEY_ICON: &[u8] = include_bytes!("../assets/frontend/assets/sanikey-icon.png");
 
 const TEXT_ASSETS: [(&str, &str); 7] = [
     ("app.js", APP_JS),
@@ -248,6 +249,7 @@ pub fn build_frontend(person: &PersonConfig) -> Result<FrontendResult, Operation
             write_bytes(&chart_script, CHART_JS)?;
             write_bytes(&chart_license, CHART_LICENSE)?;
             write_bytes(&logo, SANKEY_LOGO)?;
+            write_bytes(&assets_dir.join("sanikey-icon.png"), SANIKEY_ICON)?;
             write_text(
                 &web_dir.join("usb-info.js"),
                 &format!(
@@ -501,9 +503,51 @@ fn filesystem_error(context: &str, path: &Path, cause: std::io::Error) -> Operat
     };
     let path_text = path.display().to_string();
     let cause_text = cause.to_string();
+    let [english, german, spanish, chinese, arabic] = match context {
+        "impossibile creare la directory frontend" => [
+            "Could not create the frontend directory {path}: {cause}",
+            "Das Frontend-Verzeichnis {path} konnte nicht erstellt werden: {cause}",
+            "No se pudo crear la carpeta del frontend {path}: {cause}",
+            "无法创建前端目录 {path}：{cause}",
+            "تعذّر إنشاء مجلد الواجهة {path}: {cause}",
+        ],
+        "impossibile scrivere l'artefatto frontend" => [
+            "Could not write frontend artifact {path}: {cause}",
+            "Die Frontend-Datei {path} konnte nicht geschrieben werden: {cause}",
+            "No se pudo escribir el artefacto del frontend {path}: {cause}",
+            "无法写入前端文件 {path}：{cause}",
+            "تعذّرت كتابة ملف الواجهة {path}: {cause}",
+        ],
+        "impossibile copiare l'asset frontend" => [
+            "Could not copy frontend asset {path}: {cause}",
+            "Die Frontend-Ressource {path} konnte nicht kopiert werden: {cause}",
+            "No se pudo copiar el recurso del frontend {path}: {cause}",
+            "无法复制前端资源 {path}：{cause}",
+            "تعذّر نسخ مورد الواجهة {path}: {cause}",
+        ],
+        "impossibile copiare l'immagine di sfondo frontend" => [
+            "Could not copy frontend background image {path}: {cause}",
+            "Das Frontend-Hintergrundbild {path} konnte nicht kopiert werden: {cause}",
+            "No se pudo copiar la imagen de fondo del frontend {path}: {cause}",
+            "无法复制前端背景图像 {path}：{cause}",
+            "تعذّر نسخ صورة خلفية الواجهة {path}: {cause}",
+        ],
+        _ => [
+            "Frontend filesystem error ({context}) {path}: {cause}",
+            "Frontend-Dateisystemfehler ({context}) {path}: {cause}",
+            "Error del sistema de archivos del frontend ({context}) {path}: {cause}",
+            "前端文件系统错误（{context}）{path}：{cause}",
+            "خطأ في نظام ملفات الواجهة ({context}) {path}: {cause}",
+        ],
+    };
     let localized = LocalizedMessage::new(OperationMessageId::new("frontend.filesystem_error"))
         .with_template(OperationLocale::ITALIAN, "{context} {path}: {cause}")
         .with_template(OperationLocale::FRENCH, "{french_context} {path} : {cause}")
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
         .with_argument("context", context)
         .with_argument("french_context", french_context)
         .with_argument("path", path_text)

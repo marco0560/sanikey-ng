@@ -31,12 +31,74 @@ macro_rules! trace_exports_call {
     }};
 }
 
+fn translated_storage_message(id: &str, message: LocalizedMessage) -> LocalizedMessage {
+    let [english, german, spanish, chinese, arabic] = match id {
+        "exports.search_index.read_size" => [
+            "Cannot read search index size {path}: {cause}",
+            "Größe des Suchindexes {path} kann nicht gelesen werden: {cause}",
+            "No se puede leer el tamaño del índice de búsqueda {path}: {cause}",
+            "无法读取搜索索引大小 {path}：{cause}",
+            "تعذرت قراءة حجم فهرس البحث {path}: {cause}",
+        ],
+        "exports.markdown.read_source" => [
+            "Cannot read Markdown {path}: {cause}",
+            "Markdown {path} kann nicht gelesen werden: {cause}",
+            "No se puede leer Markdown {path}: {cause}",
+            "无法读取 Markdown {path}：{cause}",
+            "تعذرت قراءة Markdown {path}: {cause}",
+        ],
+        "exports.json.serialize" => [
+            "Cannot serialize JSON: {cause}",
+            "JSON kann nicht serialisiert werden: {cause}",
+            "No se puede serializar JSON: {cause}",
+            "无法序列化 JSON：{cause}",
+            "تعذر تسلسل JSON: {cause}",
+        ],
+        "exports.javascript.serialize" => [
+            "Cannot serialize JavaScript: {cause}",
+            "JavaScript kann nicht serialisiert werden: {cause}",
+            "No se puede serializar JavaScript: {cause}",
+            "无法序列化 JavaScript：{cause}",
+            "تعذر تسلسل JavaScript: {cause}",
+        ],
+        "exports.javascript.serialize_key" => [
+            "Cannot serialize JavaScript key: {cause}",
+            "JavaScript-Schlüssel kann nicht serialisiert werden: {cause}",
+            "No se puede serializar la clave JavaScript: {cause}",
+            "无法序列化 JavaScript 键：{cause}",
+            "تعذر تسلسل مفتاح JavaScript: {cause}",
+        ],
+        "exports.filesystem.create_parent" => [
+            "Cannot create export directory {path}: {cause}",
+            "Exportverzeichnis {path} kann nicht erstellt werden: {cause}",
+            "No se puede crear la carpeta de exportación {path}: {cause}",
+            "无法创建导出目录 {path}：{cause}",
+            "تعذر إنشاء مجلد التصدير {path}: {cause}",
+        ],
+        "exports.filesystem.write" => [
+            "Cannot write export {path}: {cause}",
+            "Export {path} kann nicht geschrieben werden: {cause}",
+            "No se puede escribir la exportación {path}: {cause}",
+            "无法写入导出文件 {path}：{cause}",
+            "تعذرت كتابة التصدير {path}: {cause}",
+        ],
+        _ => return message,
+    };
+    message
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
+}
+
 macro_rules! export_error {
     ($id:literal, $italian:literal, $french:literal $(, $name:ident = $value:expr)* $(,)?) => {{
         let localized = LocalizedMessage::new(OperationMessageId::new($id))
             .with_template(OperationLocale::ITALIAN, $italian)
             .with_template(OperationLocale::FRENCH, $french)
             $(.with_argument(stringify!($name), $value))*;
+        let localized = translated_storage_message($id, localized);
         let message = localized.render_for(OperationLocale::ITALIAN)
             .expect("il template italiano è presente");
         let trace = trace_current(LogComponent::Core, "exports::export_error", || {

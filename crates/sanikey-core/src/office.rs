@@ -4,9 +4,7 @@ use crate::logging::{
     Component, TraceField, TraceOmission, TraceValue, trace_current, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
-use crate::operation::{
-    ErrorCode, LocalizedMessage, OperationError, OperationLocale, OperationMessageId,
-};
+use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use serde_json::{Value, json};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -19,6 +17,8 @@ use std::time::{Duration, Instant};
 
 pub(crate) const CONVERSION_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+mod localization;
 
 macro_rules! trace_office_call {
     ($name:literal, [$($field:expr),* $(,)?], $body:expr, $output:expr) => {{
@@ -770,9 +770,7 @@ fn filesystem_error(
     cause: std::io::Error,
 ) -> OperationError {
     let (id, italian_action, italian_template, french_template) = action.templates();
-    let localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian_template)
-        .with_template(OperationLocale::FRENCH, french_template)
+    let localized = localization::message(id, italian_template, french_template)
         .with_argument("path", path.display().to_string())
         .with_argument("cause", cause.to_string());
     let message = localized
@@ -790,15 +788,9 @@ fn filesystem_error(
 }
 
 fn workspace_exhausted_error() -> OperationError {
-    let localized = LocalizedMessage::new(OperationMessageId::new(
+    let localized = localization::message(
         "office.filesystem.exhausted_temporary_workspace_names",
-    ))
-    .with_template(
-        OperationLocale::ITALIAN,
         "impossibile riservare un'area temporanea di conversione Office",
-    )
-    .with_template(
-        OperationLocale::FRENCH,
         "impossible de réserver un espace temporaire de conversion Office",
     );
     let message = localized

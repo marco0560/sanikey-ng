@@ -307,6 +307,81 @@ fn profile_message(
     LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french)
+        .with_template(OperationLocale::ENGLISH, match id {
+            "config.profile.import.path_must_be_absolute" => "The account profile import path must be absolute",
+            "config.profile.import.resolve_failed" => "Could not locate the account profile {path}: {cause}",
+            "config.profile.import.not_a_file" => "The account profile is not a file: {path}",
+            "config.profile.import.read_failed" => "Could not read the account profile {path}: {cause}",
+            "config.profile.export.path_must_be_absolute" => "The profile export path must be absolute",
+            "config.profile.export.path_must_differ" => "The exported profile must use a different path from the original",
+            "config.profile.export.base_mismatch" => "The destination must retain the profile base directory: {base_directory}",
+            "config.profile.export.create_failed" => "Could not create the exported profile {path}: {cause}",
+            "config.profile.export.write_failed" => "Could not write the exported profile {path}: {cause}",
+            "config.profile.export.verify_read_failed" => "Could not read back the exported profile {path} for verification: {cause}",
+            "config.profile.export.contents_differ" => "The exported profile contents differ from the original: {path}",
+            "config.profile.export.accounts_differ" => "The exported profile does not match the original: {path}",
+            _ => unreachable!("profile message ID is covered"),
+        })
+        .with_template(OperationLocale::GERMAN, match id {
+            "config.profile.import.path_must_be_absolute" => "Der Importpfad des Kontoprofils muss absolut sein",
+            "config.profile.import.resolve_failed" => "Das Kontoprofil {path} konnte nicht gefunden werden: {cause}",
+            "config.profile.import.not_a_file" => "Das Kontoprofil ist keine Datei: {path}",
+            "config.profile.import.read_failed" => "Das Kontoprofil {path} konnte nicht gelesen werden: {cause}",
+            "config.profile.export.path_must_be_absolute" => "Der Exportpfad des Profils muss absolut sein",
+            "config.profile.export.path_must_differ" => "Das exportierte Profil muss einen anderen Pfad als das Original haben",
+            "config.profile.export.base_mismatch" => "Das Ziel muss das Profilbasisverzeichnis beibehalten: {base_directory}",
+            "config.profile.export.create_failed" => "Das exportierte Profil {path} konnte nicht erstellt werden: {cause}",
+            "config.profile.export.write_failed" => "Das exportierte Profil {path} konnte nicht geschrieben werden: {cause}",
+            "config.profile.export.verify_read_failed" => "Das exportierte Profil {path} konnte zur Prüfung nicht erneut gelesen werden: {cause}",
+            "config.profile.export.contents_differ" => "Der Inhalt des exportierten Profils unterscheidet sich vom Original: {path}",
+            "config.profile.export.accounts_differ" => "Das exportierte Profil stimmt nicht mit dem Original überein: {path}",
+            _ => unreachable!("profile message ID is covered"),
+        })
+        .with_template(OperationLocale::SPANISH, match id {
+            "config.profile.import.path_must_be_absolute" => "La ruta de importación del perfil de cuenta debe ser absoluta",
+            "config.profile.import.resolve_failed" => "No se pudo localizar el perfil de cuenta {path}: {cause}",
+            "config.profile.import.not_a_file" => "El perfil de cuenta no es un archivo: {path}",
+            "config.profile.import.read_failed" => "No se pudo leer el perfil de cuenta {path}: {cause}",
+            "config.profile.export.path_must_be_absolute" => "La ruta de exportación del perfil debe ser absoluta",
+            "config.profile.export.path_must_differ" => "El perfil exportado debe usar una ruta distinta de la original",
+            "config.profile.export.base_mismatch" => "El destino debe conservar la carpeta base del perfil: {base_directory}",
+            "config.profile.export.create_failed" => "No se pudo crear el perfil exportado {path}: {cause}",
+            "config.profile.export.write_failed" => "No se pudo escribir el perfil exportado {path}: {cause}",
+            "config.profile.export.verify_read_failed" => "No se pudo volver a leer el perfil exportado {path} para verificarlo: {cause}",
+            "config.profile.export.contents_differ" => "El contenido del perfil exportado difiere del original: {path}",
+            "config.profile.export.accounts_differ" => "El perfil exportado no coincide con el original: {path}",
+            _ => unreachable!("profile message ID is covered"),
+        })
+        .with_template(OperationLocale::CHINESE, match id {
+            "config.profile.import.path_must_be_absolute" => "账户配置导入路径必须是绝对路径",
+            "config.profile.import.resolve_failed" => "无法定位账户配置 {path}：{cause}",
+            "config.profile.import.not_a_file" => "账户配置不是文件：{path}",
+            "config.profile.import.read_failed" => "无法读取账户配置 {path}：{cause}",
+            "config.profile.export.path_must_be_absolute" => "配置导出路径必须是绝对路径",
+            "config.profile.export.path_must_differ" => "导出的配置必须使用与原配置不同的路径",
+            "config.profile.export.base_mismatch" => "目标路径必须保留配置的基础目录：{base_directory}",
+            "config.profile.export.create_failed" => "无法创建导出的配置 {path}：{cause}",
+            "config.profile.export.write_failed" => "无法写入导出的配置 {path}：{cause}",
+            "config.profile.export.verify_read_failed" => "无法重新读取导出的配置 {path} 以进行验证：{cause}",
+            "config.profile.export.contents_differ" => "导出配置的内容与原配置不同：{path}",
+            "config.profile.export.accounts_differ" => "导出的配置与原配置不一致：{path}",
+            _ => unreachable!("profile message ID is covered"),
+        })
+        .with_template(OperationLocale::ARABIC, match id {
+            "config.profile.import.path_must_be_absolute" => "يجب أن يكون مسار استيراد ملف الحساب مطلقًا",
+            "config.profile.import.resolve_failed" => "تعذّر العثور على ملف الحساب {path}: {cause}",
+            "config.profile.import.not_a_file" => "ملف الحساب ليس ملفًا عاديًا: {path}",
+            "config.profile.import.read_failed" => "تعذّرت قراءة ملف الحساب {path}: {cause}",
+            "config.profile.export.path_must_be_absolute" => "يجب أن يكون مسار تصدير الملف مطلقًا",
+            "config.profile.export.path_must_differ" => "يجب أن يستخدم الملف المُصدّر مسارًا مختلفًا عن الأصل",
+            "config.profile.export.base_mismatch" => "يجب أن يحتفظ الوجهة بمجلد أساس الملف: {base_directory}",
+            "config.profile.export.create_failed" => "تعذّر إنشاء الملف المُصدّر {path}: {cause}",
+            "config.profile.export.write_failed" => "تعذّرت كتابة الملف المُصدّر {path}: {cause}",
+            "config.profile.export.verify_read_failed" => "تعذّرت إعادة قراءة الملف المُصدّر {path} للتحقق: {cause}",
+            "config.profile.export.contents_differ" => "يختلف محتوى الملف المُصدّر عن الأصل: {path}",
+            "config.profile.export.accounts_differ" => "لا يطابق الملف المُصدّر الملف الأصلي: {path}",
+            _ => unreachable!("profile message ID is covered"),
+        })
 }
 
 fn trace_profile(result: &Result<AccountsProfile, OperationError>) -> crate::logging::TraceValue {

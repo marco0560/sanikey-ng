@@ -163,6 +163,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.3.4",
  "once_cell",
+ "serde",
  "version_check",
  "zerocopy",
 ]
@@ -1373,6 +1374,7 @@ checksum = "31bcbef0d4263a63eb32c4834e5d711613035ce1333468e107d928923e21e6e2"
 dependencies = [
  "bytemuck",
  "emath",
+ "serde",
 ]
 
 [[package]]
@@ -1415,8 +1417,6 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bec9144f49b7a28b5f395d3147e325b4fe3e77ba686eac11d1bdf0a7da3f375f"
 dependencies = [
  "accesskit",
  "ahash",
@@ -1519,6 +1519,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e73ce90f54750be8672c02be0743fe47530e6f251e066f0ee2869b59eb297af5"
 dependencies = [
  "bytemuck",
+ "serde",
 ]
 
 [[package]]
@@ -1624,8 +1625,6 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97bac86ae3dde93fc3951e790951caea739ff39a6c89d909cdaf1d9278dbb1bd"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1639,8 +1638,10 @@ dependencies = [
  "parking_lot",
  "profiling",
  "self_cell",
+ "serde",
  "skrifa",
  "smallvec",
+ "unicode-bidi",
  "unicode-general-category",
  "unicode-properties",
  "unicode-segmentation",
@@ -1817,6 +1818,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
 dependencies = [
  "bytemuck",
+ "serde",
 ]
 
 [[package]]
@@ -4142,8 +4144,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanikey-bidi-tests"
+version = "0.8.1"
+dependencies = [
+ "accesskit",
+ "egui",
+ "epaint",
+]
+
+[[package]]
 name = "sanikey-cli"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "sanikey-core",
  "serde_json",
@@ -4152,7 +4163,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "calamine",
  "chrono",
@@ -4185,7 +4196,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-desktop"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "eframe",
  "rfd",
@@ -4198,7 +4209,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-macos-volume"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "libc",
  "quick-xml",
@@ -4206,7 +4217,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-windows-volume"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -4431,6 +4442,9 @@ name = "smallvec"
 version = "1.16.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "smithay-client-toolkit"
@@ -5897,7 +5911,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "quote",
  "rusqlite",

@@ -65,6 +65,7 @@ fn trace_status(value: &'static str) -> TraceValue {
 #[derive(Clone, Copy)]
 enum PresentationControl {
     Path,
+    DictionaryCreationStatus,
     Error(&'static str),
 }
 
@@ -79,6 +80,7 @@ fn show_presented(
 ) {
     let control = match presentation {
         PresentationControl::Path => "config_editor_path",
+        PresentationControl::DictionaryCreationStatus => "config_editor_dictionary_creation_status",
         PresentationControl::Error(control) => control,
     };
     let localized_text = editor_i18n::display(text);
@@ -93,7 +95,9 @@ fn show_presented(
         );
         let displayed = presented.capture(session, capture_failed, DisplayControl::new(control));
         match presentation {
-            PresentationControl::Path => { ui.label(displayed); }
+            PresentationControl::Path | PresentationControl::DictionaryCreationStatus => {
+                ui.label(displayed);
+            }
             PresentationControl::Error(_) => { ui.label(crate::error_text(ui, displayed)); }
         }
     })
@@ -142,9 +146,12 @@ pub enum ConfigDocumentKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ConfigDocumentScope {
+pub enum ConfigDocumentScope {
+    /// File globale condiviso tra tutte le persone.
     Global,
+    /// File collegato alla sola persona selezionata.
     Person,
+    /// File di profilo o condiviso tra più persone.
     Shared,
 }
 
@@ -153,7 +160,7 @@ enum ConfigDocumentScope {
 pub struct ConfigDocumentInfo {
     /// Ruolo semantico del file.
     pub kind: ConfigDocumentKind,
-    scope: ConfigDocumentScope,
+    pub scope: ConfigDocumentScope,
     /// Percorso reale configurato dal profilo.
     pub path: PathBuf,
     /// Testo mostrato per distinguere documenti e ambiti.
@@ -198,6 +205,7 @@ fn render_operation_error(error: &OperationError, language: Language) -> String 
 fn operation_locale(language: Language) -> OperationLocale {
     match language {
         Language::Italian => OperationLocale::ITALIAN,
+        Language::Arabic => OperationLocale::ARABIC,
         Language::French => OperationLocale::FRENCH,
         Language::English => OperationLocale::ENGLISH,
         Language::German => OperationLocale::GERMAN,
@@ -241,6 +249,29 @@ fn localized_editor_error<const N: usize>(
             .with_template(OperationLocale::FRENCH, french),
         |message, (name, value)| message.with_argument(name, value),
     );
+    let message = [
+        (Language::Arabic, OperationLocale::ARABIC),
+        (Language::English, OperationLocale::ENGLISH),
+        (Language::German, OperationLocale::GERMAN),
+        (Language::Spanish, OperationLocale::SPANISH),
+        (Language::Chinese, OperationLocale::CHINESE),
+    ]
+    .into_iter()
+    .fold(message, |message, (language, locale)| {
+        let gui_language = match language {
+            Language::Italian => crate::settings::Language::Italian,
+            Language::Arabic => crate::settings::Language::Arabic,
+            Language::French => crate::settings::Language::French,
+            Language::English => crate::settings::Language::English,
+            Language::German => crate::settings::Language::German,
+            Language::Spanish => crate::settings::Language::Spanish,
+            Language::Chinese => crate::settings::Language::Chinese,
+        };
+        crate::main_i18n::operation_template(gui_language, italian)
+            .map_or(message.clone(), |template| {
+                message.with_template(locale, template)
+            })
+    });
     let fallback = message
         .render_for(OperationLocale::ITALIAN)
         .unwrap_or_else(|| italian.to_owned());
@@ -312,6 +343,126 @@ pub enum ConfigEditorOutcome {
 }
 
 impl ConfigEditorState {
+    /// Elenca i file modificabili per la persona, senza aprire bozze o avviare I/O di scrittura.
+    pub fn document_options(
+        effective_accounts: &AccountsConfig,
+        selected_person_id: &str,
+    ) -> Result<Vec<ConfigDocumentInfo>, String> {
+        let selected = effective_accounts
+            .people
+            .iter()
+            .find(|person| person.id == selected_person_id)
+            .ok_or_else(|| {
+                "La persona selezionata non appartiene al profilo caricato.".to_owned()
+            })?;
+        discover_documents(
+            effective_accounts,
+            selected_person_id,
+            &selected.search.dictionary,
+            &selected.metadata_directory,
+        )
+        .map(|(documents, _)| documents)
+    }
+
+    /// Elenca i file globali e quelli effettivamente condivisi fra più persone.
+    pub fn document_options_for_all(
+        effective_accounts: &AccountsConfig,
+    ) -> Result<Vec<ConfigDocumentInfo>, String> {
+        let mut documents = vec![ConfigDocumentInfo {
+            kind: ConfigDocumentKind::Accounts,
+            scope: ConfigDocumentScope::Shared,
+            path: effective_accounts.path.clone(),
+            label: "Account globali e override persona".to_owned(),
+        }];
+        if let Some(path) = &effective_accounts.search.dictionary {
+            documents.push(ConfigDocumentInfo {
+                kind: ConfigDocumentKind::SearchDictionary,
+                scope: ConfigDocumentScope::Global,
+                path: path.clone(),
+                label: "Dizionario globale".to_owned(),
+            });
+        }
+        for person in &effective_accounts.people {
+            for mut document in linked_configuration_documents(
+                effective_accounts,
+                &person.id,
+                &person.search.dictionary,
+                &person.metadata_directory,
+            ) {
+                if document.kind == ConfigDocumentKind::SearchDictionary
+                    && document.scope == ConfigDocumentScope::Shared
+                    && effective_accounts.search.dictionary.as_ref() != Some(&document.path)
+                {
+                    document.label = "Dizionario condiviso".to_owned();
+                }
+                if document.scope != ConfigDocumentScope::Person
+                    && !documents.iter().any(|existing| {
+                        existing.kind == document.kind && existing.path == document.path
+                    })
+                {
+                    documents.push(document);
+                }
+            }
+        }
+        Ok(documents)
+    }
+
+    /// Individua il contesto persona necessario per aprire un file globale o condiviso.
+    pub fn document_person_for_path(accounts: &AccountsConfig, path: &Path) -> Option<String> {
+        accounts.people.iter().find_map(|person| {
+            linked_configuration_documents(
+                accounts,
+                &person.id,
+                &person.search.dictionary,
+                &person.metadata_directory,
+            )
+            .iter()
+            .any(|document| document.path == path)
+            .then(|| person.id.clone())
+        })
+    }
+
+    /// Seleziona un documento già scoperto tramite il suo percorso configurato.
+    pub fn select_document_path(&mut self, path: &Path) -> bool {
+        let Some(index) = self
+            .documents
+            .iter()
+            .position(|document| document.info.path == path)
+        else {
+            return false;
+        };
+        self.selected_document = index;
+        true
+    }
+
+    /// Percorso del documento effettivamente aperto nell'editor.
+    #[must_use]
+    pub fn selected_document_path(&self) -> Option<&Path> {
+        self.documents
+            .get(self.selected_document)
+            .map(|document| document.info.path.as_path())
+    }
+
+    /// Restituisce i documenti noti all'editor senza esporre bozze o contenuti.
+    #[must_use]
+    pub fn document_infos(&self) -> Vec<ConfigDocumentInfo> {
+        self.documents
+            .iter()
+            .map(|document| document.info.clone())
+            .collect()
+    }
+
+    /// Avvia l'editor esterno configurato per il documento selezionato.
+    pub fn start_external_editor(&mut self, settings: &Settings) -> Result<(), String> {
+        let document = self
+            .documents
+            .get_mut(self.selected_document)
+            .ok_or_else(|| {
+                "Selezionare un file di configurazione prima di aprire l'editor.".to_owned()
+            })?;
+        begin_external_editor(document, settings)
+    }
+
     fn delete_selected_document(&mut self) {
         let Some(document) = self.documents.get(self.selected_document) else {
             return;
@@ -628,7 +779,7 @@ impl ConfigEditorState {
                 let mut cancel = false;
                 ui.ctx().show_viewport_immediate(
                     egui::ViewportId::from_hash_of("sanikey-config-delete-confirmation"),
-                    egui::ViewportBuilder::default()
+                    crate::desktop_viewport()
                         .with_title(editor_i18n::text("Conferma eliminazione file"))
                         .with_inner_size([520.0, 200.0]),
                     |ui, _class| {
@@ -688,7 +839,7 @@ impl ConfigEditorState {
                 });
                 ui.label(editor_i18n::text("Il nome del dizionario deve iniziare con dizionario- e terminare con .toml."));
                 if let Some(message) = &self.dictionary_creation_status {
-                    show_presented(ui, message, Classification::Secret, None, log_session, capture_failed, PresentationControl::Path);
+                    show_presented(ui, message, Classification::Secret, None, log_session, capture_failed, PresentationControl::DictionaryCreationStatus);
                 }
                 ui.horizontal(|ui| {
                     ui.label(editor_i18n::text("Nuovo file punti osservazioni"));
@@ -714,7 +865,11 @@ impl ConfigEditorState {
                 ui.label(editor_i18n::text("Usa un nome .toml con lettere, numeri, trattini o underscore."));
             }
             ui.heading(editor_i18n::text("Scelta del file"));
-            let selected_label = self.documents.get(self.selected_document).map_or_else(|| editor_i18n::text("Seleziona un file").into_owned(), |document| editor_i18n::display_label(&document.info.label).into_owned());
+            let selected_label = self.documents.get(self.selected_document).map_or_else(|| editor_i18n::text("Seleziona un file").into_owned(), |document| {
+                let label = editor_i18n::display_label(&document.info.label);
+                let filename = document.info.path.file_name().unwrap_or_default().to_string_lossy();
+                format!("{label} · {filename}")
+            });
             ui.add_enabled_ui(!current_pending_form_input && !external_editor_active, |ui| {
                 egui::ComboBox::from_label(egui::RichText::new(editor_i18n::text("File da modificare")).italics())
                     .selected_text(selected_label)
@@ -728,7 +883,9 @@ impl ConfigEditorState {
                             if group.peek().is_some() {
                                 ui.label(egui::RichText::new(heading.as_ref()).strong());
                                 for (index, document) in group {
-                                    ui.selectable_value(&mut self.selected_document, index, editor_i18n::display_label(&document.info.label));
+                                    let label = editor_i18n::display_label(&document.info.label);
+                                    let filename = document.info.path.file_name().unwrap_or_default().to_string_lossy();
+                                    ui.selectable_value(&mut self.selected_document, index, format!("{label} · {filename}"));
                                 }
                             }
                         }
@@ -844,7 +1001,7 @@ impl ConfigEditorState {
                 }
                 if let Some(action_error) = &document.action_error {
                     let rendered = action_error.render(self.language);
-                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_open_error"));
+                    show_presented(ui, &rendered, Classification::Secret, Some(&TraceValue::Secret), log_session, capture_failed, PresentationControl::Error("config_editor_action_error"));
                 }
                 return self.outcome();
             }
@@ -1317,40 +1474,7 @@ fn discover_documents(
         "person_id" => TraceValue::Secret,
         "has_dictionary" => TraceValue::data(selected_dictionary.is_some()),
     ], output |result: &Result<(Vec<ConfigDocumentInfo>, bool), String>| trace_status(if result.is_ok() { "discovered" } else { "error" }), {
-        let mut documents = Vec::new();
-        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::Accounts, scope: ConfigDocumentScope::Shared, path: accounts.path.clone(), label: "Account globali e override persona".to_owned() });
-        let mut dictionaries = BTreeMap::<PathBuf, DictionaryScopes>::new();
-        if let Some(path) = accounts.search.dictionary.as_ref() {
-            let scopes = dictionaries.entry(path.clone()).or_default();
-            scopes.global = true;
-            scopes.labels.push("Dizionario globale".to_owned());
-        }
-        for person in &accounts.people {
-            if let Some(path) = person.search.dictionary.as_ref() {
-                let scopes = dictionaries.entry(path.clone()).or_default();
-                if person.id == person_id {
-                    scopes.selected_person = true;
-                    scopes.labels.push("Dizionario della persona selezionata".to_owned());
-                } else {
-                    scopes.other_people = true;
-                    scopes.labels.push("Dizionario condiviso".to_owned());
-                }
-            }
-        }
-        for (path, scopes) in dictionaries {
-            documents.push(ConfigDocumentInfo {
-                kind: ConfigDocumentKind::SearchDictionary,
-                path,
-                scope: dictionary_scope(&scopes),
-                label: scopes.labels.join(" · "),
-            });
-        }
-        let common_path = selected_dictionary
-            .as_ref()
-            .and_then(|path| path.parent())
-            .map(|directory| directory.join("parameters.toml"))
-            .unwrap_or_else(|| metadata_directory.join("parameters.common.toml"));
-        documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::CommonParameters, scope: ConfigDocumentScope::Shared, path: common_path, label: "Regole parametri condivise".to_owned() });
+        let mut documents = linked_configuration_documents(accounts, person_id, selected_dictionary, metadata_directory);
         documents.push(ConfigDocumentInfo { kind: ConfigDocumentKind::PatientParameters, scope: ConfigDocumentScope::Person, path: metadata_directory.join("parameters.toml"), label: "Regole parametri della persona".to_owned() });
         for (relative, label) in [
             ("problems.toml", "Problemi"), ("medications.toml", "Farmaci"),
@@ -1392,6 +1516,89 @@ fn discover_documents(
         }
         Ok((documents, dictionaries_is_empty(accounts)))
     })
+}
+
+fn linked_configuration_documents(
+    accounts: &AccountsConfig,
+    person_id: &str,
+    selected_dictionary: &Option<PathBuf>,
+    metadata_directory: &Path,
+) -> Vec<ConfigDocumentInfo> {
+    let mut documents = Vec::new();
+    documents.push(ConfigDocumentInfo {
+        kind: ConfigDocumentKind::Accounts,
+        scope: ConfigDocumentScope::Shared,
+        path: accounts.path.clone(),
+        label: "Account globali e override persona".to_owned(),
+    });
+    let mut dictionaries = BTreeMap::<PathBuf, DictionaryScopes>::new();
+    if let Some(path) = accounts.search.dictionary.as_ref() {
+        let scopes = dictionaries.entry(path.clone()).or_default();
+        scopes.global = true;
+        scopes.labels.push("Dizionario globale".to_owned());
+    }
+    for person in &accounts.people {
+        if let Some(path) = person.search.dictionary.as_ref() {
+            let scopes = dictionaries.entry(path.clone()).or_default();
+            if person.id == person_id {
+                scopes.selected_person = true;
+                scopes
+                    .labels
+                    .push("Dizionario della persona selezionata".to_owned());
+            } else {
+                scopes.other_people = true;
+                scopes.labels.push("Dizionario condiviso".to_owned());
+            }
+        }
+    }
+    for (path, scopes) in dictionaries {
+        if !scopes.global && !scopes.selected_person {
+            continue;
+        }
+        documents.push(ConfigDocumentInfo {
+            kind: ConfigDocumentKind::SearchDictionary,
+            path,
+            scope: dictionary_scope(&scopes),
+            label: scopes.labels.join(" · "),
+        });
+    }
+    let common_path = common_parameters_path(selected_dictionary.as_deref(), metadata_directory);
+    let common_scope = if accounts
+        .people
+        .iter()
+        .filter(|person| {
+            common_parameters_path(
+                person.search.dictionary.as_deref(),
+                &person.metadata_directory,
+            ) == common_path
+        })
+        .count()
+        > 1
+        || accounts
+            .search
+            .dictionary
+            .as_ref()
+            .and_then(|path| path.parent())
+            .is_some_and(|directory| directory.join("parameters.toml") == common_path)
+    {
+        ConfigDocumentScope::Shared
+    } else {
+        ConfigDocumentScope::Person
+    };
+    documents.push(ConfigDocumentInfo {
+        kind: ConfigDocumentKind::CommonParameters,
+        scope: common_scope,
+        path: common_path,
+        label: "Regole parametri condivise".to_owned(),
+    });
+    documents
+}
+
+fn common_parameters_path(dictionary: Option<&Path>, metadata_directory: &Path) -> PathBuf {
+    dictionary
+        .and_then(Path::parent)
+        .map(|directory| directory.join("parameters.toml"))
+        .unwrap_or_else(|| metadata_directory.join("parameters.common.toml"))
 }
 
 #[derive(Default)]
@@ -1764,7 +1971,7 @@ fn show_table_form<'a>(
                                 .fill(help_background)
                                 .stroke(egui::Stroke::new(1.0, help_foreground)),
                             )
-                            .on_hover_text(editor_i18n::text("Apri l'aiuto per questo campo"));
+                            .on_hover_text(&help);
                         help_button.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::Button,
@@ -3890,5 +4097,268 @@ mod tests {
                 .any(|(_, node)| node.role() == eframe::egui::accesskit::Role::TextInput)
         );
         output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn dictionary_creation_status_and_selected_path_have_distinct_log_controls() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        fs::write(&path, fixture.account_text("Synthetic patient")).expect("profilo sintetico");
+        let accounts =
+            sanikey_core::config::load_accounts(&path).expect("profilo sintetico caricato");
+        let mut editor =
+            ConfigEditorState::open(&accounts, "synthetic-patient").expect("editor sintetico");
+        editor.dictionary_creation_status = Some("Esito sintetico".to_owned());
+
+        let log_directory = fixture.0.join("logs");
+        let (session, log_path) = sanikey_core::logging::Session::create_in_directory_with_level(
+            &log_directory,
+            sanikey_core::logging::Component::Desktop,
+            sanikey_core::logging::Level::Diagnostic,
+        )
+        .expect("sessione diagnostica sintetica");
+        session
+            .begin_display_frame()
+            .expect("inizio frame diagnostico");
+        let context = egui::Context::default();
+        let mut capture_failed = false;
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            editor.show(
+                ui,
+                &Settings::default(),
+                false,
+                false,
+                Some(&session),
+                &mut capture_failed,
+            );
+        });
+        session.end_display_frame().expect("fine frame diagnostico");
+        output.drop_without_applying_deltas();
+        drop(session);
+
+        let log = fs::read_to_string(log_path).expect("log sintetico");
+        assert!(log.contains("config_editor_dictionary_creation_status"));
+        assert!(log.contains("config_editor_path"));
+        assert!(!log.contains("Esito sintetico"));
+    }
+
+    #[test]
+    fn opening_and_action_errors_have_distinct_log_controls() {
+        let fixture = Fixture::new();
+        let path = fixture.account_path();
+        fs::write(&path, fixture.account_text("Synthetic patient")).expect("profilo sintetico");
+        let mut editor = ConfigEditorState::open_accounts_path(&path).expect("editor sintetico");
+        let document = &mut editor.documents[0];
+        document.open_error = Some(OperationError::new(
+            ErrorCode::Configuration,
+            "errore sintetico apertura",
+        ));
+        document.action_error = Some(ConfigEditorError::Plain("errore sintetico azione".into()));
+
+        let log_directory = fixture.0.join("logs");
+        let (session, log_path) = sanikey_core::logging::Session::create_in_directory_with_level(
+            &log_directory,
+            sanikey_core::logging::Component::Desktop,
+            sanikey_core::logging::Level::Diagnostic,
+        )
+        .expect("sessione diagnostica sintetica");
+        session
+            .begin_display_frame()
+            .expect("inizio frame diagnostico");
+        let context = egui::Context::default();
+        let mut capture_failed = false;
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            editor.show(
+                ui,
+                &Settings::default(),
+                false,
+                false,
+                Some(&session),
+                &mut capture_failed,
+            );
+        });
+        session.end_display_frame().expect("fine frame diagnostico");
+        output.drop_without_applying_deltas();
+        drop(session);
+
+        let log = fs::read_to_string(log_path).expect("log sintetico");
+        assert!(log.contains("config_editor_open_error"));
+        assert!(log.contains("config_editor_action_error"));
+        assert!(!log.contains("errore sintetico apertura"));
+        assert!(!log.contains("errore sintetico azione"));
+    }
+
+    #[test]
+    fn document_options_distinguish_global_shared_and_person_files_and_keep_drafts() {
+        let fixture = Fixture::new();
+        let account_path = fixture.account_path();
+        fs::write(&account_path, fixture.account_text("Synthetic patient"))
+            .expect("profilo sintetico");
+        let mut accounts =
+            sanikey_core::config::load_accounts(&account_path).expect("profilo sintetico caricato");
+        let global_dictionary = fixture.0.join("global-dictionary.toml");
+        let person_dictionary = fixture.0.join("person-dictionary.toml");
+        accounts.search.dictionary = Some(global_dictionary.clone());
+        accounts.people[0].search.dictionary = Some(person_dictionary.clone());
+
+        let options = ConfigEditorState::document_options(&accounts, "synthetic-patient")
+            .expect("catalogo sintetico file");
+        assert!(options.iter().any(|option| {
+            option.path == global_dictionary && option.scope == super::ConfigDocumentScope::Global
+        }));
+        assert!(options.iter().any(|option| {
+            option.path == person_dictionary && option.scope == super::ConfigDocumentScope::Person
+        }));
+        assert!(
+            options
+                .iter()
+                .any(|option| option.scope == super::ConfigDocumentScope::Shared)
+        );
+
+        let mut editor =
+            ConfigEditorState::open(&accounts, "synthetic-patient").expect("editor sintetico");
+        let retained_draft = format!(
+            "{}\n# bozza sintetica",
+            editor.documents[0].session.as_ref().unwrap().draft()
+        );
+        editor.documents[0]
+            .session
+            .as_mut()
+            .expect("bozza account sintetica")
+            .set_draft(retained_draft.clone());
+        assert!(editor.select_document_path(&person_dictionary));
+        assert_eq!(
+            editor.documents[0]
+                .session
+                .as_ref()
+                .expect("bozza ancora disponibile")
+                .draft(),
+            retained_draft
+        );
+    }
+
+    #[test]
+    fn document_options_limit_people_and_identify_effectively_shared_parameters() {
+        let fixture = Fixture::new();
+        let account_path = fixture.account_path();
+        fs::write(&account_path, fixture.account_text("Synthetic patient"))
+            .expect("profilo sintetico");
+        let mut accounts =
+            sanikey_core::config::load_accounts(&account_path).expect("profilo sintetico caricato");
+        let template = accounts.people[0].clone();
+        let global_dictionary = fixture.0.join("global/dictionary.toml");
+        let exclusive_dictionary = fixture.0.join("exclusive/dictionary.toml");
+        let shared_dictionary = fixture.0.join("shared/dictionary-b.toml");
+        let same_directory_dictionary = fixture.0.join("shared/dictionary-c.toml");
+        accounts.search.dictionary = Some(global_dictionary.clone());
+        accounts.people = [
+            ("a", Some(exclusive_dictionary.clone())),
+            ("b", Some(shared_dictionary.clone())),
+            ("c", Some(same_directory_dictionary.clone())),
+            ("d", Some(shared_dictionary.clone())),
+            ("e", None),
+        ]
+        .into_iter()
+        .map(|(id, dictionary)| {
+            let mut person = template.clone();
+            person.id = id.to_owned();
+            person.metadata_directory = fixture.0.join(format!("metadata-{id}"));
+            person.search.dictionary = dictionary;
+            person
+        })
+        .collect();
+
+        let person_a = ConfigEditorState::document_options(&accounts, "a").expect("file persona a");
+        assert!(
+            person_a
+                .iter()
+                .any(|document| document.path == global_dictionary)
+        );
+        assert!(
+            person_a
+                .iter()
+                .any(|document| document.path == exclusive_dictionary)
+        );
+        assert!(!person_a.iter().any(|document| {
+            document.path == shared_dictionary || document.path == same_directory_dictionary
+        }));
+        assert!(person_a.iter().any(|document| {
+            document.path == fixture.0.join("exclusive/parameters.toml")
+                && document.scope == ConfigDocumentScope::Person
+        }));
+
+        let person_c = ConfigEditorState::document_options(&accounts, "c").expect("file persona c");
+        assert!(
+            !person_c
+                .iter()
+                .any(|document| document.path == shared_dictionary)
+        );
+        assert!(person_c.iter().any(|document| {
+            document.path == same_directory_dictionary
+                && document.scope == ConfigDocumentScope::Person
+        }));
+        assert!(person_c.iter().any(|document| {
+            document.path == fixture.0.join("shared/parameters.toml")
+                && document.scope == ConfigDocumentScope::Shared
+        }));
+
+        fs::create_dir_all(fixture.0.join("metadata-a")).expect("metadata persona a");
+        fs::write(fixture.0.join("metadata-a/observations"), "not a directory")
+            .expect("ostacolo sintetico alla scansione osservazioni");
+        let all = ConfigEditorState::document_options_for_all(&accounts)
+            .expect("file globali e condivisi");
+        assert!(all.iter().any(|document| document.path == shared_dictionary
+            && document.label == "Dizionario condiviso"));
+        fs::create_dir_all(fixture.0.join("shared")).expect("directory condivisa");
+        fs::write(&shared_dictionary, "[terms]\nrx = ['radiografia']\n")
+            .expect("dizionario condiviso sintetico");
+        for selected_path in [
+            shared_dictionary.clone(),
+            fixture.0.join("shared/parameters.toml"),
+        ] {
+            let person_id = ConfigEditorState::document_person_for_path(&accounts, &selected_path)
+                .expect("persona che usa il file condiviso");
+            assert_eq!(person_id, "b");
+            let mut editor = ConfigEditorState::open(&accounts, &person_id)
+                .expect("editor aperto nel contesto corretto");
+            assert!(editor.select_document_path(&selected_path));
+            assert_eq!(
+                editor.documents[editor.selected_document].info.path,
+                selected_path
+            );
+            if selected_path == shared_dictionary {
+                assert!(editor.documents[editor.selected_document].session.is_some());
+            }
+        }
+        for expected in [
+            account_path,
+            global_dictionary,
+            shared_dictionary,
+            fixture.0.join("shared/parameters.toml"),
+        ] {
+            assert_eq!(
+                all.iter()
+                    .filter(|document| document.path == expected)
+                    .count(),
+                1,
+                "file globale o condiviso presente una sola volta: {expected:?}"
+            );
+        }
+        for excluded in [
+            exclusive_dictionary,
+            same_directory_dictionary,
+            fixture.0.join("exclusive/parameters.toml"),
+            fixture.0.join("metadata-e/parameters.common.toml"),
+            fixture.0.join("global/parameters.toml"),
+        ] {
+            assert!(
+                !all.iter().any(|document| document.path == excluded),
+                "file esclusivo o non referenziato assente da Tutti: {excluded:?}"
+            );
+        }
+        assert!(
+            all.iter()
+                .all(|document| document.scope != ConfigDocumentScope::Person)
+        );
     }
 }

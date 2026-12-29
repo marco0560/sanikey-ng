@@ -1122,23 +1122,45 @@ fn filesystem_error(action: &str, path: &Path, cause: io::Error) -> OperationErr
     trace_inventory_call!("inventory::filesystem_error", ["action" => &action, "cause" => &cause], paths ["path" => path], || {
         let path = path.display().to_string();
         let cause = cause.to_string();
-        let french_action = match action {
-            "impossibile leggere la directory" => "impossible de lire le dossier",
-            "impossibile scandire la directory" => "impossible de parcourir le dossier",
-            "impossibile leggere un elemento della directory" => "impossible de lire une entrée du dossier",
-            "impossibile determinare il tipo del percorso" => "impossible de déterminer le type du chemin",
-            "impossibile leggere il percorso" => "impossible de lire le chemin",
-            "impossibile aprire il documento" => "impossible d’ouvrir le document",
-            "impossibile leggere il documento" => "impossible de lire le document",
-            _ => "échec de l’opération sur le système de fichiers",
+        let [french_action, english_action, german_action, spanish_action, chinese_action, arabic_action] = match action {
+            "impossibile leggere la directory" => [
+                "impossible de lire le dossier", "Could not read the directory", "Das Verzeichnis konnte nicht gelesen werden", "No se pudo leer la carpeta", "无法读取目录", "تعذّرت قراءة المجلد",
+            ],
+            "impossibile scandire la directory" => [
+                "impossible de parcourir le dossier", "Could not scan the directory", "Das Verzeichnis konnte nicht durchsucht werden", "No se pudo explorar la carpeta", "无法扫描目录", "تعذّر فحص المجلد",
+            ],
+            "impossibile leggere un elemento della directory" => [
+                "impossible de lire une entrée du dossier", "Could not read a directory entry", "Ein Verzeichniseintrag konnte nicht gelesen werden", "No se pudo leer una entrada de la carpeta", "无法读取目录条目", "تعذّرت قراءة عنصر في المجلد",
+            ],
+            "impossibile determinare il tipo del percorso" => [
+                "impossible de déterminer le type du chemin", "Could not determine the path type", "Der Pfadtyp konnte nicht bestimmt werden", "No se pudo determinar el tipo de la ruta", "无法确定路径类型", "تعذّر تحديد نوع المسار",
+            ],
+            "impossibile leggere il percorso" => [
+                "impossible de lire le chemin", "Could not read the path", "Der Pfad konnte nicht gelesen werden", "No se pudo leer la ruta", "无法读取路径", "تعذّرت قراءة المسار",
+            ],
+            "impossibile aprire il documento" => [
+                "impossible d’ouvrir le document", "Could not open the document", "Das Dokument konnte nicht geöffnet werden", "No se pudo abrir el documento", "无法打开文档", "تعذّر فتح المستند",
+            ],
+            "impossibile leggere il documento" => [
+                "impossible de lire le document", "Could not read the document", "Das Dokument konnte nicht gelesen werden", "No se pudo leer el documento", "无法读取文档", "تعذّرت قراءة المستند",
+            ],
+            _ => [
+                "échec de l’opération sur le système de fichiers", "Filesystem operation failed", "Dateisystemvorgang fehlgeschlagen", "Falló la operación del sistema de archivos", "文件系统操作失败", "فشلت عملية نظام الملفات",
+            ],
         };
         inventory_error(
             format!("{action} {path}: {cause}"),
             "inventory.filesystem_operation_failed",
             "{action} {path}: {cause}",
-            "{action} {path} : {cause}",
+            "{french_action} {path} : {cause}",
             &[
-                ("action", french_action.to_owned()),
+                ("action", action.to_owned()),
+                ("french_action", french_action.to_owned()),
+                ("english_action", english_action.to_owned()),
+                ("german_action", german_action.to_owned()),
+                ("spanish_action", spanish_action.to_owned()),
+                ("chinese_action", chinese_action.to_owned()),
+                ("arabic_action", arabic_action.to_owned()),
                 ("path", path),
                 ("cause", cause),
             ],
@@ -1156,6 +1178,38 @@ fn inventory_error(
     let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
         .with_template(OperationLocale::ITALIAN, italian)
         .with_template(OperationLocale::FRENCH, french);
+    let translations = match id {
+        "inventory.source_path_outside_root" => Some([
+            "Source path is outside the configured directory: {cause}",
+            "Der Quellpfad liegt außerhalb des konfigurierten Verzeichnisses: {cause}",
+            "La ruta de origen está fuera de la carpeta configurada: {cause}",
+            "源路径不在配置的目录中：{cause}",
+            "مسار المصدر خارج المجلد المُعدّ: {cause}",
+        ]),
+        "inventory.staged_member_outside_root" => Some([
+            "Member path is outside the staging directory: {cause}",
+            "Der Elementpfad liegt außerhalb des Staging-Verzeichnisses: {cause}",
+            "La ruta del elemento está fuera de la carpeta de preparación: {cause}",
+            "成员路径不在暂存目录中：{cause}",
+            "مسار العنصر خارج مجلد التجهيز: {cause}",
+        ]),
+        "inventory.filesystem_operation_failed" => Some([
+            "{english_action} {path}: {cause}",
+            "{german_action} {path}: {cause}",
+            "{spanish_action} {path}: {cause}",
+            "{chinese_action} {path}：{cause}",
+            "{arabic_action} {path}: {cause}",
+        ]),
+        _ => None,
+    };
+    if let Some([english, german, spanish, chinese, arabic]) = translations {
+        localized = localized
+            .with_template(OperationLocale::ENGLISH, english)
+            .with_template(OperationLocale::GERMAN, german)
+            .with_template(OperationLocale::SPANISH, spanish)
+            .with_template(OperationLocale::CHINESE, chinese)
+            .with_template(OperationLocale::ARABIC, arabic);
+    }
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }

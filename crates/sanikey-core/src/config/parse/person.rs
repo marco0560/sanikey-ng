@@ -11,7 +11,7 @@ use super::super::validation::{
 use super::super::{IngestionConfig, PersonConfig, SearchConfig, UiConfig, UsbConfig};
 use super::paths::resolve_person_path;
 use super::root_section;
-use crate::operation::{LocalizedMessage, OperationError, OperationLocale, OperationMessageId};
+use crate::operation::OperationError;
 use std::collections::BTreeSet;
 use std::path::Path;
 use toml::Value;
@@ -100,7 +100,7 @@ pub(super) fn parse_person(
             format!("{context} campo id deve essere una stringa non vuota"),
             "voce [[person]] {index} campo id deve essere una stringa non vuota",
             "personne [[person]] {index} le champ id doit être une chaîne non vide",
-            [("index", index.to_string())],
+            [("index", index.to_string()), ("field", "id".to_owned())],
         )
     })?;
     if !valid_person_id(&id) {
@@ -149,7 +149,7 @@ pub(super) fn parse_person(
                 format!("[[person]] entry {index} campo usb_uuid deve essere una stringa non vuota"),
                 "[[person]] entry {index} campo usb_uuid deve essere una stringa non vuota",
                 "personne [[person]] {index} le champ usb_uuid doit être une chaîne non vide",
-                [("index", index.to_string())],
+                [("index", index.to_string()), ("field", "usb_uuid".to_owned())],
             ));
         }
         Some(_) => {
@@ -182,7 +182,7 @@ pub(super) fn parse_person(
                 format!("{context} campo display_name deve essere una stringa non vuota"),
                 "voce [[person]] {index} campo display_name deve essere una stringa non vuota",
                 "personne [[person]] {index} le champ display_name doit être une chaîne non vide",
-                [("index", index.to_string())],
+                [("index", index.to_string()), ("field", "display_name".to_owned())],
             )
         })?,
         source_documents: resolve_person_path(table, "source_documents", index, base_dir)?,
@@ -228,12 +228,7 @@ fn person_error<const N: usize>(
     french: &'static str,
     arguments: [(&'static str, String); N],
 ) -> OperationError {
-    let localized = arguments.into_iter().fold(
-        LocalizedMessage::new(OperationMessageId::new(id))
-            .with_template(OperationLocale::ITALIAN, italian)
-            .with_template(OperationLocale::FRENCH, french),
-        |localized, (name, value)| localized.with_argument(name, value),
-    );
+    let localized = crate::config::validation::localized_template(id, italian, french, arguments);
     error_with_localized_message(message, localized)
 }
 
@@ -350,5 +345,51 @@ mod internal_tests {
             error.localized_message_id().map(|id| id.as_str()),
             Some("config.person.fields_missing")
         );
+    }
+
+    #[test]
+    fn invalid_person_string_fields_keep_their_structured_names_in_every_locale() {
+        for field in ["id", "display_name", "usb_uuid"] {
+            let mut table = Table::new();
+            for (name, value) in [
+                ("id", "synthetic-person"),
+                ("display_name", "Synthetic person"),
+                ("usb_uuid", "synthetic-usb"),
+                ("source_documents", "/synthetic/source"),
+                ("metadata_directory", "/synthetic/metadata"),
+                ("local_build", "/synthetic/build"),
+            ] {
+                table.insert(name.to_owned(), Value::String(value.to_owned()));
+            }
+            table.insert(field.to_owned(), Value::String(" ".to_owned()));
+            let error = parse_person(
+                &Value::Table(table),
+                7,
+                Path::new("/synthetic"),
+                &UiConfig::default(),
+                &SearchConfig::default(),
+                &IngestionConfig::default(),
+                &UsbConfig::default(),
+            )
+            .expect_err("empty person field");
+            assert_eq!(
+                error.localized_message_id().map(|id| id.as_str()),
+                Some("config.person.field.string_required")
+            );
+            for locale in [
+                OperationLocale::ITALIAN,
+                OperationLocale::FRENCH,
+                OperationLocale::ENGLISH,
+                OperationLocale::GERMAN,
+                OperationLocale::SPANISH,
+                OperationLocale::CHINESE,
+                OperationLocale::ARABIC,
+            ] {
+                let rendered = error.localized_message(locale).expect("person diagnostic");
+                assert!(rendered.contains(field), "{field} {locale:?}: {rendered}");
+                assert!(rendered.contains('7'), "{rendered}");
+                assert!(!rendered.contains("{field}"), "{rendered}");
+            }
+        }
     }
 }

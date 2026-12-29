@@ -5,6 +5,14 @@
 #[must_use]
 pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
     Some(match italian {
+        "Salva e riprendi conserverà lo stato verificabile nella directory locale privata di SaniKey-ng." => {
+            "Save and resume will keep the verifiable state in SaniKey-ng's private local directory."
+        }
+        "Sfondo schermate" => "Screen background",
+        "Sfondo campi" => "Field background",
+        "Colore principale" => "Accent color",
+        "Cartella log" => "Log folder",
+        "Aprire un profilo account per iniziare" => "Open an account profile to begin",
         "Completa o scarta i campi guidati incompleti prima di aprire l'editor esterno." => {
             "Complete or discard incomplete guided fields before opening the external editor."
         }
@@ -233,8 +241,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Chiusura in attesa: annullamento richiesto al worker; attendo il completamento." => {
             "Close pending: cancellation requested from the worker; waiting for completion."
         }
-        "Colori e caratteri sono in anteprima; salva per conservare le modifiche e applicare la lingua." => {
-            "Colors and fonts are previewed; save to keep changes and apply the language."
+        "Applica mostra in anteprima colori, caratteri e lingua senza salvarli. Salva impostazioni GUI conserva le modifiche." => {
+            "Apply previews the selected colors, fonts, and language without saving. Save GUI settings to keep the changes."
         }
         "Conferma esplicitamente la destinazione prima della copia." => {
             "Explicitly confirm the destination before copying."
@@ -394,7 +402,7 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Il worker del salvataggio si è interrotto; nessuno stato è stato dichiarato salvato." => {
             "The save worker stopped unexpectedly; no state was reported as saved."
         }
-        "SaniKey" => "SaniKey",
+        "SaniKey" => "SaniKey-ng",
         "AIFA" => "AIFA",
         "Annulla dopo la persona corrente" => "Cancel after the current person",
         "Apri la guida completa" => "Open the full guide",
@@ -518,6 +526,23 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Aggiungi record vuoto" => "Add empty record",
         "Aggiungi voce" => "Add entry",
         "Applica" => "Apply",
+        "Tutti" => "Everyone",
+        "Scegli una persona e un file. Per i file comuni a più persone, scegli Tutti." => {
+            "Choose a person and a file. For files shared by multiple people, choose Everyone."
+        }
+        "Seleziona una persona" => "Select a person",
+        "Apri file selezionato" => "Open selected file",
+        "Apri file con editor esterno" => "Open file in external editor",
+        "Seleziona un file disponibile." => "Select an available file.",
+        "Configura prima un editor esterno nelle preferenze." => {
+            "Configure an external editor in Preferences first."
+        }
+        "Nessun file modificabile disponibile per questa selezione." => {
+            "No editable files are available for this selection."
+        }
+        "Traccia" => "Trace",
+        "Preferenze" => "Preferences",
+        "Ripristino default" => "Restore defaults",
         "Contenuto TOML avanzato" => "Advanced TOML content",
         "Crea dizionario vuoto" => "Create empty dictionary",
         "Data e ora" => "Date and time",
@@ -606,6 +631,39 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         }
         "cartella utente non disponibile" => "user directory unavailable",
         "i" => "i",
+        "Seduta in verifica" => "Checking session",
+        "Le modifiche sono temporaneamente sospese; attendi il controllo degli artefatti." => {
+            "Changes are temporarily paused while artifacts are checked; please wait."
+        }
+        "La seduta può contenere selezioni, build concluse e un’immagine USB non ancora copiata." => {
+            "The session may contain selections, completed builds, and a USB image that has not yet been copied."
+        }
+        "Le bozze Configurazione devono essere salvate o scartate prima di uscire: il testo non salvato non viene incluso." => {
+            "Configuration drafts must be saved or discarded before exiting; unsaved text will not be included."
+        }
+        "Esci senza salvare" => "Exit without saving",
+        "Verifica o salvataggio in corso; attendi il completamento." => {
+            "Verification or saving is in progress; wait for it to finish."
+        }
+        "Riprendere la seduta salvata?" => "Resume the saved session?",
+        "Le scelte dei conflitti saranno riapplicate solo dopo una nuova ricognizione univoca. Una copia su USB non viene considerata verificata al ripristino." => {
+            "Conflict choices will be applied again only after a unique rescan. A USB copy is not considered verified when restoring."
+        }
+        "Riprendi stato valido" => "Resume verified state",
+        "Inizia senza riprendere" => "Start without resuming",
+        "Configurazione account" => "Account configuration",
+        "Sono presenti bozze non salvate: completale o scartale prima di chiudere l'editor." => {
+            "Unsaved drafts are present. Complete them or discard them before closing the editor."
+        }
+        "Nota: la data importata può essere approssimata; controlla la nota e la fonte prima di escludere un punto." => {
+            "Note: the imported date may be approximate; check the note and source before excluding an item."
+        }
+        "Seduta ripresa; una bozza non salvata richiede riapertura manuale." => {
+            "Session resumed; an unsaved draft must be reopened manually."
+        }
+        "Seduta ripresa; scelte conflitti osservazioni da ricontrollare." => {
+            "Session resumed; observation conflict choices must be reviewed again."
+        }
         _ => return None,
     })
 }

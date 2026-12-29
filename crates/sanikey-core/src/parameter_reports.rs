@@ -683,14 +683,61 @@ fn localized_report_error(
     trace_parameter_report_call!("parameter_reports::localized_report_error", [], fields ["detail" => trace_text(&detail)], || {
         OperationError::new(ErrorCode::Configuration, format!("{italian}: {detail}"))
             .with_localized_message(
-                LocalizedMessage::new(OperationMessageId::new(id))
+                translated_report_message(id, LocalizedMessage::new(OperationMessageId::new(id))
                     .with_template(OperationLocale::ITALIAN, "{context}: {detail}")
-                    .with_template(OperationLocale::FRENCH, "{context_fr} : {detail}")
+                    .with_template(OperationLocale::FRENCH, "{context_fr} : {detail}"))
                     .with_argument("context", italian)
                     .with_argument("context_fr", french)
                     .with_argument("detail", detail),
             )
     })
+}
+
+fn translated_report_message(id: &str, message: LocalizedMessage) -> LocalizedMessage {
+    let [english, german, spanish, chinese, arabic] = match id {
+        "parameters.report.javascript_encoding" => [
+            "Invalid parameter JavaScript encoding: {detail}",
+            "Ungültige JavaScript-Kodierung der Parameter: {detail}",
+            "Codificación JavaScript de parámetros no válida: {detail}",
+            "参数 JavaScript 编码无效：{detail}",
+            "ترميز JavaScript للمعلمات غير صالح: {detail}",
+        ],
+        "parameters.report.directory_create" => [
+            "Cannot create parameter reports directory: {detail}",
+            "Verzeichnis für Parameterberichte kann nicht erstellt werden: {detail}",
+            "No se puede crear la carpeta de informes de parámetros: {detail}",
+            "无法创建参数报告目录：{detail}",
+            "تعذر إنشاء مجلد تقارير المعلمات: {detail}",
+        ],
+        "parameters.report.write" => [
+            "Cannot write parameter report: {detail}",
+            "Parameterbericht kann nicht geschrieben werden: {detail}",
+            "No se puede escribir el informe de parámetros: {detail}",
+            "无法写入参数报告：{detail}",
+            "تعذرت كتابة تقرير المعلمات: {detail}",
+        ],
+        "parameters.report.json_write" => [
+            "Cannot write parameter JSON: {detail}",
+            "Parameter-JSON kann nicht geschrieben werden: {detail}",
+            "No se puede escribir el JSON de parámetros: {detail}",
+            "无法写入参数 JSON：{detail}",
+            "تعذرت كتابة JSON للمعلمات: {detail}",
+        ],
+        "parameters.report.json_encode" => [
+            "Cannot serialize parameter JSON: {detail}",
+            "Parameter-JSON kann nicht serialisiert werden: {detail}",
+            "No se puede serializar el JSON de parámetros: {detail}",
+            "无法序列化参数 JSON：{detail}",
+            "تعذر تسلسل JSON للمعلمات: {detail}",
+        ],
+        _ => return message,
+    };
+    message
+        .with_template(OperationLocale::ENGLISH, english)
+        .with_template(OperationLocale::GERMAN, german)
+        .with_template(OperationLocale::SPANISH, spanish)
+        .with_template(OperationLocale::CHINESE, chinese)
+        .with_template(OperationLocale::ARABIC, arabic)
 }
 
 #[cfg(test)]

@@ -107,9 +107,12 @@ fn load_error(
     french: &'static str,
     arguments: &[(&'static str, String)],
 ) -> OperationError {
-    let mut localized = LocalizedMessage::new(OperationMessageId::new(id))
-        .with_template(OperationLocale::ITALIAN, italian)
-        .with_template(OperationLocale::FRENCH, french);
+    let mut localized = crate::metadata::localization::translate_message(
+        id,
+        LocalizedMessage::new(OperationMessageId::new(id))
+            .with_template(OperationLocale::ITALIAN, italian)
+            .with_template(OperationLocale::FRENCH, french),
+    );
     for (name, value) in arguments {
         localized = localized.with_argument(name, value.clone());
     }
@@ -1039,6 +1042,11 @@ fn merge_imported_points(
                         OperationLocale::FRENCH,
                         "{observations_path} : le point géré {point_id} est en conflit avec l’importation",
                     )
+                    .with_template(OperationLocale::ENGLISH, "{observations_path}: curated point {point_id} conflicts with the import")
+                    .with_template(OperationLocale::GERMAN, "{observations_path}: kuratierter Punkt {point_id} steht im Konflikt mit dem Import")
+                    .with_template(OperationLocale::SPANISH, "{observations_path}: el punto revisado {point_id} entra en conflicto con la importación")
+                    .with_template(OperationLocale::CHINESE, "{observations_path}：人工维护的观测点 {point_id} 与导入内容冲突")
+                    .with_template(OperationLocale::ARABIC, "{observations_path}: تتعارض النقطة المنقحة {point_id} مع الاستيراد")
                     .with_argument("observations_path", observations_path)
                     .with_argument("point_id", point_id);
                     return Err(value_error(message).with_localized_message(localized));

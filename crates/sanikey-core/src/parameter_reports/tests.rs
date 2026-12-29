@@ -86,6 +86,20 @@ fn report_filesystem_errors_localize_context_and_preserve_opaque_cause() {
         assert!(french.starts_with(french_context));
         let detail = italian.split_once(": ").expect("dettaglio").1;
         assert!(french.ends_with(detail));
+        for locale in [
+            OperationLocale::ENGLISH,
+            OperationLocale::GERMAN,
+            OperationLocale::SPANISH,
+            OperationLocale::CHINESE,
+            OperationLocale::ARABIC,
+        ] {
+            let translated = error
+                .localized_message(locale)
+                .expect("translated report error");
+            assert!(translated.ends_with(detail));
+            assert!(!translated.contains("{detail}"));
+            assert_ne!(translated, italian);
+        }
     }
 }
 
