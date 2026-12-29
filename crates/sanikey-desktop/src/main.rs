@@ -3419,6 +3419,16 @@ impl DesktopApp {
         })
     }
 
+    fn exit_without_saving(&mut self, context: &egui::Context) {
+        self.confirm_exit = false;
+        self.exit_authorized = true;
+        if self.worker_handle.is_some() {
+            self.begin_shutdown();
+        } else {
+            context.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
+    }
+
     fn begin_shutdown(&mut self) {
         trace_desktop_call!("desktop::DesktopApp::begin_shutdown", fields [
             "already_requested" => TraceValue::data(self.shutdown_requested_at.is_some()),
@@ -5924,13 +5934,7 @@ impl eframe::App for DesktopApp {
                             } else {
                                 if ui.add_enabled(!cfg!(target_os = "windows"), egui::Button::new(presented!(self, DisplayControl::new("save_session_and_close"), Classification::Public, "Salva seduta e chiudi"))).clicked() { self.start_snapshot_save(); }
                                 if ui.button(main_i18n::text("Esci senza salvare")).clicked() {
-                                    self.confirm_exit = false;
-                                    if self.worker_handle.is_some() {
-                                        self.begin_shutdown();
-                                    } else {
-                                        self.exit_authorized = true;
-                                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                                    }
+                                    self.exit_without_saving(ui.ctx());
                                 }
                             }
                             if ui.button(main_i18n::text("Annulla")).clicked() { self.confirm_exit = false; }
@@ -10084,6 +10088,98 @@ mod tests {
             .expect("evento sessione incompleta");
         assert!(worker_record > incomplete_event);
         assert!(!log.contains("\"event\":\"finished\""));
+    }
+
+    #[test]
+    fn exit_without_saving_button_authorizes_close() {
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut app = DesktopApp {
+            confirm_exit: true,
+            ..DesktopApp::default()
+        };
+        for _ in 0..3 {
+            run_app_frame(&mut app, &context, &mut frame, Vec::new())
+                .drop_without_applying_deltas();
+        }
+        click_button(&mut app, &context, &mut frame, "Esci senza salvare");
+        assert!(app.exit_authorized);
+        assert!(!app.confirm_exit);
+    }
+
+    #[test]
+    fn exit_without_saving_from_child_viewport_closes_main_window() {
+        let context = egui::Context::default();
+        let child = egui::ViewportId::from_hash_of("exit-test-child");
+        let mut app = DesktopApp {
+            confirm_exit: true,
+            ..DesktopApp::default()
+        };
+        let mut input = egui::RawInput {
+            viewport_id: child,
+            ..Default::default()
+        };
+        input.viewports.insert(child, egui::ViewportInfo::default());
+        let output = context.run_ui(input, |ui| app.exit_without_saving(ui.ctx()));
+        assert!(app.exit_authorized);
+        assert!(!app.confirm_exit);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        assert!(
+            !output
+                .viewport_output
+                .get(&child)
+                .is_some_and(|viewport| viewport.commands.contains(&egui::ViewportCommand::Close))
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn exit_without_saving_waits_for_worker_then_remains_authorized() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let _ = receiver.recv();
+        });
+        let cancellation = CancellationToken::default();
+        let mut app = DesktopApp {
+            confirm_exit: true,
+            worker_handle: Some(worker),
+            cancellation: Some(cancellation.clone()),
+            ..DesktopApp::default()
+        };
+        let context = egui::Context::default();
+        app.exit_without_saving(&context);
+        assert!(app.exit_authorized);
+        assert!(cancellation.is_cancelled());
+        assert!(app.shutdown_requested_at.is_some());
+        sender.send(()).expect("rilascio worker");
+        app.join_worker();
+        let mut frame = eframe::Frame::_new_kittest();
+        let output = run_app_frame(&mut app, &context, &mut frame, Vec::new());
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        output.drop_without_applying_deltas();
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let output = context.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::CancelClose)
+        );
+        assert!(!app.confirm_exit);
+        output.drop_without_applying_deltas();
     }
 
     #[test]

@@ -1,5 +1,18 @@
 # Registro di avanzamento
 
+## Correzione della chiusura senza salvataggio — 29 dicembre
+
+La conferma «Esci senza salvare» invia ora la richiesta di chiusura alla
+finestra principale anche quando il dialogo è una finestra nativa separata.
+Se un'operazione è attiva, la scelta resta autorizzata mentre il worker viene
+annullato e la chiusura prosegue al termine. La protezione delle bozze di
+Configurazione rimane attiva. La versione del workspace passa a 0.8.3.
+
+I test riproducono il clic, la richiesta proveniente da una finestra secondaria
+e il completamento della chiusura dopo l'annullamento del worker. La verifica
+visiva nella finestra nativa resta da eseguire dopo l'installazione.
+Il gate completo `cargo xtask check` è superato.
+
 ## Correzione del colore del testo cinese — 29 dicembre
 
 Il font cinese di fallback rilevato sul sistema contiene bitmap EBDT
