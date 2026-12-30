@@ -2305,7 +2305,7 @@ checksum = "3944826ff8fa8093089aba3acb4ef44b9446a99a16f3bf4e74af3f77d340ab7d"
 
 [[package]]
 name = "sanikey-core"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "calamine",
  "chrono",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-macos-volume"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "libc",
  "quick-xml",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "sanikey-windows-volume"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "windows-sys 0.61.2",
 ]

@@ -86,7 +86,7 @@ pub fn validate_windows_volume(
             ]
         },
     );
-    let result = (|| {
+    let result: Result<WindowsVolumeInfo, OperationError> = (|| {
         let info = sanikey_windows_volume::inspect_with_observer(target, trace_windows_observation)
             .map_err(|error| usb_error(format!("lettura del volume Windows fallita: {error}")))?;
         validate_windows_volume_info(

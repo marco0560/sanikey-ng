@@ -1,5 +1,17 @@
 # Registro di avanzamento
 
+## Correzione della compilazione release Windows e macOS — 30 dicembre
+
+Il run GitHub Actions `52777792563` del tag `v0.8.5` ha compilato Linux,
+ma i job Windows e macOS si sono fermati in `cargo build --locked --release`
+con `E0282`: il tipo di errore dei risultati negli adattatori volume nativi
+non era inferibile. I due risultati dichiarano ora esplicitamente
+`OperationError`; la versione del workspace passa a 0.8.6, con lockfile e
+riferimenti aggiornati. La release non è stata pubblicata: installer Windows
+e DMG macOS non sono stati raggiunti e restano da verificare sui runner nativi.
+Il gate Linux `cargo xtask check` è superato; non compila i rami nativi
+Windows e macOS e non prova i pacchetti di release.
+
 ## Ricerca USB formattabili su Linux — 30 dicembre
 
 La ricerca legge direttamente i `mountinfo` dei processi visibili, evitando

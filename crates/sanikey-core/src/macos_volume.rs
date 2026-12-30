@@ -86,7 +86,7 @@ pub fn validate_macos_volume(
             ]
         },
     );
-    let result = (|| {
+    let result: Result<MacVolumeInfo, OperationError> = (|| {
         let info = sanikey_macos_volume::inspect_with_observer(target, trace_macos_observation)
             .map_err(|error| usb_error(format!("lettura del volume USB macOS fallita: {error}")))?;
         validate_volume_info(
