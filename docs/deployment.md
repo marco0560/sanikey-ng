@@ -12,35 +12,63 @@ dimostra da sola il funzionamento su una piattaforma o una chiavetta reale.
 `.github/workflows/release.yml` costruisce gli eseguibili CLI e desktop su
 runner GitHub nativi quando viene pubblicato un tag `v*`. Il tag deve
 corrispondere esattamente alla versione workspace in `Cargo.toml`; un suffisso
-prerelease deve quindi essere presente anche nella versione workspace. I tag
-con trattino creano una prerelease, gli altri una release stabile. La release
-contiene un archivio per ciascun target e
-`SHA256SUMS`:
+prerelease deve quindi essere presente anche nella versione workspace. La
+release contiene gli archivi portabili, un installer Windows, un'immagine DMG
+per macOS e `SHA256SUMS`:
 
-| Target compilato | Runner | Asset |
+| Target | Download | Contenuto |
 | --- | --- | --- |
-| Linux x86_64 | Ubuntu 24.04 | `sanikey` e `sanikey-desktop` in `.tar.gz` |
-| Windows x86_64 | Windows Server 2022 | `sanikey.exe` e `sanikey-desktop.exe` in `.zip` |
-| macOS aarch64 (Apple Silicon) | macOS 15 | `sanikey` e `sanikey-desktop` in `.tar.gz` |
+| Linux x86_64 | `.tar.gz` | CLI e desktop |
+| Windows x86_64 | `-setup.exe` oppure `.zip` | Installer per utente oppure CLI e desktop portabili |
+| macOS Apple Silicon | `.dmg` oppure `.tar.gz` | App per Applicazioni oppure CLI e desktop portabili |
 
-Gli archivi contengono solo i due eseguibili; non sono installer e non
-includono configurazioni, dati o dipendenze di sistema. La toolchain Rust è
-necessaria solo nei runner di build. Il workflow non esegue test funzionali
-né prove d'installazione: una compilazione nativa riuscita non qualifica il
-comportamento su una piattaforma o su supporti USB reali. Linux x86_64,
-Windows x86_64 e macOS Apple Silicon sono i soli target inclusi; non sono
-definiti sistemi operativi minimi né ABI di runtime qualificati. Il runner
-Linux è Ubuntu 24.04 e l'eventuale requisito glibc va ancora verificato su
-sistemi puliti. Non è incluso macOS Intel.
+Gli archivi portabili contengono solo i due eseguibili. Non sono inclusi
+configurazioni, dati o dipendenze di sistema. Non sono definiti sistemi minimi
+né ABI qualificati; il runner Linux è Ubuntu 24.04 e macOS Intel non è incluso.
 
-Gli eseguibili non sono firmati; per macOS non vengono eseguite notarizzazione
-o verifica Gatekeeper e per Windows non viene applicata firma Authenticode.
-Le checksum SHA-256 rilevano differenze accidentali, ma non attestano
-provenienza o autenticità. Le release si creano solo al push futuro di un tag
-coerente; non è stata eseguita né pubblicata alcuna release in questa modifica.
-Dettagli correnti sui [runner ospitati GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
-sulla [sintassi dei workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
-e sugli [artifact](https://github.com/actions/upload-artifact).
+### Installazione su Windows
+
+1. Aprire la pagina [Releases](https://github.com/marco0560/sanikey-ng/releases)
+   e scaricare l'asset `sanikey-ng-vVERSIONE-windows-x86_64-setup.exe` della
+   versione desiderata.
+2. Aprire il file scaricato e seguire la procedura. L'installazione è per
+   l'utente corrente; è possibile selezionare un collegamento sul desktop.
+3. Avviare **SaniKey NG** dal menu Start o dal collegamento scelto. La CLI
+   `sanikey.exe` si trova nella cartella di installazione.
+4. Per aggiornare, chiudere il programma ed eseguire l'installer della nuova
+   versione. Per rimuoverlo, usare le impostazioni delle app di Windows; la
+   disinstallazione non elimina intenzionalmente configurazioni o dati utente.
+
+### Installazione su macOS Apple Silicon
+
+1. Dalla pagina [Releases](https://github.com/marco0560/sanikey-ng/releases),
+   scaricare `sanikey-ng-vVERSIONE-macos-aarch64.dmg`.
+2. Aprire il DMG e trascinare **SaniKey NG** sul collegamento **Applications**.
+   Espellere quindi il volume SaniKey NG nel Finder.
+3. Aprire **Applicazioni** nel Finder e avviare SaniKey NG. Per aggiungerlo al
+   Dock, trascinare l'app dalla cartella Applicazioni al Dock; in alternativa,
+   mentre l'app è aperta, usare il menu dell'icona nel Dock per mantenerla lì.
+4. Per aggiornare, chiudere l'app e sostituirla in Applicazioni con quella del
+   nuovo DMG. Per rimuoverla, trascinare l'app nel Cestino: i dati e le
+   configurazioni utente restano separati. La CLI portabile è disponibile anche
+   nel `.tar.gz` della release.
+
+Gli installer e gli eseguibili non sono firmati; macOS non viene notarizzato.
+Windows SmartScreen e macOS Gatekeeper possono impedirne o richiedere conferma
+all'apertura: verificare sempre provenienza e versione prima di autorizzarla.
+Per il blocco macOS consultare le [istruzioni Apple per aprire un'app non
+notarizzata](https://support.apple.com/it-it/102445); la disponibilità
+dell'eccezione dipende dalle impostazioni e dalle politiche del dispositivo.
+Le checksum SHA-256 rilevano differenze accidentali, ma non attestano provenienza
+o autenticità. Non è previsto aggiornamento automatico.
+
+Il workflow controlla struttura del DMG e installazione/disinstallazione
+silenziosa su runner nativi, ma non sostituisce le prove interattive su sistemi
+Windows e macOS puliti, né quelle con supporti USB reali. La creazione dei
+pacchetti e il loro funzionamento restano da qualificare alla prima release.
+I tag con trattino creano una prerelease, gli altri una release stabile.
+Dettagli sui [runner GitHub](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+e sulla [distribuzione macOS](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
 
 ## Integrazione desktop KDE su Wayland
 

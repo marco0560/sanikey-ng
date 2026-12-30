@@ -58,6 +58,20 @@ jobs:
           cp target/release/sanikey target/release/sanikey-desktop "$stage/"
           tar -C dist -czf "$stage.tar.gz" "${stage#dist/}"
 
+      - name: Create and inspect macOS application disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          packaging/macos/package.sh "${GITHUB_REF_NAME#v}"
+          mountpoint="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "dist/sanikey-ng-${GITHUB_REF_NAME}-macos-aarch64.dmg"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          test -x "$mountpoint/SaniKey NG.app/Contents/MacOS/sanikey-desktop"
+          test -x "$mountpoint/SaniKey NG.app/Contents/MacOS/sanikey"
+          test -f "$mountpoint/SaniKey NG.app/Contents/Resources/sanikey.icns"
+          test "$(readlink "$mountpoint/Applications")" = /Applications
+          plutil -lint "$mountpoint/SaniKey NG.app/Contents/Info.plist"
+
       - name: Package Windows executables
         if: runner.os == 'Windows'
         shell: pwsh
@@ -67,10 +81,34 @@ jobs:
           Copy-Item target/release/sanikey.exe, target/release/sanikey-desktop.exe -Destination $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip"
 
+      - name: Build and verify Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $name = "sanikey-ng-$env:GITHUB_REF_NAME-windows-x86_64-setup"
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $compiler "/DAppVersion=$version" "/DOutputName=$name" packaging/windows/sanikey.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed: $LASTEXITCODE" }
+          $installDir = Join-Path $env:RUNNER_TEMP "sanikey-installer-test"
+          $installer = Join-Path (Resolve-Path dist) "$name.exe"
+          $process = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed: $($process.ExitCode)" }
+          foreach ($file in @('sanikey.exe', 'sanikey-desktop.exe', 'unins000.exe')) {
+            if (-not (Test-Path (Join-Path $installDir $file))) { throw "Missing installed file: $file" }
+          }
+          $process = Start-Process -FilePath (Join-Path $installDir 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstaller failed: $($process.ExitCode)" }
+          if (Test-Path (Join-Path $installDir 'sanikey-desktop.exe')) { throw 'Uninstall left the desktop executable behind' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.platform }}
-          path: dist/sanikey-ng-${{ github.ref_name }}-${{ matrix.platform }}.*
+          path: |
+            dist/sanikey-ng-${{ github.ref_name }}-${{ matrix.platform }}.tar.gz
+            dist/sanikey-ng-${{ github.ref_name }}-${{ matrix.platform }}.zip
+            dist/sanikey-ng-${{ github.ref_name }}-${{ matrix.platform }}.dmg
+            dist/sanikey-ng-${{ github.ref_name }}-${{ matrix.platform }}-setup.exe
           if-no-files-found: error
           retention-days: 7
 
