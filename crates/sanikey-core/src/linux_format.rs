@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, Value};
@@ -67,47 +66,66 @@ pub enum LinuxUsbFormatStage {
 pub fn discover_linux_usb_devices() -> Result<Vec<LinuxUsbDeviceIdentity>, String> {
     let sys = Path::new("/sys");
     let mut protected = Vec::new();
-    for mountinfo in process_mountinfo_files(Path::new("/proc"))? {
+    for mountinfo in process_mountinfos(Path::new("/proc"))? {
         protected.extend(protected_sysfs_paths(sys, &mountinfo)?);
     }
     discover_with_protected(sys, protected)
 }
 
-fn process_mountinfo_files(proc_root: &Path) -> Result<Vec<PathBuf>, String> {
+fn process_mountinfos(proc_root: &Path) -> Result<Vec<String>, String> {
     let entries =
         fs::read_dir(proc_root).map_err(|e| format!("enumerazione processi non riuscita: {e}"))?;
-    let mut namespaces = std::collections::HashSet::new();
-    let mut files = Vec::new();
+    let mut snapshots = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("lettura elenco processi fallita: {e}"))?;
         let pid = entry.file_name();
         if pid.to_string_lossy().parse::<u32>().is_err() {
             continue;
         }
-        let namespace_path = entry.path().join("ns/mnt");
-        let namespace = match fs::metadata(&namespace_path) {
-            Ok(metadata) => (metadata.dev(), metadata.ino()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+        let process_path = entry.path();
+        match fs::read_to_string(process_path.join("mountinfo")) {
+            Ok(data) if !data.is_empty() => snapshots.push(data),
+            // Un mountinfo vuoto non prova che il namespace sia privo di mount:
+            // si può ignorare solo un task senza link al namespace.
+            Ok(_) => match fs::read_link(process_path.join("ns/mnt")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => {
+                    return Err(format!(
+                        "mountinfo del processo {} vuoto e non verificabile",
+                        pid.to_string_lossy()
+                    ));
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match fs::metadata(&process_path) {
+                    Err(disappeared) if disappeared.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => {
+                        return Err(format!(
+                            "mountinfo del processo {} non verificabile: {error}",
+                            pid.to_string_lossy()
+                        ));
+                    }
+                }
+            }
             Err(error) => {
                 return Err(format!(
-                    "namespace mount di {} non verificabile: {error}",
+                    "mountinfo del processo {} non verificabile: {error}",
                     pid.to_string_lossy()
                 ));
             }
-        };
-        if namespaces.insert(namespace) {
-            files.push(entry.path().join("mountinfo"));
         }
     }
-    if files.is_empty() {
+    if snapshots.is_empty() {
         return Err("nessun namespace mount accessibile".into());
     }
-    Ok(files)
+    Ok(snapshots)
 }
 
 #[cfg(test)]
 fn discover_with(sys: &Path, mountinfo: &Path) -> Result<Vec<LinuxUsbDeviceIdentity>, String> {
-    let protected = protected_sysfs_paths(sys, mountinfo)?;
+    let data =
+        fs::read_to_string(mountinfo).map_err(|e| format!("lettura mountinfo fallita: {e}"))?;
+    let protected = protected_sysfs_paths(sys, &data)?;
     discover_with_protected(sys, protected)
 }
 
@@ -157,15 +175,14 @@ fn discover_with_protected(
     Ok(devices)
 }
 
-fn protected_sysfs_paths(sys: &Path, mountinfo: &Path) -> Result<Vec<PathBuf>, String> {
-    let data =
-        fs::read_to_string(mountinfo).map_err(|e| format!("lettura mountinfo fallita: {e}"))?;
+fn protected_sysfs_paths(sys: &Path, data: &str) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     for line in data.lines() {
         let mut fields = line.split_whitespace();
         let _id = fields.next();
         let _parent = fields.next();
         let dev = fields.next().unwrap_or_default();
+        let _root = fields.next();
         let mount = fields.next().unwrap_or_default().replace("\\040", " ");
         if mount != "/"
             && mount != "/boot"
@@ -625,21 +642,18 @@ fn validate_single_partition(children: &[String], partition_path: &str) -> Resul
     }
 }
 
-fn mounted_device_numbers(mountinfo: &Path) -> Result<std::collections::HashSet<String>, String> {
-    let data =
-        fs::read_to_string(mountinfo).map_err(|e| format!("lettura mountinfo fallita: {e}"))?;
-    Ok(data
-        .lines()
+fn mounted_device_numbers(data: &str) -> std::collections::HashSet<String> {
+    data.lines()
         .filter_map(|line| line.split_whitespace().nth(2).map(str::to_owned))
-        .collect())
+        .collect()
 }
 
 fn mounted_device_numbers_all(
     proc_root: &Path,
 ) -> Result<std::collections::HashSet<String>, String> {
     let mut mounted = std::collections::HashSet::new();
-    for path in process_mountinfo_files(proc_root)? {
-        mounted.extend(mounted_device_numbers(&path)?);
+    for data in process_mountinfos(proc_root)? {
+        mounted.extend(mounted_device_numbers(&data));
     }
     Ok(mounted)
 }
@@ -865,14 +879,10 @@ mod tests {
     }
 
     #[test]
-    fn mountinfo_enumerates_distinct_process_mount_namespaces() {
+    fn mountinfo_reads_all_processes_without_namespace_access() {
         let root = temp_root();
-        let ns_a = root.join("100/ns/mnt");
-        let ns_b = root.join("200/ns/mnt");
-        fs::create_dir_all(ns_a.parent().unwrap()).unwrap();
-        fs::create_dir_all(ns_b.parent().unwrap()).unwrap();
-        fs::write(&ns_a, "ns-a").unwrap();
-        fs::write(&ns_b, "ns-b").unwrap();
+        fs::create_dir_all(root.join("100")).unwrap();
+        fs::create_dir_all(root.join("200")).unwrap();
         fs::write(
             root.join("100/mountinfo"),
             "1 0 8:0 / / rw - ext4 /dev/sda rw\n",
@@ -883,10 +893,42 @@ mod tests {
             "2 0 8:16 / /boot rw - vfat /dev/sdb rw\n",
         )
         .unwrap();
-        let paths = process_mountinfo_files(&root).unwrap();
-        assert_eq!(paths.len(), 2);
+        let snapshots = process_mountinfos(&root).unwrap();
+        assert_eq!(snapshots.len(), 2);
         let mounted = mounted_device_numbers_all(&root).unwrap();
         assert_eq!(mounted, ["8:0".into(), "8:16".into()].into_iter().collect());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mountinfo_unreadable_or_missing_fails_closed() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("100")).unwrap();
+        fs::write(
+            root.join("100/mountinfo"),
+            "1 0 8:0 / / rw - ext4 /dev/sda rw\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("200/mountinfo")).unwrap();
+        assert!(process_mountinfos(&root).unwrap_err().contains("200"));
+        fs::remove_dir(root.join("200/mountinfo")).unwrap();
+        assert!(process_mountinfos(&root).unwrap_err().contains("200"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn empty_mountinfo_with_namespace_fails_closed() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("100/ns")).unwrap();
+        fs::write(root.join("100/mountinfo"), "").unwrap();
+        symlink("mnt:[123]", root.join("100/ns/mnt")).unwrap();
+        fs::create_dir_all(root.join("200")).unwrap();
+        fs::write(
+            root.join("200/mountinfo"),
+            "1 0 8:0 / / rw - ext4 /dev/sda rw\n",
+        )
+        .unwrap();
+        assert!(process_mountinfos(&root).unwrap_err().contains("100"));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -920,7 +962,7 @@ mod tests {
         symlink(&phys, dm.join("slaves/sda")).unwrap();
         let mounts = root.join("mountinfo");
         fs::write(&mounts, "36 25 253:0 / / rw - ext4 /dev/dm-0 rw\n").unwrap();
-        let protected = protected_sysfs_paths(&sys, &mounts).unwrap();
+        let protected = protected_sysfs_paths(&sys, &fs::read_to_string(&mounts).unwrap()).unwrap();
         assert!(protected.iter().any(|path| path == &phys));
         fs::remove_dir_all(root).unwrap();
     }
@@ -932,7 +974,22 @@ mod tests {
         fs::create_dir_all(&sys).unwrap();
         let mounts = root.join("mountinfo");
         fs::write(&mounts, "36 25 253:0 / / rw - ext4 /dev/dm-0 rw\n").unwrap();
-        assert!(protected_sysfs_paths(&sys, &mounts).is_err());
+        assert!(protected_sysfs_paths(&sys, &fs::read_to_string(&mounts).unwrap()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn protected_mounts_use_mount_point_instead_of_filesystem_root() {
+        let root = temp_root();
+        let sys = root.join("sys");
+        let disk = sys.join("devices/usb1/sda");
+        fs::create_dir_all(&disk).unwrap();
+        fs::create_dir_all(sys.join("dev/block")).unwrap();
+        symlink(&disk, sys.join("dev/block/8:0")).unwrap();
+        // The unprotected mount has root=/; the protected mount has root=/subdir.
+        let data = "1 0 8:99 / /media/usb rw - ext4 /dev/other rw\n\
+                    2 0 8:0 /subdir /boot/efi rw - vfat /dev/sda rw\n";
+        assert_eq!(protected_sysfs_paths(&sys, data).unwrap(), [disk]);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -1,5 +1,33 @@
 # Registro di avanzamento
 
+## Ricerca USB formattabili su Linux — 30 dicembre
+
+La ricerca legge direttamente i `mountinfo` dei processi visibili, evitando
+di richiedere l'accesso a `/proc/<pid>/ns/mnt` quando il mountinfo è leggibile.
+Un mountinfo non verificabile blocca la ricerca e la formattazione. Il parser
+identifica inoltre i mount protetti dal punto di mount effettivo, anche per
+`/boot` ed EFI. Le prove sintetiche non sostituiscono la verifica sul sistema
+che ha segnalato l'errore né la prova con dispositivi USB fisici.
+Verifica: `cargo xtask check` superato, inclusi i test della ricerca e dei
+controlli di sicurezza con fixture sintetiche.
+La versione del workspace passa a 0.8.5 per la correzione compatibile.
+
+## Pacchetti desktop Windows e macOS — 30 dicembre
+
+Il workflow di release predispone un installer Windows per utente con voce nel
+menu Start e collegamento desktop facoltativo, e un DMG macOS Apple Silicon
+con bundle `.app`, icona e collegamento ad Applicazioni. Restano disponibili
+gli archivi portabili. La guida di distribuzione documenta installazione,
+aggiornamento, rimozione e Dock, oltre ai limiti di firma e notarizzazione.
+Il workflow include verifiche native della struttura del DMG e
+dell'installazione e disinstallazione silenziosa su Windows. La compilazione
+e le prove interattive dei pacchetti sui due sistemi restano da eseguire;
+non è stata pubblicata una release.
+
+Verifiche Linux: `cargo xtask check`, sintassi Bash dello script macOS,
+lettura della plist e parsing YAML del workflow superati. Non costituiscono
+una prova di compilazione degli installer sui sistemi di destinazione.
+
 ## Correzioni alla GUI e alla guida — 29 dicembre
 
 Il selettore Configurazione mostra prima il nome del file e una descrizione
