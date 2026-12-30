@@ -665,6 +665,7 @@ struct HeadingNumbering {
     sections: [usize; 5],
 }
 
+/// Numera i titoli del capitolo mantenendo i livelli gerarchici incontrati.
 impl HeadingNumbering {
     fn new(chapter: usize) -> Self {
         Self {

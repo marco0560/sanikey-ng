@@ -1,9 +1,12 @@
+//! Raccolta di geometrie del testo per confrontare i renderer a diverse scale.
+
 use epaint::{
     Color32, FontId,
     text::{FontData, FontDefinitions, FontFamily, Fonts, LayoutJob, TextOptions},
 };
 use std::{fmt::Write as _, sync::Arc};
 
+/// Serializza righe, glifi e vertici per larghezze, allineamenti e scale fissati.
 pub fn geometry_snapshot() -> String {
     let mut snapshot = String::new();
     for scale in [1.0, 2.0] {

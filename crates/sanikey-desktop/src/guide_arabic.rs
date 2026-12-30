@@ -1,3 +1,5 @@
+//! Capitoli in arabo della guida integrata nel desktop.
+
 use super::Chapter;
 
 pub(super) const CHAPTERS_AR: &[Chapter] = &[

@@ -1641,6 +1641,7 @@ fn remember_writer_failure(failure: &Mutex<Option<String>>, error: impl std::fmt
     }
 }
 
+/// Chiude il canale e attende il termine del thread di scrittura degli eventi.
 impl Drop for EventFile {
     fn drop(&mut self) {
         self.sender.take();

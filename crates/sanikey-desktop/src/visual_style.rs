@@ -20,6 +20,7 @@ enum DesktopPlatform {
     Other,
 }
 
+/// Identifica la piattaforma corrente per applicare le convenzioni geometriche.
 impl DesktopPlatform {
     fn current() -> Self {
         match std::env::consts::OS {
@@ -41,6 +42,7 @@ struct ControlTokens {
     stroke_width: f32,
 }
 
+/// Deriva dimensioni e spaziature dei controlli dalla classe e dal font.
 impl ControlTokens {
     fn for_class(class: ControlClass, font_size: f32) -> Self {
         let inherited = Self {

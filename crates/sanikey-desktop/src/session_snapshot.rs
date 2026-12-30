@@ -176,6 +176,7 @@ fn ensure_private_session_directory(parent: &Path) -> Result<PathBuf, SnapshotEr
     Ok(directory)
 }
 
+/// Presenta il messaggio associato all'errore di acquisizione o ripristino.
 impl std::fmt::Display for SnapshotError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -187,8 +188,10 @@ impl std::fmt::Display for SnapshotError {
     }
 }
 
+/// Espone gli errori della seduta tramite il contratto standard degli errori.
 impl std::error::Error for SnapshotError {}
 
+/// Acquisisce e gestisce lo stato persistito per il ripristino della seduta.
 impl SessionSnapshot {
     /// Cattura solo stato già presente; non avvia build, importazioni o copie.
     #[allow(clippy::too_many_arguments)]

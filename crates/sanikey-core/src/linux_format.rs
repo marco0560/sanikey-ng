@@ -274,6 +274,7 @@ fn format_using(
     format_with_backend(request, &mut backend)
 }
 
+/// Operazioni e controlli richiesti dalle fasi di formattazione USB.
 trait FormatBackend {
     fn revalidate(&mut self, expected: &LinuxUsbDeviceIdentity) -> Result<(), String>;
     fn mounted_blocks(&mut self, device: &LinuxUsbDeviceIdentity) -> Result<Vec<String>, String>;
@@ -299,6 +300,7 @@ struct UDisksBackend<'a> {
     connection: &'a Connection,
 }
 
+/// Esegue i controlli locali e le operazioni di formattazione tramite UDisks2.
 impl FormatBackend for UDisksBackend<'_> {
     fn revalidate(&mut self, expected: &LinuxUsbDeviceIdentity) -> Result<(), String> {
         verify_identity(expected, &discover_linux_usb_devices()?)?;
@@ -701,6 +703,7 @@ mod tests {
         fail_at: Option<&'static str>,
         invalidate_at: Option<usize>,
     }
+    /// Registra le fasi e consente di simulare un errore selezionato.
     impl MockBackend {
         fn step(&mut self, name: &'static str) -> Result<(), String> {
             self.events.push(name.into());
@@ -711,6 +714,7 @@ mod tests {
             }
         }
     }
+    /// Simula i controlli e le scritture senza accedere a dispositivi reali.
     impl FormatBackend for MockBackend {
         fn revalidate(&mut self, _: &LinuxUsbDeviceIdentity) -> Result<(), String> {
             let count = self
