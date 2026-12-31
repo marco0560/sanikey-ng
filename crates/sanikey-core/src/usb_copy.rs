@@ -17,16 +17,20 @@ use crate::operation::{
 use crate::simulated_export::validate_txt_simulation;
 use crate::usb_image::validate_usb_image;
 #[cfg(target_os = "linux")]
-use crate::{config::AccountsConfig, linux_volume::validate_linux_volume};
+use crate::usb_image::validate_usb_image_with_progress;
 #[cfg(target_os = "linux")]
-use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, open, openat, renameat, unlinkat};
+use crate::{config::AccountsConfig, linux_volume::validate_linux_volume};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, Write};
+#[cfg(target_os = "linux")]
+use std::io::BufRead;
+use std::io::{self, Read, Write};
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::Command;
@@ -392,8 +396,8 @@ pub enum UsbCopyStrategy {
     /// I file obsoleti vengono eliminati solo dopo le copie verificate.
     Portable,
     /// Preferisce rsync su Linux se è installato, altrimenti usa il core portabile.
-    /// Le copie di alberi usano `--delete`; l'export root invoca rsync per file,
-    /// senza enumerare o cancellare contenuti estranei.
+    /// La directory dedicata `SaniKey` viene sincronizzata come un unico albero;
+    /// la radice del volume non è oggetto della cancellazione degli obsoleti.
     RsyncPreferred,
 }
 
@@ -826,17 +830,22 @@ pub fn mirror_validated_usb_image_on_linux_volume(
                 let source = fs::canonicalize(source_input).map_err(|cause| {
                     filesystem_error("immagine sorgente non leggibile", source_input, cause)
                 })?;
-                validate_usb_image(&source).map_err(|cause| {
+                context.set_phase(OperationPhase::Preparing);
+                validate_usb_image_with_progress(&source, |done, total| {
+                    report_usb_file_progress(context, done, total)
+                })
+                .map_err(|cause| {
                     wrapped_validation_error("immagine USB sorgente non valida: ", cause)
                 })?;
-                let image_bytes = source_directory_bytes(&source)?;
                 let volume_root = target.as_ref();
                 ensure_target_disjoint_from_config(config, &source, volume_root)?;
+                context.report_progress(0, None);
+                let image_bytes = managed_usb_required_space(&source, volume_root)?;
                 let before =
                     validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
                         wrapped_validation_error("preflight volume Linux fallito: ", error)
                     })?;
-                let result = mirror_usb_image_at_volume_root(
+                let result = mirror_usb_image_at_managed_directory(
                     &source,
                     volume_root,
                     context,
@@ -847,7 +856,10 @@ pub fn mirror_validated_usb_image_on_linux_volume(
                     return Ok(result);
                 }
                 context.set_phase(OperationPhase::Finalizing);
-                validate_usb_image_copy_at_root(&source, &result.root)?;
+                validate_usb_image_with_progress(&result.root, |done, total| {
+                    report_usb_file_progress(context, done, total)
+                })
+                .map_err(|error| wrapped_validation_error("copia USB non valida: ", error))?;
                 let after = validate_linux_volume(config, volume_root, 0).map_err(|error| {
                     wrapped_validation_error("verifica finale volume Linux fallita: ", error)
                 })?;
@@ -911,17 +923,22 @@ pub fn mirror_validated_usb_image_on_linux_volume_with_strategy(
                 let source = fs::canonicalize(source_input).map_err(|cause| {
                     filesystem_error("immagine sorgente non leggibile", source_input, cause)
                 })?;
-                validate_usb_image(&source).map_err(|cause| {
+                context.set_phase(OperationPhase::Preparing);
+                validate_usb_image_with_progress(&source, |done, total| {
+                    report_usb_file_progress(context, done, total)
+                })
+                .map_err(|cause| {
                     wrapped_validation_error("immagine USB sorgente non valida: ", cause)
                 })?;
-                let image_bytes = source_directory_bytes(&source)?;
                 let volume_root = target.as_ref();
                 ensure_target_disjoint_from_config(config, &source, volume_root)?;
+                context.report_progress(0, None);
+                let image_bytes = managed_usb_required_space(&source, volume_root)?;
                 let before =
                     validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
                         wrapped_validation_error("preflight volume Linux fallito: ", error)
                     })?;
-                let result = mirror_usb_image_at_volume_root(
+                let result = mirror_usb_image_at_managed_directory(
                     &source,
                     volume_root,
                     context,
@@ -932,7 +949,10 @@ pub fn mirror_validated_usb_image_on_linux_volume_with_strategy(
                     return Ok(result);
                 }
                 context.set_phase(OperationPhase::Finalizing);
-                validate_usb_image_copy_at_root(&source, &result.root)?;
+                validate_usb_image_with_progress(&result.root, |done, total| {
+                    report_usb_file_progress(context, done, total)
+                })
+                .map_err(|error| wrapped_validation_error("copia USB non valida: ", error))?;
                 let after = validate_linux_volume(config, volume_root, 0).map_err(|error| {
                     wrapped_validation_error("verifica finale volume Linux fallita: ", error)
                 })?;
@@ -988,16 +1008,21 @@ pub fn mirror_validated_usb_image_on_linux_volume_with_strategy_and_progress(
             let source = fs::canonicalize(source_input).map_err(|cause| {
                 filesystem_error("immagine sorgente non leggibile", source_input, cause)
             })?;
-            validate_usb_image(&source).map_err(|cause| {
+            context.set_phase(OperationPhase::Preparing);
+            validate_usb_image_with_progress(&source, |done, total| {
+                report_usb_file_progress(context, done, total)
+            })
+            .map_err(|cause| {
                 wrapped_validation_error("immagine USB sorgente non valida: ", cause)
             })?;
-            let image_bytes = source_directory_bytes(&source)?;
             ensure_target_disjoint_from_config(config, &source, volume_root)?;
+            context.report_progress(0, None);
+            let image_bytes = managed_usb_required_space(&source, volume_root)?;
             let before =
                 validate_linux_volume(config, volume_root, image_bytes).map_err(|error| {
                     wrapped_validation_error("preflight volume Linux fallito: ", error)
                 })?;
-            let result = mirror_usb_image_at_volume_root(
+            let result = mirror_usb_image_at_managed_directory(
                 &source,
                 volume_root,
                 context,
@@ -1008,7 +1033,10 @@ pub fn mirror_validated_usb_image_on_linux_volume_with_strategy_and_progress(
                 return Ok(result);
             }
             context.set_phase(OperationPhase::Finalizing);
-            validate_usb_image_copy_at_root(&source, &result.root)?;
+            validate_usb_image_with_progress(&result.root, |done, total| {
+                report_usb_file_progress(context, done, total)
+            })
+            .map_err(|error| wrapped_validation_error("copia USB non valida: ", error))?;
             let after = validate_linux_volume(config, volume_root, 0).map_err(|error| {
                 wrapped_validation_error("verifica finale volume Linux fallita: ", error)
             })?;
@@ -1077,578 +1105,159 @@ fn mirror_validated_txt_image_inner(
     )
 }
 
-/// Sincronizza gli artefatti di un'immagine USB nella radice di un volume,
-/// preservando gli elementi non dimostrati dal manifest come SaniKey.
-fn mirror_usb_image_at_volume_root(
+#[cfg(target_os = "linux")]
+fn managed_usb_error(reason: &str) -> OperationError {
+    localized_usb_error(
+        format!("cartella USB non sicura o non verificabile: {reason}"),
+        "usb.copy.managed_directory_invalid",
+        "cartella USB non sicura o non verificabile: {reason}",
+        "dossier USB non sûr ou invérifiable : {reason}",
+        &[("reason", reason.to_owned())],
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn report_usb_file_progress(context: &mut OperationContext<'_>, done: u64, total: u64) {
+    if done == 0 || done == total || done.is_multiple_of(128) {
+        context.report_progress(done, Some(total));
+    }
+}
+
+/// Sincronizza solo l'albero dedicato; la radice del volume resta fuori dal --delete.
+#[cfg(target_os = "linux")]
+fn mirror_usb_image_at_managed_directory(
     source: &Path,
     volume_root: &Path,
     context: &mut OperationContext<'_>,
     copy_mode: CopyMode,
     rsync: Option<PathBuf>,
 ) -> Result<UsbCopyResult, OperationError> {
-    let source = fs::canonicalize(source)
-        .map_err(|cause| filesystem_error("immagine sorgente non leggibile", source, cause))?;
+    let target = managed_usb_target(volume_root)?;
+    context.set_phase(OperationPhase::Preparing);
+    context.report_progress(0, None);
+    mirror_directory_inner_with_policy(source, &target, context, copy_mode, rsync, true)
+}
+
+#[cfg(target_os = "linux")]
+fn managed_usb_target(volume_root: &Path) -> Result<PathBuf, OperationError> {
     let root = fs::canonicalize(volume_root)
-        .map_err(|cause| filesystem_error("volume USB non leggibile", volume_root, cause))?;
-    if source == root || source.starts_with(&root) || root.starts_with(&source) {
-        return Err(localized_usb_error(
-            "sorgente e volume USB si sovrappongono",
-            "usb.copy.source_destination_overlap",
-            "sorgente e volume USB si sovrappongono",
-            "la source et le volume USB se chevauchent",
-            &[],
+        .map_err(|error| filesystem_error("volume USB non leggibile", volume_root, error))?;
+    let target = root.join("SaniKey");
+    if let Ok(metadata) = fs::symlink_metadata(&target)
+        && (metadata.file_type().is_symlink() || !metadata.is_dir())
+    {
+        return Err(managed_usb_error(
+            "la cartella SaniKey non è una directory sicura",
         ));
     }
-    validate_usb_image(&source)
-        .map_err(|cause| wrapped_validation_error("immagine USB sorgente non valida: ", cause))?;
-    let mut source_tree = SourceTree::default();
-    collect_source_tree(&source, &source, &mut source_tree)?;
-    let source_files: HashSet<_> = source_tree.files.iter().cloned().collect();
-
-    let manifest_name = PathBuf::from("SANIKEY-MANIFEST.json");
-    let journal_name = PathBuf::from(".SANIKEY-COPY-JOURNAL.json");
-    let old_manifest = root.join(&manifest_name);
-    let journal_path = root.join(&journal_name);
-    let mut journal = read_root_copy_journal(&journal_path)?;
-    let mut owned = HashSet::new();
-    let mut changed_owned_files = HashSet::new();
-    if old_manifest.exists() {
-        let metadata = fs::symlink_metadata(&old_manifest).map_err(|cause| {
-            filesystem_error("manifest USB root non leggibile", &old_manifest, cause)
-        })?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(localized_usb_error(
-                "manifest USB root in collisione o non sicuro",
-                "usb.copy.root_manifest_unverified",
-                "manifest USB root in collisione o non sicuro",
-                "manifest USB racine en collision ou non sûr",
-                &[],
-            ));
-        }
-        let bytes = fs::read(&old_manifest).map_err(|cause| {
-            filesystem_error("manifest USB root non leggibile", &old_manifest, cause)
-        })?;
-        let manifest: Value = serde_json::from_slice(&bytes).map_err(|_| {
-            localized_usb_error(
-                "manifest USB root non verificabile; nessun file sarà rimosso",
-                "usb.copy.root_manifest_unverified",
-                "manifest USB root non verificabile; nessun file sarà rimosso",
-                "manifest USB racine invérifiable ; aucun fichier ne sera supprimé",
-                &[],
-            )
-        })?;
-        let checksums = manifest["checksums"].as_object().ok_or_else(|| {
-            localized_usb_error(
-                "manifest USB root non verificabile; nessun file sarà rimosso",
-                "usb.copy.root_manifest_unverified",
-                "manifest USB root non verificabile; nessun file sarà rimosso",
-                "manifest USB racine invérifiable ; aucun fichier ne sera supprimé",
-                &[],
-            )
-        })?;
-        if manifest["schema_version"].as_i64() != Some(1)
-            || !manifest["patients"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-            || !manifest["copy_strategy"].is_string()
-            || !manifest["exported_at"].is_string()
-            || !manifest["sanikey_version"].is_string()
-        {
-            return Err(localized_usb_error(
-                "manifest USB root non verificabile; nessun file sarà rimosso",
-                "usb.copy.root_manifest_unverified",
-                "manifest USB root non verificabile; nessun file sarà rimosso",
-                "manifest USB racine invérifiable ; aucun fichier ne sera supprimé",
-                &[],
-            ));
-        }
-        let mut patient_ids = HashSet::new();
-        for patient in manifest["patients"].as_array().expect("lista verificata") {
-            let id = patient["id"].as_str().ok_or_else(|| {
-                localized_usb_error(
-                    "manifest USB root contiene una persona non valida",
-                    "usb.copy.root_manifest_unverified",
-                    "manifest USB root contiene una persona non valida",
-                    "le manifest USB racine contient une personne invalide",
-                    &[],
-                )
-            })?;
-            let mut components = Path::new(id).components();
-            if !matches!(components.next(), Some(Component::Normal(_)))
-                || components.next().is_some()
-                || !patient_ids.insert(id)
-            {
-                return Err(localized_usb_error(
-                    "manifest USB root contiene una persona non valida",
-                    "usb.copy.root_manifest_unverified",
-                    "manifest USB root contiene una persona non valida",
-                    "le manifest USB racine contient une personne invalide",
-                    &[],
-                ));
-            }
-        }
-        owned.insert(manifest_name.clone());
-        for (relative, expected) in checksums {
-            let relative_path = Path::new(relative);
-            if relative.is_empty()
-                || relative_path.is_absolute()
-                || relative_path
-                    .components()
-                    .any(|component| !matches!(component, Component::Normal(_)))
-            {
-                return Err(localized_usb_error(
-                    "manifest USB root contiene un path non sicuro",
-                    "usb.copy.root_manifest_unverified",
-                    "manifest USB root contiene un path non sicuro",
-                    "le manifest USB racine contient un chemin non sûr",
-                    &[],
-                ));
-            }
-            let relative = relative_path.to_path_buf();
-            let mut components = relative.components();
-            let allowed = match (components.next(), components.next()) {
-                (Some(Component::Normal(root)), None) => root == "index.html",
-                (Some(Component::Normal(root)), Some(Component::Normal(_))) if root == "assets" => {
-                    true
-                }
-                (Some(Component::Normal(root)), Some(Component::Normal(id)))
-                    if root == "patients" =>
-                {
-                    id.to_str().is_some_and(|id| patient_ids.contains(id))
-                        && components.next().is_some()
-                }
-                _ => false,
-            };
-            if !allowed {
-                return Err(localized_usb_error(
-                    "manifest USB root contiene un percorso non attribuibile a SaniKey",
-                    "usb.copy.root_manifest_unverified",
-                    "manifest USB root contiene un percorso non attribuibile a SaniKey",
-                    "le manifest USB racine contient un chemin non attribuable à SaniKey",
-                    &[],
-                ));
-            }
-            ensure_no_symlink_components(&root, &relative)?;
-            let path = root.join(&relative);
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(cause) if cause.kind() == io::ErrorKind::NotFound => {
-                    if source_files.contains(&relative) {
-                        changed_owned_files.insert(relative.clone());
-                    }
-                    let mut parent = relative.parent();
-                    while let Some(directory) = parent {
-                        if directory.as_os_str().is_empty() {
-                            break;
-                        }
-                        parent = directory.parent();
-                    }
-                    owned.insert(relative);
-                    continue;
-                }
-                Err(cause) => {
-                    return Err(filesystem_error(
-                        "artefatto USB root dichiarato nel manifest non leggibile",
-                        &path,
-                        cause,
-                    ));
-                }
-            };
-            if !metadata.is_file() || metadata.file_type().is_symlink() {
-                return Err(localized_usb_error(
-                    "manifest USB root non verificabile; nessun file sarà rimosso",
-                    "usb.copy.root_manifest_unverified",
-                    "manifest USB root non verificabile; nessun file sarà rimosso",
-                    "manifest USB racine invérifiable ; aucun fichier ne sera supprimé",
-                    &[],
-                ));
-            }
-            let checksum_matches = expected
-                .as_str()
-                .is_some_and(|digest| sha256_file(&path).is_ok_and(|actual| actual == digest));
-            if !checksum_matches {
-                changed_owned_files.insert(relative.clone());
-            }
-            let mut parent = relative.parent();
-            while let Some(directory) = parent {
-                if directory.as_os_str().is_empty() {
-                    break;
-                }
-                parent = directory.parent();
-            }
-            owned.insert(relative);
-        }
-    }
-
-    if changed_owned_files
-        .iter()
-        .any(|path| !source_files.contains(path))
-    {
-        return Err(localized_usb_error(
-            "un artefatto USB root dichiarato nel manifest è alterato e non esiste nella nuova immagine",
-            "usb.copy.root_manifest_unverified",
-            "un artefatto USB root dichiarato nel manifest è alterato e non esiste nella nuova immagine",
-            "un artefact USB racine déclaré dans le manifest est modifié et absent de la nouvelle image",
-            &[],
-        ));
-    }
-    for (relative, expected) in &journal {
-        if !source_files.contains(relative) || sha256_file(&source.join(relative))? != *expected {
-            return Err(localized_usb_error(
-                "journal USB root non corrispondente alla nuova immagine",
-                "usb.copy.root_manifest_unverified",
-                "journal USB root non corrispondente alla nuova immagine",
-                "journal USB racine non correspondant à la nouvelle image",
-                &[],
-            ));
-        }
-    }
-    for relative in &source_tree.directories {
-        ensure_no_symlink_components(&root, relative)?;
-        let destination = root.join(relative);
-        if let Ok(metadata) = fs::symlink_metadata(&destination)
-            && (metadata.file_type().is_symlink() || !metadata.is_dir())
-        {
-            return Err(localized_usb_error(
-                "collisione con un elemento estraneo al manifest USB",
-                "usb.copy.root_entry_collision",
-                "collisione con un elemento estraneo al manifest USB",
-                "collision avec un élément étranger au manifest USB",
-                &[],
-            ));
-        }
-    }
-    for relative in &source_tree.files {
-        ensure_no_symlink_components(&root, relative)?;
-        let destination = root.join(relative);
-        if let Ok(metadata) = fs::symlink_metadata(&destination) {
-            if metadata.file_type().is_symlink() || !metadata.is_file() {
-                return Err(localized_usb_error(
-                    "collisione con un elemento estraneo al manifest USB",
-                    "usb.copy.root_entry_collision",
-                    "collisione con un elemento estraneo al manifest USB",
-                    "collision avec un élément étranger au manifest USB",
-                    &[],
-                ));
-            }
-            let source_digest = sha256_file(&source.join(relative))?;
-            if !owned.contains(relative)
-                && (journal.get(relative) != Some(&source_digest)
-                    || sha256_file(&destination)? != source_digest)
-            {
-                return Err(localized_usb_error(
-                    "collisione con un elemento estraneo al manifest USB",
-                    "usb.copy.root_entry_collision",
-                    "collisione con un elemento estraneo al manifest USB",
-                    "collision avec un élément étranger au manifest USB",
-                    &[],
-                ));
-            }
-        }
-    }
-
-    if context.is_cancelled() {
-        return Ok(empty_result(root));
-    }
-    for relative in source_tree
-        .files
-        .iter()
-        .filter(|path| **path != manifest_name)
-    {
-        if owned.contains(relative) || journal.contains_key(relative) {
-            continue;
-        }
-        let destination = root.join(relative);
-        if fs::symlink_metadata(&destination).is_err() {
-            journal.insert(relative.clone(), sha256_file(&source.join(relative))?);
-        }
-    }
-    if !journal.is_empty() {
-        write_root_copy_journal(&journal_path, &journal)?;
-    }
-    let mut result = empty_result(root.clone());
-    context.set_phase(OperationPhase::Processing);
-    let ordered_files = source_tree
-        .files
-        .iter()
-        .filter(|path| **path != manifest_name)
-        .collect::<Vec<_>>();
-    for (index, relative) in ordered_files.iter().enumerate() {
-        if context.is_cancelled() {
-            return Ok(result);
-        }
-        let source_file = source.join(relative);
-        let digest = sha256_file(&source_file)?;
-        #[cfg(target_os = "linux")]
-        {
-            let rsync = if copy_mode == CopyMode::RsyncPreferred {
-                rsync.as_deref()
-            } else {
-                None
-            };
-            result.bytes_copied +=
-                copy_file_atomically_at_root(&source_file, &root, relative, &digest, rsync)?;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let target_file = root.join(relative);
-            if let Some(parent) = target_file.parent() {
-                fs::create_dir_all(parent).map_err(|cause| {
-                    filesystem_error("impossibile creare una directory USB", parent, cause)
-                })?;
-            }
-            result.bytes_copied += copy_file_atomically(&source_file, &target_file, &digest)?;
-        }
-        result.copied_files += 1;
-        context.report_progress((index + 1) as u64, Some(source_tree.files.len() as u64));
-    }
-    if context.is_cancelled() {
-        return Ok(result);
-    }
-
-    for relative in owned
-        .iter()
-        .filter(|path| !source_files.contains(*path) && !changed_owned_files.contains(*path))
-    {
-        ensure_no_symlink_components(&root, relative)?;
-        let path = root.join(relative);
-        if path.is_file() {
-            fs::remove_file(&path).map_err(|cause| {
-                filesystem_error(
-                    "impossibile rimuovere un artefatto USB obsoleto",
-                    &path,
-                    cause,
-                )
-            })?;
-            result.removed_files += 1;
-        }
-    }
-    let source_manifest = source.join(&manifest_name);
-    let source_manifest_digest = sha256_file(&source_manifest)?;
-    result.bytes_copied += copy_file_atomically(
-        &source_manifest,
-        &root.join(&manifest_name),
-        &source_manifest_digest,
-    )?;
-    result.copied_files += 1;
-    if journal_path.exists() {
-        fs::remove_file(&journal_path).map_err(|cause| {
-            filesystem_error(
-                "impossibile rimuovere journal USB completato",
-                &journal_path,
-                cause,
-            )
-        })?;
-    }
-    let legacy = root.join("SaniKey");
-    if let Ok(()) = validate_usb_image(&legacy) {
-        let mut legacy_tree = SourceTree::default();
-        collect_source_tree(&legacy, &legacy, &mut legacy_tree)?;
-        let mut expected_directories = HashSet::new();
-        for file in &legacy_tree.files {
-            let mut parent = file.parent();
-            while let Some(directory) = parent {
-                if directory.as_os_str().is_empty() {
-                    break;
-                }
-                expected_directories.insert(directory.to_path_buf());
-                parent = directory.parent();
-            }
-        }
-        if legacy_tree
-            .directories
-            .iter()
-            .any(|path| !expected_directories.contains(path))
-        {
-            return Ok(result);
-        }
-        fs::remove_dir_all(&legacy).map_err(|cause| {
-            filesystem_error(
-                "impossibile rimuovere la vecchia immagine SaniKey",
-                &legacy,
-                cause,
-            )
-        })?;
-    }
-    Ok(result)
-}
-
-fn read_root_copy_journal(path: &Path) -> Result<HashMap<PathBuf, String>, OperationError> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
-        Err(error) => {
-            return Err(filesystem_error(
-                "journal USB root non leggibile",
-                path,
-                error,
-            ));
-        }
-    };
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(localized_usb_error(
-            "journal USB root non sicuro",
-            "usb.copy.root_manifest_unverified",
-            "journal USB root non sicuro",
-            "journal USB racine non sûr",
-            &[],
-        ));
-    }
-    let bytes = fs::read(path)
-        .map_err(|error| filesystem_error("journal USB root non leggibile", path, error))?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| {
-        localized_usb_error(
-            "journal USB root non verificabile",
-            "usb.copy.root_manifest_unverified",
-            "journal USB root non verificabile",
-            "journal USB racine invérifiable",
-            &[],
-        )
+    let mounts = fs::read("/proc/self/mountinfo").map_err(|error| {
+        managed_usb_error(&format!("lettura /proc/self/mountinfo fallita: {error}"))
     })?;
-    let files = value["files"]
-        .as_object()
-        .filter(|_| value["schema_version"].as_i64() == Some(1))
-        .ok_or_else(|| {
-            localized_usb_error(
-                "journal USB root non verificabile",
-                "usb.copy.root_manifest_unverified",
-                "journal USB root non verificabile",
-                "journal USB racine invérifiable",
-                &[],
-            )
-        })?;
-    let mut journal = HashMap::new();
-    for (relative, digest) in files {
-        let relative_path = Path::new(relative);
-        if relative.is_empty()
-            || relative_path.is_absolute()
-            || relative_path
-                .components()
-                .any(|component| !matches!(component, Component::Normal(_)))
-        {
-            return Err(localized_usb_error(
-                "journal USB root contiene un path non sicuro",
-                "usb.copy.root_manifest_unverified",
-                "journal USB root contiene un path non sicuro",
-                "journal USB racine contient un chemin non sûr",
-                &[],
-            ));
-        }
-        let digest = digest.as_str().ok_or_else(|| {
-            localized_usb_error(
-                "journal USB root non verificabile",
-                "usb.copy.root_manifest_unverified",
-                "journal USB root non verificabile",
-                "journal USB racine invérifiable",
-                &[],
-            )
-        })?;
-        journal.insert(relative_path.to_path_buf(), digest.to_owned());
-    }
-    Ok(journal)
+    reject_mounts_within(&target, &mounts)?;
+    Ok(target)
 }
 
-fn write_root_copy_journal(
-    path: &Path,
-    files: &HashMap<PathBuf, String>,
-) -> Result<(), OperationError> {
-    let serialized = serde_json::to_vec(&json!({"schema_version": 1, "files": files.iter().map(|(path, digest)| (path.to_string_lossy(), digest)).collect::<HashMap<_, _>>() }))
-        .map_err(|error| filesystem_error("serializzazione journal USB root fallita", path, io::Error::other(error)))?;
-    let parent = path.parent().expect("journal root ha un parent");
-    let temp = parent.join(format!(
-        ".sanikey-copy-journal-{}.tmp",
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let write_result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        file.write_all(&serialized)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)?;
-        Ok::<(), io::Error>(())
-    })();
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp);
-        return Err(filesystem_error(
-            "scrittura journal USB root fallita",
-            path,
-            error,
+#[cfg(target_os = "linux")]
+fn reject_mounts_within(target: &Path, mountinfo: &[u8]) -> Result<(), OperationError> {
+    use std::os::unix::ffi::OsStringExt;
+    if mountinfo.is_empty() {
+        return Err(managed_usb_error("mountinfo della sessione vuoto"));
+    }
+    let mut root_seen = false;
+    for line in mountinfo
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        if !line.windows(3).any(|separator| separator == b" - ") {
+            return Err(managed_usb_error("mountinfo della sessione non valido"));
+        }
+        let encoded = line
+            .split(|byte| *byte == b' ')
+            .nth(4)
+            .ok_or_else(|| managed_usb_error("mountinfo della sessione non valido"))?;
+        let mut decoded = Vec::with_capacity(encoded.len());
+        let mut index = 0;
+        while index < encoded.len() {
+            if encoded[index] == b'\\' {
+                let digits = encoded
+                    .get(index + 1..index + 4)
+                    .ok_or_else(|| managed_usb_error("mountinfo della sessione non valido"))?;
+                if !digits.iter().all(|byte| (b'0'..=b'7').contains(byte)) {
+                    return Err(managed_usb_error("mountinfo della sessione non valido"));
+                }
+                let value = u16::from(digits[0] - b'0') * 64
+                    + u16::from(digits[1] - b'0') * 8
+                    + u16::from(digits[2] - b'0');
+                decoded.push(
+                    u8::try_from(value)
+                        .map_err(|_| managed_usb_error("mountinfo della sessione non valido"))?,
+                );
+                index += 4;
+            } else {
+                decoded.push(encoded[index]);
+                index += 1;
+            }
+        }
+        let mount = PathBuf::from(std::ffi::OsString::from_vec(decoded));
+        if mount == Path::new("/") {
+            root_seen = true;
+        }
+        if !mount.is_absolute() {
+            return Err(managed_usb_error("mountinfo della sessione non valido"));
+        }
+        if mount == target || mount.starts_with(target) {
+            return Err(managed_usb_error(
+                "la cartella SaniKey contiene un mount separato; copia annullata",
+            ));
+        }
+    }
+    if !root_seen {
+        return Err(managed_usb_error(
+            "root assente dal mountinfo della sessione",
         ));
     }
     Ok(())
 }
 
-fn ensure_no_symlink_components(root: &Path, relative: &Path) -> Result<(), OperationError> {
-    let mut current = root.to_path_buf();
-    let components = relative.components().collect::<Vec<_>>();
-    for (index, component) in components.iter().enumerate() {
-        let Component::Normal(name) = component else {
-            return Err(localized_usb_error(
-                "manifest USB root contiene un path non sicuro",
-                "usb.copy.root_manifest_unverified",
-                "manifest USB root contiene un path non sicuro",
-                "le manifest USB racine contient un chemin non sûr",
-                &[],
-            ));
-        };
-        current.push(name);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(localized_usb_error(
-                    "link simbolico in un percorso USB dichiarato dal manifest",
-                    "usb.copy.root_manifest_unverified",
-                    "link simbolico in un percorso USB dichiarato dal manifest",
-                    "lien symbolique dans un chemin USB déclaré par le manifest",
-                    &[],
-                ));
+#[cfg(target_os = "linux")]
+fn managed_usb_required_space(source: &Path, volume_root: &Path) -> Result<u64, OperationError> {
+    let target = managed_usb_target(volume_root)?;
+    let mut source_tree = SourceTree::default();
+    collect_source_tree(source, source, &mut source_tree)?;
+    if target.is_dir() {
+        let mut target_tree = TargetTree::default();
+        collect_target_tree(&target, &target, &mut target_tree)?;
+        validate_type_collisions(&source_tree, &target_tree)?;
+    }
+    let mut growth = 0_u64;
+    let mut temporary = 0_u64;
+    for relative in source_tree.files {
+        let source_path = source.join(&relative);
+        let size = fs::metadata(&source_path)
+            .map_err(|error| filesystem_error("file immagine non leggibile", &source_path, error))?
+            .len();
+        let old = match fs::symlink_metadata(target.join(&relative)) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                metadata.len()
             }
-            Ok(metadata) if index + 1 < components.len() && !metadata.is_dir() => {
-                return Err(localized_usb_error(
-                    "un componente del percorso USB non è una directory",
-                    "usb.copy.root_manifest_unverified",
-                    "un componente del percorso USB non è una directory",
-                    "un composant du chemin USB n’est pas un répertoire",
-                    &[],
-                ));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Ok(_) => return Err(managed_usb_error("file USB esistente non sicuro")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
             Err(error) => {
                 return Err(filesystem_error(
-                    "percorso USB dichiarato nel manifest non leggibile",
-                    &current,
+                    "elemento destinazione non leggibile",
+                    &target.join(&relative),
                     error,
                 ));
             }
-        }
+        };
+        growth = growth
+            .checked_add(size.saturating_sub(old))
+            .ok_or_else(|| managed_usb_error("spazio USB richiesto fuori intervallo"))?;
+        temporary = temporary.max(size.min(old));
     }
-    Ok(())
-}
-
-fn validate_usb_image_copy_at_root(source: &Path, root: &Path) -> Result<(), OperationError> {
-    validate_usb_image(source)
-        .map_err(|cause| wrapped_validation_error("immagine USB sorgente non valida: ", cause))?;
-    let mut files = SourceTree::default();
-    collect_source_tree(source, source, &mut files)?;
-    for relative in files.files {
-        let expected = sha256_file(&source.join(&relative))?;
-        let destination = root.join(&relative);
-        if !fs::symlink_metadata(&destination)
-            .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
-            || !sha256_file(&destination).is_ok_and(|actual| actual == expected)
-        {
-            return Err(localized_usb_error(
-                "la copia USB alla radice non supera la verifica SHA-256",
-                "usb.copy.root_post_copy_verification_failed",
-                "la copia USB alla radice non supera la verifica SHA-256",
-                "la copie USB à la racine échoue à la vérification SHA-256",
-                &[],
-            ));
-        }
-    }
-    Ok(())
+    growth
+        .checked_add(temporary)
+        .ok_or_else(|| managed_usb_error("spazio USB richiesto fuori intervallo"))
 }
 
 fn mirror_validated_usb_image_inner(
@@ -1748,6 +1357,17 @@ fn mirror_directory_inner(
     copy_mode: CopyMode,
     rsync: Option<PathBuf>,
 ) -> Result<UsbCopyResult, OperationError> {
+    mirror_directory_inner_with_policy(source, target, context, copy_mode, rsync, false)
+}
+
+fn mirror_directory_inner_with_policy(
+    source: &Path,
+    target: &Path,
+    context: &mut OperationContext<'_>,
+    copy_mode: CopyMode,
+    rsync: Option<PathBuf>,
+    manifest_last: bool,
+) -> Result<UsbCopyResult, OperationError> {
     trace_usb_call!(
         "usb_copy::mirror_directory_inner",
         [
@@ -1836,16 +1456,50 @@ fn mirror_directory_inner(
             if copy_mode == CopyMode::RsyncPreferred
                 && let Some(rsync) = rsync.as_deref()
             {
-                return match run_rsync_mirror(
+                let attempt = run_rsync_mirror_with_policy(
                     rsync,
                     &source,
                     &target,
                     &source_tree,
                     &target_tree,
                     context,
-                )? {
-                    Some(result) => Ok(result),
-                    None => Ok(empty_result(target)),
+                    manifest_last,
+                );
+                return match attempt {
+                    Ok(Some(result)) => Ok(result),
+                    Ok(None) => Ok(empty_result(target)),
+                    Err(_) if manifest_last && !context.is_cancelled() => {
+                        context.set_phase(OperationPhase::Preparing);
+                        #[cfg(target_os = "linux")]
+                        validate_usb_image_with_progress(&source, |done, total| {
+                            report_usb_file_progress(context, done, total)
+                        })
+                        .map_err(|error| {
+                            wrapped_validation_error("immagine USB sorgente non valida: ", error)
+                        })?;
+                        #[cfg(not(target_os = "linux"))]
+                        validate_usb_image(&source).map_err(|error| {
+                            wrapped_validation_error("immagine USB sorgente non valida: ", error)
+                        })?;
+                        #[cfg(target_os = "linux")]
+                        {
+                            let volume = target
+                                .parent()
+                                .ok_or_else(|| managed_usb_error("volume USB non valido"))?;
+                            if managed_usb_target(volume)? != target {
+                                return Err(managed_usb_error("destinazione USB cambiata"));
+                            }
+                        }
+                        mirror_directory_inner_with_policy(
+                            &source,
+                            &target,
+                            context,
+                            CopyMode::AlwaysCopy,
+                            None,
+                            true,
+                        )
+                    }
+                    Err(error) => Err(error),
                 };
             }
 
@@ -1863,7 +1517,14 @@ fn mirror_directory_inner(
             context.set_phase(OperationPhase::Processing);
             let total = source_tree.files.len() as u64;
             let mut result = empty_result(target.clone());
-            for (index, relative) in source_tree.files.iter().enumerate() {
+            for (index, relative) in source_tree
+                .files
+                .iter()
+                .filter(|path| {
+                    !manifest_last || path.as_path() != Path::new("SANIKEY-MANIFEST.json")
+                })
+                .enumerate()
+            {
                 if context.is_cancelled() {
                     return Ok(result);
                 }
@@ -1907,6 +1568,20 @@ fn mirror_directory_inner(
                 fs::remove_dir(&path).map_err(|cause| {
                     filesystem_error("impossibile rimuovere una directory obsoleta", &path, cause)
                 })?;
+            }
+            if manifest_last {
+                if context.is_cancelled() {
+                    return Ok(result);
+                }
+                let manifest = Path::new("SANIKEY-MANIFEST.json");
+                let source_manifest = source.join(manifest);
+                let digest = sha256_file(&source_manifest)?;
+                result.bytes_copied = result.bytes_copied.saturating_add(copy_file_atomically(
+                    &source_manifest,
+                    &target.join(manifest),
+                    &digest,
+                )?);
+                result.copied_files += 1;
             }
             Ok(result)
         },
@@ -1986,13 +1661,22 @@ fn trace_exit_status(status: &std::process::ExitStatus) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-fn run_rsync_mirror(
+fn stop_rsync_process_group(child: &mut std::process::Child) -> bool {
+    let group_stopped = rustix::process::Pid::from_raw(child.id() as _).is_some_and(|group| {
+        rustix::process::kill_process_group(group, rustix::process::Signal::KILL).is_ok()
+    });
+    group_stopped || child.kill().is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn run_rsync_mirror_with_policy(
     executable: &Path,
     source: &Path,
     target: &Path,
     source_tree: &SourceTree,
     target_tree: &TargetTree,
     context: &mut OperationContext<'_>,
+    manifest_last: bool,
 ) -> Result<Option<UsbCopyResult>, OperationError> {
     trace_usb_call!(
         "usb_copy::run_rsync_mirror",
@@ -2010,32 +1694,56 @@ fn run_rsync_mirror(
         {
             let mut source_digests = std::collections::BTreeMap::new();
             let mut source_sizes = std::collections::BTreeMap::new();
-            for relative in &source_tree.files {
+            let preparation_total = (source_tree.files.len() + target_tree.files.len()) as u64;
+            context.set_phase(OperationPhase::Preparing);
+            context.report_progress(0, Some(preparation_total));
+            for (index, relative) in source_tree.files.iter().enumerate() {
+                if context.is_cancelled() {
+                    return Ok(None);
+                }
                 let path = source.join(relative);
                 source_digests.insert(relative.clone(), sha256_file(&path)?);
                 let size = fs::metadata(&path)
                     .map_err(|cause| filesystem_error("file immagine non leggibile", &path, cause))?
                     .len();
                 source_sizes.insert(relative.clone(), size);
+                report_usb_file_progress(context, (index + 1) as u64, preparation_total);
             }
             let mut target_digests = std::collections::BTreeMap::new();
-            for relative in &target_tree.files {
-                let path = target.join(relative);
-                target_digests.insert(relative.clone(), sha256_file(&path)?);
+            for (index, relative) in target_tree.files.iter().enumerate() {
+                if context.is_cancelled() {
+                    return Ok(None);
+                }
+                if source_digests.contains_key(relative) {
+                    let path = target.join(relative);
+                    target_digests.insert(relative.clone(), sha256_file(&path)?);
+                }
+                report_usb_file_progress(
+                    context,
+                    (source_tree.files.len() + index + 1) as u64,
+                    preparation_total,
+                );
             }
 
             let mut source_contents = source.as_os_str().to_os_string();
             source_contents.push("/");
             let mut target_contents = target.as_os_str().to_os_string();
             target_contents.push("/");
-            let arguments = [
-                "-a".into(),
-                "--delete".into(),
+            let mut arguments: Vec<std::ffi::OsString> = vec!["-a".into()];
+            if manifest_last {
+                arguments.push("--delete-after".into());
+                arguments.push("--exclude=/SANIKEY-MANIFEST.json".into());
+                arguments.push("--out-format=%i".into());
+                arguments.push("--one-file-system".into());
+            } else {
+                arguments.push("--delete".into());
+            }
+            arguments.extend([
                 "--checksum".into(),
                 "--".into(),
                 source_contents,
                 target_contents,
-            ];
+            ]);
             let trace_process = trace_current(
                 LogComponent::Core,
                 "usb_copy::rsync_process",
@@ -2061,7 +1769,7 @@ fn run_rsync_mirror(
                         TraceField::new(
                             "stdout",
                             TraceValue::Data(json!({
-                                "destination": "null",
+                                "destination": if manifest_last { "pipe" } else { "null" },
                                 "stream": TraceValue::Omitted(TraceOmission::ExternalComponent).to_json(),
                             })),
                         ),
@@ -2079,10 +1787,18 @@ fn run_rsync_mirror(
                     ]
                 },
             );
-            let spawn_result = Command::new(executable)
+            context.set_phase(OperationPhase::Processing);
+            context.report_progress(0, Some(source_tree.files.len() as u64));
+            let mut command = Command::new(executable);
+            command.process_group(0);
+            let spawn_result = command
                 .args(&arguments)
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
+                .stdout(if manifest_last {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
                 .stderr(Stdio::null())
                 .spawn();
             let mut child = match spawn_result {
@@ -2098,14 +1814,34 @@ fn run_rsync_mirror(
                     return Err(error);
                 }
             };
+            let (progress_sender, progress_receiver) = std::sync::mpsc::channel::<()>();
+            if let Some(stdout) = child.stdout.take() {
+                std::thread::spawn(move || {
+                    for line in io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                        if line.as_bytes().get(1) == Some(&b'f')
+                            && progress_sender.send(()).is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+            let mut transferred = 0_u64;
             let status = loop {
+                let new_files = progress_receiver.try_iter().count() as u64;
+                if new_files > 0 {
+                    transferred = transferred
+                        .saturating_add(new_files)
+                        .min(source_tree.files.len() as u64);
+                    context.report_progress(transferred, Some(source_tree.files.len() as u64));
+                }
                 if context.is_cancelled() {
-                    let kill_result = child.kill();
+                    let kill_succeeded = stop_rsync_process_group(&mut child);
                     let wait_result = child.wait();
                     if let Some(trace) = trace_process {
                         let _ = trace.finish(TraceValue::Data(json!({
                             "state": "cancelled",
-                            "kill_succeeded": kill_result.is_ok(),
+                            "kill_succeeded": kill_succeeded,
                             "wait_status": wait_result.as_ref().ok().map(trace_exit_status),
                             "wait_failed": wait_result.as_ref().err().map(|error| trace_sensitive_text(&error.to_string()).to_json()),
                         })));
@@ -2116,7 +1852,7 @@ fn run_rsync_mirror(
                     Ok(Some(status)) => break status,
                     Ok(None) => std::thread::sleep(Duration::from_millis(50)),
                     Err(cause) => {
-                        let _ = child.kill();
+                        let _ = stop_rsync_process_group(&mut child);
                         let wait_result = child.wait();
                         let error =
                             filesystem_error("attesa di rsync non riuscita", executable, cause);
@@ -2154,8 +1890,19 @@ fn run_rsync_mirror(
             let mut actual_target = TargetTree::default();
             collect_target_tree(target, target, &mut actual_target)?;
             validate_type_collisions(source_tree, &actual_target)?;
-            let expected_files: HashSet<_> = source_tree.files.iter().collect();
-            let actual_files: HashSet<_> = actual_target.files.iter().collect();
+            let is_manifest = |path: &&PathBuf| {
+                manifest_last && path.as_path() == Path::new("SANIKEY-MANIFEST.json")
+            };
+            let expected_files: HashSet<_> = source_tree
+                .files
+                .iter()
+                .filter(|path| !is_manifest(path))
+                .collect();
+            let actual_files: HashSet<_> = actual_target
+                .files
+                .iter()
+                .filter(|path| !is_manifest(path))
+                .collect();
             let expected_directories: HashSet<_> = source_tree.directories.iter().collect();
             let actual_directories: HashSet<_> = actual_target.directories.iter().collect();
             if expected_files != actual_files || expected_directories != actual_directories {
@@ -2169,7 +1916,17 @@ fn run_rsync_mirror(
             }
 
             let mut result = empty_result(target.to_path_buf());
-            for relative in &source_tree.files {
+            context.set_phase(OperationPhase::Finalizing);
+            context.report_progress(0, Some(source_tree.files.len() as u64));
+            for (index, relative) in source_tree
+                .files
+                .iter()
+                .filter(|path| !is_manifest(path))
+                .enumerate()
+            {
+                if context.is_cancelled() {
+                    return Ok(None);
+                }
                 let source_path = source.join(relative);
                 let target_path = target.join(relative);
                 let expected = &source_digests[relative];
@@ -2192,11 +1949,46 @@ fn run_rsync_mirror(
                     result.bytes_copied =
                         result.bytes_copied.saturating_add(source_sizes[relative]);
                 }
+                report_usb_file_progress(
+                    context,
+                    (index + 1) as u64,
+                    source_tree.files.len() as u64,
+                );
+            }
+            if manifest_last {
+                if context.is_cancelled() {
+                    return Ok(None);
+                }
+                let relative = PathBuf::from("SANIKEY-MANIFEST.json");
+                let expected = source_digests.get(&relative).ok_or_else(|| {
+                    localized_usb_error(
+                        "manifest USB sorgente assente",
+                        "usb.copy.root_manifest_unverified",
+                        "manifest USB sorgente assente",
+                        "manifest USB source absent",
+                        &[],
+                    )
+                })?;
+                if sha256_file(&source.join(&relative))? != *expected {
+                    return Err(localized_usb_error(
+                        "manifest USB sorgente modificato",
+                        "usb.copy.root_manifest_unverified",
+                        "manifest USB sorgente modificato",
+                        "manifest USB source modifié",
+                        &[],
+                    ));
+                }
+                result.bytes_copied = result.bytes_copied.saturating_add(copy_file_atomically(
+                    &source.join(&relative),
+                    &target.join(&relative),
+                    expected,
+                )?);
+                result.copied_files += 1;
             }
             result.removed_files = target_tree
                 .files
                 .iter()
-                .filter(|relative| !expected_files.contains(relative))
+                .filter(|relative| !is_manifest(relative) && !expected_files.contains(relative))
                 .count();
             context.report_progress(1, Some(1));
             Ok(Some(result))
@@ -2218,6 +2010,26 @@ fn run_rsync_mirror(
                 }),
             })
         }
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_rsync_mirror_with_policy(
+    executable: &Path,
+    source: &Path,
+    target: &Path,
+    source_tree: &SourceTree,
+    target_tree: &TargetTree,
+    context: &mut OperationContext<'_>,
+    _manifest_last: bool,
+) -> Result<Option<UsbCopyResult>, OperationError> {
+    run_rsync_mirror(
+        executable,
+        source,
+        target,
+        source_tree,
+        target_tree,
+        context,
     )
 }
 
@@ -2496,258 +2308,6 @@ fn validate_type_collisions(
         },
         trace_result_debug
     )
-}
-
-/// Copia un file relativo alla root usando directory handle che non seguono
-/// symlink. Le sostituzioni atomiche restano limitate alla directory aperta,
-/// anche se un parent viene rinominato mentre l'operazione è in corso.
-/// L'entry finale può ancora essere sostituita da un writer concorrente prima
-/// del rename: il chiamante richiede accesso cooperativo al volume.
-#[cfg(target_os = "linux")]
-fn copy_file_atomically_at_root(
-    source: &Path,
-    root: &Path,
-    relative: &Path,
-    expected_digest: &str,
-    rsync: Option<&Path>,
-) -> Result<u64, OperationError> {
-    let trace = trace_current(
-        LogComponent::Core,
-        "usb_copy::copy_file_atomically_at_root",
-        || {
-            vec![
-                TraceField::new("source", TraceValue::path(source)),
-                TraceField::new("root", TraceValue::path(root)),
-                TraceField::new("relative", TraceValue::path(relative)),
-            ]
-        },
-    );
-    let result = (|| {
-        let display_path = root.join(relative);
-        let parts = relative.components().collect::<Vec<_>>();
-        let Some(Component::Normal(filename)) = parts.last().copied() else {
-            return Err(localized_usb_error(
-                "percorso file USB non valido",
-                "usb.copy.root_entry_collision",
-                "percorso file USB non valido",
-                "chemin de fichier USB invalide",
-                &[],
-            ));
-        };
-        if parts[..parts.len() - 1]
-            .iter()
-            .any(|part| !matches!(part, Component::Normal(_)))
-        {
-            return Err(localized_usb_error(
-                "percorso file USB non valido",
-                "usb.copy.root_entry_collision",
-                "percorso file USB non valido",
-                "chemin de fichier USB invalide",
-                &[],
-            ));
-        }
-        let root_fd = open(
-            root,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|error| {
-            filesystem_error("volume USB non leggibile", root, io::Error::from(error))
-        })?;
-        let mut parent = root_fd;
-        for component in &parts[..parts.len() - 1] {
-            let Component::Normal(name) = component else {
-                unreachable!()
-            };
-            let child = match openat(
-                &parent,
-                *name,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            ) {
-                Ok(child) => child,
-                Err(error) if error == rustix::io::Errno::NOENT => {
-                    match mkdirat(&parent, *name, Mode::from_raw_mode(0o755)) {
-                        Ok(()) => {}
-                        Err(error) if error == rustix::io::Errno::EXIST => {}
-                        Err(error) => {
-                            return Err(filesystem_error(
-                                "impossibile creare una directory USB",
-                                &display_path,
-                                io::Error::from(error),
-                            ));
-                        }
-                    }
-                    openat(
-                        &parent,
-                        *name,
-                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                        Mode::empty(),
-                    )
-                    .map_err(|error| {
-                        filesystem_error(
-                            "directory USB non sicura o non leggibile",
-                            &display_path,
-                            io::Error::from(error),
-                        )
-                    })?
-                }
-                Err(error) => {
-                    return Err(filesystem_error(
-                        "directory USB non sicura o non leggibile",
-                        &display_path,
-                        io::Error::from(error),
-                    ));
-                }
-            };
-            parent = child;
-        }
-
-        let name = filename.to_string_lossy();
-        let (temporary, output) = loop {
-            let candidate = format!(
-                ".{name}.sanikey-{}-{}",
-                std::process::id(),
-                NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-            );
-            match openat(
-                &parent,
-                candidate.as_str(),
-                OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(0o666),
-            ) {
-                Ok(fd) => {
-                    break (candidate, File::from(fd));
-                }
-                Err(error) if error == rustix::io::Errno::EXIST => continue,
-                Err(error) => {
-                    return Err(filesystem_error(
-                        "impossibile creare il file temporaneo di copia",
-                        &display_path,
-                        io::Error::from(error),
-                    ));
-                }
-            }
-        };
-        drop(output);
-        let temporary_path = root
-            .join(relative.parent().unwrap_or_else(|| Path::new("")))
-            .join(&temporary);
-        let rsync_copied = rsync.is_some_and(|executable| {
-            Command::new(executable)
-                .arg("--archive")
-                .arg("--ignore-times")
-                .arg("--")
-                .arg(source)
-                .arg(&temporary_path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-                && sha256_file(&temporary_path).is_ok_and(|actual| actual == expected_digest)
-        });
-        let copied = if rsync_copied {
-            fs::metadata(source)
-                .map(|metadata| metadata.len())
-                .map_err(|error| filesystem_error("file sorgente non leggibile", source, error))
-        } else {
-            let fd = openat(
-                &parent,
-                temporary.as_str(),
-                OFlags::RDWR | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(0o666),
-            )
-            .map_err(|error| {
-                filesystem_error(
-                    "file temporaneo non scrivibile",
-                    &display_path,
-                    io::Error::from(error),
-                )
-            })?;
-            let mut output = File::from(fd);
-            (|| {
-                let mut input = File::open(source).map_err(|error| {
-                    filesystem_error("file sorgente non leggibile", source, error)
-                })?;
-                let bytes = io::copy(&mut input, &mut output)
-                    .map_err(|error| filesystem_error("copia file non riuscita", source, error))?;
-                output.flush().map_err(|error| {
-                    filesystem_error(
-                        "scrittura file temporaneo non riuscita",
-                        &display_path,
-                        error,
-                    )
-                })?;
-                output.seek(io::SeekFrom::Start(0)).map_err(|error| {
-                    filesystem_error("file temporaneo non rileggibile", &display_path, error)
-                })?;
-                let mut hasher = Sha256::new();
-                let mut buffer = [0_u8; 64 * 1024];
-                loop {
-                    let count = output.read(&mut buffer).map_err(|error| {
-                        filesystem_error("file temporaneo non leggibile", &display_path, error)
-                    })?;
-                    if count == 0 {
-                        break;
-                    }
-                    hasher.update(&buffer[..count]);
-                }
-                if format!("{:x}", hasher.finalize()) != expected_digest {
-                    return Err(localized_usb_error(
-                        "checksum diverso dopo la copia del file USB",
-                        "usb.copy.checksum_differs_after_copy",
-                        "checksum diverso dopo la copia del file USB",
-                        "somme de contrôle différente après copie du fichier USB",
-                        &[],
-                    ));
-                }
-                Ok(bytes)
-            })()
-        };
-        let bytes = match copied {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                let _ = unlinkat(&parent, temporary.as_str(), AtFlags::empty());
-                return Err(error);
-            }
-        };
-        if let Some(trace) = trace_current(
-            LogComponent::Core,
-            "usb_copy::root_file_copy_strategy",
-            || {
-                vec![TraceField::new(
-                    "requested_strategy",
-                    TraceValue::data(if rsync.is_some() {
-                        "rsync_preferred"
-                    } else {
-                        "portable"
-                    }),
-                )]
-            },
-        ) {
-            let _ = trace.finish(TraceValue::Data(json!({
-                "effective_strategy": if rsync_copied {
-                    "rsync_staged_atomic"
-                } else {
-                    "portable_atomic_dirfd"
-                },
-            })));
-        }
-        if let Err(error) = renameat(&parent, temporary.as_str(), &parent, filename) {
-            let _ = unlinkat(&parent, temporary.as_str(), AtFlags::empty());
-            return Err(filesystem_error(
-                "impossibile finalizzare il file copiato",
-                &display_path,
-                io::Error::from(error),
-            ));
-        }
-        Ok(bytes)
-    })();
-    if let Some(trace) = trace {
-        let _ = trace.finish(TraceValue::Data(json!({"result": result.is_ok()})));
-    }
-    result
 }
 
 fn copy_file_atomically(

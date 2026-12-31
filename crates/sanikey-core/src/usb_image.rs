@@ -753,6 +753,13 @@ fn assemble_usb_image_impl(
 /// Restituisce un errore per un manifest invalido, file mancanti o alterati,
 /// link assoluti/esterni o artefatti obbligatori assenti.
 pub fn validate_usb_image(target: impl AsRef<Path>) -> Result<(), OperationError> {
+    validate_usb_image_with_progress(target, |_, _| {})
+}
+
+pub(crate) fn validate_usb_image_with_progress(
+    target: impl AsRef<Path>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), OperationError> {
     let target = target.as_ref();
     trace_usb_call!(
         "usb_image::validate_usb_image",
@@ -867,7 +874,8 @@ pub fn validate_usb_image(target: impl AsRef<Path>) -> Result<(), OperationError
             &[],
         ));
     }
-    for (relative, expected) in checksums {
+    progress(0, checksums.len() as u64);
+    for (index, (relative, expected)) in checksums.iter().enumerate() {
         let relative = safe_relative_path(relative)?;
         let path = target.join(relative);
         if !path.is_file() || sha256_file(&path)? != expected.as_str().unwrap_or_default() {
@@ -880,6 +888,7 @@ pub fn validate_usb_image(target: impl AsRef<Path>) -> Result<(), OperationError
                 &[("path", path_text)],
             ));
         }
+        progress((index + 1) as u64, checksums.len() as u64);
     }
     Ok(())
         }

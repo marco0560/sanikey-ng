@@ -1,5 +1,38 @@
 # Registro di avanzamento
 
+## Sincronizzazione USB nella directory dedicata — 31 dicembre
+
+Su indicazione del manutentore l'export passa dalla radice del volume alla
+directory dedicata `SaniKey`: l'accesso offline è `SaniKey/index.html` e il
+contenuto obsoleto della directory può essere rimosso. I file esterni alla
+directory, incluse eventuali copie precedenti nella radice, non vengono rimossi.
+Questa decisione modifica il contratto funzionale G2 e la versione passa a
+0.9.0. La modalità `rsync-preferred` usa un singolo processo per l'intero
+albero, senza staging di una seconda immagine; il manifest è pubblicato dopo la
+verifica e la GUI mostra l'avanzamento delle fasi. La ricerca di dispositivi
+formattabili resta limitata ai dischi collegati via USB nella vista corrente.
+La qualifica su USB fisica e il confronto dei tempi reali restano da eseguire;
+nessun dispositivo fisico è stato scritto durante l'implementazione. Verifiche:
+`cargo xtask check` superato; le fixture sintetiche esercitano rsync reale con
+una sola invocazione, manifest finale, fallback, annullamento e ripresa, oltre
+alla protezione della radice e ai mount annidati. I test desktop verificano
+progresso e guide; la prova visiva e la copia su supporto fisico restano aperte.
+
+## Ricerca USB nella vista della sessione — 30 dicembre
+
+Su richiesta del manutentore la ricerca dei dischi formattabili considera solo
+dischi interi collegati effettivamente al bus USB, inclusi dischi esterni USB
+segnalati come non rimovibili dal kernel. La verifica di root, boot, EFI e dei
+mount usa la vista della sessione corrente; un mount visibile solo in un altro
+namespace può non essere rilevato. I controlli dell'identità sono ripetuti e
+le operazioni sono affidate a UDisks2. Un autofs protetto è escluso dal
+confronto dei backing solo se coperto da un mount figlio a blocchi sullo stesso
+punto. La configurazione futura dell'automount non viene verificata.
+Una ricerca in sola lettura su sysfs ha rilevato due dischi USB senza l'errore
+di Avahi; la sandbox non espone i nodi `/dev`, quindi non costituisce una prova
+della GUI o della formattazione. Nessun dispositivo è stato scritto. I test
+mirati e il gate `cargo xtask check` sono superati.
+
 ## Correzione della compilazione release Windows e macOS — 30 dicembre
 
 Il run GitHub Actions `52777792563` del tag `v0.8.5` ha compilato Linux,

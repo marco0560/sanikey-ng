@@ -27,7 +27,7 @@ pub struct LinuxUsbDeviceIdentity {
     pub sysfs_path: PathBuf,
     /// Capacità in byte al momento della selezione.
     pub size_bytes: u64,
-    /// Serial number USB fisico, usato per rilevare sostituzioni sullo stesso port.
+    /// Seriale del disco SCSI o del dispositivo USB, usato per rilevare sostituzioni.
     pub serial_number: String,
 }
 
@@ -60,71 +60,28 @@ pub enum LinuxUsbFormatStage {
     ExfatCreated,
 }
 
-/// Elenca device USB interi solo quando sono escludibili i backing device di
-/// root, boot ed EFI in tutti i namespace dei processi accessibili.
-/// Scopre device USB interi escludendo backing device protetti.
+/// Scopre device USB interi escludendo i dischi di sistema visibili alla sessione.
 pub fn discover_linux_usb_devices() -> Result<Vec<LinuxUsbDeviceIdentity>, String> {
-    let sys = Path::new("/sys");
-    let mut protected = Vec::new();
-    for mountinfo in process_mountinfos(Path::new("/proc"))? {
-        protected.extend(protected_sysfs_paths(sys, &mountinfo)?);
-    }
-    discover_with_protected(sys, protected)
+    discover_with(Path::new("/sys"), Path::new("/proc/self/mountinfo"))
 }
 
-fn process_mountinfos(proc_root: &Path) -> Result<Vec<String>, String> {
-    let entries =
-        fs::read_dir(proc_root).map_err(|e| format!("enumerazione processi non riuscita: {e}"))?;
-    let mut snapshots = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("lettura elenco processi fallita: {e}"))?;
-        let pid = entry.file_name();
-        if pid.to_string_lossy().parse::<u32>().is_err() {
-            continue;
-        }
-        let process_path = entry.path();
-        match fs::read_to_string(process_path.join("mountinfo")) {
-            Ok(data) if !data.is_empty() => snapshots.push(data),
-            // Un mountinfo vuoto non prova che il namespace sia privo di mount:
-            // si può ignorare solo un task senza link al namespace.
-            Ok(_) => match fs::read_link(process_path.join("ns/mnt")) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                _ => {
-                    return Err(format!(
-                        "mountinfo del processo {} vuoto e non verificabile",
-                        pid.to_string_lossy()
-                    ));
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                match fs::metadata(&process_path) {
-                    Err(disappeared) if disappeared.kind() == std::io::ErrorKind::NotFound => {}
-                    _ => {
-                        return Err(format!(
-                            "mountinfo del processo {} non verificabile: {error}",
-                            pid.to_string_lossy()
-                        ));
-                    }
-                }
-            }
-            Err(error) => {
-                return Err(format!(
-                    "mountinfo del processo {} non verificabile: {error}",
-                    pid.to_string_lossy()
-                ));
-            }
-        }
+fn read_mountinfo(path: &Path) -> Result<String, String> {
+    let data = fs::read_to_string(path)
+        .map_err(|e| format!("lettura mountinfo della sessione fallita: {e}"))?;
+    if data.trim().is_empty() {
+        return Err("mountinfo della sessione vuoto e non verificabile".into());
     }
-    if snapshots.is_empty() {
-        return Err("nessun namespace mount accessibile".into());
+    if !data
+        .lines()
+        .any(|line| line.split_whitespace().nth(4) == Some("/"))
+    {
+        return Err("root della sessione assente dal mountinfo".into());
     }
-    Ok(snapshots)
+    Ok(data)
 }
 
-#[cfg(test)]
 fn discover_with(sys: &Path, mountinfo: &Path) -> Result<Vec<LinuxUsbDeviceIdentity>, String> {
-    let data =
-        fs::read_to_string(mountinfo).map_err(|e| format!("lettura mountinfo fallita: {e}"))?;
+    let data = read_mountinfo(mountinfo)?;
     let protected = protected_sysfs_paths(sys, &data)?;
     discover_with_protected(sys, protected)
 }
@@ -143,16 +100,12 @@ fn discover_with_protected(
         if base.join("partition").exists() {
             continue;
         }
-        let removable = read_trimmed(&base.join("removable")).unwrap_or_default();
-        if removable != "1" {
-            continue;
-        }
         let canonical = fs::canonicalize(&base)
             .map_err(|e| format!("risoluzione sysfs {name} fallita: {e}"))?;
-        if !canonical.to_string_lossy().contains("/usb") {
+        let Some(usb) = usb_device_ancestor(sys, &canonical) else {
             continue;
-        }
-        let Some(serial_number) = usb_serial_number(&base, &canonical) else {
+        };
+        let Some(serial_number) = usb_serial_number(&base, usb) else {
             continue;
         };
         if protected.iter().any(|path| canonical.starts_with(path)) {
@@ -176,14 +129,27 @@ fn discover_with_protected(
 }
 
 fn protected_sysfs_paths(sys: &Path, data: &str) -> Result<Vec<PathBuf>, String> {
+    let records = data
+        .lines()
+        .map(|line| {
+            let (before, after) = line
+                .split_once(" - ")
+                .ok_or("record mountinfo non valido")?;
+            let fields: Vec<_> = before.split_whitespace().collect();
+            let fs_type = after
+                .split_whitespace()
+                .next()
+                .ok_or("tipo filesystem assente")?;
+            if fields.len() < 6 {
+                return Err("record mountinfo incompleto");
+            }
+            Ok((fields[0], fields[1], fields[2], fields[4], fs_type))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(str::to_string)?;
     let mut paths = Vec::new();
-    for line in data.lines() {
-        let mut fields = line.split_whitespace();
-        let _id = fields.next();
-        let _parent = fields.next();
-        let dev = fields.next().unwrap_or_default();
-        let _root = fields.next();
-        let mount = fields.next().unwrap_or_default().replace("\\040", " ");
+    for &(id, _, dev, point, fs_type) in &records {
+        let mount = point.replace("\\040", " ");
         if mount != "/"
             && mount != "/boot"
             && !mount.starts_with("/boot/")
@@ -192,10 +158,16 @@ fn protected_sysfs_paths(sys: &Path, data: &str) -> Result<Vec<PathBuf>, String>
         {
             continue;
         }
-        if dev == "0:0" {
-            return Err(format!(
-                "impossibile provare il backing device del mount protetto {mount}"
-            ));
+        if fs_type == "autofs"
+            && records
+                .iter()
+                .any(|&(_, parent, child_dev, child_point, _)| {
+                    parent == id
+                        && child_point == point
+                        && fs::canonicalize(sys.join("dev/block").join(child_dev)).is_ok()
+                })
+        {
+            continue;
         }
         protected_stack_devices(sys, dev, &mut std::collections::HashSet::new(), &mut paths)?;
     }
@@ -238,19 +210,20 @@ fn read_trimmed(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
 }
 
-/// Trova il seriale sul device USB fisico, anche quando il disco è esposto via SCSI.
-fn usb_serial_number(block: &Path, canonical: &Path) -> Option<String> {
+fn usb_device_ancestor<'a>(sys: &Path, canonical: &'a Path) -> Option<&'a Path> {
+    let usb_bus = fs::canonicalize(sys.join("bus/usb")).ok()?;
+    canonical.ancestors().find(|ancestor| {
+        ancestor.join("idVendor").is_file()
+            && ancestor.join("idProduct").is_file()
+            && fs::canonicalize(ancestor.join("subsystem")).ok().as_ref() == Some(&usb_bus)
+    })
+}
+
+/// Trova il seriale sul disco SCSI o sul suo dispositivo USB, mai su un hub.
+fn usb_serial_number(block: &Path, usb: &Path) -> Option<String> {
     read_trimmed(&block.join("device/serial"))
         .filter(|value| !value.is_empty())
-        .or_else(|| {
-            canonical.ancestors().find_map(|ancestor| {
-                if ancestor.join("idVendor").is_file() && ancestor.join("idProduct").is_file() {
-                    read_trimmed(&ancestor.join("serial")).filter(|value| !value.is_empty())
-                } else {
-                    None
-                }
-            })
-        })
+        .or_else(|| read_trimmed(&usb.join("serial")).filter(|value| !value.is_empty()))
 }
 
 /// Formatta il dispositivo selezionato con GPT, una partizione exFAT e label.
@@ -317,7 +290,7 @@ impl FormatBackend for UDisksBackend<'_> {
     fn mounted_blocks(&mut self, device: &LinuxUsbDeviceIdentity) -> Result<Vec<String>, String> {
         let children = partition_children(device)?;
         reject_active_holders(device, &children)?;
-        let mounted = mounted_device_numbers_all(Path::new("/proc"))?;
+        let mounted = mounted_device_numbers(&read_mountinfo(Path::new("/proc/self/mountinfo"))?);
         let mut names = Vec::new();
         if mounted.contains(&device.device_number) {
             names.push(device.kernel_name.clone());
@@ -650,16 +623,6 @@ fn mounted_device_numbers(data: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
-fn mounted_device_numbers_all(
-    proc_root: &Path,
-) -> Result<std::collections::HashSet<String>, String> {
-    let mut mounted = std::collections::HashSet::new();
-    for data in process_mountinfos(proc_root)? {
-        mounted.extend(mounted_device_numbers(&data));
-    }
-    Ok(mounted)
-}
-
 fn verify_identity(
     expected: &LinuxUsbDeviceIdentity,
     current: &[LinuxUsbDeviceIdentity],
@@ -883,56 +846,17 @@ mod tests {
     }
 
     #[test]
-    fn mountinfo_reads_all_processes_without_namespace_access() {
+    fn session_mountinfo_is_required_and_only_its_mounts_are_used() {
         let root = temp_root();
-        fs::create_dir_all(root.join("100")).unwrap();
-        fs::create_dir_all(root.join("200")).unwrap();
-        fs::write(
-            root.join("100/mountinfo"),
-            "1 0 8:0 / / rw - ext4 /dev/sda rw\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("200/mountinfo"),
-            "2 0 8:16 / /boot rw - vfat /dev/sdb rw\n",
-        )
-        .unwrap();
-        let snapshots = process_mountinfos(&root).unwrap();
-        assert_eq!(snapshots.len(), 2);
-        let mounted = mounted_device_numbers_all(&root).unwrap();
-        assert_eq!(mounted, ["8:0".into(), "8:16".into()].into_iter().collect());
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn mountinfo_unreadable_or_missing_fails_closed() {
-        let root = temp_root();
-        fs::create_dir_all(root.join("100")).unwrap();
-        fs::write(
-            root.join("100/mountinfo"),
-            "1 0 8:0 / / rw - ext4 /dev/sda rw\n",
-        )
-        .unwrap();
-        fs::create_dir_all(root.join("200/mountinfo")).unwrap();
-        assert!(process_mountinfos(&root).unwrap_err().contains("200"));
-        fs::remove_dir(root.join("200/mountinfo")).unwrap();
-        assert!(process_mountinfos(&root).unwrap_err().contains("200"));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn empty_mountinfo_with_namespace_fails_closed() {
-        let root = temp_root();
-        fs::create_dir_all(root.join("100/ns")).unwrap();
-        fs::write(root.join("100/mountinfo"), "").unwrap();
-        symlink("mnt:[123]", root.join("100/ns/mnt")).unwrap();
-        fs::create_dir_all(root.join("200")).unwrap();
-        fs::write(
-            root.join("200/mountinfo"),
-            "1 0 8:0 / / rw - ext4 /dev/sda rw\n",
-        )
-        .unwrap();
-        assert!(process_mountinfos(&root).unwrap_err().contains("100"));
+        let session = root.join("mountinfo");
+        assert!(read_mountinfo(&session).is_err());
+        fs::write(&session, "").unwrap();
+        assert!(read_mountinfo(&session).is_err());
+        fs::write(&session, "1 0 8:0 / / rw - ext4 /dev/sda rw\n").unwrap();
+        assert_eq!(
+            mounted_device_numbers(&read_mountinfo(&session).unwrap()),
+            ["8:0".into()].into_iter().collect()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -998,6 +922,31 @@ mod tests {
     }
 
     #[test]
+    fn protected_autofs_requires_a_block_child_at_the_same_mountpoint() {
+        let root = temp_root();
+        let sys = root.join("sys");
+        let disk = sys.join("devices/efi-disk");
+        fs::create_dir_all(&disk).unwrap();
+        fs::create_dir_all(sys.join("dev/block")).unwrap();
+        symlink(&disk, sys.join("dev/block/8:1")).unwrap();
+        let trigger = "10 1 0:36 / /efi rw - autofs systemd-1 rw\n";
+        let child = "11 10 8:1 / /efi rw - vfat /dev/sda1 rw\n";
+        assert!(protected_sysfs_paths(&sys, trigger).is_err());
+        assert_eq!(
+            protected_sysfs_paths(&sys, &format!("{trigger}{child}")).unwrap(),
+            [disk]
+        );
+        assert!(
+            protected_sysfs_paths(
+                &sys,
+                &format!("{trigger}{}", child.replace("11 10", "11 1"))
+            )
+            .is_err()
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn usb_serial_is_found_on_physical_usb_ancestor_for_scsi_disks() {
         let root = temp_root();
         let usb = root.join("usb1/1-3");
@@ -1007,9 +956,12 @@ mod tests {
         fs::write(usb.join("idProduct"), "5678").unwrap();
         fs::write(usb.join("serial"), "synthetic-serial\n").unwrap();
         assert_eq!(
-            usb_serial_number(&block, &block).as_deref(),
+            usb_serial_number(&block, &usb).as_deref(),
             Some("synthetic-serial")
         );
+        fs::remove_file(usb.join("serial")).unwrap();
+        fs::write(usb.parent().unwrap().join("serial"), "hub-serial").unwrap();
+        assert_eq!(usb_serial_number(&block, &usb), None);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1019,9 +971,18 @@ mod tests {
         let sys = root.join("sys");
         let root_disk = sys.join("devices/platform/usb1/sda");
         let other_disk = sys.join("devices/platform/usb2/sdb");
+        fs::create_dir_all(sys.join("bus/usb")).unwrap();
         for (disk, dev) in [(&root_disk, "8:0"), (&other_disk, "8:16")] {
             fs::create_dir_all(disk.join("device")).unwrap();
-            fs::write(disk.join("removable"), "1\n").unwrap();
+            let usb = disk.parent().unwrap();
+            fs::write(usb.join("idVendor"), "1234").unwrap();
+            fs::write(usb.join("idProduct"), "5678").unwrap();
+            symlink(sys.join("bus/usb"), usb.join("subsystem")).unwrap();
+            fs::write(
+                disk.join("removable"),
+                if dev == "8:0" { "1\n" } else { "0\n" },
+            )
+            .unwrap();
             fs::write(disk.join("dev"), format!("{dev}\n")).unwrap();
             fs::write(disk.join("size"), "8\n").unwrap();
             fs::write(disk.join("device/serial"), format!("serial-{dev}\n")).unwrap();
@@ -1030,11 +991,15 @@ mod tests {
         fs::create_dir_all(sys.join("dev/block")).unwrap();
         symlink(&root_disk, sys.join("class/block/sda")).unwrap();
         symlink(&other_disk, sys.join("class/block/sdb")).unwrap();
+        let fake = sys.join("devices/platform/usb-looking/sdc");
+        fs::create_dir_all(fake.join("device")).unwrap();
+        fs::write(fake.join("device/serial"), "not-usb").unwrap();
+        symlink(&fake, sys.join("class/block/sdc")).unwrap();
         symlink(&root_disk, sys.join("dev/block/8:0")).unwrap();
         let mounts = root.join("mountinfo");
         fs::write(
             &mounts,
-            "36 25 8:0 / /boot/firmware rw - vfat /dev/sda rw\n",
+            "35 25 8:0 / / rw - ext4 /dev/sda rw\n36 25 8:0 / /boot/firmware rw - vfat /dev/sda rw\n",
         )
         .unwrap();
         let found = discover_with(&sys, &mounts).unwrap();

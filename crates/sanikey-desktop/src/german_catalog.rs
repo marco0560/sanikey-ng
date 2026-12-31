@@ -195,8 +195,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Build in corso; l'annullamento viene applicato al termine della persona corrente." => {
             "Build läuft; der Abbruch erfolgt nach Abschluss der aktuellen Person."
         }
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
-            "Ich bestätige, dass das angezeigte Laufwerk korrekt ist, und erlaube die Aktualisierung der SaniKey-Dateien in seinem Stammverzeichnis."
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey." => {
+            "Ich bestätige, dass das angezeigte Laufwerk korrekt ist, und erlaube die Aktualisierung seines Ordners SaniKey."
         }
         "I percorsi o la selezione della sessione sono cambiati. Salva o scarta le bozze prima di aggiornare il contesto." => {
             "Pfade oder Sitzungsauswahl wurden geändert. Speichere oder verwerfe Entwürfe, bevor du den Kontext aktualisierst."
@@ -225,8 +225,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build." => {
             "Der Beobachtungsimport war erfolgreich; die anschließende Build hat einen separaten Fehler erkannt. Details findest du im Build-Reiter."
         }
-        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
-            "Der Kopiervorgang ersetzt SaniKey-Dateien im Stammverzeichnis und entfernt veraltete SaniKey-Artefakte. Andere Dateien auf dem Laufwerk bleiben unverändert."
+        "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti." => {
+            "Der Kopiervorgang aktualisiert den Ordner SaniKey auf dem Laufwerk: Dateien darin können ersetzt oder entfernt werden. Andere Dateien auf dem Laufwerk bleiben unverändert."
         }
         "La preparazione e la copia USB del desktop sono disponibili su Linux." => {
             "Vorbereitung und USB-Kopie der Desktop-Anwendung sind unter Linux verfügbar."

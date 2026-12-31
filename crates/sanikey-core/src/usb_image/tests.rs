@@ -588,7 +588,8 @@ fn assembles_and_validates_a_multi_person_usb_image() {
             &CancellationToken::default(),
         );
         assert!(matches!(copy.outcome, OperationOutcome::Succeeded(_)));
-        validate_usb_image(&linux_volume).expect("immagine validata nella radice del volume");
+        validate_usb_image(linux_volume.join("SaniKey"))
+            .expect("immagine validata nella directory SaniKey del volume");
     }
 
     fs::write(

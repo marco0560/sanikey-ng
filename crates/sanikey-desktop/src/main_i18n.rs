@@ -23,6 +23,74 @@ pub(crate) enum ProgressLabel {
     Finalizing,
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn usb_progress_status(
+    language: Language,
+    phase: ProgressLabel,
+    completed: u64,
+    total: Option<u64>,
+) -> String {
+    let label = match (language, phase) {
+        (Language::Italian, ProgressLabel::Started | ProgressLabel::Preparing) => {
+            "Preparazione USB"
+        }
+        (Language::Italian, ProgressLabel::Processing) => "Copia USB",
+        (Language::Italian, ProgressLabel::Finalizing) => "Verifica USB",
+        (Language::French, ProgressLabel::Started | ProgressLabel::Preparing) => "Préparation USB",
+        (Language::French, ProgressLabel::Processing) => "Copie USB",
+        (Language::French, ProgressLabel::Finalizing) => "Vérification USB",
+        (Language::English, ProgressLabel::Started | ProgressLabel::Preparing) => "Preparing USB",
+        (Language::English, ProgressLabel::Processing) => "Copying USB",
+        (Language::English, ProgressLabel::Finalizing) => "Verifying USB",
+        (Language::German, ProgressLabel::Started | ProgressLabel::Preparing) => "USB-Vorbereitung",
+        (Language::German, ProgressLabel::Processing) => "USB-Kopie",
+        (Language::German, ProgressLabel::Finalizing) => "USB-Prüfung",
+        (Language::Spanish, ProgressLabel::Started | ProgressLabel::Preparing) => "Preparación USB",
+        (Language::Spanish, ProgressLabel::Processing) => "Copia USB",
+        (Language::Spanish, ProgressLabel::Finalizing) => "Verificación USB",
+        (Language::Chinese, ProgressLabel::Started | ProgressLabel::Preparing) => "准备 USB",
+        (Language::Chinese, ProgressLabel::Processing) => "复制 USB",
+        (Language::Chinese, ProgressLabel::Finalizing) => "验证 USB",
+        (Language::Arabic, ProgressLabel::Started | ProgressLabel::Preparing) => "إعداد USB",
+        (Language::Arabic, ProgressLabel::Processing) => "نسخ USB",
+        (Language::Arabic, ProgressLabel::Finalizing) => "التحقق من USB",
+    };
+    total.map_or_else(
+        || format!("{label}…"),
+        |total| format!("{label}: {completed}/{total}"),
+    )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod usb_progress_tests {
+    use super::{Language, ProgressLabel, usb_progress_status};
+
+    #[test]
+    fn usb_phases_show_counts_in_every_language() {
+        for language in [
+            Language::Italian,
+            Language::French,
+            Language::English,
+            Language::German,
+            Language::Spanish,
+            Language::Chinese,
+            Language::Arabic,
+        ] {
+            let preparing = usb_progress_status(language, ProgressLabel::Preparing, 1, Some(2));
+            let copying = usb_progress_status(language, ProgressLabel::Processing, 1, Some(2));
+            let verifying = usb_progress_status(language, ProgressLabel::Finalizing, 1, Some(2));
+            assert!(
+                preparing.contains("1/2") && copying.contains("1/2") && verifying.contains("1/2")
+            );
+            assert_ne!(preparing, copying);
+            assert_ne!(copying, verifying);
+            assert!(
+                usb_progress_status(language, ProgressLabel::Preparing, 0, None).ends_with('…')
+            );
+        }
+    }
+}
+
 pub(crate) fn progress_status(
     language: Language,
     phase: ProgressLabel,
@@ -1396,8 +1464,8 @@ fn french(italian: &str) -> Option<&'static str> {
         "Filesystem: {} · UUID: {} · liberi: {} byte" => {
             "Système de fichiers : {} · UUID : {} · espace libre : {} octets"
         }
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
-            "Je confirme que le volume affiché est le bon et j’autorise la mise à jour des fichiers SaniKey à sa racine."
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey." => {
+            "Je confirme que le volume affiché est le bon et j’autorise la mise à jour de son dossier SaniKey."
         }
         "Copia, verifica e mostra il risultato" => "Copier, vérifier et afficher le résultat",
         "USB" => "USB",
@@ -1681,8 +1749,8 @@ fn french(italian: &str) -> Option<&'static str> {
         "Rivedi riferimenti AIFA" => "Examiner les références AIFA",
         "Avvia build incrementale" => "Lancer la génération incrémentale",
         "Prepara e valida immagine USB" => "Préparer et vérifier l’image USB",
-        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
-            "La copie remplace les fichiers SaniKey à la racine du volume et supprime les artefacts SaniKey obsolètes. Les autres fichiers du volume restent intacts."
+        "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti." => {
+            "La copie met à jour le dossier SaniKey du volume : ses fichiers peuvent être remplacés ou supprimés. Les autres fichiers du volume restent intacts."
         }
         "Osservazioni" => "Observations",
         "Rileva conflitti osservazioni" => "Détecter les conflits d’observations",

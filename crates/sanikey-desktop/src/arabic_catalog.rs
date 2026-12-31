@@ -366,8 +366,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         }
         "Conferma nuova sessione" => "تأكيد جلسة جديدة",
         "Conferma stato non AIFA" => "تأكيد الحالة غير المرتبطة بـ AIFA",
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
-            "أؤكد أن وحدة التخزين المعروضة صحيحة وأسمح بتحديث ملفات SaniKey في جذرها."
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey." => {
+            "أؤكد أن وحدة التخزين المعروضة صحيحة وأسمح بتحديث مجلد SaniKey فيها."
         }
         "Confermo di voler registrare contenuti privati per questa sessione." => {
             "أؤكد رغبتي في تسجيل محتوى خاص لهذه الجلسة."
@@ -452,8 +452,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build." => {
             "نجح استيراد الملاحظات؛ لكن الإنشاء اللاحق كشف خطأً منفصلاً. راجع التفاصيل في تبويب الإنشاء."
         }
-        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
-            "يستبدل النسخ ملفات SaniKey في جذر وحدة التخزين ويحذف الملفات الناتجة القديمة الخاصة بـ SaniKey. تبقى الملفات الأخرى كما هي."
+        "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti." => {
+            "يحدّث النسخ مجلد SaniKey في وحدة التخزين: قد تُستبدل الملفات داخله أو تُحذف. تبقى ملفات الوحدة الأخرى كما هي."
         }
         "La preparazione e la copia USB del desktop sono disponibili su Linux." => {
             "تجهيز USB ونسخه من الواجهة متاحان على Linux."

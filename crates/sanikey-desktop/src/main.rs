@@ -597,6 +597,8 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
             DesktopEvent::FormatDevices(_) => "format_devices",
             #[cfg(target_os = "linux")]
             DesktopEvent::UsbFormatted(_) => "usb_formatted",
+            #[cfg(target_os = "linux")]
+            DesktopEvent::UsbProgress(_) => "usb_progress",
             DesktopEvent::Progress(_) => "progress",
             DesktopEvent::Terminal(_) => "terminal",
         }),
@@ -747,6 +749,8 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
             TraceField::new("error_code", TraceValue::data(error.code().as_str())),
             TraceField::new("error_message", error.trace_message_projection()),
         ]),
+        #[cfg(target_os = "linux")]
+        DesktopEvent::UsbProgress(event) => trace_operation_event(event),
         DesktopEvent::Progress(event) => trace_operation_event(event),
         DesktopEvent::Terminal(event) => trace_operation_event(event),
     };
@@ -771,6 +775,8 @@ fn trace_desktop_event(event: &DesktopEvent) -> TraceValue {
                 DesktopEvent::FormatDevices(_) => "format_devices",
                 #[cfg(target_os = "linux")]
                 DesktopEvent::UsbFormatted(_) => "usb_formatted",
+                #[cfg(target_os = "linux")]
+                DesktopEvent::UsbProgress(_) => "usb_progress",
                 DesktopEvent::Progress(_) => "progress",
                 DesktopEvent::Terminal(_) => "terminal",
             }),
@@ -1234,6 +1240,8 @@ enum DesktopEvent {
     FormatDevices(Result<Vec<sanikey_core::linux_format::LinuxUsbDeviceIdentity>, String>),
     #[cfg(target_os = "linux")]
     UsbFormatted(Result<sanikey_core::linux_format::LinuxUsbFormatReport, String>),
+    #[cfg(target_os = "linux")]
+    UsbProgress(OperationEvent),
     Progress(OperationEvent),
     Terminal(OperationEvent),
 }
@@ -2770,7 +2778,7 @@ impl DesktopApp {
                 &CancellationToken::default(),
                 strategy,
                 move |progress| {
-                    let _ = progress_sender.send(DesktopEvent::Progress(OperationEvent::Progress {
+                    let _ = progress_sender.send(DesktopEvent::UsbProgress(OperationEvent::Progress {
                         phase: progress.phase,
                         completed: progress.completed,
                         total: progress.total,
@@ -3308,6 +3316,27 @@ impl DesktopApp {
                     self.mark_status_error();
                     self.receiver = None;
                 }
+                #[cfg(target_os = "linux")]
+                DesktopEvent::UsbProgress(OperationEvent::Progress {
+                    phase,
+                    completed,
+                    total,
+                }) => {
+                    self.progress = bounded_live_progress(completed, total);
+                    let label = match phase {
+                        OperationPhase::Preparing => main_i18n::ProgressLabel::Preparing,
+                        OperationPhase::Processing => main_i18n::ProgressLabel::Processing,
+                        OperationPhase::Finalizing => main_i18n::ProgressLabel::Finalizing,
+                    };
+                    self.status = main_i18n::usb_progress_status(
+                        self.settings.language,
+                        label,
+                        completed,
+                        total,
+                    );
+                }
+                #[cfg(target_os = "linux")]
+                DesktopEvent::UsbProgress(_) => {}
                 DesktopEvent::Progress(event) => match event {
                     OperationEvent::Started { .. } => {
                         self.status = main_i18n::progress_status(
@@ -7540,7 +7569,7 @@ impl DesktopApp {
                     show_captured_path(
                         ui,
                         "Radice di export:",
-                        target,
+                        &target.join("SaniKey"),
                         self.log_session.as_ref(),
                         &mut self.log_failure,
                         DisplayControl::new("usb_export"),
@@ -7577,13 +7606,13 @@ impl DesktopApp {
                         )
                     ));
                     ui.colored_label(warning_text_color(ui.visuals().panel_fill),
-                        presented!(self, DisplayControl::new("usb_warning"), Classification::Public, "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti."));
+                        presented!(self, DisplayControl::new("usb_warning"), Classification::Public, "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti."));
                     ui.label(presented!(self, DisplayControl::new("usb_cooperative_access_warning"), Classification::Public, "Durante la copia, nessun altro processo deve modificare il volume."));
                     let confirmation = presented!(
                         self,
                         DisplayControl::new("usb_confirmation"),
                         Classification::Public,
-                        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice."
+                        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey."
                     );
                     if ui
                         .add_enabled(!busy, egui::Checkbox::new(&mut self.confirm_usb_target, confirmation))
@@ -8585,6 +8614,41 @@ mod tests {
         }
         app.receive_worker_events();
         assert_eq!(app.progress, Some(0.4));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn usb_progress_tracks_the_current_phase_instead_of_sticking_at_99_percent() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut app = DesktopApp {
+            receiver: Some(receiver),
+            ..DesktopApp::default()
+        };
+        for (phase, completed, total) in [
+            (OperationPhase::Preparing, 99, 100),
+            (OperationPhase::Processing, 1, 100),
+        ] {
+            sender
+                .send(DesktopEvent::UsbProgress(OperationEvent::Progress {
+                    phase,
+                    completed,
+                    total: Some(total),
+                }))
+                .unwrap();
+        }
+        app.receive_worker_events();
+        assert_eq!(app.progress, Some(0.01));
+        assert_eq!(app.status, "Copia USB: 1/100");
+        sender
+            .send(DesktopEvent::UsbProgress(OperationEvent::Progress {
+                phase: OperationPhase::Finalizing,
+                completed: 5,
+                total: Some(10),
+            }))
+            .unwrap();
+        app.receive_worker_events();
+        assert_eq!(app.progress, Some(0.5));
+        assert_eq!(app.status, "Verifica USB: 5/10");
     }
 
     // Test di stato, accessibilità e flussi sintetici della finestra desktop.

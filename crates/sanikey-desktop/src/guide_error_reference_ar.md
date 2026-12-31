@@ -38,6 +38,10 @@
 
 المراجع التقنية لهذه الفقرة: `usb.copy.file_directory_collision`, `usb.copy.directory_file_collision`, `usb.copy.root_entry_collision`, `usb.copy.root_manifest_unverified`
 
+يشير `usb.copy.managed_directory_invalid` إلى أن مجلد `SaniKey` أو نقاط التركيب في الجلسة غير آمنة أو يتعذر التحقق منها. راجع التفاصيل وأزل نقاط التركيب المتداخلة أو الروابط الرمزية من الوجهة ثم أعد تحديد الوحدة دون حذف بيانات غير معروفة.
+
+المراجع التقنية لهذه الفقرة: `usb.copy.managed_directory_invalid`, `SaniKey`
+
 عند `usb.copy.root_post_copy_verification_failed` أو `usb.copy.post_copy_checksum_failed` أو `usb.copy.checksum_differs_after_copy` أو `usb.copy.rsync_tree_mismatch` لا تعتبر النسخ ناجحًا؛ افحص الوسيط وأعد التحقق. عند `usb.copy.rsync_failed` اقرأ السبب الكامل وتحقق من mount والأذونات ثم أعد المحاولة.
 
 المراجع التقنية لهذه الفقرة: `usb.copy.root_post_copy_verification_failed`, `usb.copy.post_copy_checksum_failed`, `usb.copy.checksum_differs_after_copy`, `usb.copy.rsync_tree_mismatch`, `usb.copy.rsync_failed`

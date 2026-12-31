@@ -26,8 +26,9 @@ della matrice iniziale di parità è già verificato in Rust.
 - Le osservazioni possono conservare un'ora locale o una fascia della giornata
   quando esplicitamente presenti; un'informazione mancante non viene inventata.
 - La build e la distribuzione sono operazioni distinte e verificabili.
-- L'export USB usa la radice del volume e sostituisce gli artefatti SaniKey;
-  i file non attribuiti a SaniKey non vengono rimossi dalla normale copia.
+- L'export USB usa la directory dedicata `SaniKey` nel volume; il suo contenuto
+  è gestito integralmente e gli elementi obsoleti possono essere rimossi. Gli
+  altri file del volume non vengono modificati dalla normale copia.
 - Il frontend esportato funziona offline da file:// senza servizi locali.
 - La chiavetta non richiede installazioni sul computer di consultazione.
 - `usb_uuid` identifica il filesystem o volume del target secondo la baseline;

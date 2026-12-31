@@ -5,6 +5,30 @@
 pub(super) fn copy_templates(id: &str, italian: &str) -> Option<[&'static str; 5]> {
     match (id, italian) {
         (
+            "usb.copy.managed_directory_invalid",
+            "cartella USB non sicura o non verificabile: {reason}",
+        ) => Some([
+            "USB folder is unsafe or cannot be verified: {reason}",
+            "Der USB-Ordner ist unsicher oder nicht überprüfbar: {reason}",
+            "la carpeta USB no es segura o no se puede verificar: {reason}",
+            "USB 文件夹不安全或无法验证：{reason}",
+            "مجلد USB غير آمن أو يتعذر التحقق منه: {reason}",
+        ]),
+        ("usb.copy.root_manifest_unverified", "manifest USB sorgente assente") => Some([
+            "source USB manifest is missing",
+            "Das USB-Quellmanifest fehlt",
+            "falta el manifiesto USB de origen",
+            "缺少源 USB 清单",
+            "ملف بيان USB المصدر مفقود",
+        ]),
+        ("usb.copy.root_manifest_unverified", "manifest USB sorgente modificato") => Some([
+            "source USB manifest changed",
+            "Das USB-Quellmanifest wurde geändert",
+            "el manifiesto USB de origen ha cambiado",
+            "源 USB 清单已更改",
+            "تغير ملف بيان USB المصدر",
+        ]),
+        (
             "usb.copy.linux_volume_identity_changed",
             "mount o identità del volume Linux cambiati durante la copia USB",
         ) => Some([

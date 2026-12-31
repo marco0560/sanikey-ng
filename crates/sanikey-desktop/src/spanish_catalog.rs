@@ -256,8 +256,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Completa tutti i percorsi delle persone selezionate prima del preflight." => {
             "Completa todas las rutas de las personas seleccionadas antes de la comprobación previa."
         }
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
-            "Confirmo que este es el volumen correcto y autorizo la actualización de los archivos SaniKey en su raíz."
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey." => {
+            "Confirmo que este es el volumen correcto y autorizo la actualización de su carpeta SaniKey."
         }
         "Dimensione carattere editor" => "Tamaño de fuente del editor",
         "Dimensione carattere interfaccia" => "Tamaño de fuente de la interfaz",
@@ -305,8 +305,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build." => {
             "La importación de observaciones se completó; la compilación posterior detectó otro error. Consulta los detalles en la pestaña Compilación."
         }
-        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
-            "La copia reemplaza los archivos SaniKey en la raíz del volumen y elimina los artefactos SaniKey obsoletos. Los demás archivos permanecen intactos."
+        "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti." => {
+            "La copia actualiza la carpeta SaniKey del volumen: sus archivos pueden reemplazarse o eliminarse. Los demás archivos del volumen permanecen intactos."
         }
         "La preparazione e la copia USB del desktop sono disponibili su Linux." => {
             "La preparación y copia USB desde el escritorio están disponibles en Linux."

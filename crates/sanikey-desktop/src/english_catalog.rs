@@ -319,8 +319,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Build in corso; l'annullamento viene applicato al termine della persona corrente." => {
             "Build in progress; cancellation takes effect after the current person finishes."
         }
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
-            "I confirm this is the correct volume and authorize updating SaniKey files at its root."
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey." => {
+            "I confirm this is the correct volume and authorize updating its SaniKey folder."
         }
         "I percorsi o la selezione della sessione sono cambiati. Salva o scarta le bozze prima di aggiornare il contesto." => {
             "Paths or session selection have changed. Save or discard drafts before updating the context."
@@ -349,8 +349,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build." => {
             "Observation import succeeded; the subsequent build found a separate error. See the Build tab for details."
         }
-        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
-            "Copying replaces SaniKey files at the volume root and removes obsolete SaniKey artifacts. Other files on the volume remain untouched."
+        "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti." => {
+            "Copying updates the SaniKey folder on the volume: files inside it may be replaced or removed. Other files on the volume remain untouched."
         }
         "La preparazione e la copia USB del desktop sono disponibili su Linux." => {
             "Desktop USB preparation and copying are available on Linux."

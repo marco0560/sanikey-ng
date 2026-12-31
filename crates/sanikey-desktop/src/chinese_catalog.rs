@@ -102,8 +102,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "Conferma il volume selezionato prima di avviare la copia." => "开始复制前请确认所选卷。",
         "Conferma nuova sessione" => "确认新会话",
         "Conferma stato non AIFA" => "确认非 AIFA 状态",
-        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento dei file SaniKey nella sua radice." => {
-            "我确认显示的卷正确，并授权更新其根目录中的 SaniKey 文件。"
+        "Confermo che il volume mostrato è quello corretto e autorizzo l'aggiornamento della sua cartella SaniKey." => {
+            "我确认显示的卷正确，并授权更新其中的 SaniKey 文件夹。"
         }
         "Confermo di voler registrare contenuti privati per questa sessione." => {
             "我确认要记录本次会话中的私密内容。"
@@ -166,8 +166,8 @@ pub(crate) fn lookup(italian: &str) -> Option<&'static str> {
         "L'importazione delle osservazioni è riuscita; la successiva build ha rilevato un errore distinto. Consulta i dettagli nella scheda Build." => {
             "观察记录导入成功；后续构建发现了另一个错误。请在“构建”页查看详情。"
         }
-        "La copia sostituisce i file SaniKey nella radice del volume e rimuove gli artefatti SaniKey obsoleti. Gli altri file del volume restano intatti." => {
-            "复制会替换卷根目录中的 SaniKey 文件并移除过时的 SaniKey 产物；卷中的其他文件保持不变。"
+        "La copia aggiorna la cartella SaniKey del volume: i file al suo interno possono essere sostituiti o rimossi. Gli altri file del volume restano intatti." => {
+            "复制会更新卷中的 SaniKey 文件夹：其中的文件可能被替换或删除；卷中的其他文件保持不变。"
         }
         "La preparazione e la copia USB del desktop sono disponibili su Linux." => {
             "桌面版的 USB 准备和复制功能仅在 Linux 上可用。"

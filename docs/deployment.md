@@ -26,6 +26,21 @@ Gli archivi portabili contengono solo i due eseguibili. Non sono inclusi
 configurazioni, dati o dipendenze di sistema. Non sono definiti sistemi minimi
 né ABI qualificati; il runner Linux è Ubuntu 24.04 e macOS Intel non è incluso.
 
+La ricerca dei dispositivi formattabili su Linux considera solo dischi interi
+collegati al bus USB, anche se il kernel li segnala come non rimovibili: sono
+quindi compresi eventuali SSD o dischi esterni USB. Identità e capacità sono
+mostrate prima della conferma. I controlli dei mount e dei dispositivi che
+sostengono root, boot ed EFI usano la vista della sessione: un mount presente
+solo nel namespace di un altro processo potrebbe non essere rilevato. Le
+operazioni di formattazione passano tramite UDisks2 e le regole polkit locali.
+
+L'export si apre da `SaniKey/index.html` nel volume. La cartella `SaniKey` è
+dedicata al programma: durante la sincronizzazione i file al suo interno che
+non appartengono alla nuova immagine possono essere eliminati. Gli altri file
+del volume non sono modificati. Una precedente copia nella radice del volume
+non viene rimossa automaticamente e può contenere dati sanitari; dopo aver
+verificato la nuova copia, il proprietario può gestirla separatamente.
+
 ### Installazione su Windows
 
 1. Aprire la pagina [Releases](https://github.com/marco0560/sanikey-ng/releases)

@@ -113,7 +113,7 @@ SaniKey-ng 不替代临床判断，也不会把复制品变成权威原件。源
 
 Linux USB 面板把启用人员的生成结果组装到新的镜像目录，拒绝已存在或与输入重叠的目标，并验证 manifest、checksums、链接、数据库和前端。镜像根目录包含 `index.html`、`assets/sanikey-logo.svg`、`SANIKEY-MANIFEST.json`，以及 `patients/<id-persona>/` 下的 `medical_archive.db`、文档、前端、说明书、渲染文档、技术材料和 DICOM 文件（存在时）。每个人还会得到包含复制信息、版本和策略的 `web/usb-info.js`。
 
-Linux 复制使用所选卷的根目录：在那里完整替换由 SaniKey-ng 管理的导出内容，同时保留其他文件。卷必须已挂载，目标根目录必须已经存在。复制前读取挂载点、文件系统、UUID 和可用空间，并应用配置的 UUID、exFAT 要求和最小空间余量。同步拒绝重叠树和符号链接，验证写入文件；过时文件只会在 SaniKey-ng 管理的内容中移除，卷上的其他文件保持不变。界面要求明确确认并显示验证结果。
+Linux 复制更新所选卷中的 `SaniKey` 文件夹：其中的文件可能被替换或删除，卷中的其他文件保持不变。卷必须已挂载，目标根目录必须已经存在。复制前读取挂载点、文件系统、UUID 和可用空间，并应用配置的 UUID、exFAT 要求和最小空间余量。同步拒绝重叠树和符号链接，验证写入文件；过时文件只会在 SaniKey-ng 管理的内容中移除，卷上的其他文件保持不变。界面要求明确确认并显示验证结果。 请打开卷中的 `SaniKey/index.html`；卷根目录中的旧副本不会被删除。
 
 镜像包含文档和健康信息。manifest 包含人员 ID、显示名称、配置 UUID 和 checksums；`usb-info.js` 包含人员 UUID 和生成详情。把介质和临时镜像视为私有数据，授权复制前核对目标，不要在公开日志或报告中分享这些文件。此 GUI 的应用和 USB 生成是 Linux 专用；实体 USB、Windows 和 macOS 仍需单独资格确认，临时目录测试不能证明真实介质可用。静态查询不需要打开索引的计算机运行本地服务。"#,
     },
@@ -238,7 +238,7 @@ USB：最终产品必须复制到预期卷并完成验证。本版本尚未完�
 
 对于 `accounts.toml` 或 metadata TOML，语法、未知键、必填字段、枚举或类型无效表示解析器不能建立配置；修正指定行后重新验证。重复 ID 或缺失引用需要唯一 ID 和更新引用。缺失、不可读、重叠的路径或已存在的目标需要修正路径和权限，不要移动源文件。导入时核对列名、日期/时间格式和与维护点的冲突，不要为意外解释的日期赋予临床含义。
 
-生成中的读取、转换或数据库错误表示文件不可访问、转换器缺失/失败或工件无效；查看技术报告、检查原件并修正后重试。USB 的源或 manifest 无效时重新验证/组装；空间不足时释放超过配置余量的空间；UUID、文件系统、挂载或身份改变时停止并重新选择卷。复制或校验失败后查看摘要，并在同一卷上重试。复制到根目录会保留未管理的文件。
+生成中的读取、转换或数据库错误表示文件不可访问、转换器缺失/失败或工件无效；查看技术报告、检查原件并修正后重试。USB 的源或 manifest 无效时重新验证/组装；空间不足时释放超过配置余量的空间；UUID、文件系统、挂载或身份改变时停止并重新选择卷。复制或校验失败后查看摘要，并在同一卷上重试。复制到 `SaniKey` 文件夹会保留卷中的其他文件。
 
 内部本地化代码表示错误族，而不是固定文本列表：`config.*`、`profile.*`、`accounts.*`、`dictionary.*`、`metadata.*`、`clinical_summary.*`、`document_tags.*`、`problems.*`、`medications.*`、`medication_leaflets.*`、`therapies.*`、`procedures.*`、`timeline_events.*`、`observations.*`、`observation_imports.*`、`import_state.*`、`series.*`、`points.*`、`parameter_rules.*`、`parameters.*`、`parameter_slices.*`、`build.*`、`container_staging.*`、`containers.*`、`inventory.*`、`document.*`、`documents.*`、`frontend.*`、`database.*`、`usb.*`、`usb_copy.*`、`usb_image.*`、`linux_volume.*`、`aifa.*`、`dicom.*`、`dicom_media.*`、`dicom_previews.*`、`viewer.*`、`export.*`、`exports.*`、`report.*`、`manifest.*`、`privacy.*`、`desktop.*`、`config_editor.*`、`editor.*`、`settings.*`、`session.*`、`cli.*`、`operation.*`。
 
@@ -280,7 +280,7 @@ mod tests {
             );
         }
         let usb = CHAPTERS_ZH[5].body;
-        assert!(usb.contains("卷的根目录"));
+        assert!(usb.contains("`SaniKey` 文件夹"));
         assert!(usb.contains("其他文件保持不变"));
     }
 }
