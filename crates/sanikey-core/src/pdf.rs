@@ -200,6 +200,14 @@ pub fn extract_pdf_text_with_options(
     document: &DocumentRecord,
     options: PdfExtractionOptions,
 ) -> ExtractedText {
+    extract_pdf_text_with_worker_budget(document, options, crate::parallelism::worker_budget())
+}
+
+pub(crate) fn extract_pdf_text_with_worker_budget(
+    document: &DocumentRecord,
+    options: PdfExtractionOptions,
+    workers: usize,
+) -> ExtractedText {
     trace_pdf_call!(
         "pdf::extract_pdf_text_with_options",
         [
@@ -217,6 +225,7 @@ pub fn extract_pdf_text_with_options(
                 &document.document_id,
                 &document.path,
                 sufficient_text && options.force_pdf_ocr,
+                workers,
             ) {
                 Ok(ocr) => ocr,
                 Err(error) => {
@@ -386,6 +395,7 @@ fn extract_pdf_ocr_text(
     document_id: &str,
     path: &Path,
     require_scanned_pdf: bool,
+    workers: usize,
 ) -> Result<OcrExtraction, String> {
     trace_pdf_call!(
         "pdf::extract_pdf_ocr_text",
@@ -393,6 +403,7 @@ fn extract_pdf_ocr_text(
             TraceField::new("document_id", TraceValue::data(document_id)),
             TraceField::new("path", TraceValue::path(path)),
             TraceField::new("require_scanned_pdf", TraceValue::data(require_scanned_pdf)),
+            TraceField::new("workers", TraceValue::data(workers)),
             TraceField::new(
                 "pdf_file_bytes",
                 TraceValue::Omitted(TraceOmission::ExternalComponent)
@@ -447,30 +458,99 @@ fn extract_pdf_ocr_text(
             let glossary = GlossaryFile::create()?;
             let mut extracted = empty_extraction(document_id);
             let mut warnings = Vec::new();
-            for (index, page) in document.pages().iter().enumerate() {
-                let bitmap = page
-                    .render_with_config(
-                        &PdfRenderConfig::new()
-                            .set_target_width(OCR_TARGET_WIDTH)
-                            .set_maximum_height(3500),
-                    )
-                    .map_err(|error| {
-                        format!("render pagina {} non riuscito: {error}", index + 1)
-                    })?;
-                let ppm = rgba_to_ppm(&bitmap.as_rgba_bytes(), bitmap.width(), bitmap.height())?;
-                let output = run_tesseract(&tesseract, &glossary.path, &ppm, index + 1)?;
-                let page_text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                if index > 0 {
-                    extracted.text.push('\n');
+            let page_collection = document.pages();
+            let tesseract_threads = if page_collection.len() == 1 {
+                workers.max(1)
+            } else {
+                1
+            };
+            let mut pages = page_collection.iter().enumerate();
+            loop {
+                let outputs = std::thread::scope(|scope| {
+                    let mut handles = Vec::new();
+                    let mut render_error = None;
+                    for _ in 0..workers.max(1) {
+                        let Some((index, page)) = pages.next() else {
+                            break;
+                        };
+                        let ppm = page
+                            .render_with_config(
+                                &PdfRenderConfig::new()
+                                    .set_target_width(OCR_TARGET_WIDTH)
+                                    .set_maximum_height(3500),
+                            )
+                            .map_err(|error| {
+                                format!("render pagina {} non riuscito: {error}", index + 1)
+                            })
+                            .and_then(|bitmap| {
+                                rgba_to_ppm(
+                                    &bitmap.as_rgba_bytes(),
+                                    bitmap.width(),
+                                    bitmap.height(),
+                                )
+                            });
+                        let ppm = match ppm {
+                            Ok(ppm) => ppm,
+                            Err(error) => {
+                                render_error = Some(error);
+                                break;
+                            }
+                        };
+                        let link = Session::current()
+                            .filter(Session::trace_enabled)
+                            .map(|session| session.trace_link());
+                        let executable = &tesseract;
+                        let glossary_path = &glossary.path;
+                        handles.push((
+                            index,
+                            scope.spawn(move || {
+                                let run = || {
+                                    run_tesseract_with_thread_limit(
+                                        executable,
+                                        glossary_path,
+                                        &ppm,
+                                        index + 1,
+                                        tesseract_threads,
+                                    )
+                                };
+                                match link {
+                                    Some(link) => link.scoped(run),
+                                    None => run(),
+                                }
+                            }),
+                        ));
+                    }
+                    let outputs = handles
+                        .into_iter()
+                        .map(|(index, handle)| {
+                            handle
+                                .join()
+                                .expect("worker OCR terminato con panic")
+                                .map(|output| (index, output))
+                        })
+                        .collect::<Result<Vec<_>, String>>()?;
+                    match render_error {
+                        Some(error) => Err(error),
+                        None => Ok(outputs),
+                    }
+                })?;
+                if outputs.is_empty() {
+                    break;
                 }
-                let start = extracted.text.chars().count();
-                extracted.text.push_str(&page_text);
-                let end = extracted.text.chars().count();
-                extracted.page_spans.push(TextPageSpan {
-                    page_number: index + 1,
-                    character_start: start,
-                    character_end: end,
-                });
+                for (index, output) in outputs {
+                    let page_text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                    if index > 0 {
+                        extracted.text.push('\n');
+                    }
+                    let start = extracted.text.chars().count();
+                    extracted.text.push_str(&page_text);
+                    let end = extracted.text.chars().count();
+                    extracted.page_spans.push(TextPageSpan {
+                        page_number: index + 1,
+                        character_start: start,
+                        character_end: end,
+                    });
+                }
             }
             if !has_sufficient_pdf_text(&extracted.text) {
                 warnings.push("l'OCR non ha restituito testo sufficiente".to_owned());
@@ -914,11 +994,22 @@ fn rgba_to_ppm(rgba: &[u8], width: i32, height: i32) -> Result<Vec<u8>, String> 
     )
 }
 
+#[cfg(test)]
 fn run_tesseract(
     executable: &Path,
     glossary: &Path,
     ppm: &[u8],
     page_number: usize,
+) -> Result<Output, String> {
+    run_tesseract_with_thread_limit(executable, glossary, ppm, page_number, 1)
+}
+
+fn run_tesseract_with_thread_limit(
+    executable: &Path,
+    glossary: &Path,
+    ppm: &[u8],
+    page_number: usize,
+    threads: usize,
 ) -> Result<Output, String> {
     let trace = trace_current(Component::Core, "pdf::run_tesseract", || {
         vec![
@@ -949,6 +1040,7 @@ fn run_tesseract(
         let mut child = Command::new(executable)
             .args(["stdin", "stdout", "--dpi", "300", "--user-words"])
             .arg(glossary)
+            .env("OMP_THREAD_LIMIT", threads.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

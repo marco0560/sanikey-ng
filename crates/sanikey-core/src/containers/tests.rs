@@ -293,9 +293,9 @@ fn process_outcome_helpers_trace_results_and_redact_known_secrets() {
 }
 
 use super::{
-    copy_member_stream, extract_7z_external_fallback, extract_disk_image_with_programs,
-    extract_process_to_file, extract_rar_with_program, is_container_path, parse_7z_listing,
-    safe_member_path, stage_container_documents, write_member,
+    cached_staging, cleanup_staging_work, copy_member_stream, extract_7z_external_fallback,
+    extract_disk_image_with_programs, extract_process_to_file, extract_rar_with_program,
+    is_container_path, parse_7z_listing, safe_member_path, stage_container_documents, write_member,
 };
 use crate::config::{IngestionConfig, PersonConfig, SearchConfig, UiConfig};
 use crate::inventory::scan_document_inventory;
@@ -798,6 +798,218 @@ fn stages_zip_members_and_writes_a_provenance_manifest() {
 }
 
 #[test]
+fn reuses_verified_staging_and_reextracts_changed_members() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    let archive = person.source_documents.join("archive.zip");
+    write_zip(&archive, &[("report.txt", b"original synthetic data")]);
+    let inventory = source_inventory(&person);
+    let first = stage_container_documents(&person, &inventory).expect("primo staging");
+    let member = first.documents[0].path.clone();
+    let target = member.parent().expect("directory staging");
+    assert!(cached_staging(&person, &inventory[0], target).is_some());
+    #[cfg(unix)]
+    let original_inode = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&member).expect("metadata").ino()
+    };
+    let second = stage_container_documents(&person, &inventory).expect("riuso staging");
+    assert_eq!(first.documents, second.documents);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            original_inode,
+            fs::metadata(&member).expect("metadata").ino()
+        );
+    }
+    fs::write(&member, b"tampered data").expect("modifica membro");
+    assert!(cached_staging(&person, &inventory[0], target).is_none());
+    stage_container_documents(&person, &inventory).expect("ricostruzione staging");
+    assert_eq!(
+        fs::read(&member).expect("membro ripristinato"),
+        b"original synthetic data"
+    );
+
+    write_zip(&archive, &[("report.txt", b"new synthetic data")]);
+    assert!(cached_staging(&person, &inventory[0], target).is_none());
+    let updated = source_inventory(&person);
+    let result = stage_container_documents(&person, &updated).expect("staging archivio aggiornato");
+    assert_eq!(
+        fs::read(&result.documents[0].path).expect("nuovo membro"),
+        b"new synthetic data"
+    );
+    assert!(!member.exists(), "lo staging obsoleto deve essere rimosso");
+}
+
+#[test]
+fn detects_extra_staged_files_before_reuse() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    write_zip(
+        &person.source_documents.join("archive.zip"),
+        &[("report.txt", b"synthetic")],
+    );
+    let inventory = source_inventory(&person);
+    let first = stage_container_documents(&person, &inventory).expect("staging");
+    let target = first.documents[0].path.parent().expect("directory staging");
+    let extra = target.join("injected.txt");
+    fs::write(&extra, b"unexpected").expect("file aggiuntivo");
+    assert!(cached_staging(&person, &inventory[0], target).is_none());
+    let rebuilt = stage_container_documents(&person, &inventory).expect("ricostruzione");
+    assert!(!extra.exists());
+    assert_eq!(rebuilt.documents.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlink_staging_and_does_not_clean_symlink_cache() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    write_zip(
+        &person.source_documents.join("archive.zip"),
+        &[("report.txt", b"synthetic")],
+    );
+    let inventory = source_inventory(&person);
+    let outside = directory.path().join("outside");
+    fs::create_dir_all(&outside).expect("directory esterna");
+    let sentinel = outside.join("must-remain.txt");
+    fs::write(&sentinel, b"untouched").expect("sentinella");
+    let staging = person.local_build.join("staging");
+    fs::create_dir_all(&staging).expect("staging parent");
+    let root = staging.join("containers");
+    symlink(&outside, &root).expect("collegamento staging");
+    assert!(stage_container_documents(&person, &inventory).is_err());
+    assert_eq!(
+        fs::read(&sentinel).expect("sentinella integra"),
+        b"untouched"
+    );
+    fs::remove_file(&root).expect("rimuovi collegamento");
+    symlink(&outside, staging.join("container-cache")).expect("collegamento cache");
+    stage_container_documents(&person, &inventory).expect("staging senza riuso cache non sicura");
+    assert_eq!(
+        fs::read(&sentinel).expect("sentinella integra"),
+        b"untouched"
+    );
+}
+
+#[test]
+fn rejects_invalid_container_identifiers_before_touching_staging_paths() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    write_zip(
+        &person.source_documents.join("archive.zip"),
+        &[("report.txt", b"synthetic")],
+    );
+    let mut inventory = source_inventory(&person);
+    inventory[0].document_id = "../outside".to_owned();
+    assert!(stage_container_documents(&person, &inventory).is_err());
+    assert!(!person.local_build.join("outside").exists());
+}
+
+#[test]
+fn final_ids_do_not_collide_with_other_container_work_paths() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    write_zip(
+        &person.source_documents.join("a.zip"),
+        &[("report.txt", b"first")],
+    );
+    write_zip(
+        &person.source_documents.join("b.zip"),
+        &[("report.txt", b"second")],
+    );
+    let mut inventory = source_inventory(&person);
+    inventory[0].document_id = ".a.new".to_owned();
+    inventory[1].document_id = "a".to_owned();
+    let result = stage_container_documents(&person, &inventory).expect("staging isolato");
+    let contents: Vec<_> = result
+        .documents
+        .iter()
+        .map(|doc| fs::read(&doc.path).expect("membro"))
+        .collect();
+    assert_eq!(contents, [b"first".to_vec(), b"second".to_vec()]);
+    assert!(
+        person
+            .local_build
+            .join("staging/containers/.a.new/report.txt")
+            .is_file()
+    );
+}
+
+#[test]
+fn cleanup_work_preserves_unrelated_entries() {
+    let directory = TestDirectory::new();
+    let root = directory.path().join("work");
+    fs::create_dir_all(root.join("slot-3.new")).expect("temporary staging");
+    fs::write(root.join("other.txt"), b"preserve").expect("unrelated file");
+    cleanup_staging_work(&root).expect("cleanup");
+    assert!(!root.join("slot-3.new").exists());
+    assert_eq!(
+        fs::read(root.join("other.txt")).expect("file preserved"),
+        b"preserve"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlink_work_directory_without_touching_its_target() {
+    use std::os::unix::fs::symlink;
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    write_zip(
+        &person.source_documents.join("archive.zip"),
+        &[("report.txt", b"synthetic")],
+    );
+    let staging = person.local_build.join("staging");
+    fs::create_dir_all(&staging).expect("directory staging");
+    let outside = directory.path().join("outside-work");
+    fs::create_dir_all(&outside).expect("directory esterna");
+    fs::write(outside.join("sentinel"), b"untouched").expect("sentinella");
+    symlink(&outside, staging.join("container-work")).expect("collegamento");
+    assert!(stage_container_documents(&person, &source_inventory(&person)).is_err());
+    assert_eq!(
+        fs::read(outside.join("sentinel")).expect("sentinella"),
+        b"untouched"
+    );
+}
+
+#[test]
+fn stages_independent_archives_in_inventory_order_and_reuses_them() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    for (name, data) in [
+        ("a.zip", b"first".as_slice()),
+        ("b.zip", b"second"),
+        ("c.zip", b"third"),
+    ] {
+        write_zip(&person.source_documents.join(name), &[("report.txt", data)]);
+    }
+    let inventory = source_inventory(&person);
+    let first = stage_container_documents(&person, &inventory).expect("primo staging");
+    let second = stage_container_documents(&person, &inventory).expect("staging riutilizzato");
+    assert_eq!(first, second);
+    let contents: Vec<_> = first
+        .documents
+        .iter()
+        .map(|doc| fs::read(&doc.path).expect("membro"))
+        .collect();
+    assert_eq!(
+        contents,
+        [b"first".to_vec(), b"second".to_vec(), b"third".to_vec()]
+    );
+}
+
+#[test]
 fn container_trace_records_archive_boundary_and_keeps_events_terse() {
     let directory = TestDirectory::new();
     let base_person = person(directory.path());
@@ -1094,6 +1306,48 @@ fn recursively_stages_nested_archives_once_and_applies_ingestion_filters() {
             .and_then(|name| name.to_str()),
         Some("KEEP.TXT")
     );
+}
+
+#[test]
+fn reuses_nested_staging_after_outer_changes_and_repairs_tampering() {
+    let directory = TestDirectory::new();
+    let person = person(directory.path());
+    fs::create_dir_all(&person.source_documents).expect("directory documenti");
+    let nested = zip_bytes(&[("inner.txt", b"nested synthetic")]);
+    let outer = person.source_documents.join("outer.zip");
+    write_zip(&outer, &[("nested.zip", &nested), ("other.txt", b"first")]);
+    let first =
+        stage_container_documents(&person, &source_inventory(&person)).expect("primo staging");
+    let nested_id = first.nested_containers[0].document_id.clone();
+    let nested_member = first
+        .members
+        .iter()
+        .find(|member| member.container_id == nested_id)
+        .expect("membro annidato");
+    let nested_path = PathBuf::from(&nested_member.path);
+    #[cfg(unix)]
+    let initial_inode = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&nested_path).expect("metadata").ino()
+    };
+    write_zip(
+        &outer,
+        &[("nested.zip", &nested), ("other.txt", b"changed")],
+    );
+    let second =
+        stage_container_documents(&person, &source_inventory(&person)).expect("riuso annidato");
+    assert_eq!(second.nested_containers[0].document_id, nested_id);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            initial_inode,
+            fs::metadata(&nested_path).expect("metadata").ino()
+        );
+    }
+    fs::write(&nested_path, b"tampered").expect("modifica membro");
+    stage_container_documents(&person, &source_inventory(&person)).expect("riparazione annidata");
+    assert_eq!(fs::read(&nested_path).expect("membro"), b"nested synthetic");
 }
 
 #[test]

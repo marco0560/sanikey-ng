@@ -8,12 +8,13 @@ mod localization;
 use crate::config::{IngestionConfig, PersonConfig};
 use crate::inventory::{is_ingestion_excluded, staged_document_record};
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
-    trace_current, trace_sensitive_text,
+    Component as LogComponent, Session, TraceField, TraceOmission, TraceValue,
+    redact_secret_assignments, trace_current, trace_sensitive_text,
 };
 use crate::metadata::DocumentRecord;
 use crate::operation::{ErrorCode, OperationError, OperationLocale};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -578,24 +579,21 @@ fn stage_container_documents_impl(
                 filesystem_error(ContainerFilesystemError::AcquireLock, &lock_path, cause)
             })?;
 
-            let staging_root = person.local_build.join("staging").join("containers");
-            match fs::remove_dir_all(&staging_root) {
-                Ok(()) => {}
-                Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
-                Err(cause) => {
-                    return Err(filesystem_error(
-                        ContainerFilesystemError::ReplaceStaging,
-                        &staging_root,
-                        cause,
-                    ));
-                }
-            }
-            fs::create_dir_all(&staging_root).map_err(|cause| {
+            let staging_parent = person.local_build.join("staging");
+            ensure_real_directory(&staging_parent).map_err(|cause| {
                 filesystem_error(
                     ContainerFilesystemError::CreateStaging,
-                    &staging_root,
+                    &staging_parent,
                     cause,
                 )
+            })?;
+            let staging_root = staging_parent.join("containers");
+            ensure_real_directory(&staging_root).map_err(|cause| {
+                filesystem_error(ContainerFilesystemError::CreateStaging, &staging_root, cause)
+            })?;
+            let work_root = staging_parent.join("container-work");
+            ensure_real_directory(&work_root).map_err(|cause| {
+                filesystem_error(ContainerFilesystemError::CreateStaging, &work_root, cause)
             })?;
 
             let mut initial: Vec<_> = documents
@@ -617,53 +615,371 @@ fn stage_container_documents_impl(
                 nested_containers: Vec::new(),
             };
 
-            while let Some(container) = queue.pop_front() {
-                if !processed.insert(container.document_id.clone()) {
-                    continue;
-                }
-                let target = staging_root.join(&container.document_id);
-                fs::create_dir_all(&target).map_err(|cause| {
-                    filesystem_error(
-                        ContainerFilesystemError::CreateContainerStaging,
-                        &target,
-                        cause,
-                    )
-                })?;
-                if let Err(cause) = extract_container(&container.path, &target) {
-                    let _ = fs::remove_dir_all(&target);
-                    result.warning_messages.push(format!(
-                        "{}: staging contenitore non riuscito: {cause}",
-                        container.path.display()
-                    ));
-                    continue;
-                }
-                let mut paths = regular_files(&target).map_err(|cause| {
-                    filesystem_error(
-                        ContainerFilesystemError::ReadContainerStaging,
-                        &target,
-                        cause,
-                    )
-                })?;
-                paths.sort();
-                for path in paths {
-                    let document =
-                        staged_document_record(path, &target, &person.id, &container.document_id)?;
-                    result.members.push(member_record(&container, &document)?);
-                    if should_ingest_staged_document(&person.ingestion, &document) {
-                        result.documents.push(document.clone());
+            let budget = crate::parallelism::worker_budget().max(1);
+            while !queue.is_empty() {
+                let mut batch = Vec::new();
+                while batch.len() < budget {
+                    // External extractors can create their own worker threads.
+                    // Run them alone until their concurrency can be controlled.
+                    if !batch.is_empty() && queue.front().is_some_and(|item| !cacheable_container(&item.path)) {
+                        break;
                     }
-                    if is_container_path(&document.path) {
-                        result.nested_containers.push(document.clone());
-                        queue.push_back(document);
+                    let Some(container) = queue.pop_front() else { break };
+                    let mut components = Path::new(&container.document_id).components();
+                    if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
+                        return Err(filesystem_error(
+                            ContainerFilesystemError::CreateContainerStaging,
+                            &staging_root,
+                            io::Error::new(io::ErrorKind::InvalidInput, "identificatore contenitore non valido"),
+                        ));
+                    }
+                    if processed.insert(container.document_id.clone()) {
+                        let external = !cacheable_container(&container.path);
+                        batch.push(container);
+                        if external { break; }
+                    }
+                }
+                let completed = std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(batch.len());
+                    for (slot, container) in batch.into_iter().enumerate() {
+                        let root = &staging_root;
+                        let work = &work_root;
+                        let link = Session::current().filter(Session::trace_enabled)
+                            .map(|session| session.trace_link());
+                        handles.push(scope.spawn(move || {
+                            let process = || prepare_staged_container(person, &container, root, work, slot);
+                            let staged = match link { Some(link) => link.scoped(process), None => process() };
+                            (container, staged)
+                        }));
+                    }
+                    handles.into_iter().map(|handle| handle.join().expect("container staging worker panicked"))
+                        .collect::<Vec<_>>()
+                });
+                for (container, staged) in completed {
+                    match staged? {
+                        Ok(documents) => for document in documents {
+                            result.members.push(member_record(&container, &document)?);
+                            if should_ingest_staged_document(&person.ingestion, &document) {
+                                result.documents.push(document.clone());
+                            }
+                            if is_container_path(&document.path) {
+                                result.nested_containers.push(document.clone());
+                                queue.push_back(document);
+                            }
+                        },
+                        Err(cause) => result.warning_messages.push(format!(
+                            "{}: staging contenitore non riuscito: {cause}", container.path.display()
+                        )),
                     }
                 }
             }
+
+            // Obsolete staged containers must not survive after the source
+            // inventory changes. Do this after processing nested archives.
+            for entry in fs::read_dir(&staging_root).map_err(|cause| {
+                filesystem_error(ContainerFilesystemError::ReadContainerStaging, &staging_root, cause)
+            })? {
+                let entry = entry.map_err(|cause| {
+                    filesystem_error(ContainerFilesystemError::ReadContainerStaging, &staging_root, cause)
+                })?;
+                if entry.file_name().to_str().is_some_and(|id| processed.contains(id)) { continue; }
+                let path = entry.path();
+                let kind = entry.file_type().map_err(|cause| {
+                    filesystem_error(ContainerFilesystemError::ReplaceStaging, &path, cause)
+                })?;
+                let removal = if kind.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+                removal.map_err(|cause| filesystem_error(ContainerFilesystemError::ReplaceStaging, &path, cause))?;
+            }
+            let cache_root = person.local_build.join("staging/container-cache");
+            if fs::symlink_metadata(&cache_root).is_ok_and(|metadata| metadata.file_type().is_dir())
+                && let Ok(entries) = fs::read_dir(&cache_root) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if name.to_str().and_then(|value| value.strip_suffix(".json"))
+                        .is_some_and(|id| processed.contains(id)) { continue; }
+                    let path = entry.path();
+                    let _ = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        fs::remove_dir_all(path)
+                    } else { fs::remove_file(path) };
+                }
+            }
+
+            // Temporary paths live outside the final target namespace, so a
+            // valid document ID can never collide with another job's scratch.
+            cleanup_staging_work(&work_root).map_err(|cause| {
+                filesystem_error(ContainerFilesystemError::ReplaceStaging, &work_root, cause)
+            })?;
 
             write_manifest(person, &mut result)?;
             let _ = lock.unlock();
             Ok(result)
         }
     )
+}
+
+fn ensure_real_directory(path: &Path) -> io::Result<()> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            if fs::symlink_metadata(path)?.file_type().is_dir() {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "directory di staging non sicura",
+                ))
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn cleanup_staging_work(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(slot) = name.strip_prefix("slot-").and_then(|value| {
+            value
+                .strip_suffix(".new")
+                .or_else(|| value.strip_suffix(".old"))
+        }) else {
+            continue;
+        };
+        if slot.is_empty() || !slot.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+// Reuse is limited to parsers whose behavior is provided by this executable.
+// External extractors can change independently of the installed SaniKey version.
+fn cacheable_container(path: &Path) -> bool {
+    matches!(known_suffix(path).as_str(), ".zip" | ".tar.xz")
+}
+
+fn staging_cache_path(person: &PersonConfig, container: &DocumentRecord) -> PathBuf {
+    person
+        .local_build
+        .join("staging/container-cache")
+        .join(format!("{}.json", container.document_id))
+}
+
+fn staging_documents(
+    person: &PersonConfig,
+    container: &DocumentRecord,
+    target: &Path,
+) -> Result<Vec<DocumentRecord>, OperationError> {
+    let mut paths = regular_files(target).map_err(|cause| {
+        filesystem_error(
+            ContainerFilesystemError::ReadContainerStaging,
+            target,
+            cause,
+        )
+    })?;
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| staged_document_record(path, target, &person.id, &container.document_id))
+        .collect()
+}
+
+// Do not accept a staged tree containing symlinks or special files, even if a
+// manifest describes only its regular files. This is a cache miss, not an error.
+fn staging_tree_is_regular(target: &Path) -> bool {
+    if !fs::symlink_metadata(target).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        return false;
+    }
+    let mut pending = vec![target.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { return false };
+            let Ok(kind) = entry.file_type() else {
+                return false;
+            };
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if !kind.is_file() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn staging_cache_value(
+    container: &DocumentRecord,
+    target: &Path,
+    documents: &[DocumentRecord],
+) -> Option<Value> {
+    let mut members = Vec::with_capacity(documents.len());
+    for document in documents {
+        let relative = document.path.strip_prefix(target).ok()?.to_str()?;
+        members.push(json!({"path": relative, "sha256": document.sha256}));
+    }
+    Some(json!({
+        "schema_version": 1,
+        "extractor_version": env!("CARGO_PKG_VERSION"),
+        "source_sha256": container.sha256,
+        "suffix": known_suffix(&container.path),
+        "members": members,
+    }))
+}
+
+fn cached_staging(
+    person: &PersonConfig,
+    container: &DocumentRecord,
+    target: &Path,
+) -> Option<Vec<DocumentRecord>> {
+    if !cacheable_container(&container.path) || !staging_tree_is_regular(target) {
+        return None;
+    }
+    let cache_root = person.local_build.join("staging/container-cache");
+    if !fs::symlink_metadata(cache_root).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        return None;
+    }
+    if source_digest(&container.path).as_deref() != Some(container.sha256.as_str()) {
+        return None;
+    }
+    let cached: Value =
+        serde_json::from_slice(&fs::read(staging_cache_path(person, container)).ok()?).ok()?;
+    let documents = staging_documents(person, container, target).ok()?;
+    if source_digest(&container.path).as_deref() != Some(container.sha256.as_str()) {
+        return None;
+    }
+    (staging_cache_value(container, target, &documents)? == cached).then_some(documents)
+}
+
+fn source_digest(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0_u8; 65536];
+    loop {
+        let count = file.read(&mut buf).ok()?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buf[..count]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+fn save_staging_cache(
+    person: &PersonConfig,
+    container: &DocumentRecord,
+    target: &Path,
+    documents: &[DocumentRecord],
+) {
+    if !cacheable_container(&container.path) {
+        return;
+    }
+    if source_digest(&container.path).as_deref() != Some(container.sha256.as_str()) {
+        return;
+    }
+    let Some(value) = staging_cache_value(container, target, documents) else {
+        return;
+    };
+    let path = staging_cache_path(person, container);
+    let Some(parent) = path.parent() else { return };
+    if ensure_real_directory(parent).is_err() {
+        return;
+    }
+    let temporary = path.with_extension("json.tmp");
+    let Ok(bytes) = serde_json::to_vec(&value) else {
+        return;
+    };
+    let _ = fs::remove_file(&temporary);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(&bytes))
+        .is_ok()
+    {
+        let _ = fs::rename(&temporary, &path);
+    }
+    let _ = fs::remove_file(temporary);
+}
+
+fn prepare_staged_container(
+    person: &PersonConfig,
+    container: &DocumentRecord,
+    root: &Path,
+    work_root: &Path,
+    slot: usize,
+) -> Result<Result<Vec<DocumentRecord>, String>, OperationError> {
+    let target = root.join(&container.document_id);
+    if let Some(documents) = cached_staging(person, container, &target) {
+        return Ok(Ok(documents));
+    }
+    let temporary = work_root.join(format!("slot-{slot}.new"));
+    let backup = work_root.join(format!("slot-{slot}.old"));
+    for path in [&temporary, &backup] {
+        match fs::remove_dir_all(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(filesystem_error(
+                    ContainerFilesystemError::ReplaceStaging,
+                    path,
+                    error,
+                ));
+            }
+        }
+    }
+    fs::create_dir_all(&temporary).map_err(|cause| {
+        filesystem_error(
+            ContainerFilesystemError::CreateContainerStaging,
+            &temporary,
+            cause,
+        )
+    })?;
+    if let Err(cause) = extract_container(&container.path, &temporary) {
+        let _ = fs::remove_dir_all(&temporary);
+        let _ = fs::remove_dir_all(&target);
+        let cache_root = person.local_build.join("staging/container-cache");
+        if fs::symlink_metadata(cache_root).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+            let _ = fs::remove_file(staging_cache_path(person, container));
+        }
+        return Ok(Err(cause));
+    }
+    let old_exists = target.exists();
+    if old_exists {
+        fs::rename(&target, &backup).map_err(|cause| {
+            filesystem_error(ContainerFilesystemError::ReplaceStaging, &target, cause)
+        })?;
+    }
+    if let Err(cause) = fs::rename(&temporary, &target) {
+        if old_exists {
+            let _ = fs::rename(&backup, &target);
+        }
+        return Err(filesystem_error(
+            ContainerFilesystemError::ReplaceStaging,
+            &target,
+            cause,
+        ));
+    }
+    if old_exists {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    let documents = staging_documents(person, container, &target)?;
+    save_staging_cache(person, container, &target, &documents);
+    Ok(Ok(documents))
 }
 
 fn is_container_path(path: &Path) -> bool {

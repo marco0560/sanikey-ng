@@ -1,5 +1,31 @@
 # Registro di avanzamento
 
+## Parallelismo build e riuso staging — 2 gennaio
+
+Il generatore calcola al primo utilizzo un budget pari all'80% dei processori
+logici disponibili al processo, arrotondato per difetto e con minimo uno. Il
+budget limita l'inventario parallelo, l'OCR PDF e lo staging concorrente dei
+contenitori supportati; non riserva una CPU e gli strumenti esterni possono
+usare thread propri. I PDF consecutivi e le pagine di un singolo PDF sono
+elaborati in ordine deterministico, mantenendo contesto Trace e progresso.
+ZIP e TAR.XZ riutilizzano lo staging se impronta della sorgente, contenuti e
+versione dell'estrattore coincidono; altri formati restano a estrazione fresca.
+La cache rileva corruzioni accidentali ma non autentica modifiche coordinate
+ai dati e ai metadati locali. Le modifiche mantengono la versione 0.9.1.
+
+La prova sintetica limitata su otto pagine ha confrontato OCR sequenziale e
+quattro processi concorrenti: 24,66–32,36 s contro 9,05–9,10 s, con testo
+identico. Non è una misura end-to-end o una qualifica clinica. Un esperimento
+separato di riuso Tesseract con TIFF multipagina ha prodotto tempi sovrapposti
+e non dimostra un guadagno affidabile; tale quinta proposta resta aperta e non
+è attiva nel prodotto. Rimangono da misurare il tempo completo su dati
+rappresentativi e l'effetto sulle piattaforme diverse da Linux.
+
+Verifiche Linux: `cargo xtask check` superato con formattazione, Clippy,
+build, smoke CLI, rustdoc e test workspace; 690 test core superati e 3
+ignorati, 333 test desktop superati. Non è stato eseguito un benchmark
+end-to-end né installata la nuova versione.
+
 ## Sincronizzazione USB nella directory dedicata — 31 dicembre
 
 Su indicazione del manutentore l'export passa dalla radice del volume alla

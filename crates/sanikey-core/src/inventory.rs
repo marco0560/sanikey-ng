@@ -9,8 +9,8 @@ mod tests;
 use crate::config::PersonConfig;
 use crate::inventory::filters::IngestionMatcher;
 use crate::logging::{
-    Component as LogComponent, TraceField, TraceOmission, TraceValue, redact_secret_assignments,
-    trace_current,
+    Component as LogComponent, Session, TraceField, TraceOmission, TraceValue,
+    redact_secret_assignments, trace_current,
 };
 use crate::metadata::DocumentRecord;
 use crate::operation::{
@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 macro_rules! trace_inventory_call {
     ($function:literal, [$($name:literal => $value:expr),* $(,)?], paths [$($path_name:literal => $path:expr),* $(,)?], fields [$($field_name:literal => $field_value:expr),* $(,)?], result_paths $result_paths:expr, $body:expr) => {{
@@ -652,20 +653,23 @@ fn scan_document_inventory_inner(
             current_file: None,
         });
 
-        let mut records = Vec::with_capacity(weighted_files.len());
-        for (index, (relative, path, weight)) in weighted_files.into_iter().enumerate() {
-            records.push(document_record(path, root, &person.id)?);
-            completed_files = index + 1;
-            completed_weight += weight;
-            progress(&InventoryProgress {
-                completed_files,
-                total_files,
-                completed_weight,
-                total_weight,
-                current_file: Some(PathBuf::from(relative)),
-            });
-        }
-        Ok(records)
+        inventory_records_for_files(
+            &weighted_files,
+            root,
+            &person.id,
+            crate::parallelism::worker_budget(),
+            |index, relative, weight| {
+                completed_files = index + 1;
+                completed_weight += weight;
+                progress(&InventoryProgress {
+                    completed_files,
+                    total_files,
+                    completed_weight,
+                    total_weight,
+                    current_file: Some(PathBuf::from(relative)),
+                });
+            },
+        )
     })();
     if let Some(trace) = trace {
         let result_fields = match &result {
@@ -688,6 +692,74 @@ fn scan_document_inventory_inner(
         let _ = trace.finish(TraceValue::record(&result_fields));
     }
     result
+}
+
+/// Hash independent files concurrently while publishing results in inventory order.
+fn inventory_records_for_files(
+    files: &[(String, PathBuf, u64)],
+    root: &Path,
+    patient_id: &str,
+    worker_budget: usize,
+    mut completed: impl FnMut(usize, &str, u64),
+) -> Result<Vec<DocumentRecord>, OperationError> {
+    let workers = worker_budget.max(1).min(files.len());
+    let mut records = Vec::with_capacity(files.len());
+    if workers <= 1 {
+        for (index, (relative, path, weight)) in files.iter().enumerate() {
+            records.push(document_record(path.clone(), root, patient_id)?);
+            completed(index, relative, *weight);
+        }
+        return Ok(records);
+    }
+
+    let next = AtomicUsize::new(0);
+    let link = Session::current()
+        .filter(Session::trace_enabled)
+        .map(|session| session.trace_link());
+    std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        for _ in 0..workers {
+            let sender = sender.clone();
+            let link = link.clone();
+            let next = &next;
+            scope.spawn(move || {
+                let run = || loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((_, path, _)) = files.get(index) else {
+                        break;
+                    };
+                    if sender
+                        .send((index, document_record(path.clone(), root, patient_id)))
+                        .is_err()
+                    {
+                        break;
+                    }
+                };
+                if let Some(link) = link {
+                    link.scoped(run);
+                } else {
+                    run();
+                }
+            });
+        }
+        drop(sender);
+        let mut pending = BTreeMap::new();
+        for (index, result) in receiver {
+            pending.insert(index, result);
+            while let Some(result) = pending.remove(&records.len()) {
+                let index = records.len();
+                records.push(result?);
+                let (relative, _, weight) = &files[index];
+                completed(index, relative, *weight);
+            }
+        }
+        assert_eq!(
+            records.len(),
+            files.len(),
+            "inventory worker stopped unexpectedly"
+        );
+        Ok(records)
+    })
 }
 
 /// Restituisce i file regolari esclusi dalle regole d'ingestione.

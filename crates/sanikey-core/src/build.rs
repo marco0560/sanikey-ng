@@ -35,7 +35,7 @@ use crate::parameter_slices::{
     discover_configured_candidates, normalize_label, validate_discovery_settings_for_build,
 };
 use crate::pdf::{
-    ExtractedText, PdfExtractionOptions, TextPageSpan, extract_pdf_text_with_options,
+    ExtractedText, PdfExtractionOptions, TextPageSpan, extract_pdf_text_with_worker_budget,
 };
 use crate::vital_signs::{extract_vital_signs, merge_vital_signs};
 use chrono::{SecondsFormat, Utc};
@@ -1209,7 +1209,39 @@ fn extract_documents_with_progress(
     let mut items = Vec::with_capacity(documents.len());
     let mut extracted = 0;
     let mut cached = 0;
-    for (index, document) in documents.iter().enumerate() {
+    let budget = crate::parallelism::worker_budget();
+    let mut chunk_start = 0;
+    while chunk_start < documents.len() {
+        // Other formats may fail or launch external tools. Process them in
+        // order and only schedule adjacent PDFs together.
+        let chunk_end = if documents[chunk_start].kind == "pdf" {
+            let mut end = chunk_start + 1;
+            while end < documents.len() && end - chunk_start < budget && documents[end].kind == "pdf" {
+                end += 1;
+            }
+            end
+        } else {
+            chunk_start + 1
+        };
+        let chunk = &documents[chunk_start..chunk_end];
+        let pending: Vec<_> = chunk.iter().enumerate().filter(|(_, document)| {
+            document.kind == "pdf" && cache.get(&document.document_id)
+                .and_then(|entry| cached_extracted_text(entry, document)).is_none()
+        }).collect();
+        let has_pending_pdf = !pending.is_empty();
+        let page_workers = if pending.len() == 1 { budget } else { 1 };
+        std::thread::scope(|scope| -> Result<(), OperationError> {
+            let mut handles: Vec<_> = std::iter::repeat_with(|| None).take(chunk.len()).collect();
+            for (index, document) in pending {
+                let link = crate::logging::Session::current().filter(crate::logging::Session::trace_enabled)
+                    .map(|session| session.trace_link());
+                let handle = scope.spawn(move || {
+                    let extract = || extract_document_text_with_pdf_budget(person, document, options.force_pdf_ocr, page_workers);
+                    match link { Some(link) => link.scoped(extract), None => extract() }
+                });
+                handles[index] = Some(handle);
+            }
+    for (index_in_chunk, document) in chunk.iter().enumerate() {
         let cached_item = cache
             .get(&document.document_id)
             .and_then(|entry| cached_extracted_text(entry, document));
@@ -1218,7 +1250,10 @@ fn extract_documents_with_progress(
             item
         } else {
             extracted += 1;
-            extract_document_text(person, document, options.force_pdf_ocr)?
+            match handles[index_in_chunk].take() {
+                Some(handle) => handle.join().expect("worker PDF terminato con panic")?,
+                None => extract_document_text_with_pdf_budget(person, document, options.force_pdf_ocr, if has_pending_pdf { 1 } else { budget })?,
+            }
         };
         if let Some(warning) = unsupported_binary_warning(document)
             && !item.warnings.contains(&warning)
@@ -1230,7 +1265,11 @@ fn extract_documents_with_progress(
             extraction_cache_entry(document, &item),
         );
         items.push(item);
-        progress(index + 1, documents.len());
+        progress(chunk_start + index_in_chunk + 1, documents.len());
+    }
+        Ok(())
+        })?;
+        chunk_start = chunk_end;
     }
     write_extraction_cache(&cache_path, &next_cache)?;
     Ok(ExtractionResult {
@@ -1247,6 +1286,20 @@ fn extract_document_text(
     document: &DocumentRecord,
     force_pdf_ocr: bool,
 ) -> Result<ExtractedText, OperationError> {
+    extract_document_text_with_pdf_budget(
+        person,
+        document,
+        force_pdf_ocr,
+        crate::parallelism::worker_budget(),
+    )
+}
+
+fn extract_document_text_with_pdf_budget(
+    person: &PersonConfig,
+    document: &DocumentRecord,
+    force_pdf_ocr: bool,
+    pdf_workers: usize,
+) -> Result<ExtractedText, OperationError> {
     trace_build_operation_call!(
         "build::extract_document_text",
         ["person" => person, "document" => document, "force_pdf_ocr" => &force_pdf_ocr],
@@ -1254,9 +1307,10 @@ fn extract_document_text(
         fields ["person_native_paths" => trace_person_paths(person), "document_native_path" => TraceValue::path(&document.path)],
         || {
     if document.kind == "pdf" {
-        return Ok(extract_pdf_text_with_options(
+        return Ok(extract_pdf_text_with_worker_budget(
             document,
             PdfExtractionOptions { force_pdf_ocr },
+            pdf_workers,
         ));
     }
     if document.kind == "text" {
@@ -1292,7 +1346,7 @@ fn extract_document_text(
                     pdf.path = path;
                     pdf.kind = "pdf".to_owned();
                     let mut extracted =
-                        extract_pdf_text_with_options(&pdf, PdfExtractionOptions { force_pdf_ocr });
+                        extract_pdf_text_with_worker_budget(&pdf, PdfExtractionOptions { force_pdf_ocr }, pdf_workers);
                     extracted.document_id.clone_from(&document.document_id);
                     extracted
                 }

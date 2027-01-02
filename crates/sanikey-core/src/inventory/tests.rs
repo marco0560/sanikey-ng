@@ -421,6 +421,97 @@ fn weighted_inventory_progress_has_known_total_and_preserves_scan_order() {
 }
 
 #[test]
+fn parallel_inventory_preserves_records_progress_and_first_error() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    let files = (0..12)
+        .map(|index| {
+            let relative = format!("{index:02}.txt");
+            let path = root.join(&relative);
+            fs::write(&path, vec![index as u8; (12 - index) * 1024]).expect("documento sintetico");
+            (relative, path, 1)
+        })
+        .collect::<Vec<_>>();
+    let mut sequential_progress = Vec::new();
+    let sequential =
+        super::inventory_records_for_files(&files, root, "patient-a", 1, |index, name, weight| {
+            sequential_progress.push((index, name.to_owned(), weight));
+        })
+        .expect("inventario sequenziale");
+    let mut parallel_progress = Vec::new();
+    let parallel =
+        super::inventory_records_for_files(&files, root, "patient-a", 4, |index, name, weight| {
+            parallel_progress.push((index, name.to_owned(), weight));
+        })
+        .expect("inventario parallelo");
+    assert_eq!(parallel, sequential);
+    assert_eq!(parallel_progress, sequential_progress);
+
+    fs::remove_file(&files[2].1).expect("prima rimozione");
+    fs::remove_file(&files[5].1).expect("seconda rimozione");
+    let mut completed = Vec::new();
+    let error = super::inventory_records_for_files(&files, root, "patient-a", 4, |index, _, _| {
+        completed.push(index);
+    })
+    .expect_err("lettura mancante");
+    assert!(error.message().contains("02.txt"));
+    assert_eq!(completed, [0, 1]);
+}
+
+#[test]
+fn parallel_inventory_propagates_trace_parent() {
+    let directory = TestDirectory::new();
+    let root = directory.path();
+    let files = (0..4)
+        .map(|index| {
+            let name = format!("{index}.txt");
+            let path = root.join(&name);
+            fs::write(&path, b"synthetic data").expect("documento sintetico");
+            (name, path, 1)
+        })
+        .collect::<Vec<_>>();
+    let (session, log_path) =
+        Session::create_in_directory_with_level(&root.join("trace"), Component::Core, Level::Trace)
+            .expect("sessione Trace");
+    session.scoped(|| {
+        let parent = session
+            .trace_call(Component::Core, "inventory::parallel_test_parent", &[])
+            .expect("creazione span")
+            .expect("Trace attivo");
+        super::inventory_records_for_files(&files, root, "patient-a", 4, |_, _, _| {})
+            .expect("inventario parallelo tracciato");
+        parent
+            .finish(crate::logging::TraceValue::Data(json!(null)))
+            .expect("chiusura span");
+    });
+    session.finish(Component::Core).expect("chiusura Trace");
+    let entries = fs::read_to_string(log_path)
+        .expect("log Trace")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("evento JSON"))
+        .collect::<Vec<_>>();
+    let parent = entries
+        .iter()
+        .find(|entry| {
+            entry["type"] == "function_enter"
+                && entry["function"] == "inventory::parallel_test_parent"
+        })
+        .expect("span padre");
+    let children = entries
+        .iter()
+        .filter(|entry| {
+            entry["type"] == "function_enter" && entry["function"] == "inventory::document_record"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), files.len());
+    assert!(
+        children
+            .iter()
+            .all(|entry| entry["parent_call_id"] == parent["call_id"])
+    );
+}
+
+#[test]
 fn weighted_inventory_trace_omits_callback_and_secret_source_paths() {
     let directory = TestDirectory::new();
     let mut person = person(directory.path());

@@ -354,6 +354,103 @@ fn extracts_text_from_a_synthetic_scanned_pdf() {
 }
 
 #[test]
+fn parallel_pdf_ocr_preserves_page_text_and_spans() {
+    let Ok(tesseract) = find_tesseract() else {
+        return;
+    };
+    let english_model_available = std::process::Command::new(tesseract)
+        .arg("--list-langs")
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|language| language.trim() == "eng")
+        });
+    if !english_model_available || bind_pdfium().is_err() {
+        return;
+    }
+    let bytes = synthetic_scanned_pdf("TEST TEST TEST TEST TEST TEST TEST TEST TEST TEST");
+    let mut pdf = lopdf::Document::load_mem(&bytes).expect("PDF sintetico");
+    let page_id = *pdf.get_pages().values().next().expect("pagina sintetica");
+    let mut page = pdf.get_object(page_id).expect("oggetto pagina").clone();
+    let second_pdf = lopdf::Document::load_mem(&synthetic_scanned_pdf(
+        "OTHER OTHER OTHER OTHER OTHER OTHER OTHER OTHER",
+    ))
+    .unwrap();
+    let second_source_id = *second_pdf.get_pages().values().next().unwrap();
+    let second_source = second_pdf
+        .get_object(second_source_id)
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    let second_image_id = second_source
+        .get(b"Resources")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"XObject")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"Scan")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let second_image = pdf.add_object(second_pdf.get_object(second_image_id).unwrap().clone());
+    page.as_dict_mut()
+        .unwrap()
+        .get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .get_mut(b"XObject")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Scan", second_image);
+    let parent = page
+        .as_dict()
+        .unwrap()
+        .get(b"Parent")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let second_page_id = pdf.add_object(page);
+    let parent_dict = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+    parent_dict
+        .get_mut(b"Kids")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+        .push(second_page_id.into());
+    parent_dict.set("Count", 2);
+    let mut bytes = Vec::new();
+    pdf.save_modern(&mut bytes).unwrap();
+    let directory = TestDirectory::new();
+    let record = directory.write_pdf("two-scanned-pages.pdf", &bytes);
+    let options = PdfExtractionOptions::default();
+    let serial = super::extract_pdf_text_with_worker_budget(&record, options, 1);
+    let parallel = super::extract_pdf_text_with_worker_budget(&record, options, 2);
+    assert_eq!(serial.text, parallel.text);
+    assert_eq!(serial.warnings, parallel.warnings);
+    assert_eq!(serial.page_spans, parallel.page_spans);
+    assert_eq!(parallel.page_spans.len(), 2);
+    let page_text = |span: &super::TextPageSpan| {
+        parallel
+            .text
+            .chars()
+            .skip(span.character_start)
+            .take(span.character_end - span.character_start)
+            .collect::<String>()
+    };
+    assert_ne!(
+        page_text(&parallel.page_spans[0]),
+        page_text(&parallel.page_spans[1])
+    );
+}
+
+#[test]
 fn tesseract_launch_failure_is_reported_without_exposing_stderr() {
     let result = run_tesseract(
         Path::new("/missing/sanikey-test-tesseract"),

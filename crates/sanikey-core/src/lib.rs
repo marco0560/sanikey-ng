@@ -23,6 +23,7 @@ pub mod metadata;
 pub mod observation_imports;
 mod office;
 pub mod operation;
+mod parallelism;
 pub mod parameter_reports;
 pub mod parameter_rules;
 pub mod parameter_slices;
@@ -43,7 +44,7 @@ use operation::{CancellationToken, OperationRun, run_operation_with_trace_result
 /// # Examples
 ///
 /// ```
-/// assert_eq!(sanikey_core::version(), "0.9.0");
+/// assert_eq!(sanikey_core::version(), "0.9.1");
 /// ```
 #[must_use]
 pub const fn version() -> &'static str {

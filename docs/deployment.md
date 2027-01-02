@@ -163,6 +163,15 @@ Usare dati sintetici anche in screenshot, documenti dimostrativi e CI.
 
 ### Percorso GUI
 
+La build calcola al primo utilizzo un limite di worker pari all'80% dei
+processori logici disponibili al processo, arrotondato per difetto; con un
+solo processore usa un worker. Il limite viene riutilizzato per la durata del
+processo e non riserva una CPU in modo esclusivo. Alcuni strumenti esterni
+possono gestire autonomamente altri thread. Gli archivi ZIP e TAR.XZ possono
+riutilizzare lo staging locale dopo la verifica delle impronte; gli altri
+formati vengono estratti nuovamente. La cache è locale e le impronte rilevano
+modifiche accidentali, ma non autenticano dati e metadati modificati insieme.
+
 La navigazione separa preparazione dei dati e configurazione dagli interventi
 che producono risultati. Il percorso è:
 
